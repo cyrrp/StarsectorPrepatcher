@@ -35,25 +35,33 @@
 ## Установка в Linux
 
 1. Закройте Starsector.
-2. Распакуйте релизный ZIP как `<Starsector>/mods/StarsectorPrepatcher`.
-3. Установите javaagent (Java 17+). Для ваниллы сохраните копию `<Starsector>/starsector.sh` и добавьте строку в существующую команду Java, после остальных `-javaagent` и перед `-classpath`. Сохраните завершающий `\`:
+2. Распакуйте релизный ZIP как `<Starsector>/mods/StarsectorPrepatcher`. Если вы используете **AoTD — Theory of Toolbox**, сразу установите и поддерживаемый мод [Scheduler Fork](https://github.com/cyrrp/AoTD-Theory-Of-Toolbox-Scheduler-Fork) (выпуск `1.0.14-spp13`) — без него исправления производительности рынков не применяются при установленном AoTD.
+3. Выберите способ запуска по тому скрипту, которым вы запускаете игру (требуется Java 17+):
 
-   ```sh
-   -javaagent:./mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar \
-   ```
+   - **Ванилла (`starsector.sh`) или отдельный shell-лаунчер Faster Rendering:** сделайте резервную копию этого скрипта, откройте его в текстовом редакторе и добавьте эту строку внутрь существующей команды `java`, после остальных `-javaagent` и перед `-classpath` (сохраните завершающий `\`):
 
-   **ИЛИ**
+     ```sh
+     -javaagent:./mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar \
+     ```
 
-   Для Mikohime/Faster Rendering с `Miko_Simple.txt` используйте входящий в поставку лаунчер из каталога игры:
+     Затем запускайте Starsector этим скриптом в терминале из каталога `<Starsector>` (для ваниллы — `./starsector.sh`).
 
-   ```sh
-   JAVA_HOME=/path/to/your/java bash ./mods/StarsectorPrepatcher/StarsectorPrepatcher.sh
-   ```
+   - **Mikohime (`Miko_Simple.txt`, с Faster Rendering или без него):** **не** редактируйте `Miko_Simple.txt`, `starsector.sh` или `StarsectorPrepatcher.sh`. Вместо этого откройте терминал в каталоге `<Starsector>` и запускайте игру скриптом из этого мода (`mods/StarsectorPrepatcher/StarsectorPrepatcher.sh`) — он сам прочитает `Miko_Simple.txt` и подключит Prepatcher. (Если Mikohime использует другой файл вместо `Miko_Simple.txt`, добавьте `PREPATCHER_ARGS="/path/to/file"` перед `bash`.)
 
-   Укажите в `JAVA_HOME` Java из вашей установки Mikohime или уберите переменную, если эта Java доступна через `PATH`.
-4. Включите **StarsectorPrepatcher** в launcher (рекомендуется — отображает статус патчей в логе игры). Для ваниллы запускайте `./starsector.sh` из каталога игры.
-5. Если вы используете **AoTD — Theory of Toolbox**, дополнительно установите поддерживаемый мод [Scheduler Fork](https://github.com/cyrrp/AoTD-Theory-Of-Toolbox-Scheduler-Fork) (выпуск `1.0.14-spp13`) и включите его. Без него исправления производительности рынков не применяются при установленном AoTD.
+     Укажите в `JAVA_HOME` папку Java, которую использует ваш лаунчер Mikohime — каталог с `bin/java` внутри, а не сам файл `java` (путь можно посмотреть, например, в вашем скрипте запуска Mikohime вроде `Miko_Rouge.sh`):
 
-Для удаления: уберите добавленную строку `-javaagent` из `starsector.sh` либо вернитесь к обычному лаунчеру Mikohime.
+     ```sh
+     JAVA_HOME="/path/to/java-folder" bash ./mods/StarsectorPrepatcher/StarsectorPrepatcher.sh
+     ```
+
+     Если команда `java -version` в терминале уже показывает эту же версию Java, можно запускать без указания папки:
+
+     ```sh
+     env -u JAVA_HOME bash ./mods/StarsectorPrepatcher/StarsectorPrepatcher.sh
+     ```
+
+4. В окне лаунчера Starsector включите **StarsectorPrepatcher** в списке модов (рекомендуется — отображает статус патчей в логе игры), а также **Scheduler Fork**, если используете AoTD, и запустите игру.
+
+Для удаления: уберите добавленную строку `-javaagent` из `starsector.sh` (или вашего скрипта запуска Faster Rendering) либо вернитесь к запуску игры через обычный скрипт Mikohime.
 
 StarsectorPrepatcher распространяется на условиях, указанных в [`LICENSE`](LICENSE).
