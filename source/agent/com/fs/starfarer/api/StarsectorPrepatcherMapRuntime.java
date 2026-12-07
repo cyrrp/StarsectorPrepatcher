@@ -226,7 +226,7 @@ final class StarsectorPrepatcherMapRuntime {
       protected HitAccess computeValue(Class<?> type) {
         try {
           Field mapField =
-              StarsectorPrepatcherHooks.findUniqueFieldByTypeName(type, "com.fs.starfarer.coreui.A.H", "H map field");
+              StarsectorPrepatcherHooks.findUniqueFieldByTypeName(type, "com.fs.starfarer.coreui.oOOO.H", "H map field");
           mapField.setAccessible(true);
           Class<?> mapType = mapField.getType();
           Method getFactor = mapType.getMethod("getFactor");

@@ -70,12 +70,6 @@ function Assert-AgentOrder([string] $Content) {
 
 $nativeSources = @(
     @'
-set "PrepatcherAgent=-javaagent:../mods/%~1/agent/StarsectorPrepatcherAgent.jar"
-set "PrepatcherStatus=Disabled"
-:AppendAgentsAndClasspath
-if /I "!PrepatcherStatus!"=="Enabled" >>"!SimpleOutputFile!" echo "!PrepatcherAgent!"
-'@,
-    @'
 set "GenerationModule=!WindowsConfigRoot!\Configurator.Generation.cmd"
 set "PrepatcherStatus=Disabled"
 call "!GenerationModule!" BuildPendingFiles
@@ -110,16 +104,28 @@ foreach ($source in $nativeSources) {
 Write-Host "PASS: $case Gaius layout/state combinations, install and uninstall preserve every file"
 
 $game = New-Game 'mixed'
-Write-FixtureFile $game 'Configure_Me.cmd' $nativeSources[1]
+Write-FixtureFile $game 'Configure_Me.cmd' $nativeSources[0]
+New-FixtureJar (Join-Path $game 'starsector-core\fr.jar') @{
+    'META-INF/MANIFEST.MF' = "Manifest-Version: 1.0`r`nPremain-Class: com.genir.renderer.agent.Agent`r`n"
+}
+Write-FixtureFile $game 'vmparams' 'java.exe -noverify -javaagent:other.jar -javaagent:fr.jar -classpath fr.jar;game.jar Main'
+$frParams = Join-Path $game 'starsector-core\fr.vmparams'
+Write-FixtureFile $game 'starsector-core\fr.vmparams' "-javaagent:fr.jar`n-classpath`nfr.jar;game.jar`nMain`n"
+$originalFrParams = [IO.File]::ReadAllText($frParams)
 $beforeConfig = [IO.File]::ReadAllText((Join-Path $game 'Configure_Me.cmd'))
 foreach ($target in @('Vanilla,Mikohime', 'All')) {
     $output = Invoke-Installer $game 'install-agent.ps1' $target
     Assert-That ($output.Contains('Mikohime (Gaius)')) 'Mixed selection lost Gaius instructions'
     $vanilla = [IO.File]::ReadAllText((Join-Path $game 'vmparams'))
-    Assert-That ($vanilla.Contains('-javaagent:other.jar ' + $agent)) 'Vanilla agent order changed'
-    if ($target -eq 'All') { Assert-AgentOrder ([IO.File]::ReadAllText((Join-Path $game 'starsector-core\fr.vmparams'))) }
+    Assert-That ($vanilla.Contains('-javaagent:other.jar -javaagent:fr.jar ' + $agent)) 'Vanilla agent order changed'
+    if ($target -eq 'All') {
+        $installedFr = [IO.File]::ReadAllText($frParams)
+        Assert-AgentOrder $installedFr
+        Assert-That ($installedFr.Contains('-javaagent:fr.jar')) 'FasterRendering lost its agent'
+    }
     Invoke-Installer $game 'uninstall-agent.ps1' $target | Out-Null
     Assert-That (-not ([IO.File]::ReadAllText((Join-Path $game 'vmparams'))).Contains($agent)) 'Vanilla removal failed'
+    Assert-That ([IO.File]::ReadAllText($frParams) -eq $originalFrParams) 'Unexpected fr.vmparams after uninstall'
     Assert-That ([IO.File]::ReadAllText((Join-Path $game 'Configure_Me.cmd')) -eq $beforeConfig) 'Mixed selection modified Gaius'
 }
 Write-Host 'PASS: mixed selections and All process independent launch paths'
@@ -127,7 +133,7 @@ Write-Host 'PASS: mixed selections and All process independent launch paths'
 $original = @'
 @echo off
 set FR_status=Enabled
-set FR1=-Djava.system.class.loader=com.genir.renderer.loaders.AppClassLoader
+set FR1=
 set FR2=-classpath fr.jar;game.jar
 set A46=-classpath game.jar
 set JavaPath=fixture-java
@@ -145,7 +151,7 @@ type mikohime\DefaultPath>>Miko_Rouge.bat
 echo ..\%JavaPath%\bin\java.exe @..\Miko_Simple.txt>>Miko_Rouge.bat
 echo if %errorlevel% neq 0 pause>>Miko_Rouge.bat
 '@
-foreach ($quote in @('plain', 'path', 'whole', 'merged', 'merged-stale', 'merged-disabled')) {
+foreach ($quote in @('plain', 'path', 'merged', 'merged-disabled')) {
     $game = New-Game "original-$quote"
     $renderEnabled = $quote -notin @('path', 'merged-disabled')
     $generator = if ($renderEnabled) { $original } else { $original.Replace('FR_status=Enabled', 'FR_status=Disabled') }
@@ -153,31 +159,18 @@ foreach ($quote in @('plain', 'path', 'whole', 'merged', 'merged-stale', 'merged
     Write-FixtureFile $game 'mikohime\DefaultVM' "-Xmx8192m`n"
     Write-FixtureFile $game 'mikohime\DefaultPath' "@echo off`ncd starsector-core`n"
     $entry = switch ($quote) {
-        'plain' { $agent }
         'path' { '-javaagent:"../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar"' }
-        'whole' { '"' + $agent + '"' }
+        'merged' { '"' + $agent + '"' }
         default { $agent }
     }
     Write-FixtureFile $game 'Miko_Simple.txt' ("-Xmx8192m`n-javaagent:telemetry.jar`n" + $entry + "`n-classpath game.jar`nMain`n")
-    if ($quote -in @('merged', 'merged-stale')) {
-        $frBefore = if ($quote -eq 'merged-stale') { "-javaagent:fr.agent.jar`n-javaagent:fr.jar" } else { '-javaagent:fr.jar' }
-        Write-FixtureFile $game 'Miko_Simple.txt' ("-Xmx8192m`n-javaagent:telemetry.jar`n" + $frBefore + "`n" + $entry + "`n-classpath fr.jar;game.jar`nMain`n")
+    if ($quote -eq 'merged') {
+        Write-FixtureFile $game 'Miko_Simple.txt' ("-Xmx8192m`n-javaagent:telemetry.jar`n-javaagent:fr.jar`n" + $entry + "`n-classpath fr.jar;game.jar`nMain`n")
     }
     Write-FixtureFile $game 'Miko_Rouge.bat' "@echo off`n..\fixture-java\bin\java.exe @..\Miko_Simple.txt`nif errorlevel 1 pause`n"
-    if ($quote -notlike 'merged*') {
-        New-FixtureJar (Join-Path $game 'starsector-core\fr.jar') @{
-            'com/genir/renderer/loaders/AppClassLoader.class' = 'fixture'
-            'com/genir/renderer/loaders/ClassTransformer.class' = 'fixture'
-        }
-    }
     if ($quote -like 'merged*') {
         New-FixtureJar (Join-Path $game 'starsector-core\fr.jar') @{
             'META-INF/MANIFEST.MF' = "Manifest-Version: 1.0`r`nPremain-Class: com.genir.renderer.agent.Agent`r`n"
-        }
-    }
-    if ($quote -in @('whole', 'merged-stale')) {
-        New-FixtureJar (Join-Path $game 'starsector-core\fr.agent.jar') @{
-            'META-INF/MANIFEST.MF' = "Manifest-Version: 1.0`r`nPremain-Class: Fixture`r`n"
         }
     }
     $targets = @('Miko_Simple.txt', 'mikohime\DefaultVM', 'Configure_Me.cmd', 'Miko_Rouge.bat')
@@ -188,12 +181,9 @@ foreach ($quote in @('plain', 'path', 'whole', 'merged', 'merged-stale', 'merged
     Assert-AgentOrder $installed
     Assert-That ($installed.Contains('-javaagent:telemetry.jar')) 'Original installation lost another agent'
     Assert-That ($installed.Contains('-Xmx8192m')) 'Original installation changed memory settings'
-    if ($quote -like 'merged*') {
-        $expectedMergedAgents = if ($renderEnabled) { 1 } else { 0 }
-        Assert-That ([regex]::Matches($installed, '(?m)^-javaagent:fr\.jar\r?$').Count -eq $expectedMergedAgents) 'Merged FR agent missing, duplicated or enabled against user choice'
-        Assert-That (-not $installed.Contains('-javaagent:fr.agent.jar')) 'Stale split FR agent remained active'
-        Assert-That (-not $installed.Contains('-Djava.system.class.loader=')) 'Legacy FR loader remained active with merged agent'
-    }
+    $expectedFrAgents = if ($quote -eq 'merged') { 1 } else { 0 }
+    $frAgentPattern = '(?m)^-javaagent:fr\.jar\r?$'
+    Assert-That ([regex]::Matches($installed, $frAgentPattern).Count -eq $expectedFrAgents) 'Incorrect merged FR agent count after install'
     foreach ($path in $targets) {
         $fullPath = Join-Path $game $path
         if ([IO.File]::ReadAllText($fullPath) -ne $originalContents[$path]) {
@@ -213,15 +203,8 @@ foreach ($quote in @('plain', 'path', 'whole', 'merged', 'merged-stale', 'merged
     Assert-That ($generatorExit -eq 0) 'Original generator failed'
     $generated = [IO.File]::ReadAllText((Join-Path $game 'Miko_Simple.txt'))
     Assert-AgentOrder $generated
-    $renderingOption = if ($quote -like 'merged*') { '-javaagent:fr.jar' } elseif ($quote -eq 'whole') { '-javaagent:fr.agent.jar' } else {
-        '-Djava.system.class.loader=com.genir.renderer.loaders.AppClassLoader'
-    }
-    if ($renderEnabled) {
-        Assert-That ($generated.Contains($renderingOption)) 'Generator lost the inspected rendering layout'
-        Assert-That ($generated.IndexOf($renderingOption) -lt $generated.IndexOf($agent)) 'Rendering must precede Prepatcher'
-    } else {
-        Assert-That (-not $generated.Contains($renderingOption)) 'Generator enabled rendering against the user selection'
-    }
+    Assert-That ([regex]::Matches($generated, $frAgentPattern).Count -eq $expectedFrAgents) 'Incorrect merged FR agent count after generation'
+    Assert-That ($generated -notmatch '(?im)^ECHO is ') 'Generator wrote echo status into the argument file'
     Assert-That ($generated.Contains('-Xmx8192m')) 'Generator changed template settings'
     Invoke-Installer $game 'uninstall-agent.ps1' 'Mikohime' | Out-Null
     Assert-That (-not ([IO.File]::ReadAllText((Join-Path $game 'Miko_Simple.txt'))).Contains($agent)) 'Original removal failed'
@@ -232,7 +215,7 @@ foreach ($quote in @('plain', 'path', 'whole', 'merged', 'merged-stale', 'merged
     Assert-That (-not $removed.Contains('StarsectorPrepatcherAgent.jar')) 'Quoted agent removal failed'
     Assert-That ($removed.Contains('-javaagent:telemetry.jar')) 'Uninstall removed another agent'
 }
-Write-Host 'PASS: original install/reinstall/generation/uninstall, backups, foreign agents, quoting and merged/split/legacy FR'
+Write-Host 'PASS: Original Mikohime install/reinstall/generation/uninstall, backups, foreign agents, quoting, and no-FR/merged FR configurations'
 
 $game = New-Game 'invalid'
 Write-FixtureFile $game 'Configure_Me.cmd' $original

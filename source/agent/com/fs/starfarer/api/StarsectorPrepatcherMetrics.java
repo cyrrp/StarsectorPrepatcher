@@ -209,7 +209,6 @@ final class StarsectorPrepatcherMetrics {
   static final LongAdder TEXT_READ_CR_REMOVED = new LongAdder();
   static final LongAdder STARTUP_LOG_JSON = new LongAdder();
   static final LongAdder STARTUP_LOG_CSV = new LongAdder();
-  static final LongAdder STARTUP_LOG_SCRIPT = new LongAdder();
   static final LongAdder STARTUP_LOG_RULE = new LongAdder();
   static final LongAdder STARTUP_LOG_SPEC = new LongAdder();
   static final LongAdder STARTUP_LOG_TEXTURE = new LongAdder();
@@ -434,7 +433,7 @@ final class StarsectorPrepatcherMetrics {
             + PARTICLE_LINEAR_REMOVALS.sumThenReset() + ", campaignCacheResets=" + CAMPAIGN_CACHE_RESETS.sumThenReset()
             + ", textReads=" + TEXT_READ_CALLS.sumThenReset() + ", textChars=" + TEXT_READ_CHARS.sumThenReset()
             + ", textCRRemoved=" + TEXT_READ_CR_REMOVED.sumThenReset() + ", startupLogsSuppressed="
-            + (STARTUP_LOG_JSON.sumThenReset() + STARTUP_LOG_CSV.sumThenReset() + STARTUP_LOG_SCRIPT.sumThenReset()
+            + (STARTUP_LOG_JSON.sumThenReset() + STARTUP_LOG_CSV.sumThenReset()
                 + STARTUP_LOG_RULE.sumThenReset() + STARTUP_LOG_SPEC.sumThenReset() + STARTUP_LOG_TEXTURE.sumThenReset()
                 + STARTUP_LOG_SOUND.sumThenReset() + STARTUP_LOG_OTHER.sumThenReset()));
         PrepatcherLog.info("stats: " + StarsectorPrepatcherTempModHooks.statsAndReset()

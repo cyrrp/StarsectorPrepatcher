@@ -134,21 +134,21 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
     plans.put("com/fs/starfarer/campaign/CampaignEngine",
         generic(Container.CORE,
             component(ACTION_INDICATORS,
-                site("advance", "(FLcom/fs/starfarer/util/A/new;)V", Opcodes.INVOKEVIRTUAL,
+                site("advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", Opcodes.INVOKEVIRTUAL,
                     "com/fs/starfarer/campaign/ActionIndicator", "advance", "(F)V", "advanceActionIndicator",
                     "(Lcom/fs/starfarer/campaign/ActionIndicator;F)V", 1)),
             component(GLOBAL_ANIMATIONS,
-                site("advance", "(FLcom/fs/starfarer/util/A/new;)V", Opcodes.INVOKEVIRTUAL,
+                site("advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", Opcodes.INVOKEVIRTUAL,
                     "com/fs/graphics/anim/AnimationManager", "advanceAll", "(F)V", "advanceAnimationManager",
                     "(Lcom/fs/graphics/anim/AnimationManager;F)V", 2))));
     plans.put("com/fs/starfarer/campaign/BaseLocation",
         generic(Container.CORE, component(LOCATION_VISUALS,
-            site("advance", "(FLcom/fs/starfarer/util/A/new;)V", Opcodes.INVOKEVIRTUAL, "com/fs/graphics/util/Fader",
+            site("advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", Opcodes.INVOKEVIRTUAL, "com/fs/graphics/util/Fader",
                 "advance", "(F)V", "advanceLocationLightFader", "(Lcom/fs/graphics/util/Fader;F)V", 1),
-            site("advance", "(FLcom/fs/starfarer/util/A/new;)V", Opcodes.INVOKEVIRTUAL,
+            site("advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", Opcodes.INVOKEVIRTUAL,
                 "com/fs/starfarer/campaign/BackgroundAndStars", "advance", "(F)V", "advanceBackground",
                 "(Lcom/fs/starfarer/campaign/BackgroundAndStars;F)V", 1),
-            site("advance", "(FLcom/fs/starfarer/util/A/new;)V", Opcodes.INVOKEVIRTUAL,
+            site("advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", Opcodes.INVOKEVIRTUAL,
                 "com/fs/graphics/particle/DynamicParticleGroup", "advance", "(F)V", "advanceParticleGroup",
                 "(Lcom/fs/graphics/particle/DynamicParticleGroup;F)V", 1))));
     plans.put("com/fs/starfarer/campaign/BaseCampaignEntity", generic(Container.CORE, component(FLOATING_TEXT,
@@ -158,7 +158,7 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
             "com/fs/starfarer/campaign/fleet/CampaignFloatingText", "advance", "(F)V", "advanceFloatingText",
             "(Lcom/fs/starfarer/campaign/fleet/CampaignFloatingText;F)V", 1)),
         component(SENSOR_INDICATORS,
-            site("advance", "(F)V", Opcodes.INVOKEVIRTUAL, "com/fs/starfarer/campaign/ui/oOO0", "new", "(F)V",
+            site("advance", "(F)V", Opcodes.INVOKEVIRTUAL, "com/fs/starfarer/campaign/ui/k", "new", "(F)V",
                 "advanceSelectionIndicator", "(Ljava/lang/Object;F)V", 1)),
         component(SENSOR_FADERS, site("advance", "(F)V", Opcodes.INVOKEVIRTUAL, "com/fs/graphics/util/Fader", "advance",
             "(F)V", "advanceSensorFader", "(Lcom/fs/graphics/util/Fader;F)V", 2))));
@@ -522,11 +522,11 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
   }
 
   private static CampaignStateProtocol inspectCampaignState(ClassNode node, boolean patched) {
-    MethodNode method = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode method = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     List<MethodInsnNode> setters = calls(method, Opcodes.INVOKEVIRTUAL, "com/fs/starfarer/campaign/CampaignEngine",
         "setFastForwardIteration", "(Z)V");
     List<MethodInsnNode> advances = calls(method, Opcodes.INVOKEVIRTUAL, "com/fs/starfarer/campaign/CampaignEngine",
-        "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+        "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     if (setters.size() != 3 || advances.size() != 1) {
       throw mismatch(node.name + ".advance: expected setFastForwardIteration x3 and "
           + "CampaignEngine.advance x1, found " + setters.size() + "/" + advances.size());
@@ -610,7 +610,7 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
   }
 
   private static void applyCampaignState(ClassNode node, CampaignStateProtocol protocol) {
-    MethodNode method = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode method = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     AbstractInsnNode first = instructionAt(method, protocol.firstFalse.instructionIndex);
     AbstractInsnNode advance = instructionAt(method, protocol.engineAdvance.instructionIndex);
     AbstractInsnNode last = instructionAt(method, protocol.finalFalse.instructionIndex);
@@ -787,9 +787,9 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
   private static Map<HookKey, Integer> expectedHooks(PresentationClassPlan plan, int requestedMask) {
     Map<HookKey, Integer> result = new LinkedHashMap<>();
     if (plan.kind == PlanKind.CAMPAIGN_STATE) {
-      addHook(result, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "beginOuterFrame", "(I)V", 1);
-      addHook(result, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "beforeSubstep", "(II)V", 1);
-      addHook(result, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "endOuterFrame", "()V", 1);
+      addHook(result, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "beginOuterFrame", "(I)V", 1);
+      addHook(result, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "beforeSubstep", "(II)V", 1);
+      addHook(result, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "endOuterFrame", "()V", 1);
     }
     for (Component component : plan.components) {
       if ((requestedMask & component.bit) == 0) continue;

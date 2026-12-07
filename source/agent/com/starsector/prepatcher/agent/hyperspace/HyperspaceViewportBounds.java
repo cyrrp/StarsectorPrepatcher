@@ -20,22 +20,13 @@ import com.starsector.prepatcher.agent.patch.StructuredPatch;
 import com.starsector.prepatcher.agent.patch.Match;
 import com.starsector.prepatcher.agent.patch.PatchReport;
 
-/**
- * Atomically corrects the two coupled defects in BaseTiledTerrain's vertical viewport bounds:
- * yEnd must use visible height, and the yEnd clamp must use the inner tile-array dimension.
- *
- * <p>The two changes share one semantic expression and therefore one transformation surface. All
- * expected methods are analyzed before either instruction is changed. A partial or ambiguous input
- * is refused by {@link #match} and leaves the ClassNode untouched.
- */
+/** Clamps the vertical viewport bounds against the inner tile-array dimension. */
 public final class HyperspaceViewportBounds implements StructuredPatch<HyperspaceViewportBounds.Plan> {
 
-  /** The two proven candidates: the load to retarget and the clamp length to replace, per method. */
   record Plan(List<Candidate> candidates) {
   }
 
-  private record Candidate(MethodNode method, int heightLocal, VarInsnNode verticalRangeLoad,
-      InsnNode verticalClampLength) {
+  private record Candidate(MethodNode method, InsnNode verticalClampLength) {
   }
 
   private record ViewportLocals(int widthLocal, int heightLocal, AbstractInsnNode afterHeight) {
@@ -55,10 +46,6 @@ public final class HyperspaceViewportBounds implements StructuredPatch<Hyperspac
       Candidate candidate = originalCandidate(method);
       if (candidate != null) candidates.add(candidate);
     }
-    if (candidates.size() == 2 && (candidates.get(0).verticalRangeLoad() == null)
-        != (candidates.get(1).verticalRangeLoad() == null)) {
-      return Match.incompatible("viewportBounds methods have inconsistent original/upstream-corrected surfaces");
-    }
     // The surface is atomic: a partial or ambiguous shape collapses to "found 0" rather than
     // reporting a partial count, matching the refusal the mutating scanner produced.
     requireCount("viewportBounds structural sites", candidates.size() == 2 ? 2 : 0, 2);
@@ -68,7 +55,6 @@ public final class HyperspaceViewportBounds implements StructuredPatch<Hyperspac
   @Override
   public PatchReport mutate(Plan plan) {
     for (Candidate candidate : plan.candidates()) {
-      if (candidate.verticalRangeLoad() != null) candidate.verticalRangeLoad().var = candidate.heightLocal();
       useInnerDimension(candidate.method(), candidate.verticalClampLength());
     }
     PatchReport report = new PatchReport();
@@ -100,11 +86,11 @@ public final class HyperspaceViewportBounds implements StructuredPatch<Hyperspac
     ViewportLocals locals = viewportLocals(method);
     if (locals == null) return null;
 
-    List<VarInsnNode> widthLoads = new ArrayList<>();
+    int widthLoads = 0;
     int heightLoads = 0;
     for (AbstractInsnNode n = locals.afterHeight().getNext(); n != null; n = n.getNext()) {
       if (!(n instanceof VarInsnNode load) || load.getOpcode() != Opcodes.FLOAD) continue;
-      if (load.var == locals.widthLocal()) widthLoads.add(load);
+      if (load.var == locals.widthLocal()) widthLoads++;
       else if (load.var == locals.heightLocal()) heightLoads++;
     }
     ClampShape clamp = clampShape(method);
@@ -113,13 +99,7 @@ public final class HyperspaceViewportBounds implements StructuredPatch<Hyperspac
     InsnNode assignment = clampAssignment(comparison);
     if (assignment == null) return null;
     if (previousMeaningful(assignment).getOpcode() != Opcodes.AALOAD) return null;
-    if (widthLoads.size() == 3 && heightLoads == 1) {
-      return new Candidate(method, locals.heightLocal(), widthLoads.get(2), comparison);
-    }
-    if (widthLoads.size() == 2 && heightLoads == 2) {
-      return new Candidate(method, locals.heightLocal(), null, comparison);
-    }
-    return null;
+    return widthLoads == 2 && heightLoads == 2 ? new Candidate(method, comparison) : null;
   }
 
   private static boolean hasPatchedViewportBounds(MethodNode method) {

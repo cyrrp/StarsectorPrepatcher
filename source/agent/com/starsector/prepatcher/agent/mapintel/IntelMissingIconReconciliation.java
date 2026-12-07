@@ -137,8 +137,8 @@ public final class IntelMissingIconReconciliation implements StructuredPatch<Int
           requireLoadedLocal(argumentSource(method, call, frames, 1), Opcodes.ALOAD, "existing icon entity argument");
       if (hookEntityLocal != entityLocal) { throw mismatch("existing icon hook is wired to the wrong entity local"); }
     }
-    int comparisons = countIdentityComparisons(method, frames, call, entityLocal, "com/fs/starfarer/coreui/A/ooOO",
-        "int", "()" + ENTITY_TOKEN_DESC);
+    int comparisons = countIdentityComparisons(method, frames, call, entityLocal, "com/fs/starfarer/coreui/oOOO/B",
+        "õ00000", "()" + ENTITY_TOKEN_DESC);
     requireCount("existing icon entity identity comparison", comparisons, 1);
     return entityLocal;
   }

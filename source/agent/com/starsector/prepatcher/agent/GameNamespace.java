@@ -135,7 +135,7 @@ final class GameNamespace {
             @Override public Object mapValue(Object value) {
                 if (strings && value instanceof String text) {
                     if (text.equals("new") && "com/fs/starfarer/api/StarsectorPrepatcherPresentationHooks$SelectionIndicatorBridge".equals(payloadName))
-                        return mapMethodName("com/fs/starfarer/campaign/ui/oOO0","new","(F)V");
+                        return mapMethodName("com/fs/starfarer/campaign/ui/k","new","(F)V");
                     String internal=text.replace('.','/');
                     if (names.containsKey(internal)) return text.contains("/") ? map(internal) : map(internal).replace('/','.');
                 }

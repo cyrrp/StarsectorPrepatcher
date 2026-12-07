@@ -42,8 +42,7 @@ final class MarketOverviewMutationRefresh implements StructuredPatch<MarketOverv
   private static final String SECTOR_API = "com/fs/starfarer/api/campaign/SectorAPI";
   private static final String RUNTIME = "com/fs/starfarer/api/StarsectorPrepatcherUiEconomyRuntime";
   private static final String MARKET_DESC = "L" + MARKET_API + ";";
-  private static final String LEGACY_MARKET_FIELD = "String.interface$float";
-  private static final String REPAIRED_MARKET_FIELD = "String_interface$float";
+  private static final String MARKET_FIELD = "ooøO00";
   private static final String MARKER = "spp$patched$marketOverviewMutationRefresh";
   private static final String MARKER_VALUE = "StarsectorPrepatcher:market-overview-mutation-refresh-v1";
 
@@ -150,16 +149,16 @@ final class MarketOverviewMutationRefresh implements StructuredPatch<MarketOverv
 
     // Verify the four UI anchors and order rather than relying only on the
     // occurrence number of an obfuscated setter.
-    int freePortButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/oOoO", "getFreePort",
-        "()Lcom/fs/starfarer/ui/n;");
-    int closedButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/oOoO", "getClosed",
-        "()Lcom/fs/starfarer/ui/n;");
+    int freePortButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/oOoOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO", "getFreePort",
+        "()Lcom/fs/starfarer/ui/classnew;");
+    int closedButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/oOoOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO", "getClosed",
+        "()Lcom/fs/starfarer/ui/classnew;");
     int stockpileButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/ShippingPanel",
-        "getUseStockpiles", "()Lcom/fs/starfarer/ui/n;");
-    int incentivesButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/oOoO",
-        "getIncentivesToggle", "()Lcom/fs/starfarer/ui/n;");
-    int adminButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/t", "getPortrait",
-        "()Lcom/fs/starfarer/ui/n;");
+        "getUseStockpiles", "()Lcom/fs/starfarer/ui/classnew;");
+    int incentivesButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/oOoOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
+        "getIncentivesToggle", "()Lcom/fs/starfarer/ui/classnew;");
+    int adminButton = instructionIndex(action, "com/fs/starfarer/campaign/ui/marketinfo/o0o0", "getPortrait",
+        "()Lcom/fs/starfarer/ui/classnew;");
     if (!(freePortButton >= 0 && freePortButton < closedButton && closedButton < stockpileButton
         && stockpileButton < incentivesButton && incentivesButton < adminButton)) {
       throw mismatch("market policy branch anchors/order changed");
@@ -270,10 +269,10 @@ final class MarketOverviewMutationRefresh implements StructuredPatch<MarketOverv
   private static String requireMarketFieldName(ClassNode node) {
     FieldNode match = null;
     for (FieldNode candidate : node.fields) {
-      if (!LEGACY_MARKET_FIELD.equals(candidate.name) && !REPAIRED_MARKET_FIELD.equals(candidate.name)) {
+      if (!MARKET_FIELD.equals(candidate.name)) {
         continue;
       }
-      if (match != null) { throw mismatch("market field aliases are ambiguous"); }
+      if (match != null) { throw mismatch("duplicate market field"); }
       match = candidate;
     }
     if (match == null || !MARKET_DESC.equals(match.desc) || (match.access & Opcodes.ACC_STATIC) != 0) {
@@ -284,7 +283,7 @@ final class MarketOverviewMutationRefresh implements StructuredPatch<MarketOverv
 
   private static void requireResolvedMarketField(ClassNode node, String name) {
     String resolved = requireMarketFieldName(node);
-    if (!resolved.equals(name)) { throw mismatch("market field alias changed during transformation"); }
+    if (!resolved.equals(name)) { throw mismatch("market field changed during transformation"); }
   }
 
   private static void requireNoMarker(FieldNode marker) {

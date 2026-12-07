@@ -20,7 +20,7 @@ import com.starsector.prepatcher.agent.patch.StructuredPatch;
 /**
  * Owns the A map-panel interaction surface: the IntelInfoPlugin.getMapLocation
  * callback cache scans every method of the class, and the hit-test member
- * mutates that same method inventory by renaming OO0000 and adding its
+ * mutates that same method inventory by renaming the hit-test method and adding its
  * wrapper. The two independently configurable members are inspected against
  * the same incoming class, applied to an isolated candidate in one explicit
  * order, and validated by one combined postcondition. No member marker is

@@ -24,7 +24,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -222,12 +221,6 @@ public final class StarsectorPrepatcherHooks {
   public static List borrowEntityScriptSnapshot(Collection source) {
     return StarsectorPrepatcherScratch.borrowEntityScriptSnapshot(source);
   }
-  public static Iterator memoryExpireIterator(List source) {
-    return StarsectorPrepatcherScratch.memoryExpireIterator(source);
-  }
-  public static Iterator memoryRequireIterator(Collection source) {
-    return StarsectorPrepatcherScratch.memoryRequireIterator(source);
-  }
   public static boolean scratchListAdd(List receiver, Object value) {
     return StarsectorPrepatcherScratch.scratchListAdd(receiver, value);
   }
@@ -281,10 +274,6 @@ public final class StarsectorPrepatcherHooks {
   }
 
   // StarsectorPrepatcherStartupRuntime
-
-  public static String readUtf8Normalized(InputStream input) throws IOException {
-    return StarsectorPrepatcherStartupRuntime.readUtf8Normalized(input);
-  }
 
   public static String readUtf8NormalizedWithoutBom(InputStream input) throws IOException {
     String text = StarsectorPrepatcherStartupRuntime.readUtf8Normalized(input);

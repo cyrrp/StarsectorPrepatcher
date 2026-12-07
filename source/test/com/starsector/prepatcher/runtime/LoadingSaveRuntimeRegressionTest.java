@@ -46,7 +46,7 @@ public final class LoadingSaveRuntimeRegressionTest {
     for (String sample : samples) {
       byte[] bytes = sample.getBytes(StandardCharsets.UTF_8);
       TrackingInputStream input = new TrackingInputStream(bytes);
-      String actual = StarsectorPrepatcherHooks.readUtf8Normalized(input);
+      String actual = StarsectorPrepatcherHooks.readUtf8NormalizedWithoutBom(input);
       String expected = new String(bytes, StandardCharsets.UTF_8).replace("\r", "");
       require(expected.equals(actual), "UTF-8 reader mismatch for sample length " + sample.length());
       require(input.closed, "UTF-8 reader did not close input");
@@ -56,7 +56,7 @@ public final class LoadingSaveRuntimeRegressionTest {
         {(byte) 0xF0, (byte) 0x28, (byte) 0x8C, (byte) 0x28}, {'a', '\r', (byte) 0xC0, (byte) 0xAF, 'b'}};
     for (byte[] bytes : malformed) {
       TrackingInputStream input = new TrackingInputStream(bytes);
-      String actual = StarsectorPrepatcherHooks.readUtf8Normalized(input);
+      String actual = StarsectorPrepatcherHooks.readUtf8NormalizedWithoutBom(input);
       String expected = new String(bytes, StandardCharsets.UTF_8).replace("\r", "");
       require(expected.equals(actual), "malformed UTF-8 replacement behavior changed");
       require(input.closed, "malformed UTF-8 input was not closed");
@@ -67,7 +67,7 @@ public final class LoadingSaveRuntimeRegressionTest {
     FailingInputStream input = new FailingInputStream(1024, 333);
     boolean failed = false;
     try {
-      StarsectorPrepatcherHooks.readUtf8Normalized(input);
+      StarsectorPrepatcherHooks.readUtf8NormalizedWithoutBom(input);
     } catch (IOException expected) {
       failed = true;
     }
@@ -83,7 +83,6 @@ public final class LoadingSaveRuntimeRegressionTest {
       TrackingInputStream input = new TrackingInputStream(bytes);
       require(expected.equals(StarsectorPrepatcherHooks.readUtf8NormalizedWithoutBom(input)), "BOM reader changed native prefix semantics");
       require(input.closed, "BOM reader did not close input");
-      require(normalized.equals(StarsectorPrepatcherHooks.readUtf8Normalized(new ByteArrayInputStream(bytes))), "legacy reader removed a BOM");
     }
     FailingInputStream input = new FailingInputStream(1024, 333);
     try {

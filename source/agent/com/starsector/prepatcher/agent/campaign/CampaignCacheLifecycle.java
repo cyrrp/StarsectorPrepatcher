@@ -37,7 +37,7 @@ public final class CampaignCacheLifecycle implements StructuredPatch<CampaignCac
   public Match<Plan> match(ClassNode node) {
     MethodNode reset = requireMethod(node, "resetInstance", "()V");
     MethodNode set = requireMethod(node, "setInstance", "(" + ENGINE_DESC + ")V");
-    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     int maintenanceHooks = countCalls(advance, Opcodes.INVOKESTATIC, HOOKS, "campaignCacheMaintenanceTick", "()V");
     if ((reset.access & Opcodes.ACC_STATIC) == 0 || (set.access & Opcodes.ACC_STATIC) == 0) {
       throw mismatch("CampaignEngine lifecycle methods are not static");

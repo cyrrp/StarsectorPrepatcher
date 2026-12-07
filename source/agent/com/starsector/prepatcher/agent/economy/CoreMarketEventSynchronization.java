@@ -44,7 +44,7 @@ public final class CoreMarketEventSynchronization implements StructuredPatch<Cor
     List<CoreMarketCallSpec> specs;
     switch (node.name) {
       case PLANET_SURVEY_PANEL ->
-        specs = List.of(new CoreMarketCallSpec("new", "(Ljava/lang/String;Z)V", ReceiverShape.LOCAL, 4));
+        specs = List.of(new CoreMarketCallSpec("Ò00000", "(Ljava/lang/String;Z)V", ReceiverShape.LOCAL, 4));
       case LUDDIC_PATH_BASE_INTEL, PIRATE_BASE_INTEL ->
         specs = List.of(new CoreMarketCallSpec("notifyEnding", "()V", ReceiverShape.THIS_FIELD, -1));
       case DECIV_TRACKER -> specs = List.of(

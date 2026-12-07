@@ -27,11 +27,11 @@ public final class CampaignStateRenderBatchProtocol implements StructuredPatch<C
 
   @Override
   public Match<Plan> match(ClassNode node) {
-    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     List<MethodInsnNode> setters =
         calls(advance, Opcodes.INVOKEVIRTUAL, CAMPAIGN_ENGINE, "setFastForwardIteration", "(Z)V");
     List<MethodInsnNode> engineAdvances =
-        calls(advance, Opcodes.INVOKEVIRTUAL, CAMPAIGN_ENGINE, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+        calls(advance, Opcodes.INVOKEVIRTUAL, CAMPAIGN_ENGINE, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     requireCount("CampaignState render-batch setter calls", setters.size(), 3);
     requireCount("CampaignState simulation advance calls", engineAdvances.size(), 1);
 

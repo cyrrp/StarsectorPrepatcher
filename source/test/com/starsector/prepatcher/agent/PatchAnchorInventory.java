@@ -75,17 +75,17 @@ public final class PatchAnchorInventory {
         "com/starsector/prepatcher/agent/uieconomy/IndustryMarketMutationTransformer",
         "com/starsector/prepatcher/agent/uieconomy/CommodityMarketDataContractTransformer");
     KEY_TARGETS.put("uiMarketMutationRefresh",
-        "com/fs/starfarer/campaign/ui/marketinfo/s;com/fs/starfarer/campaign/ui/class;"
+        "com/fs/starfarer/campaign/ui/marketinfo/s;com/fs/starfarer/campaign/ui/o0OO;"
             + "industry dialog+panel (see file);" + "com/fs/starfarer/campaign/econ/reach/CommodityMarketData");
 
     wholeFile("campaignCargoNoGlobalEconomyStep",
         "com/starsector/prepatcher/agent/uieconomy/VanillaDetachedCargoEconomyContractTransformer",
         "com/starsector/prepatcher/agent/aotd/AoTDDetachedCargoContextTransformer");
     KEY_TARGETS.put("campaignCargoNoGlobalEconomyStep",
-        "com/fs/starfarer/campaign/econ/Economy;com/fs/starfarer/campaign/ui/class");
+        "com/fs/starfarer/campaign/econ/Economy;com/fs/starfarer/campaign/ui/o0OO");
     KEY_ENTRIES.put("lootTransferNoGlobalEconomyStep", KEY_ENTRIES.get("campaignCargoNoGlobalEconomyStep"));
     KEY_TARGETS.put("lootTransferNoGlobalEconomyStep",
-        "com/fs/starfarer/campaign/econ/Economy;com/fs/starfarer/campaign/ui/class");
+        "com/fs/starfarer/campaign/econ/Economy;com/fs/starfarer/campaign/ui/o0OO");
 
     wholeFile("planetConditionMarketOpenNoGlobalEconomyStep",
         "com/starsector/prepatcher/agent/aotd/AoTDMarketOpenContextTransformer");
@@ -97,7 +97,7 @@ public final class PatchAnchorInventory {
         "com/starsector/prepatcher/agent/aotd/AoTDDetachedCargoContextTransformer");
     KEY_TARGETS.put("vanillaMarketOpenLocalization",
         "com/fs/starfarer/campaign/econ/Economy;" + "com/fs/starfarer/campaign/econ/reach/ReachEconomy;"
-            + "com/fs/starfarer/campaign/CampaignEngine;" + "com/fs/starfarer/campaign/ui/class");
+            + "com/fs/starfarer/campaign/CampaignEngine;" + "com/fs/starfarer/campaign/ui/o0OO");
 
     wholeFile("aotdEconomyRestoreCoordination",
         "com/starsector/prepatcher/agent/aotd/AoTDEconomyRestoreCompletionTransformer");

@@ -19,7 +19,7 @@ public final class UiEconomyActualAgentSmokeTest {
         "condition-only market-open transformer was not APPLIED");
 
     try {
-      Class.forName("com.fs.starfarer.campaign.ui.class", false, loader);
+      Class.forName("com.fs.starfarer.campaign.ui.o0OO", false, loader);
     } catch (ClassFormatError expectedForKeywordClassName) {
       if (Runtime.version().feature() >= 27) throw expectedForKeywordClassName;
       // The stock JVM loader rejects this obfuscated keyword name after the transformer

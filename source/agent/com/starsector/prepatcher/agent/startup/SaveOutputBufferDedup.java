@@ -28,7 +28,7 @@ public final class SaveOutputBufferDedup implements StructuredPatch<SaveOutputBu
   @Override
   public Match<Plan> match(ClassNode node) {
     MethodNode method =
-        requireMethod(node, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+        requireMethod(node, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
     List<BufferConstruction> plans = new ArrayList<>();
     for (MethodInsnNode call : calls(method, Opcodes.INVOKESPECIAL, "java/io/BufferedOutputStream", "<init>",
         "(Ljava/io/OutputStream;I)V")) {

@@ -24,8 +24,7 @@ public final class RulesLiteralParser implements StructuredPatch<RulesLiteralPar
   @Override
   public Match<Plan> match(ClassNode node) {
     MethodNode method = only(node.methods.stream().filter(m ->
-        (m.desc.equals("(Lcom/fs/starfarer/loading/ResourceLoaderState;)V")
-            || m.desc.equals("(Ljava/lang/String;Lcom/fs/starfarer/loading/ResourceLoaderState;)V"))
+        m.desc.equals("(Ljava/lang/String;Lcom/fs/starfarer/loading/ResourceLoaderState;)V")
         && (countCalls(m, Opcodes.INVOKEVIRTUAL, "java/lang/String", "replaceAll",
             "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") > 0
             || countCalls(m, Opcodes.INVOKESTATIC, HOOKS, "removeCarriageReturns",

@@ -48,7 +48,7 @@ export GAME_ROOT CORE BUILD
 clean_build_directory() {
   local name="$1" target
   case "$name" in
-    agent-raw-classes|asm-raw-classes|agent-classes|build-classes|bootstrap-classes|test-classes|fr-smoke-classes) ;;
+    agent-raw-classes|asm-raw-classes|agent-classes|build-classes|bootstrap-classes|test-classes) ;;
     *) echo "Unexpected build directory: $name" >&2; return 1 ;;
   esac
   target="$BUILD/$name"

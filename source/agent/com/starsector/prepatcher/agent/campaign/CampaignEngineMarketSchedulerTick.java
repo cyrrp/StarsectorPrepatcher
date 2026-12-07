@@ -32,7 +32,7 @@ public final class CampaignEngineMarketSchedulerTick
   @Override
   public Match<Plan> match(ClassNode node) {
     requireCampaignLifecycleForMarketScheduler(node);
-    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     MethodNode fastForwardSetter = requireMethod(node, "setFastForwardIteration", "(Z)V");
     PatchState scope = marketSchedulerTickScopeState(node.name, advance, "CampaignEngine.advance market scheduler");
     PatchState batchBoundary =

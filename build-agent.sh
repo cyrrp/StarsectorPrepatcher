@@ -18,7 +18,7 @@ NAMESPACE_TABLES="$MOD_ROOT/source/resources/com/starsector/prepatcher/agent"
 NAMESPACE="$(java -cp "$BUILD/build-classes:$CP_BUILD" com.starsector.prepatcher.build.NamespaceJarTool --detect "$CORE/starfarer_obf.jar" "$NAMESPACE_TABLES")"
 printf '%s\n' "$NAMESPACE" > "$BUILD/game-namespace.txt"
 COMPILE_CORE="$CORE"
-if [[ "$NAMESPACE" != windows-0.98a-RC8 ]]; then
+if [[ "$NAMESPACE" != windows-0.98.5a-RC9 ]]; then
   COMPILE_CORE="$BUILD/canonical-core"
   mkdir -p "$COMPILE_CORE"
   for dependency in "$CORE"/*.jar; do
@@ -58,14 +58,14 @@ fi
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Agent' \
-  'Implementation-Version: 0.18.9' \
+  'Implementation-Version: 0.19.0' \
   'Premain-Class: com.starsector.prepatcher.agent.PrepatcherAgent' \
   'Can-Redefine-Classes: false' \
-  'Can-Retransform-Classes: true' '' > "$BUILD/agent.mf"
+  'Can-Retransform-Classes: false' '' > "$BUILD/agent.mf"
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Bootstrap' \
-  'Implementation-Version: 0.18.9' '' > "$BUILD/bootstrap.mf"
+  'Implementation-Version: 0.19.0' '' > "$BUILD/bootstrap.mf"
 jar --create --file "$MOD_ROOT/agent/StarsectorPrepatcherAgent.jar" --manifest "$BUILD/agent.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/agent-classes" .
 jar --create --file "$MOD_ROOT/jars/StarsectorPrepatcherBootstrap.jar" --manifest "$BUILD/bootstrap.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/bootstrap-classes" .
 

@@ -9,7 +9,7 @@ import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 
-/** Effective-argument classification for Java 27 with new, legacy, or no FR. */
+/** Effective-argument classification for Java 27 with merged FR or vanilla. */
 public final class FasterRenderingConfigurationTest {
   private FasterRenderingConfigurationTest() {}
 
@@ -18,56 +18,45 @@ public final class FasterRenderingConfigurationTest {
     Path self = createAgent(directory.resolve("prepatcher.jar"), "com.starsector.prepatcher.agent.PrepatcherAgent");
     Path renamedFr =
         createAgent(directory.resolve("renamed-renderer-agent.jar"), FasterRenderingConfiguration.AGENT_PREMAIN);
-    Path namedFr = createAgent(directory.resolve("fr.agent.jar"), "test.NotFasterRendering");
+    Path mergedFr = args.length == 1 ? Path.of(args[0]) : createAgent(directory.resolve("fr.jar"), FasterRenderingConfiguration.AGENT_PREMAIN);
     String frClasspath = directory.resolve("fr.jar") + File.pathSeparator + directory.resolve("game.jar");
 
     FasterRenderingConfiguration.Result none =
-        inspect(self, List.of(agent(self)), null, directory.resolve("game.jar").toString());
+        inspect(self, List.of(agent(self)), directory.resolve("game.jar").toString());
     require(
-        none.reliable() && !none.hasConfiguredRoute() && !none.frRuntimeOnClasspath() && !none.agentAfterPrepatcher(),
+        none.reliable() && !none.frAgentConfigured() && !none.frRuntimeOnClasspath() && !none.agentAfterPrepatcher(),
         "no-FR configuration was not recognized: " + none.detail());
 
     FasterRenderingConfiguration.Result manifestAgent =
-        inspect(self, List.of(agent(renamedFr), agent(self)), null, frClasspath);
+        inspect(self, List.of(agent(renamedFr), agent(self)), frClasspath);
     require(
-        manifestAgent.reliable() && manifestAgent.frAgentConfigured() && !manifestAgent.legacyLoaderConfigured()
+        manifestAgent.reliable() && manifestAgent.frAgentConfigured()
             && !manifestAgent.agentAfterPrepatcher(),
         "renamed FR agent manifest was not recognized: " + manifestAgent.detail());
 
-    FasterRenderingConfiguration.Result namedAgent =
-        inspect(self, List.of(agent(namedFr), agent(self)), null, frClasspath);
-    require(namedAgent.reliable() && namedAgent.frAgentConfigured(),
-        "fr.agent.jar basename was not recognized: " + namedAgent.detail());
+    FasterRenderingConfiguration.Result mergedAgent =
+        inspect(self, List.of(agent(mergedFr), agent(self)), frClasspath);
+    require(mergedAgent.reliable() && mergedAgent.frAgentConfigured(),
+        "merged FR agent was not recognized: " + mergedAgent.detail());
 
     FasterRenderingConfiguration.Result laterAgent =
-        inspect(self, List.of(agent(self), agent(namedFr)), null, frClasspath);
+        inspect(self, List.of(agent(self), agent(mergedFr)), frClasspath);
     require(laterAgent.reliable() && laterAgent.agentAfterPrepatcher(),
         "agent after Prepatcher was not detected: " + laterAgent.detail());
 
-    FasterRenderingConfiguration.Result legacy =
-        inspect(self, List.of(agent(self)), FasterRenderingConfiguration.LEGACY_SYSTEM_LOADER, frClasspath);
-    require(
-        legacy.reliable() && legacy.legacyLoaderConfigured() && !legacy.frAgentConfigured() && !legacy.hasConflict(),
-        "legacy FR configuration was not recognized: " + legacy.detail());
-
-    FasterRenderingConfiguration.Result conflict = inspect(self, List.of(agent(renamedFr), agent(self)),
-        FasterRenderingConfiguration.LEGACY_SYSTEM_LOADER, frClasspath);
-    require(conflict.hasConflict(), "simultaneous FR routes were not rejected: " + conflict.detail());
-
-    FasterRenderingConfiguration.Result orphanedRuntime = inspect(self, List.of(agent(self)), null, frClasspath);
+    FasterRenderingConfiguration.Result orphanedRuntime = inspect(self, List.of(agent(self)), frClasspath);
     require(orphanedRuntime.hasOrphanedFrRuntime(),
         "orphaned fr.jar classpath was not detected: " + orphanedRuntime.detail());
 
-    FasterRenderingConfiguration.Result duplicate = inspect(self, List.of(agent(self), agent(self)), null, "");
+    FasterRenderingConfiguration.Result duplicate = inspect(self, List.of(agent(self), agent(self)), "");
     require(!duplicate.reliable(), "duplicate Prepatcher agent was accepted: " + duplicate.detail());
 
     System.out.println("OK faster-rendering-configuration"
-        + " none agent-manifest agent-basename order legacy conflict orphan duplicate");
+        + " none agent-manifest merged-fr order orphan duplicate");
   }
 
-  private static FasterRenderingConfiguration.Result inspect(Path self, List<String> arguments, String loader,
-      String classPath) {
-    return FasterRenderingConfiguration.inspect(arguments, self, loader, classPath);
+  private static FasterRenderingConfiguration.Result inspect(Path self, List<String> arguments, String classPath) {
+    return FasterRenderingConfiguration.inspect(arguments, self, classPath);
   }
 
   private static String agent(Path path) {

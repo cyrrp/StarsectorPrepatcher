@@ -29,8 +29,7 @@ public final class TradeMarketMutationTransformerTest {
   private static final String RUNTIME = "com/fs/starfarer/api/StarsectorPrepatcherUiEconomyRuntime";
   private static final String ECONOMY_API = "com/fs/starfarer/api/campaign/econ/EconomyAPI";
   private static final String MARKET_DESC = "Lcom/fs/starfarer/campaign/econ/Market;";
-  private static final String LEGACY_MARKET_FIELD = "if.new$class";
-  private static final String REPAIRED_MARKET_FIELD = "if_new$class";
+  private static final String MARKET_FIELD = "öõõ000";
   private static final String GUARD_DESC = "(L" + ECONOMY_API + ";" + "Lcom/fs/starfarer/api/campaign/econ/MarketAPI;"
       + "Lcom/fs/starfarer/api/campaign/PlayerMarketTransaction;)Z";
   private static final String CARGO_GUARD_DESC =
@@ -42,13 +41,13 @@ public final class TradeMarketMutationTransformerTest {
     require(args.length == 1, "Usage: TradeMarketMutationTransformerTest <starfarer_obf.jar>");
     inspectRuntimeFailOpenBoundaries();
     byte[] original = readClass(Path.of(args[0]), TARGET);
+    exerciseVariant(original, MARKET_FIELD);
     byte[] repaired = IllegalObfuscatedMemberNameRepair.repair(TARGET, original);
-    require(repaired != original, "trade fixture was not name-repaired");
-    exerciseVariant(original, LEGACY_MARKET_FIELD);
-    exerciseVariant(repaired, REPAIRED_MARKET_FIELD);
+    require(repaired != original, "fixture did not exercise name repair");
+    exerciseVariant(repaired, MARKET_FIELD);
     assertFieldRejections(original);
 
-    System.out.println("OK trade guard raw/repaired aliases preserve virtual doubleStep; "
+    System.out.println("OK trade guard market fields preserve virtual doubleStep; "
         + "exact CFG, idempotence, rollback, BasicVerifier, and trade->Cargo composition");
   }
 
@@ -232,17 +231,17 @@ public final class TradeMarketMutationTransformerTest {
   }
 
   private static void assertFieldRejections(byte[] original) {
-    assertRejected(renameMarketField(original, LEGACY_MARKET_FIELD, "future_market_identity"),
+    assertRejected(renameMarketField(original, MARKET_FIELD, "future_market_identity"),
         "unknown trade market-field alias was accepted");
 
     ClassNode wrongType = read(original);
-    field(wrongType, LEGACY_MARKET_FIELD).desc = "Ljava/lang/Object;";
+    field(wrongType, MARKET_FIELD).desc = "Ljava/lang/Object;";
     assertRejected(write(wrongType), "wrong trade market-field descriptor was accepted");
 
     ClassNode ambiguous = read(original);
-    FieldNode legacy = field(ambiguous, LEGACY_MARKET_FIELD);
+    FieldNode market = field(ambiguous, MARKET_FIELD);
     ambiguous.fields
-        .add(new FieldNode(Opcodes.ASM9, legacy.access, REPAIRED_MARKET_FIELD, legacy.desc, legacy.signature, null));
+        .add(new FieldNode(Opcodes.ASM9, market.access, MARKET_FIELD, market.desc, market.signature, null));
     assertRejected(write(ambiguous), "ambiguous trade market-field aliases were accepted");
   }
 

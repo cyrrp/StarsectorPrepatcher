@@ -67,7 +67,6 @@ final class StarsectorPrepatcherStartupRuntime {
     return switch (category) {
       case 0 -> StarsectorPrepatcherMetrics.STARTUP_LOG_JSON;
       case 1 -> StarsectorPrepatcherMetrics.STARTUP_LOG_CSV;
-      case 2 -> StarsectorPrepatcherMetrics.STARTUP_LOG_SCRIPT;
       case 3 -> StarsectorPrepatcherMetrics.STARTUP_LOG_RULE;
       case 4 -> StarsectorPrepatcherMetrics.STARTUP_LOG_SPEC;
       case 5 -> StarsectorPrepatcherMetrics.STARTUP_LOG_TEXTURE;

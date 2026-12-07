@@ -101,26 +101,26 @@ public final class PresentationStructuralContract {
     Map<HookSite, Integer> expected = new TreeMap<>();
     switch (className) {
       case CAMPAIGN_STATE -> {
-        add(expected, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "beginOuterFrame", "(I)V", 1);
-        add(expected, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "beforeSubstep", "(II)V", 1);
-        add(expected, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "endOuterFrame", "()V", 1);
+        add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "beginOuterFrame", "(I)V", 1);
+        add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "beforeSubstep", "(II)V", 1);
+        add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "endOuterFrame", "()V", 1);
       }
       case CAMPAIGN_ENGINE -> {
         if ((mask & FastForwardPresentationTransformer.ACTION_INDICATORS) != 0) {
-          add(expected, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "advanceActionIndicator",
+          add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "advanceActionIndicator",
               "(Lcom/fs/starfarer/campaign/ActionIndicator;F)V", 1);
         }
         if ((mask & FastForwardPresentationTransformer.GLOBAL_ANIMATIONS) != 0) {
-          add(expected, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "advanceAnimationManager",
+          add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "advanceAnimationManager",
               "(Lcom/fs/graphics/anim/AnimationManager;F)V", 2);
         }
       }
       case BASE_LOCATION -> {
-        add(expected, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "advanceLocationLightFader",
+        add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "advanceLocationLightFader",
             "(Lcom/fs/graphics/util/Fader;F)V", 1);
-        add(expected, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "advanceBackground",
+        add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "advanceBackground",
             "(Lcom/fs/starfarer/campaign/BackgroundAndStars;F)V", 1);
-        add(expected, "advance", "(FLcom/fs/starfarer/util/A/new;)V", "advanceParticleGroup",
+        add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "advanceParticleGroup",
             "(Lcom/fs/graphics/particle/DynamicParticleGroup;F)V", 1);
       }
       case BASE_CAMPAIGN_ENTITY -> {

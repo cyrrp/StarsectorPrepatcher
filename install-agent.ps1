@@ -16,8 +16,7 @@ $managedAgentPathPattern = '\.\.[\\/]+mods[\\/]+' +
 $managedAgentTokenPattern = '(?:-javaagent:(?:' + $managedAgentPathPattern +
         '|"' + $managedAgentPathPattern + '")|"-javaagent:' + $managedAgentPathPattern + '")'
 $managedAgentLinePattern = '(?i)^\s*' + $managedAgentTokenPattern + '\s*$'
-$frAgentArg = '-javaagent:fr.agent.jar'
-$legacyFrLoaderArg = '-Djava.system.class.loader=com.genir.renderer.loaders.AppClassLoader'
+$frAgentArg = '-javaagent:fr.jar'
 
 if (-not (Test-Path -LiteralPath $agentJar -PathType Leaf)) {
     throw "Agent JAR not found: $agentJar"
@@ -30,17 +29,8 @@ if ($modFolder -match '\s') {
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-function Test-JarEntry {
-    param([string] $JarPath, [string] $EntryName)
-    if (-not (Test-Path -LiteralPath $JarPath -PathType Leaf)) { return $false }
-    try {
-        $archive = [System.IO.Compression.ZipFile]::OpenRead($JarPath)
-        try { return $null -ne $archive.GetEntry($EntryName) }
-        finally { $archive.Dispose() }
-    } catch { return $false }
-}
-function Test-JavaAgentJar {
-    param([string] $JarPath, [string] $RequiredPremain = '')
+function Test-FasterRenderingAgent {
+    param([string] $JarPath)
     if (-not (Test-Path -LiteralPath $JarPath -PathType Leaf)) { return $false }
     try {
         $archive = [System.IO.Compression.ZipFile]::OpenRead($JarPath)
@@ -49,24 +39,14 @@ function Test-JavaAgentJar {
             if ($null -eq $entry) { return $false }
             $reader = [IO.StreamReader]::new($entry.Open(), [Text.Encoding]::UTF8, $true)
             try { $manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
-            if ($RequiredPremain) {
-                return $manifest -match ('(?im)^Premain-Class\s*:\s*' + [regex]::Escape($RequiredPremain) + '\s*$')
-            }
-            return $manifest -match '(?im)^Premain-Class\s*:\s*\S+'
+            return $manifest -cmatch '(?m)^Premain-Class[ \t]*:[ \t]*com\.genir\.renderer\.agent\.Agent[ \t\r]*$'
         } finally { $archive.Dispose() }
     } catch { return $false }
 }
 
-$frAgentJar = Join-Path $gameRoot 'starsector-core\fr.agent.jar'
 $frRuntimeJar = Join-Path $gameRoot 'starsector-core\fr.jar'
-$fasterRenderingLayout = if (Test-JavaAgentJar $frRuntimeJar 'com.genir.renderer.agent.Agent') {
-    $frAgentArg = '-javaagent:fr.jar'
+$fasterRenderingLayout = if (Test-FasterRenderingAgent $frRuntimeJar) {
     'Agent'
-} elseif (Test-JavaAgentJar $frAgentJar) {
-    'Agent'
-} elseif ((Test-JarEntry $frRuntimeJar 'com/genir/renderer/loaders/AppClassLoader.class') -and
-          (Test-JarEntry $frRuntimeJar 'com/genir/renderer/loaders/ClassTransformer.class')) {
-    'LegacyLoader'
 } else {
     'Unavailable'
 }
@@ -119,38 +99,21 @@ $availableTargets = @(
     }
 )
 $mikohimeGeneratorSpec = $availableTargets | Where-Object Name -eq 'MikohimeGenerator'
-$modernMikohimeGenerator = $false
-$gaiusMikohime = $false
+$nativeGenerationModule = $false
 if (Test-Path -LiteralPath $mikohimeGeneratorSpec.Path -PathType Leaf) {
     $generatorProbe = [IO.File]::ReadAllText($mikohimeGeneratorSpec.Path)
-    # Recognize native integration in both the monolithic and modular Gaius
-    # configurators. DefaultVM may be absent or left over from an older install.
-    $nativeAgentDefinition = $generatorProbe -match
-            '(?im)^[ \t]*set[ \t]+"?PrepatcherAgent=-javaagent:[^\r\n]*StarsectorPrepatcherAgent\.jar"?[ \t]*\r?$'
-    $nativeAgentOutput = $generatorProbe -match
-            '(?im)^[ \t]*if[ \t]+/I[^\r\n]*[!%]PrepatcherStatus[!%][^\r\n]*\becho[ \t]+"?[!%]PrepatcherAgent[!%]"?[ \t]*\r?$'
     $nativeGenerationModule = $generatorProbe -match
             '(?im)^set[ \t]+"GenerationModule=!WindowsConfigRoot!\\Configurator\.Generation\.cmd"[ \t]*\r?$' -and
             $generatorProbe -match
             '(?im)^call[ \t]+"!GenerationModule!"[ \t]+BuildPendingFiles[ \t]*\r?$' -and
             $generatorProbe -match '(?im)^[ \t]*set[ \t]+"PrepatcherStatus=(?:Enabled|Disabled)"[ \t]*\r?$'
-    $gaiusMikohime = ($nativeAgentDefinition -and $nativeAgentOutput) -or $nativeGenerationModule
-    $modernMikohimeGenerator = $generatorProbe -match
-            '(?im)^:AppendAgentsAndClasspath[ \t]*\r?$' -and
-            $generatorProbe -match '(?im)^set[ \t]+"?OutputFile='
 }
-$mikohimeTargets = if ($gaiusMikohime) {
-    @()
-} elseif ($modernMikohimeGenerator) {
-    $availableTargets | Where-Object Name -in @('MikohimeSimple', 'MikohimeGenerator')
-} else {
+$mikohimeTargets = if (-not $nativeGenerationModule) {
     $availableTargets | Where-Object Name -like 'Mikohime*'
 }
 if ($Target -eq 'All') {
     $selectedTargets = $availableTargets | Where-Object {
-        (-not $gaiusMikohime -or $_.Name -notlike 'Mikohime*') -and
-        (-not $modernMikohimeGenerator -or
-        $_.Name -notin @('MikohimeTemplate', 'MikohimeLauncher'))
+        -not $nativeGenerationModule -or $_.Name -notlike 'Mikohime*'
     }
 } else {
     $requestedNames = $Target -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
@@ -168,7 +131,7 @@ if ($Target -eq 'All') {
     }
 }
 
-if ($gaiusMikohime -and ($Target -eq 'All' -or $requestedNames -contains 'Mikohime')) {
+if ($nativeGenerationModule -and ($Target -eq 'All' -or $requestedNames -contains 'Mikohime')) {
     Write-Host 'Mikohime (Gaius): Prepatcher is managed by Configure_Me.cmd.' -ForegroundColor Cyan
     Write-Host 'Open Configure_Me.cmd, enable StarsectorPrepatcher, and generate the configuration.'
     Write-Host 'Then launch the game with Miko_Rouge.bat (or Miko_Silent.bat if available).'
@@ -182,8 +145,6 @@ function Normalize-MikohimeTemplate {
     param([string] $Content)
     $working = [regex]::Replace($Content,
             '(?im)^[ \t]*' + $managedAgentTokenPattern + '[ \t]*(?:\r?\n|$)', '')
-    $working = [regex]::Replace($working,
-            '(?im)^[ \t]*-Dspp\.dump\.campaignState=.*(?:\r?\n|$)', '')
     return $working.TrimEnd("`r", "`n") + "`r`n"
 }
 
@@ -191,14 +152,14 @@ function Normalize-MikohimeSimple {
     param([string] $Content)
     $lineBreak = if ($Content.Contains("`r`n")) { "`r`n" } else { "`n" }
     $lines = [Collections.Generic.List[string]]::new()
+    $usesFr = $Content -match '(?im)^\s*(?:-classpath\s+)?fr\.jar(?:;|\s|$)'
     foreach ($line in ($Content -split '\r?\n')) {
-        if ($line -match '(?i)^\s*-Dspp\.dump\.campaignState=') { continue }
         if ($line -match $managedAgentLinePattern) { continue }
-        if ($line -match '(?i)^\s*--patch-module=java\.base="?\.\.[\\/]+Java28PrepatcherCompat[\\/]+prepatcher-java-base-asm\.jar"?\s*$') { continue }
-        if ($line -match '(?i)^\s*-javaagent:"?\.\.[\\/]+Java28PrepatcherCompat[\\/]+prepatcher-java28-frame-repair-agent\.jar"?\s*$') { continue }
-        if ($line.Trim() -match '(?i)^(?:-javaagent:"?fr(?:\.agent)?\.jar"?|"-javaagent:fr(?:\.agent)?\.jar")$') { continue }
-        if ($fasterRenderingLayout -eq 'Agent' -and
-                $line.Trim().Equals($legacyFrLoaderArg, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($line.Trim() -match '^(?:-javaagent:"?fr\.jar"?|"-javaagent:fr\.jar")$' -or
+                $line.Trim() -match '^-Djava\.system\.class\.loader=com\.genir\.renderer\.loaders\.AppClassLoader$') {
+            $usesFr = $true
+            continue
+        }
         if ($line.Length -eq 0 -and $lines.Count -gt 0 -and
                 $lines[$lines.Count - 1].Length -eq 0) { continue }
         $lines.Add($line)
@@ -219,15 +180,6 @@ function Normalize-MikohimeSimple {
             throw 'Miko_Simple.txt contains a javaagent after -classpath.'
         }
     }
-    $usesFr = $Content -match '(?im)^\s*(?:-classpath\s+)?fr\.jar(?:;|\s|$)' -or
-            $Content -match [regex]::Escape($legacyFrLoaderArg) -or
-            $Content -match [regex]::Escape($frAgentArg)
-    if ($usesFr -and $fasterRenderingLayout -eq 'LegacyLoader' -and
-            -not ($lines | Where-Object { $_.Trim().Equals(
-                    $legacyFrLoaderArg, [StringComparison]::OrdinalIgnoreCase) })) {
-        $lines.Insert($classpath, $legacyFrLoaderArg)
-        $classpath++
-    }
     if ($usesFr -and $fasterRenderingLayout -eq 'Agent') {
         $lines.Insert($classpath, $frAgentArg)
         $classpath++
@@ -239,99 +191,17 @@ function Normalize-MikohimeSimple {
 function Update-MikohimeGenerator {
     param([string] $Content)
     $lineBreak = if ($Content.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $isModernGenerator = $Content -match '(?im)^:AppendAgentsAndClasspath[ \t]*\r?$' -and
-            $Content -match '(?im)^set[ \t]+"?OutputFile='
-    $hasObsoleteCompat = $Content -match '(?i)Java28PrepatcherCompat|PrepatcherFrameRepairAgent'
     $working = [regex]::Replace($Content,
             '(?im)^set SPP_AGENT=.*(?:\r?\n|$)', '')
     $working = [regex]::Replace($working,
-            '(?im)^[ \t]*echo[ \t]+%SPP_AGENT%[ \t]*>>[ \t]*(?:"?Miko_Simple\.txt"?|"?%OutputFile%"?)[ \t]*(?:\r?\n|$)', '')
-    $working = [regex]::Replace($working,
-            '(?im)^[ \t]*if[ \t]+defined[ \t]+SPP_AGENT[ \t]+exit[ \t]+/b[ \t]+0[ \t]*(?:\r?\n|$)', '')
-    $working = [regex]::Replace($working,
-            '(?im)^IF EXIST "starsector-core\\fr\.agent\.jar" set FR1=.*(?:\r?\n|$)', '')
-    $frGeneratorArg = switch ($fasterRenderingLayout) {
-        'Agent' { $frAgentArg }
-        'LegacyLoader' { $legacyFrLoaderArg }
-        default { '' }
-    }
-    # Use the same inspected file layout as the direct Miko_Simple update. A
-    # mere file named fr.agent.jar is not enough to put it on the command line;
-    # Test-JavaAgentJar above must first prove that it has a Premain-Class.
+            '(?im)^[ \t]*echo[ \t]+%SPP_AGENT%[ \t]*>>[ \t]*"?Miko_Simple\.txt"?[ \t]*(?:\r?\n|$)', '')
+    $frGeneratorArg = if ($fasterRenderingLayout -eq 'Agent') { $frAgentArg }
     $frSetup = 'set FR1=' + $frGeneratorArg + $lineBreak +
             'set SPP_AGENT=' + $agentArg
     $working = [regex]::Replace($working,
             '(?im)^set FR1=.*$', [Text.RegularExpressions.MatchEvaluator]{ param($match) $frSetup }, 1)
     if ($working -notmatch '(?im)^set SPP_AGENT=') {
         throw 'Could not update the Faster Rendering variables in Configure_Me.cmd.'
-    }
-
-    if ($isModernGenerator) {
-        # OutputFile-based generators may have an optional integration for the
-        # retired Java28PrepatcherCompat two-agent package. Keep that path
-        # dormant while this installer is active and emit the current single
-        # agent directly. Detection is structural and has no version gate.
-        $appendAnchor = '(?im)^(?<indent>[ \t]*)if[ \t]+/I[ \t]+"?%FR_status%"?[ \t]*==[ \t]*"?Enabled"?[ \t]+echo[ \t]+%FR1%[ \t]*>>[ \t]*"?%OutputFile%"?[ \t]*\r?$'
-        $appendMatches = [regex]::Matches($working, $appendAnchor)
-        if ($appendMatches.Count -ne 1) {
-            throw 'Could not update agent ordering in Configure_Me.cmd.'
-        }
-        $append = $appendMatches[0]
-        $appendReplacement = $append.Value.TrimEnd("`r") + $lineBreak + $append.Groups['indent'].Value +
-                'echo %SPP_AGENT%>>"%OutputFile%"'
-        $working = $working.Substring(0, $append.Index) + $appendReplacement +
-                $working.Substring($append.Index + $append.Length)
-
-        $choiceLabel = [regex]::Matches($working, '(?im)^:ChoosePrepatcher[ \t]*\r?$')
-        if ($choiceLabel.Count -gt 1 -or
-                ($choiceLabel.Count -eq 0 -and $hasObsoleteCompat)) {
-            throw 'Could not disable the obsolete Prepatcher compatibility prompt in Configure_Me.cmd.'
-        }
-        if ($choiceLabel.Count -eq 1) {
-            $choice = $choiceLabel[0]
-            $choiceReplacement = $choice.Value.TrimEnd("`r") + $lineBreak +
-                    'if defined SPP_AGENT exit /b 0'
-            $working = $working.Substring(0, $choice.Index) + $choiceReplacement +
-                    $working.Substring($choice.Index + $choice.Length)
-        }
-
-        $launcherPattern = '(?im)^(?<indent>[ \t]*)echo[ \t]+"?\.\.\\%JavaPath%\\bin\\java\.exe"?[ \t]+@\.\.\\Miko_Simple\.txt[ \t]*>>[ \t]*"?%LauncherOutputFile%"?[ \t]*\r?\n[ \t]*echo[ \t]+if[ \t]+(?:%errorlevel%[ \t]+neq[ \t]+0|errorlevel[ \t]+1)[ \t]+pause[ \t]*>>[ \t]*"?%LauncherOutputFile%"?[ \t]*\r?$'
-        $launcherMatches = [regex]::Matches($working, $launcherPattern)
-        if ($launcherMatches.Count -eq 1) {
-            $launcher = $launcherMatches[0]
-            $indent = $launcher.Groups['indent'].Value
-            $launcherReplacement = $indent + 'echo "..\%JavaPath%\bin\java.exe" @..\Miko_Simple.txt>>"%LauncherOutputFile%"' + $lineBreak +
-                    $indent + 'echo set "MIKO_JAVA_EXIT=%%ERRORLEVEL%%">>"%LauncherOutputFile%"' + $lineBreak +
-                    $indent + 'echo if not "%%MIKO_JAVA_EXIT%%"=="0" pause>>"%LauncherOutputFile%"' + $lineBreak +
-                    $indent + 'echo exit /b %%MIKO_JAVA_EXIT%%>>"%LauncherOutputFile%"'
-            $working = $working.Substring(0, $launcher.Index) + $launcherReplacement +
-                    $working.Substring($launcher.Index + $launcher.Length)
-        } elseif ($launcherMatches.Count -ne 0 -or $working -notmatch '(?im)MIKO_JAVA_EXIT') {
-            throw 'Could not update Miko_Rouge.bat generation in Configure_Me.cmd.'
-        }
-
-        $managedOutputEchoes = [regex]::Matches($working,
-                '(?im)^[ \t]*echo[ \t]+%SPP_AGENT%[ \t]*>>[ \t]*"?%OutputFile%"?[ \t]*\r?$')
-        $managedGuards = [regex]::Matches($working,
-                '(?im)^[ \t]*if[ \t]+defined[ \t]+SPP_AGENT[ \t]+exit[ \t]+/b[ \t]+0[ \t]*\r?$')
-        $expectedGuardCount = if ($choiceLabel.Count -eq 1) { 1 } else { 0 }
-        $appendSections = [regex]::Matches($working,
-                '(?ims)^:AppendAgentsAndClasspath[ \t]*\r?\n(?<body>.*?)^exit[ \t]+/b[ \t]*\r?$')
-        $appendBody = if ($appendSections.Count -eq 1) {
-            $appendSections[0].Groups['body'].Value
-        } else { '' }
-        $frIndex = $appendBody.IndexOf('%FR1%', [StringComparison]::OrdinalIgnoreCase)
-        $sppIndex = $appendBody.IndexOf('%SPP_AGENT%', [StringComparison]::OrdinalIgnoreCase)
-        $frClasspathIndex = $appendBody.IndexOf('%FR2%', [StringComparison]::OrdinalIgnoreCase)
-        $plainClasspathIndex = $appendBody.IndexOf('%A46%', [StringComparison]::OrdinalIgnoreCase)
-        if ($managedOutputEchoes.Count -ne 1 -or
-                $managedGuards.Count -ne $expectedGuardCount -or
-                $frIndex -lt 0 -or $sppIndex -le $frIndex -or
-                $frClasspathIndex -le $sppIndex -or $plainClasspathIndex -le $sppIndex -or
-                $working -notmatch '(?im)^[ \t]*echo exit /b %%MIKO_JAVA_EXIT%%>>"%LauncherOutputFile%"[ \t]*\r?$') {
-            throw 'Could not validate the modern Configure_Me.cmd integration.'
-        }
-        return $working.TrimEnd("`r", "`n") + $lineBreak
     }
 
     # Mikohime releases differ in whitespace, quoting and the extra commands in
@@ -344,8 +214,10 @@ function Update-MikohimeGenerator {
     }
     $setupMatch = $setupMatches[0]
     $echoPattern = '(?im)^(?<indent>[ \t]*)echo[ \t]+%{0}%[ \t]*>>[ \t]*"?Miko_Simple\.txt"?[ \t]*\r?$'
+    # Guard the echo so an empty FR1 cannot emit cmd's echo status as a JVM argument.
+    $fr1Pattern = ($echoPattern -f 'FR1').Replace('echo', '(?:if defined FR1 )?echo')
     $fr1Matches = [regex]::Matches($setupMatch.Groups['enabled'].Value,
-            ($echoPattern -f 'FR1'))
+            $fr1Pattern)
     $fr2Matches = [regex]::Matches($setupMatch.Groups['enabled'].Value,
             ($echoPattern -f 'FR2'))
     $a46Matches = [regex]::Matches($setupMatch.Groups['disabled'].Value,
@@ -365,6 +237,10 @@ function Update-MikohimeGenerator {
     $disabled = $disabled.Substring(0, $a46.Index) +
             $a46.Groups['indent'].Value + 'echo %SPP_AGENT%>>Miko_Simple.txt' +
             $lineBreak + $disabled.Substring($a46.Index)
+    $fr1 = $fr1Matches[0]
+    if ($fr1.Value.TrimStart() -match '^echo') {
+        $enabled = $enabled.Insert($fr1.Index + $fr1.Groups['indent'].Length, 'if defined FR1 ')
+    }
     $setupReplacement = $setupMatch.Groups['if'].Value + $enabled +
             $setupMatch.Groups['else'].Value + $disabled +
             $setupMatch.Groups['end'].Value
@@ -567,7 +443,7 @@ $plans = foreach ($targetSpec in $selectedTargets) {
     }
     $content = [System.IO.File]::ReadAllText($targetSpec.Path)
     if ($targetSpec.RequiresJavaPrefix -and $content -notmatch '(?i)-noverify') {
-        Write-Warning "$($targetSpec.Path) does not contain -noverify. Vanilla 0.98a-RC8 normally has it; keep it enabled because the obfuscated core contains identifiers rejected by full bytecode verification."
+        Write-Warning "$($targetSpec.Path) does not contain -noverify. Vanilla 0.98.5a-RC9 normally has it; keep it enabled because the obfuscated core contains identifiers rejected by full bytecode verification."
     }
     New-InstallationPlan -TargetSpec $targetSpec -Content $content
 }

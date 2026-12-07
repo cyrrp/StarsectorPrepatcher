@@ -11,6 +11,13 @@ case "$AGENT" in *'"'*|*\\*|*$'\n'*) echo 'Unsupported quote/backslash/newline i
 mkdir -p "$MOD_ROOT/logs"
 ARGS_FILE="$(mktemp "$MOD_ROOT/logs/launch.XXXXXX.args")"
 trap 'rm -f -- "$ARGS_FILE"' EXIT
+# Git Bash passes @file contents verbatim to Windows Java. Use its native path view for both JVM paths.
+JAVA_ARGS_FILE="$ARGS_FILE"
+if [[ $OSTYPE == msys ]]; then
+  native_mod_root="$(cd -- "$MOD_ROOT" && pwd -W)"
+  AGENT="$native_mod_root/agent/StarsectorPrepatcherAgent.jar"
+  JAVA_ARGS_FILE="$native_mod_root/logs/${ARGS_FILE##*/}"
+fi
 # Prepatcher follows every existing agent. Generated Mikohime settings stay untouched.
 awk -v agent="$AGENT" '
   /^-javaagent:/ && /StarsectorPrepatcherAgent[.]jar/ { next }
@@ -22,4 +29,4 @@ awk -v agent="$AGENT" '
 ' "$ARGS_SOURCE" > "$ARGS_FILE" || { echo 'Expected exactly one -classpath line in the argument file.' >&2; exit 1; }
 if [[ "${1:-}" == --check ]]; then echo 'OK argument file: Prepatcher appended after existing agents'; exit 0; fi
 cd -- "$CORE"
-java "@$ARGS_FILE" "$@"
+java "@$JAVA_ARGS_FILE" "$@"

@@ -24,7 +24,7 @@ final class MarketSchedulerSaveFlush implements StructuredPatch<MarketSchedulerS
   @Override
   public Match<Plan> match(ClassNode node) {
     MethodNode method =
-        requireMethod(node, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+        requireMethod(node, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
     PatchState registration =
         marketSchedulerRegistrationState(node, MARKET_SCHEDULER_COMPONENT_SAVE, "CampaignGameManager market scheduler");
     int hooks = countCalls(method, Opcodes.INVOKESTATIC, HOOKS, "flushMarketSchedulerBeforeSave", "()V");

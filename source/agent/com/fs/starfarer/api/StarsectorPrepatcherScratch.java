@@ -154,7 +154,7 @@ final class StarsectorPrepatcherScratch {
    *
    * Vanilla invokes LinkedHashMap.keySet().retainAll(ArrayList), which scans the
    * ArrayList once for every icon key. The map keys are concrete campaign-entity
-   * instances; all vanilla 0.98a-RC8 CampaignEntity implementations inherit
+   * instances; all vanilla 0.98.5a-RC9 CampaignEntity implementations inherit
    * Object.equals/hashCode, so identity membership is the native domain semantic.
    *
    * A reusable IdentityHashMap avoids entity hashCode implementations for vanilla
@@ -303,20 +303,6 @@ final class StarsectorPrepatcherScratch {
     if (c == null || !c.entityScriptSnapshotReuse) return new ArrayList(source);
     if (source.isEmpty()) return Collections.emptyList();
     return borrowCampaignSnapshot(source);
-  }
-  /** Legacy helper; 0.7.1 uses an inline whole-method empty-work guard instead. */
-  @SuppressWarnings("rawtypes")
-  public static Iterator memoryExpireIterator(List source) {
-    PrepatcherConfig c = StarsectorPrepatcherHooks.config;
-    if (c != null && c.emptyMemoryAdvanceFastPath && source.isEmpty()) { return Collections.emptyIterator(); }
-    return source.iterator();
-  }
-  /** Legacy helper; 0.7.1 uses an inline whole-method empty-work guard instead. */
-  @SuppressWarnings("rawtypes")
-  public static Iterator memoryRequireIterator(Collection source) {
-    PrepatcherConfig c = StarsectorPrepatcherHooks.config;
-    if (c != null && c.emptyMemoryAdvanceFastPath && source.isEmpty()) { return Collections.emptyIterator(); }
-    return source.iterator();
   }
   /**
    * Exact List.add replacement used only at structurally proven scratch-local

@@ -43,15 +43,14 @@ public final class UiMutationRepairedNamePipelineTest {
     }
     assertLateCargoFailureRollsBack(trade);
     OrderedTransformerPipelineTest.run();
-    System.out.println("OK UI mutation pipeline raw/JAVA27_STANDARD/FR_AGENT_CHAIN/"
-        + "FR_PREDEFINE_BRIDGE aliases, composition and atomic rollback");
+    System.out.println("OK UI mutation pipeline raw/JAVA27_STANDARD/FR_AGENT_CHAIN aliases, composition and atomic rollback");
   }
 
   private static void exerciseTradeRoute(Route route, byte[] raw) throws Exception {
     clearTradeStatuses();
     byte[] input = route.preRepaired ? IllegalObfuscatedMemberNameRepair.repair(TRADE, raw) : raw;
     OrderedTransformerPipeline pipeline = tradePipeline(route);
-    byte[] transformed = apply(route, pipeline, TRADE, input);
+    byte[] transformed = apply(pipeline, TRADE, input);
     require(transformed != null, route + " returned null for the trade target");
     require("APPLIED".equals(System.getProperty(TradeMarketMutationTransformer.statusProperty())),
         route + " did not apply the trade mutation patch");
@@ -62,12 +61,8 @@ public final class UiMutationRepairedNamePipelineTest {
     require(System.getProperty(pipelineFailure(TRADE)) == null,
         route + " published an unexpected trade pipeline failure");
     verify(transformed);
-    byte[] repeated = apply(route, pipeline, TRADE, transformed);
-    if (route.predefine) {
-      require(Arrays.equals(repeated, transformed), route + " changed the fully composed trade class on reprocessing");
-    } else {
-      require(repeated == null, route + " changed the fully composed trade class on reprocessing");
-    }
+    byte[] repeated = apply(pipeline, TRADE, transformed);
+    require(repeated == null, route + " changed the fully composed trade class on reprocessing");
   }
 
   private static void exerciseOverviewRoute(Route route, byte[] raw) throws Exception {
@@ -75,7 +70,7 @@ public final class UiMutationRepairedNamePipelineTest {
     System.clearProperty(pipelineFailure(OVERVIEW));
     byte[] input = route.preRepaired ? IllegalObfuscatedMemberNameRepair.repair(OVERVIEW, raw) : raw;
     OrderedTransformerPipeline pipeline = overviewPipeline(route);
-    byte[] transformed = apply(route, pipeline, OVERVIEW, input);
+    byte[] transformed = apply(pipeline, OVERVIEW, input);
     require(transformed != null, route + " returned null for the market overview target");
     require("APPLIED".equals(System.getProperty(MarketOverviewMutationTransformer.statusProperty())),
         route + " did not apply the market overview patch");
@@ -84,12 +79,8 @@ public final class UiMutationRepairedNamePipelineTest {
     require(System.getProperty(pipelineFailure(OVERVIEW)) == null,
         route + " published an unexpected overview pipeline failure");
     verify(transformed);
-    byte[] repeated = apply(route, pipeline, OVERVIEW, transformed);
-    if (route.predefine) {
-      require(Arrays.equals(repeated, transformed), route + " changed the market overview class on reprocessing");
-    } else {
-      require(repeated == null, route + " changed the market overview class on reprocessing");
-    }
+    byte[] repeated = apply(pipeline, OVERVIEW, transformed);
+    require(repeated == null, route + " changed the market overview class on reprocessing");
   }
 
   private static void assertLateCargoFailureRollsBack(byte[] raw) {
@@ -132,7 +123,7 @@ public final class UiMutationRepairedNamePipelineTest {
         new OrderedTransformerPipeline.Stage("Trade mutation", new TradeMarketMutationTransformer(true, runtimeLoader)),
         new OrderedTransformerPipeline.Stage("AoTD detached-cargo context",
             new AoTDDetachedCargoContextTransformer(true, runtimeLoader))),
-        runtimeLoader, route.predefine, route.repairInPipeline);
+        route.repairInPipeline);
   }
 
   private static OrderedTransformerPipeline overviewPipeline(Route route) {
@@ -140,11 +131,10 @@ public final class UiMutationRepairedNamePipelineTest {
     return new OrderedTransformerPipeline(
         List.of(new OrderedTransformerPipeline.Stage("Market mutation",
             new MarketOverviewMutationTransformer(true, runtimeLoader))),
-        runtimeLoader, route.predefine, route.repairInPipeline);
+        route.repairInPipeline);
   }
 
-  private static byte[] apply(Route route, OrderedTransformerPipeline pipeline, String target, byte[] bytes) {
-    if (route.predefine) return pipeline.applyPredefine(target + ".class", bytes);
+  private static byte[] apply(OrderedTransformerPipeline pipeline, String target, byte[] bytes) {
     return pipeline.transform(UiMutationRepairedNamePipelineTest.class.getClassLoader(), target, null, null, bytes);
   }
 
@@ -210,17 +200,14 @@ public final class UiMutationRepairedNamePipelineTest {
   }
 
   private enum Route {
-    JAVA17_STANDARD(false, false, false), JAVA27_STANDARD(false, true, false), FR_AGENT_CHAIN(true, false,
-        false), FR_PREDEFINE_BRIDGE(true, false, true);
+    JAVA17_STANDARD(false, false), JAVA27_STANDARD(false, true), FR_AGENT_CHAIN(true, false);
 
     private final boolean preRepaired;
     private final boolean repairInPipeline;
-    private final boolean predefine;
 
-    Route(boolean preRepaired, boolean repairInPipeline, boolean predefine) {
+    Route(boolean preRepaired, boolean repairInPipeline) {
       this.preRepaired = preRepaired;
       this.repairInPipeline = repairInPipeline;
-      this.predefine = predefine;
     }
   }
 }

@@ -49,7 +49,7 @@ $namespaceTables = Join-Path $modRoot 'source/resources/com/starsector/prepatche
 $namespace = & java -cp "$buildClasses;$buildCp" com.starsector.prepatcher.build.NamespaceJarTool --detect (Join-Path $core 'starfarer_obf.jar') $namespaceTables
 if ($LASTEXITCODE -ne 0) { throw 'Game namespace detection failed.' }
 $compileCore = $core
-if ($namespace -ne 'windows-0.98a-RC8') {
+if ($namespace -ne 'windows-0.98.5a-RC9') {
     $compileCore = Join-Path $build 'canonical-core'
     New-Item -ItemType Directory -Force $compileCore | Out-Null
     Get-ChildItem -LiteralPath $core -Filter '*.jar' -File | Where-Object { $_.Name -notin @('starfarer_obf.jar','fs.common_obf.jar','fs.sound_obf.jar','starfarer.api.jar') } | Copy-Item -Destination $compileCore -Force
@@ -99,8 +99,8 @@ foreach ($classFile in Get-ChildItem -LiteralPath $agentClasses -Filter *.class 
 $utf8 = New-Object Text.UTF8Encoding($false)
 $agentManifest = Join-Path $build 'agent.mf'
 $bootstrapManifest = Join-Path $build 'bootstrap.mf'
-[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.18.9`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: true`n`n", $utf8)
-[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.18.9`n`n", $utf8)
+[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.19.0`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
+[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.19.0`n`n", $utf8)
 $agentJar = Join-Path $modRoot 'agent\StarsectorPrepatcherAgent.jar'
 & jar --create --file $agentJar --manifest $agentManifest --date=2026-01-01T00:00:00Z -C $agentClasses .
 if ($LASTEXITCODE -ne 0) { throw 'Agent JAR creation failed.' }

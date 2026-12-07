@@ -33,9 +33,9 @@ import com.starsector.prepatcher.agent.patch.PatchReport;
  * implementations preserve tripleStep() as their global fallback.
  */
 final class DetachedCargoEconomyStep implements StructuredPatch<DetachedCargoEconomyStep.Plan> {
-  static final String TARGET = "com/fs/starfarer/campaign/ui/class";
+  static final String TARGET = "com/fs/starfarer/campaign/ui/o0OO";
   private static final String CTOR_DESC =
-      "(Lcom/fs/starfarer/campaign/ui/class$Oo;" + "Lcom/fs/starfarer/api/campaign/SectorEntityToken;"
+      "(Lcom/fs/starfarer/campaign/ui/o0OO$Oo;" + "Lcom/fs/starfarer/api/campaign/SectorEntityToken;"
           + "Lcom/fs/starfarer/campaign/command/OutpostListPanel$Oo;" + "Lcom/fs/starfarer/campaign/fleet/CargoData;"
           + "Ljava/lang/String;Lcom/fs/starfarer/coreui/_$o;" + "Lcom/fs/starfarer/ui/U;)V";
   private static final String ENTITY_DESC = "()Lcom/fs/starfarer/api/campaign/SectorEntityToken;";

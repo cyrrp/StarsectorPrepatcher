@@ -31,7 +31,7 @@ final class IndustryMarketMutations implements StructuredPatch<IndustryMarketMut
   private static final String INDUSTRY_PANEL = "com/fs/starfarer/campaign/ui/marketinfo/IndustryListPanel";
 
   private static final String DIALOG_DISMISSED = "dialogDismissed";
-  private static final String DIALOG_DISMISSED_DESC = "(Lcom/fs/starfarer/ui/oo0O;I)V";
+  private static final String DIALOG_DISMISSED_DESC = "(Lcom/fs/starfarer/ui/public;I)V";
   private static final String RECREATE = "recreateOverview";
   private static final String RECREATE_DESC = "()V";
 

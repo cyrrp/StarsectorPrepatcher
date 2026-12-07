@@ -230,7 +230,7 @@ public final class FastForwardPresentationStructuralPlanTest {
         "unrelated private field/method blocked structural matching");
 
     ClassNode missing = read(vanilla);
-    MethodNode advance = method(missing, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode advance = method(missing, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     for (AbstractInsnNode insn : advance.instructions.toArray()) {
       if (insn instanceof MethodInsnNode call && call.owner.equals("com/fs/starfarer/campaign/ActionIndicator")) {
         call.name = "changed";
@@ -240,13 +240,13 @@ public final class FastForwardPresentationStructuralPlanTest {
     expectStructuralSkip(transformer, name, write(missing), "missing action-indicator site did not skip");
 
     ClassNode duplicate = read(vanilla);
-    MethodNode duplicateAdvance = method(duplicate, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode duplicateAdvance = method(duplicate, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     duplicateAdvance.instructions.insertBefore(duplicateAdvance.instructions.getLast(), actionIndicatorCall());
     expectStructuralSkip(transformer, name, write(duplicate), "duplicated action-indicator site did not skip");
 
     ClassNode mixed = read(patched);
     MethodInsnNode mixedAction =
-        hook(method(mixed, "advance", "(FLcom/fs/starfarer/util/A/new;)V"), "advanceActionIndicator");
+        hook(method(mixed, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V"), "advanceActionIndicator");
     mixedAction.setOpcode(Opcodes.INVOKEVIRTUAL);
     mixedAction.owner = "com/fs/starfarer/campaign/ActionIndicator";
     mixedAction.name = "advance";
@@ -274,7 +274,7 @@ public final class FastForwardPresentationStructuralPlanTest {
     byte[] vanilla = campaignState(20, 24, false, false);
     byte[] patched = transformer.transformBytesForTest(name, vanilla);
     require(patched != null, "CampaignState plan did not apply with shifted locals");
-    MethodNode method = method(read(patched), "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode method = method(read(patched), "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     MethodInsnNode begin = hook(method, "beginOuterFrame");
     MethodInsnNode before = hook(method, "beforeSubstep");
     require(
@@ -338,7 +338,7 @@ public final class FastForwardPresentationStructuralPlanTest {
       node.methods.add(helper);
     }
     MethodNode method =
-        new MethodNode(Opcodes.ASM8, Opcodes.ACC_PUBLIC, "advance", "(FLcom/fs/starfarer/util/A/new;)V", null, null);
+        new MethodNode(Opcodes.ASM8, Opcodes.ACC_PUBLIC, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", null, null);
     method.instructions.add(new InsnNode(Opcodes.ACONST_NULL));
     method.instructions.add(new InsnNode(Opcodes.FCONST_0));
     method.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "com/fs/starfarer/campaign/ActionIndicator",
@@ -364,7 +364,7 @@ public final class FastForwardPresentationStructuralPlanTest {
       boolean postTested) {
     ClassNode node = base("com/fs/starfarer/campaign/CampaignState");
     MethodNode method =
-        new MethodNode(Opcodes.ASM8, Opcodes.ACC_PUBLIC, "advance", "(FLcom/fs/starfarer/util/A/new;)V", null, null);
+        new MethodNode(Opcodes.ASM8, Opcodes.ACC_PUBLIC, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", null, null);
     LabelNode loop = new LabelNode();
     LabelNode exit = new LabelNode();
     method.instructions.add(new InsnNode(Opcodes.ACONST_NULL));
@@ -414,7 +414,7 @@ public final class FastForwardPresentationStructuralPlanTest {
     method.instructions.add(new InsnNode(Opcodes.FCONST_0));
     method.instructions.add(new InsnNode(Opcodes.ACONST_NULL));
     method.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "com/fs/starfarer/campaign/CampaignEngine",
-        "advance", "(FLcom/fs/starfarer/util/A/new;)V", false));
+        "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", false));
   }
 
   private static byte[] campaignFleet(boolean ambiguous) {

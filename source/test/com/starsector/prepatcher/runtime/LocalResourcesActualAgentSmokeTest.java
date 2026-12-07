@@ -2,8 +2,7 @@ package com.starsector.prepatcher.runtime;
 
 /**
  * Focused actual-agent check for Local Resources. This class deliberately has
- * no static references to game classes, so the legacy FR system loader remains
- * the sole owner of the tested target.
+ * no static references to game classes before the agent installs its transformer.
  */
 public final class LocalResourcesActualAgentSmokeTest {
   private static final String TARGET =

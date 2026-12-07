@@ -40,7 +40,7 @@ public final class GridLineCap implements StructuredPatch<GridLineCap.Plan> {
 
   @Override
   public Match<Plan> match(ClassNode node) {
-    MethodNode method = requireMethod(node, "null", "(F)V");
+    MethodNode method = requireMethod(node, "Ø00000", "(F)V");
     int hooks = countCalls(method, Opcodes.INVOKESTATIC, HOOKS, "gridSpacing", "()F");
     List<LdcInsnNode> bounds = new ArrayList<>();
     List<LdcInsnNode> step = new ArrayList<>();

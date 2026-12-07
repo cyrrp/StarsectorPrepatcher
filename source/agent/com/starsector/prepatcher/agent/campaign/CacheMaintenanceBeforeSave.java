@@ -27,7 +27,7 @@ public final class CacheMaintenanceBeforeSave implements PatchAction {
   @Override
   public PatchReport apply(ClassNode node) {
     MethodNode method =
-        requireMethod(node, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+        requireMethod(node, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
     int hooks = countCalls(method, Opcodes.INVOKESTATIC, HOOKS, "runCacheMaintenance", "(Z)V");
     if (hooks == 1) {
       AbstractInsnNode first = firstMeaningful(method);

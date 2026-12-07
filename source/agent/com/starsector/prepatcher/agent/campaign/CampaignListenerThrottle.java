@@ -50,7 +50,7 @@ final class CampaignListenerThrottle implements StructuredPatch<CampaignListener
     FieldInsnNode hyperspaceField = requireSourceField(receiverSource(refresh, getObjects, refreshFrames),
         Opcodes.GETFIELD, node.name, HYPERSPACE_DESC, "CampaignEngine hyperspace field");
 
-    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     String hookDesc = "(Ljava/lang/Object;Ljava/util/List;Ljava/lang/Object;)V";
     List<MethodInsnNode> original = calls(advance, Opcodes.INVOKEVIRTUAL, node.name, "readdChangeListeners", "()V");
     int hooks = countCalls(advance, Opcodes.INVOKESTATIC, HOOKS, "readdChangeListenersIfNeeded", hookDesc);

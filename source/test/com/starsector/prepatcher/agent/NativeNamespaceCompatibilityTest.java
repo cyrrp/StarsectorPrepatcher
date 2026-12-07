@@ -51,7 +51,7 @@ public final class NativeNamespaceCompatibilityTest {
             byte[] earlierRepaired=IllegalObfuscatedMemberNameRepair.repair(name,original);
             require(text(earlierRepaired).equals(text(ns.toNativeRuntime(ns.toCanonical(earlierRepaired),false,earlierRepaired))),
                     "namespace transport lost earlier-agent member spelling: "+name);
-            OrderedTransformerPipeline pipeline=PrepatcherAgent.createOrderedPipeline(config,loader,Path.of(args[0]).toAbsolutePath().getParent(),false,true,true,true,true,false,true);
+            OrderedTransformerPipeline pipeline=PrepatcherAgent.createOrderedPipeline(config,loader,Path.of(args[0]).toAbsolutePath().getParent(),false,true,true,true,true,true);
             byte[] result=pipeline.transform(loader,name,null,null,original);
             if (result != null) OptionalModLinkageAudit.verify(original, result);
             require(System.getProperty("starsector.prepatcher.pipelineFailure."+name.replace('/','.'))==null,"production pipeline rejected "+name);
@@ -72,7 +72,7 @@ public final class NativeNamespaceCompatibilityTest {
         }
         String shipName=ns.nativeName("com/fs/starfarer/combat/entities/Ship");
         byte[] repairedShip=IllegalObfuscatedMemberNameRepair.repair(shipName,input.get(shipName));
-        OrderedTransformerPipeline shipPipeline=PrepatcherAgent.createOrderedPipeline(config,loader,Path.of(args[0]).toAbsolutePath().getParent(),false,true,true,true,true,false,true);
+        OrderedTransformerPipeline shipPipeline=PrepatcherAgent.createOrderedPipeline(config,loader,Path.of(args[0]).toAbsolutePath().getParent(),false,true,true,true,true,true);
         byte[] transformedShip=shipPipeline.transform(loader,shipName,null,null,repairedShip);
         require(transformedShip!=null,"repaired Ship did not exercise the production mutation pipeline");
         require(slotCoverCalls(repairedShip).equals(slotCoverCalls(transformedShip)),
@@ -83,7 +83,7 @@ public final class NativeNamespaceCompatibilityTest {
         ClassWriter repairWriter=new ClassWriter(0); repairFixture.accept(repairWriter);
         byte[] repairInput=repairWriter.toByteArray();
         OrderedTransformerPipeline repairOnly=new OrderedTransformerPipeline(List.of(
-                new OrderedTransformerPipeline.Stage("no optional patches",new ClassFileTransformer() {})),loader,false,true);
+                new OrderedTransformerPipeline.Stage("no optional patches",new ClassFileTransformer() {})),true);
         byte[] repaired=repairOnly.transform(loader,repairFixture.name,null,null,repairInput);
         require(Arrays.equals(repaired,IllegalObfuscatedMemberNameRepair.repair(repairFixture.name,repairInput)),
                 "mandatory repair without optional patches must preserve native bytecode exactly");
@@ -97,7 +97,7 @@ public final class NativeNamespaceCompatibilityTest {
         ClassFileTransformer reject=(new ClassFileTransformer() {
             public byte[] transform(ClassLoader l,String n,Class<?> c,java.security.ProtectionDomain d,byte[] b) {throw new IllegalStateException("intentional namespace rollback test");}
         });
-        OrderedTransformerPipeline failing=new OrderedTransformerPipeline(List.of(new OrderedTransformerPipeline.Stage("mutation",mutate),new OrderedTransformerPipeline.Stage("rejection",reject)),loader,false,false);
+        OrderedTransformerPipeline failing=new OrderedTransformerPipeline(List.of(new OrderedTransformerPipeline.Stage("mutation",mutate),new OrderedTransformerPipeline.Stage("rejection",reject)),false);
         require(failing.transform(loader,new ClassReader(sample).getClassName(),null,null,sample)==null,"rollback must preserve original native bytes");
         System.out.println("OK native namespace targets="+input.size()+" patched="+patched+" roundtrip/native-identity/full-order/ASM/idempotency/atomic-rollback/earlier-member-spelling/slot-cover-linkage");
     }

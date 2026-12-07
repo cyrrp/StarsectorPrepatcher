@@ -43,36 +43,21 @@ $availableTargets = @(
     }
 )
 $mikohimeGeneratorSpec = $availableTargets | Where-Object Name -eq 'MikohimeGenerator'
-$modernMikohimeGenerator = $false
-$gaiusMikohime = $false
+$nativeGenerationModule = $false
 if (Test-Path -LiteralPath $mikohimeGeneratorSpec.Path -PathType Leaf) {
     $generatorProbe = [IO.File]::ReadAllText($mikohimeGeneratorSpec.Path)
-    # Keep the same native-integration recognition as install-agent.ps1.
-    $nativeAgentDefinition = $generatorProbe -match
-            '(?im)^[ \t]*set[ \t]+"?PrepatcherAgent=-javaagent:[^\r\n]*StarsectorPrepatcherAgent\.jar"?[ \t]*\r?$'
-    $nativeAgentOutput = $generatorProbe -match
-            '(?im)^[ \t]*if[ \t]+/I[^\r\n]*[!%]PrepatcherStatus[!%][^\r\n]*\becho[ \t]+"?[!%]PrepatcherAgent[!%]"?[ \t]*\r?$'
     $nativeGenerationModule = $generatorProbe -match
             '(?im)^set[ \t]+"GenerationModule=!WindowsConfigRoot!\\Configurator\.Generation\.cmd"[ \t]*\r?$' -and
             $generatorProbe -match
             '(?im)^call[ \t]+"!GenerationModule!"[ \t]+BuildPendingFiles[ \t]*\r?$' -and
             $generatorProbe -match '(?im)^[ \t]*set[ \t]+"PrepatcherStatus=(?:Enabled|Disabled)"[ \t]*\r?$'
-    $gaiusMikohime = ($nativeAgentDefinition -and $nativeAgentOutput) -or $nativeGenerationModule
-    $modernMikohimeGenerator = $generatorProbe -match
-            '(?im)^:AppendAgentsAndClasspath[ \t]*\r?$' -and
-            $generatorProbe -match '(?im)^set[ \t]+"?OutputFile='
 }
-$mikohimeTargets = if ($gaiusMikohime) {
-    @()
-} elseif ($modernMikohimeGenerator) {
-    $availableTargets | Where-Object Name -in @('MikohimeSimple', 'MikohimeGenerator')
-} else {
+$mikohimeTargets = if (-not $nativeGenerationModule) {
     $availableTargets | Where-Object Name -like 'Mikohime*'
 }
 if ($Target -eq 'All') {
     $selectedTargets = $availableTargets | Where-Object {
-        (-not $gaiusMikohime -or $_.Name -notlike 'Mikohime*') -and
-        (-not $modernMikohimeGenerator -or $_.Name -ne 'MikohimeTemplate')
+        -not $nativeGenerationModule -or $_.Name -notlike 'Mikohime*'
     }
 } else {
     $requestedNames = $Target -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
@@ -90,7 +75,7 @@ if ($Target -eq 'All') {
     }
 }
 
-if ($gaiusMikohime -and ($Target -eq 'All' -or $requestedNames -contains 'Mikohime')) {
+if ($nativeGenerationModule -and ($Target -eq 'All' -or $requestedNames -contains 'Mikohime')) {
     Write-Host 'Mikohime (Gaius): Prepatcher is managed by Configure_Me.cmd.' -ForegroundColor Cyan
     Write-Host 'Open Configure_Me.cmd, disable StarsectorPrepatcher, and regenerate the configuration.'
     Write-Host 'This uninstaller did not disable Prepatcher or change any Mikohime launch files.'
@@ -109,9 +94,7 @@ $plans = foreach ($targetSpec in $selectedTargets) {
         $newContent = [regex]::Replace($content,
                 '(?im)^set SPP_AGENT=.*(?:\r?\n|$)', '')
         $newContent = [regex]::Replace($newContent,
-                '(?im)^[ \t]*echo[ \t]+%SPP_AGENT%[ \t]*>>[ \t]*(?:"?Miko_Simple\.txt"?|"?%OutputFile%"?)[ \t]*(?:\r?\n|$)', '')
-        $newContent = [regex]::Replace($newContent,
-                '(?im)^[ \t]*if[ \t]+defined[ \t]+SPP_AGENT[ \t]+exit[ \t]+/b[ \t]+0[ \t]*(?:\r?\n|$)', '')
+                '(?im)^[ \t]*echo[ \t]+%SPP_AGENT%[ \t]*>>[ \t]*"?Miko_Simple\.txt"?[ \t]*(?:\r?\n|$)', '')
         $newContent = $newContent.TrimEnd("`r", "`n") + "`r`n"
         [pscustomobject]@{
             TargetSpec = $targetSpec

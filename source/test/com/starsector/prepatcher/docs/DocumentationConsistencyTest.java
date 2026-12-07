@@ -465,8 +465,8 @@ public final class DocumentationConsistencyTest {
     String gitignore = readUtf8(requiredFile(root.resolve(".gitignore")));
     require(gitignore.lines().map(String::trim).anyMatch(".build/"::equals), ".gitignore must exclude .build/ reports");
 
-    Map<String, String> scripts = Map.of("verify-structural.ps1", "$reportDir = Join-Path $build 'reports'",
-        "verify-structural.sh", "REPORT_DIR=\"$BUILD/reports\"");
+    String runner = readUtf8(requiredFile(root.resolve("tools/Verify.java")));
+    require(runner.contains("build.resolve(\"reports\")"), "Verify.java must write reports below .build/reports");
     List<String> reports = List.of("documentation-consistency.txt", "structural-verification.txt",
         "fast-forward-presentation-compatibility.txt", "fast-forward-presentation-runtime.txt",
         "fast-forward-presentation-actual-agent.txt", "direct-market-transformer.txt", "runtime-regression.txt",
@@ -474,17 +474,11 @@ public final class DocumentationConsistencyTest {
         "ui-economy-scenario-contract.txt", "vanilla-detached-cargo-actual-agent.txt", "ui-economy-actual-agent.txt",
         "temp-mod-actual-agent-smoke.txt", "commodity-temporal-agent-smoke.txt", "market-noop-actual-agent-smoke.txt",
         "temp-mod-xstream-save-smoke.txt", "aotd-supply-demand-xstream-migration.txt", "hyperspace-verification.txt",
-        "startup-smoke.txt", "faster-rendering-loader-smoke.txt");
-    for (Map.Entry<String, String> script : scripts.entrySet()) {
-      String text = readUtf8(requiredFile(root.resolve(script.getKey())));
-      require(text.contains(script.getValue()), script.getKey() + " must write reports below .build/reports");
-      require(
-          text.contains("structural-all-enabled.properties") && text.contains("patch.loadingTextReader")
-              && text.contains("patch.startupLogAggregation"),
-          script.getKey() + " must generate the internal all-enabled structural config");
-      for (String report : reports) {
-        require(text.contains(report), script.getKey() + " does not produce required report " + report);
-      }
+        "startup-smoke.txt", "faster-rendering-configuration.txt", "java27-fr-agent-ui-economy.txt");
+    require(runner.contains("structural-all-enabled.properties") && runner.contains("patch.loadingTextReader")
+        && runner.contains("patch.startupLogAggregation"), "Verify.java must generate the internal all-enabled structural config");
+    for (String report : reports) {
+      require(runner.contains(report), "Verify.java does not produce required report " + report);
     }
   }
 

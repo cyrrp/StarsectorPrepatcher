@@ -144,7 +144,7 @@ final class EntityLookupIndexRepair implements StructuredPatch<EntityLookupIndex
     }
     requireCount("CampaignEngine.getEntityById entity-index reads", lookupMapReads, 5);
 
-    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode advance = requireMethod(node, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     MethodInsnNode listenerBoundary = requireEntityLookupListenerBoundary(node, advance);
     return new EntityLookupIndexSurface(rebuild, advance, listenerBoundary);
   }

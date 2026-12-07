@@ -15,83 +15,13 @@ hyperspace-патчи из `starfarer.api.jar` и `starfarer_obf.jar`, неза�
 
 ## Classloader-архитектура и Faster Rendering
 
-Поддерживаемые сборки 0.18.9: Windows/Linux 0.98a-RC8 и 0.98.5a-RC8; Java 17 и Miko Java `27+22`
-в Windows, Temurin Java `28-ea+13` и Faster Rendering в Linux. Для новой игры проверен FR 1.0.0
-с объединённым agent/runtime JAR; прежняя игра также проверена с прежними layouts. Для других JVM применяется та же проверка
-возможностей, но поддержка такой версии не заявляется без отдельной валидации.
-Решение никогда не зависит от версии или checksum Faster Rendering.
+Prepatcher 0.19.0 supports Starsector 0.98.5a-RC9 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
 
-До загрузки игровых targets выбирается один профиль:
+- `JAVA17_STANDARD` uses normal instrumentation on Java 17–26.
+- `JAVA27_STANDARD` covers vanilla Java 27+, including Java 28. Before patch matching it repairs illegal dotted obfuscator member names in game classes. The replacement preserves UTF-8 length and declaration/reference agreement.
+- `FR_AGENT_CHAIN` consumes the bytes repaired by Faster Rendering. Use the merged v1.0.8 `fr.jar` with `Premain-Class: com.genir.renderer.agent.Agent` before Prepatcher. A temporary observer checks a synthetic declaration, its self-call and the defined method bodies.
 
-- `JAVA17_STANDARD`: обычная цепочка Java-agent на Java 17–26;
-- `JAVA27_STANDARD`: Java 27+ без активного Faster Rendering; единый pipeline регистрируется как
-  обычный последний Java-agent;
-- `FR_AGENT_CHAIN`: на Java 27+ синтетический Java 8 class `com.fs.*` с объявлением и self-call
-  `while.new` определяется изолированным loader'ом. Временный observer, зарегистрированный после
-  FR, должен увидеть одинаково исправленные declaration/reference, неизменённые тела методов и
-  bytes, которые JVM действительно определила. Observer всегда удаляется в `finally`;
-- `FR_PREDEFINE_BRIDGE`: если agent probe не прошёл, проверяется data flow старого
-  `AppClassLoader.findBytecode(String) -> ClassTransformer.transformBytes(...) ->
-  findClass(String) -> defineClass`. В единственный итоговый return `transformBytes` внедряется
-  вызов `BiFunction<String,byte[],byte[]>` из `System.getProperties()`.
-
-Активность FR определяется только по эффективным параметрам текущей JVM. Новый FR распознаётся по
-`-javaagent` с именем `fr.agent.jar` либо по `Premain-Class: com.genir.renderer.agent.Agent` в
-фактически указанном agent JAR. Старый FR распознаётся по
-`-Djava.system.class.loader=com.genir.renderer.loaders.AppClassLoader`; `fr.jar` в действующем
-classpath используется как проверка согласованности. Файлы FR, которые просто лежат на диске, не
-влияют на выбор. Prepatcher обязан быть последним `-javaagent`; одновременная настройка нового и
-старого FR является явным конфликтом.
-
-На Java 27 сначала выполняется agent probe. Успешный repair выбирает `FR_AGENT_CHAIN`. Если probe
-изменён предыдущим агентом, но его совокупные условия не выполнены, либо FR-agent заявлен в
-параметрах и probe не прошёл, запуск завершается. При настроенном legacy loader проверяется только
-`FR_PREDEFINE_BRIDGE`. Если ни один признак активного FR отсутствует и probe дошёл до observer без
-изменений, выбирается `JAVA27_STANDARD` — отсутствие FR само по себе не является ошибкой.
-
-Старый bridge устанавливается и проверяется до `RuntimeInstaller`. Если `ClassTransformer` уже
-загружен, используется `Instrumentation.retransformClasses`; временный transformer затем удаляется.
-Живая проверка вызывает настоящий
-`AppClassLoader.findBytecode("com/fs/starfarer/api/Global.class")`: bridge обязан сработать ровно
-один раз и вернуть тот же byte array. При ошибке property и transformer удаляются, исходный
-`ClassTransformer` восстанавливается повторной трансформацией. Bridge хранит pipeline через
-`WeakReference` и не кэширует `Class`, `Method`, loader, campaign objects или mod instances.
-
-Vanilla bytes и legacy FR содержат запрещённые обфускатором member names вида `while.new`, которые
-Java 17 при отключённой проверке принимала, а Java 27 отвергает ещё в class-file parser. Поэтому
-`JAVA27_STANDARD` перед единым pipeline, а legacy bridge перед своим pipeline выполняют один
-length-preserving compatibility step только для
-`com/fs/*`, `sound/*` и `zzz/com/fs/*`: в точных `CONSTANT_Utf8`-именах из известного набора
-обфускаторных сегментов точка заменяется подчёркиванием. Длина constant pool, индексы, method
-bodies, descriptors и frames не меняются; одно и то же UTF8-значение одновременно обслуживает
-declaration и все его references. Повторная обработка возвращает тот же byte array. Эта операция
-не имеет config switch и выполняется до всех поверхностей `OrderedTransformerPipeline`. В
-`FR_PREDEFINE_BRIDGE` входом служат уже преобразованные FR bytes; в `JAVA27_STANDARD` — исходные
-game bytes. Новый FR выполняет подтверждённый эквивалентный repair раньше, поэтому его pipeline
-повторно этот шаг не запускает.
-
-Structural matcher не предполагает, в каком виде придёт обфусцированное имя. Для двух UI market
-surfaces разрешены только точные пары `if.new$class`/`if_new$class` и
-`String.interface$float`/`String_interface$float`. Matcher выбирает единственное реально
-объявленное non-static поле с точным descriptor и использует это же имя при mutation и
-postcondition. Ноль или два допустимых alias, неизвестное имя и другой descriptor являются
-structural drift; произвольное поле того же типа не подбирается.
-
-На Java 27 HotSpot проверяет bytes, возвращённые `ClassFileLoadHook`, даже при выключенных старых
-verification flags. Поэтому в `FR_PREDEFINE_BRIDGE` единый pipeline применяется до `defineClass`
-внутри FR, а обычный agent возвращает `null` для targets системного game loader. Это исключает
-двойную трансформацию и проверку промежуточного результата. Если настроенный FR не прошёл свою
-проверку, обнаружен конфликт/неполный classpath либо после Prepatcher объявлен ещё один agent,
-`premain` публикует `fatal-incompatible-java-route`, пишет причину в log/stderr и позволяет
-исключению прервать запуск JVM; `Runtime.halt` не используется.
-
-Профиль и результат доступны в диагностических properties:
-
-```text
-starsector.prepatcher.javaCompatibilityProfile=JAVA17_STANDARD|JAVA27_STANDARD|FR_AGENT_CHAIN|FR_PREDEFINE_BRIDGE
-starsector.prepatcher.javaCompatibilityProbe=PASSED|FAILED:<причина>
-starsector.prepatcher.fasterRenderingConfiguration=<эффективные признаки JVM>
-```
+On Java 27+ Prepatcher checks the effective agent arguments and requires its own agent to be last. An unchanged probe with no active FR selects vanilla. An unsafe mutation, failed configured FR probe, orphaned FR runtime or ambiguous agent configuration aborts startup with `fatal-incompatible-java-route`. The chosen profile and probe outcome are published in `starsector.prepatcher.javaCompatibilityProfile` and `starsector.prepatcher.javaCompatibilityProbe`.
 
 Все patch stages входят в один `OrderedTransformerPipeline`. Каждый stage получает текущие bytes;
 его `null` означает «оставить текущие», а не «вернуться к исходному JAR». Порядок закреплён в
@@ -110,17 +40,7 @@ pipeline имеет отдельную транзакцию, параллель�
 У самостоятельного transformer вне pipeline диагностика публикуется при его завершении записи.
 Java-27 normalization остаётся входом транзакции, поэтому откат не возвращает незаконные имена.
 
-В vanilla запуске game classes и startup-agent доступны через system loader. Старый Faster
-Rendering делает `com.genir.renderer.loaders.AppClassLoader` system/game loader и child-load'ит
-`com.fs.*`. Prepatcher разделяет control plane и target runtime:
-
-До создания diagnostic transaction обычный Instrumentation callback исключает собственный
-control plane по совместному совпадению classloader и CodeSource agent JAR. Legacy predefine
-bridge вызывается вне JVM recursion guard; без этой границы первая загрузка
-`TransformDiagnostics$Transaction` может рекурсивно войти в pipeline и дать ClassCircularityError.
-Другой JAR в том же parent loader, включая `sound.Sound`, и неизвестный CodeSource сохраняют
-обычные проверки. Package-name exclusion не используется; injected target payload остаётся
-в domain игрового lookup anchor.
+The instrumentation callback excludes bootstrap and platform classloaders before creating a diagnostic transaction. Injected payload classes belong to the game lookup anchor's loader.
 
 ```text
 agent loader
@@ -147,34 +67,16 @@ target, который вызывает typed runtime, loader должен бы�
 несовпадении bytes не меняются, а статус становится `SKIPPED_LOADER`, что предотвращает поздний
 `LinkageError` и делает несовместимость видимой.
 
-Исключение — `sound.Sound`: в Faster Rendering этот класс остаётся у parent/JDK loader и не может
-вызывать runtime из game child loader. Его часть `patch.startupLogAggregation` удаляет точно
-сопоставленный pure-INFO блок inline, без helper call и runtime counter. Structural marker и exact
-site count сохраняют ownership/idempotency. Сам `patch.startupLogAggregation` пока остаётся
-known-disabled независимо от этого loader-исключения.
+В `sound.Sound` патч `patch.startupLogAggregation` удаляет сопоставленный pure-INFO блок inline. Для этого участка достаточно structural marker и точного числа sites. В поставляемых профилях патч отключён.
 
 ## Native game namespaces
 
-Windows/Linux 0.98.5a-RC8 and Linux 0.98a-RC8 use different obfuscation namespaces from canonical Windows 0.98a-RC8. `GameNamespace`
-detects the namespace from the declared return type of CombatEngine.getResults(), not `os.name`, and
-translates class/member names and descriptors around the complete ordered pipeline.
-The shipped table is generated offline from corresponding clean Windows/Linux JARs;
-game JARs are not rewritten. Unresolved class pairs are not guessed. The existing
-structural matchers and postconditions remain authoritative after translation.
+Windows 0.98.5a-RC9 is canonical and uses identity translation. The sole shipped table, `linux-0.98.5a-RC9.tsv`, maps 2,943 of 2,962 classes. The other 19 native classes have reversible private aliases.
 
-The canonical reference remains Windows 0.98a-RC8. Three reversible tables cover native
-Linux 0.98a-RC8 and Windows/Linux 0.98.5a-RC8. For the 0.98.5a line, each release supports only the latest validated RC.
-The builder and agent read the same method header from `CombatEngine.class` without loading the class.
-The probe requires exactly one zero-argument `getResults` declaration on that owner. Its descriptor
-must match exactly one namespace, including canonical Windows identity. Each table supplies its
-native return type. Unknown or ambiguous namespaces stop runtime installation and leave the game
-unpatched. A JVM without the game can start the agent with no cached selection. When the Starsector
-API is present, installation requires the probe before defining any payload class. These are name translations, not version/hash acceptance gates.
+Builder and agent read `CombatEngine.class` once without loading it. Each of `getResults()` and `getCombatMap()` must have one zero-argument declaration returning an object. Both return types must identify the same unique namespace. This rejects both superseded RC8 builds. A missing, unknown or ambiguous pair prevents payload definition when the game API is present. A standalone JVM without the game can start without caching a selection.
 Readable anonymous-class suffixes and Java keywords are not stable mapping evidence.
 Concatenated obfuscator tokens such as `Objectnew` and `Stringsuper` are not readable-name
 seeds either; they require the same structural correspondence evidence as other obfuscated classes.
-The changed `ScriptStore$3` compilation runner is an explicitly reviewed class correspondence;
-its removed INFO cost is separately verified by its matcher.
 Unpaired native members that collide with mapped canonical names receive reversible private
 namespace aliases in the table. They are not guessed correspondences. A native→canonical→native
 roundtrip must preserve all target instructions, declarations and metadata, and mandatory member
@@ -190,7 +92,6 @@ member spelling by owner, kind and descriptor, including declarations and handle
 A dotted member is restored to its underscore spelling only when that exact repaired symbol
 was present in the input and the dotted symbol was absent. Plain Java 17 keeps its original
 dotted names; this does not enable global name repair on that route.
-Windows 0.98a-RC8 remains the identity namespace.
 
 Bootstrap- and platform-loader classes are excluded before parsing, regardless of their
 package names. In particular, Java 28's `org.xml.sax` and `org.w3c.dom` classes must never
@@ -226,22 +127,9 @@ Native game/runtime validation remains separate from this build-time representat
 
 ### Адаптированные startup и terrain surfaces
 
-`Rules` literal parsing accepts exactly one parsing body with descriptor
-`(Lcom/fs/starfarer/loading/ResourceLoaderState;)V` or
-`(Ljava/lang/String;Lcom/fs/starfarer/loading/ResourceLoaderState;)V`. All nine existing
-literal call sites must match; the new overload's orchestration caller is left intact.
+The unique `Rules` loader body with descriptor `(Ljava/lang/String;Lcom/fs/starfarer/loading/ResourceLoaderState;)V` must contain all nine literal parsing sites. Its orchestration caller is preserved.
 
-`LoadingUtils.super(Ljava/io/InputStream;)Ljava/lang/String;` retains its native BOM policy.
-The legacy nine-call body keeps a leading BOM; the eleven-call body must additionally contain
-the exact final `startsWith(BOM)` / conditional `replaceFirst(BOM, "")` sequence on the same
-local. Only that form selects `readUtf8NormalizedWithoutBom`. Unknown/partial tails are rejected.
-The kill switch and known-disabled default remain unchanged.
-
-For `ScriptStore$3.run()V`, `startupLogAggregation` reports `NOT_NEEDED` only when the runnable
-still contains the Janino compilation call, has no INFO calls, no target literal, no suppression
-hook and no ownership marker. No bytes or counters change. The absence contract is revalidated
-after later patches and at final composition; a foreign hook or marker is refused.
-The old runner still receives its original suppression transformation.
+`LoadingUtils.o00000(Ljava/io/InputStream;)Ljava/lang/String;` requires the eleven-call reader body, including the final BOM test and conditional removal on the same local. Only this complete shape may use `readUtf8NormalizedWithoutBom`. This patch is disabled in shipped profiles.
 
 `DynamicParticleGroup.advance(F)V` additionally recognizes the allocation-free array-compaction
 body used by current Faster Rendering. This is a read-only absence contract: non-static
@@ -255,12 +143,7 @@ The FR body's existing particle order and immediate removal semantics remain FR-
 patch does not convert them to vanilla ordering. There is no FR version/hash gate or linkage.
 
 `BaseTiledTerrain.render` and `isTileVisible` form one atomic viewport-bounds surface.
-Both must have the same supported input: the original wrong-height/inner-assignment form,
-or the native height/inner-assignment form with its remaining direct comparison.
-The result must use height for yEnd and the same inner tile-array length for both its clamp
-comparison and `length - 1` assignment. A mixed pair, partial guard, or marker with an incomplete
-postcondition is refused. The existing inner-dimension assignment is preserved in both game versions;
-the legacy transformation's output behavior is unchanged.
+Both methods must already use viewport height for yEnd and the inner array length for the assignment. The patch changes each clamp comparison to use that same inner length. A partial pair or damaged postcondition is refused.
 
 ## Owned fork как first-class compatibility surface
 
@@ -315,7 +198,7 @@ revisions, identity hash и market ID.
 ## Vanilla live-market localization
 
 `patch.vanillaMarketOpenLocalization` is limited to the exact stock `Economy`, `ReachEconomy`,
-`Market` and Cargo-panel bytecode shipped with Starsector 0.98a-RC8. It does not activate for
+`Market` and Cargo-panel bytecode shipped with Starsector 0.98.5a-RC9. It does not activate for
 subclasses or replacement economies. The initial market-open step is replaced only after both
 final-class semantic contracts are READY and the market is an identity member of that economy.
 The immediate Cargo `tripleStep()` is skipped only when a same-thread weak identity token and a
@@ -356,7 +239,7 @@ construction queue, custom industry providers and unknown shared-helper callers 
 global steps. An older/unreviewed fork, missing optional capability, structural drift, replacement
 economy, stale epoch or exceptional path also retains the original step.
 
-The trade transformation surface is the ordered `campaign.ui.class.confirmTransaction()V` region
+The trade transformation surface is the ordered `campaign.ui.o0OO.confirmTransaction()V` region
 from `TradeWrapper.reportPlayerMarketTransaction(...)` through the following
 `EconomyAPI.doubleStep()V` and price-multiplier update. The transformer inserts one boolean guard and
 preserves that exact original virtual invocation as the only fallback owner. The guard itself never
@@ -512,14 +395,14 @@ ULP fixtures входят в actual-agent regression suite.
   comparison с argument plugin и `null` на miss.
 - `H.updateSystemNebulas`: три output lists сопоставляются по `createNebula`,
   `createConstellationLabel` и `StarSystemAPI.getStar`, а не по порядку полей.
-- `H.null(F)V`: четыре `FLOAD / 2000f / FDIV / F2I` bounds и один
+- `H.Ø00000(F)V`: четыре `FLOAD / 2000f / FDIV / F2I` bounds и один
   `2000f * mapScale` step после starscape guard. Radar constant не меняется.
 - `EventsPanel.addMissingIconsAndRows`: entity local берётся из результата
   `H.getIntelIconEntity`; missing-list должен быть свежим локальным `ArrayList`.
 - `patch.intelCallbackCache` and `patch.mapHitTest` on class `A` apply only through the unified
   `mapInteractionPlan` owner. The two member surfaces are genuinely disjoint — the Intel callback
-  site sits in `o00000(Lcom/fs/starfarer/util/A/new;)V` while the hit test owns `OO0000(FFF)` —
-  but they share the class's method inventory: the hit-test member renames `OO0000` and adds the
+  site sits in `o00000(Lcom/fs/starfarer/util/oOOO/new;)V` while the hit test owns `for(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;` —
+  but they share the class's method inventory: the hit-test member renames `for` and adds the
   dispatch wrapper, so call-site members must see the preserved original body rather than the
   wrapper. The two keys form a feature mask; either member may run alone. Both member surfaces are
   proven on the same incoming bytes, then applied to an isolated candidate in the explicit order
@@ -533,7 +416,7 @@ ULP fixtures входят в actual-agent regression suite.
 - `CampaignEngine.advance`: receiver — `this`; backing systems/hyperspace fields выводятся из
   реализации `readdChangeListeners` и передаются hook напрямую.
 - `patch.entityLookupIndexRepair` and `patch.campaignListenerThrottle` share the
-  `CampaignEngine.advance(FLcom/fs/starfarer/util/A/new;)V` listener-restoration boundary and apply
+  `CampaignEngine.advance(FLcom/fs/starfarer/util/oOOO/new;)V` listener-restoration boundary and apply
   only through the unified `campaignListenerPlan` owner. The two keys form a feature mask; either
   member may run alone. Both member surfaces are proven on the same incoming bytes, then applied to
   an isolated candidate in the explicit order repair → throttle: the repair anchors its guarded
@@ -852,15 +735,15 @@ Hyperspace diagnostics не участвует в tile-level clock/counter hot p
 Automaton counters также накопительные; поэтому редкие rollover/reuse остаются видимыми после
 последующих интервалов логирования.
 
-Telemetry schema `0.7.1`: старый `pooledRandom` называется `pooledRandomApprox`, добавлен
-`automatonInternalReads`, а статические `cullHeight`/`yClamp` counters удалены из runtime stats.
+Telemetry публикует `pooledRandomApprox` и
+`automatonInternalReads`. Статические `cullHeight`/`yClamp` отсутствуют в runtime stats.
 Анализатор старых и новых сессий должен различать schema: отсутствие удалённого поля не означает
 нулевой activity или structural skip.
 
 Structural proof показывает однозначность site, linkage, no-escape и verifier postconditions, но
 не доказывает величину ускорения. Runtime и performance evidence создаётся в `.build/reports/`;
 проверенные выводы и остаточные риски фиксируются в отчёте соответствующего выпуска, например
-[`releases/0.18.4.md`](releases/0.18.4.md).
+[отчёте 0.19.0](releases/0.19.0.md).
 
 Если несколько javaagent меняют одни и те же классы, располагайте Prepatcher после них:
 transformer увидит bytes, возвращённые ранее зарегистрированными агентами. Installer обеспечивает
@@ -880,9 +763,7 @@ Prepatcher снова стал последним `-javaagent`.
 ### Windows Mikohime: владелец конфигурации
 
 Цель `Mikohime` различает генераторы по структуре `Configure_Me.cmd`, без проверки версии,
-хеша или наличия `DefaultVM`. В конфигураторе Gaius со встроенной интеграцией единый script
-задаёт `PrepatcherAgent` с `StarsectorPrepatcherAgent.jar` и условно выводит его по
-`PrepatcherStatus`; модульный вариант задаёт `GenerationModule` как
+хеша или наличия `DefaultVM`. В модульном Gaius v0.8.3 генератор задаёт `GenerationModule` как
 `!WindowsConfigRoot!\Configurator.Generation.cmd`, вызывает его `BuildPendingFiles` и
 ведёт `PrepatcherStatus`. Эти признаки выбирают передачу управления конфигуратору.
 
@@ -897,18 +778,11 @@ Prepatcher снова стал последним `-javaagent`.
 `Miko_Simple.txt`, `mikohime/DefaultVM`, `Configure_Me.cmd` и `Miko_Rouge.bat` проходят общую
 предварительную проверку; запись выполняется с отдельными timestamped backups и rollback.
 Агент выводится генератором перед classpath, после rendering agent; из `DefaultVM` его
-управляемые записи удаляются. Существующий adapter старого OutputFile-генератора без нативной
-интеграции сохраняется. Повторная установка идемпотентна; записи `-javaagent:path`,
-`-javaagent:"path"` и `"-javaagent:path"` для текущей папки мода распознаются одинаково.
+управляемые записи удаляются. Повторная установка идемпотентна. Поддерживаются пути без кавычек, путь в кавычках и весь аргумент в кавычках.
 Неизвестная структура или отсутствие обязательного launch-файла остаётся ошибкой до записи;
 это сообщение не приписывает отсутствие файла неправильному размещению мода.
 
-FR layout определяется по содержимому JAR. Объединённый `fr.jar` с
-`Premain-Class: com.genir.renderer.agent.Agent` выбирается первым, в том числе при оставшемся
-от предыдущей установки `fr.agent.jar`. Затем поддерживаются отдельный agent с Premain-Class
-и legacy `AppClassLoader`/`ClassTransformer` pair. При нормализации оригинального Mikohime
-старые FR-agent записи заменяются одной выбранной записью перед Prepatcher; generator использует
-тот же выбор и сохраняет пользовательский `FR_status`. Чужие агенты и настройки памяти сохраняются.
+Для Faster Rendering v1.0.8 установщик проверяет `Premain-Class: com.genir.renderer.agent.Agent` в объединённом `fr.jar`. Оригинальный Mikohime выводит его перед Prepatcher и сохраняет пользовательский `FR_status`, другие агенты и настройки памяти.
 На файлы конфигуратора Gaius это правило записи не распространяется: он остаётся их владельцем.
 
 При комбинированном выборе и `All` пути Vanilla/FasterRendering обрабатываются независимо

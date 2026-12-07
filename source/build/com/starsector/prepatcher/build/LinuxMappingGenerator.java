@@ -41,7 +41,7 @@ public final class LinuxMappingGenerator {
         }
         g.preserveUnmappedMembers();
         List<String> out = new ArrayList<>();
-        out.add("# Canonical Windows 0.98a-RC8 -> native namespace; generated from paired local JARs.");
+        out.add("# Canonical Windows 0.98.5a-RC9 -> native namespace; generated from paired local JARs.");
         for (var e : g.classes.entrySet()) out.add("C\t" + e.getKey() + "\t" + e.getValue());
         for (var e : g.members.entrySet()) out.add(e.getKey() + "\t" + e.getValue());
         for (String nativeName : g.linux.keySet()) if (!g.reverse.containsKey(nativeName))

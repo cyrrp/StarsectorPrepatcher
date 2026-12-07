@@ -591,19 +591,19 @@ public final class RenameFixtureHarness {
   }
 
   private static String classifyMapHitTest(String reason, ClassNode node) {
-    if (reason.contains("OO0000") && (reason.contains("wrapper collision/mixed state")
+    if (reason.contains("for") && (reason.contains("wrapper collision/mixed state")
         || reason.contains("invalid partial wrapper") || reason.contains("expected one method"))) {
       // Evidence in the renamed class: does the member name still resolve,
       // and does the original descriptor?
-      boolean namePresent = node.methods.stream().anyMatch(m -> m.name.equals("OO0000"));
+      boolean namePresent = node.methods.stream().anyMatch(m -> m.name.equals("for"));
       boolean descPresent =
           node.methods.stream().anyMatch(m -> m.desc.equals("(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;"));
       if (namePresent && !descPresent) {
-        return "descriptor (FFF)L…/SectorEntityToken; of method OO0000 "
+        return "descriptor (FFF)L…/SectorEntityToken; of method for "
             + "(member name still resolves, descriptor does not)|DESCRIPTOR";
       }
-      if (!namePresent) return "method name OO0000|MEMBER_NAME";
-      return "method OO0000(FFF)L…/SectorEntityToken; member+descriptor|MEMBER_NAME";
+      if (!namePresent) return "method name for|MEMBER_NAME";
+      return "method for(FFF)L…/SectorEntityToken; member+descriptor|MEMBER_NAME";
     }
     if (reason.contains("scratch-scope")) { return "scratch-scope begin/end hook counts|STRUCTURAL"; }
     if (reason.contains("use contract changed")) {
@@ -625,7 +625,7 @@ public final class RenameFixtureHarness {
     if (reason.contains("writes state or uses monitor")) { return "no-write/no-monitor invariant|STRUCTURAL"; }
     if (reason.contains("hit-test semantic call count")) { return "total method-call count 50|STRUCTURAL"; }
     if (reason.contains("map-handler fields")) {
-      return "field of type Lcom/fs/starfarer/coreui/A/H; on target|CLASS_NAME";
+      return "field of type Lcom/fs/starfarer/coreui/oOOO/H; on target|CLASS_NAME";
     }
     if (reason.contains("hit-test H.getLocation")) {
       return "INVOKEVIRTUAL H.getLocation()L…/BaseLocation;|CLASS_NAME";

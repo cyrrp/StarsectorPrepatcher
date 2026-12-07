@@ -203,8 +203,8 @@ final class ReadOnlyUiEconomyStep implements StructuredPatch<ReadOnlyUiEconomySt
       case COMMODITY_DETAIL_V2,
           COMMODITY_DETAIL_LEGACY ->
         requireMethod(node, "<init>",
-            "(Lcom/fs/starfarer/campaign/econ/CommodityOnMarket;" + "Lcom/fs/starfarer/ui/newui/L;"
-                + "Lcom/fs/starfarer/ui/interfacenew;" + "Lcom/fs/starfarer/ui/oo0O$o;)V");
+            "(Lcom/fs/starfarer/campaign/econ/CommodityOnMarket;" + "Lcom/fs/starfarer/ui/newui/S;"
+                + "Lcom/fs/starfarer/ui/z;" + "Lcom/fs/starfarer/ui/public$o;)V");
       case MARKET_CMD, NEX_MARKET_CMD -> requireMethod(node, "showDefenses", "(Z)V");
     };
   }

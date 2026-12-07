@@ -305,7 +305,7 @@ public final class StructuralCompatibilityTest {
         require(maskField == null, "buffer-only patch emitted save barrier mask scenario=" + scenarioMask);
       }
 
-      MethodNode save = method(node, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+      MethodNode save = method(node, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
       require(countRedundantSaveBuffers(save) == (dedup ? 0 : 1),
           "save output-buffer component changed scenario=" + scenarioMask);
       require(countCalls(save, "flushMarketSchedulerBeforeSave") == (scheduler ? 1 : 0),
@@ -351,7 +351,7 @@ public final class StructuralCompatibilityTest {
     // barrier and its scheduler capability registration must still commit.
     ClassNode brokenBuffer = read(original);
     MethodNode brokenSave =
-        method(brokenBuffer, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+        method(brokenBuffer, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
     boolean changed = false;
     for (AbstractInsnNode insn : brokenSave.instructions.toArray()) {
       if (insn instanceof LdcInsnNode ldc && Integer.valueOf(1_048_576).equals(ldc.cst)) {
@@ -373,7 +373,7 @@ public final class StructuralCompatibilityTest {
     require(barrierMask.value instanceof Integer value && value == 3,
         "save barrier mask changed after optional dedup mismatch");
     MethodNode barrierOnlySave =
-        method(barrierOnlyNode, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+        method(barrierOnlyNode, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
     require(countCalls(barrierOnlySave, "flushMarketSchedulerBeforeSave") == 1,
         "scheduler flush disappeared after optional dedup mismatch");
     require(countCalls(barrierOnlySave, Opcodes.INVOKESTATIC, HOOKS, "runCacheMaintenance", "(Z)V") == 1,
@@ -393,7 +393,7 @@ public final class StructuralCompatibilityTest {
     // buffer patch may still apply, but no scheduler capability is emitted.
     ClassNode brokenBarrier = read(original);
     MethodNode foreignSave =
-        method(brokenBarrier, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+        method(brokenBarrier, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
     InsnList foreignPrefix = new InsnList();
     foreignPrefix.add(new InsnNode(Opcodes.ICONST_0));
     foreignPrefix.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "runCacheMaintenance", "(Z)V", false));
@@ -445,7 +445,7 @@ public final class StructuralCompatibilityTest {
     require(complete != null, "save all-feature fixture did not apply");
     ClassNode tampered = read(complete);
     MethodNode tamperedSave =
-        method(tampered, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+        method(tampered, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
     MethodInsnNode flush =
         uniqueCall(tamperedSave, Opcodes.INVOKESTATIC, HOOKS, "flushMarketSchedulerBeforeSave", "()V");
     flush.name = "smo$brokenFlushMarketSchedulerBeforeSave";
@@ -598,7 +598,7 @@ public final class StructuralCompatibilityTest {
     Map<String, Integer> expected = new LinkedHashMap<>();
     expected.put(PrepatcherTransformer.ECONOMY + ".advance(F)V", 1);
     expected.put(PrepatcherTransformer.BASE_CAMPAIGN_ENTITY + ".advance(F)V", 1);
-    expected.put(PrepatcherTransformer.PLANET_SURVEY_PANEL + ".new(Ljava/lang/String;Z)V", 1);
+    expected.put(PrepatcherTransformer.PLANET_SURVEY_PANEL + ".Ò00000(Ljava/lang/String;Z)V", 1);
     expected.put(PrepatcherTransformer.LUDDIC_PATH_BASE_INTEL + ".notifyEnding()V", 1);
     expected.put(PrepatcherTransformer.PIRATE_BASE_INTEL + ".notifyEnding()V", 1);
     expected.put(PrepatcherTransformer.DECIV_TRACKER + ".decivilize(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;ZZ)V",
@@ -782,7 +782,7 @@ public final class StructuralCompatibilityTest {
         "CampaignState batch protocol did not register its scheduler component");
 
     ClassNode brokenState = read(stateOriginal);
-    MethodNode stateAdvance = method(brokenState, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode stateAdvance = method(brokenState, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     ArrayList<MethodInsnNode> setters = new ArrayList<>();
     for (AbstractInsnNode insn : stateAdvance.instructions.toArray()) {
       if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKEVIRTUAL
@@ -930,11 +930,11 @@ public final class StructuralCompatibilityTest {
     verifyBytecode(patched);
 
     ClassNode partialRange = read(original);
-    prepatchOneViewportRange(partialRange);
+    corruptOneViewportRange(partialRange);
     System.clearProperty(statusKey);
     byte[] partialRangeResult = new PrepatcherTransformer(boundsOnly).transform(null, HyperspacePatches.BASE_TILED,
         null, null, write(partialRange));
-    require(partialRangeResult == null, "atomic viewport-bounds patch modified a partially corrected range");
+    require(partialRangeResult == null, "atomic viewport-bounds patch accepted an incorrect vertical range");
     require("SKIPPED_STRUCTURAL".equals(System.getProperty(statusKey)),
         "partial vertical-range state was not rejected structurally");
     require(!hasOwnershipMarker(partialRange, "hyperspaceViewportBounds"),
@@ -999,17 +999,6 @@ public final class StructuralCompatibilityTest {
         byte[] original = jar.getInputStream(entry).readAllBytes();
         PrepatcherTransformer transformer = new PrepatcherTransformer(config);
         byte[] transformed = transformer.transform(null, className, null, null, original);
-        if (transformed == null && className.equals(PrepatcherTransformer.SCRIPT_STORE_RUNNER)
-            && "NOT_NEEDED".equals(System.getProperty("starsector.prepatcher.patchStatus."
-                + className.replace('/', '.') + ".startupLogAggregation"))) {
-          require(countHook(original, HOOKS, "startupLogSuppressed") == 0, "unnecessary script suppression claimed a hook");
-          require(countCalls(method(read(original), "run", "()V"), Opcodes.INVOKEVIRTUAL,
-              "org/apache/log4j/Logger", "info", "(Ljava/lang/Object;)V") == 0, "script INFO calls still need suppression");
-          require(!hasOwnershipMarker(read(original), "startupLogAggregation"), "unnecessary script suppression claimed ownership");
-          assertUnnecessaryStartupNegatives(config, className, original);
-          transformer.transform(null, className, null, null, original);
-          transformed = original;
-        }
         require(transformed != null, "no patch applied to " + className + " from " + jarPath);
         if (className.equals(PrepatcherTransformer.MEMORY)) {
           MethodNode before = method(read(original), "advance", "(F)V");
@@ -1036,31 +1025,6 @@ public final class StructuralCompatibilityTest {
       }
     }
     return new Result(classes, methods);
-  }
-
-  private static void assertUnnecessaryStartupNegatives(PrepatcherConfig config, String name, byte[] original) {
-    for (int variant = 0; variant < 3; variant++) {
-      ClassNode node = read(original);
-      MethodNode run = method(node, "run", "()V");
-      if (variant == 0) {
-        com.starsector.prepatcher.agent.bytecode.Markers.addPatchMarker(node, "startupLogAggregation");
-      } else {
-        InsnList extra = new InsnList();
-        if (variant == 1) {
-          extra.add(new InsnNode(Opcodes.ICONST_2));
-          extra.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "startupLogSuppressed", "(I)V", false));
-        } else {
-          extra.add(new InsnNode(Opcodes.ACONST_NULL));
-          extra.add(new LdcInsnNode("new startup cost"));
-          extra.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "org/apache/log4j/Logger", "info", "(Ljava/lang/Object;)V", false));
-        }
-        run.instructions.insertBefore(run.instructions.getFirst(), extra);
-      }
-      byte[] result = new PrepatcherTransformer(config).transform(null, name, null, null, write(node));
-      require(result == null, "unnecessary startup negative fixture was changed");
-      require("SKIPPED_STRUCTURAL".equals(System.getProperty("starsector.prepatcher.patchStatus."
-          + name.replace('/', '.') + ".startupLogAggregation")), "foreign marker/hook/INFO cost was called unnecessary");
-    }
   }
 
   private static void runNegativeMapRenderStuffTests(PrepatcherConfig config, Path jarPath) throws Exception {
@@ -1250,7 +1214,7 @@ public final class StructuralCompatibilityTest {
         "partial hit-test allocation group was accepted");
 
     ClassNode tamperedWrapper = read(hitOnlyPatched);
-    method(tamperedWrapper, "OO0000", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;").instructions
+    method(tamperedWrapper, "for", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;").instructions
         .insert(new InsnNode(Opcodes.NOP));
     System.clearProperty(statusKey);
     require(new PrepatcherTransformer(hitOnly).transform(null, PrepatcherTransformer.A, null, null,
@@ -1601,7 +1565,7 @@ public final class StructuralCompatibilityTest {
 
   private static byte[] mutateAHitTest(byte[] source, HitMutation mutation) {
     ClassNode node = read(source);
-    MethodNode hit = method(node, "OO0000", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;");
+    MethodNode hit = method(node, "for", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;");
     if (mutation == HitMutation.MISSING_FACTOR_CALL) {
       int changed = 0;
       for (AbstractInsnNode insn : hit.instructions.toArray()) {
@@ -1694,7 +1658,7 @@ public final class StructuralCompatibilityTest {
         readiness != null && readiness.desc.equals("Z") && readiness.access == expectedAccess
             && readiness.signature == null && readiness.value == null,
         "entity-index readiness field is not private/transient/synthetic");
-    MethodNode advance = method(repaired, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode advance = method(repaired, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     require(countCalls(advance, Opcodes.INVOKEVIRTUAL, PrepatcherTransformer.CAMPAIGN_ENGINE, "rebuildIDToEntityMap",
         "()V") == 2, "entity-index repair did not add exactly one guarded vanilla rebuild");
     require(new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.CAMPAIGN_ENGINE, null, null,
@@ -1722,7 +1686,7 @@ public final class StructuralCompatibilityTest {
       FieldNode composedMask = requireField(composedNode, "smo$campaignListenerPlanMask", "I");
       require(composedMask.value instanceof Integer value && value == mask,
           "listener plan mask field changed mask=" + mask);
-      MethodNode composedAdvance = method(composedNode, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+      MethodNode composedAdvance = method(composedNode, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
       require(
           countCalls(composedAdvance, Opcodes.INVOKEVIRTUAL, PrepatcherTransformer.CAMPAIGN_ENGINE,
               "rebuildIDToEntityMap", "()V") == (repair ? 2 : 1),
@@ -1754,7 +1718,7 @@ public final class StructuralCompatibilityTest {
     require(!hasOwnershipMarker(independentNode, "campaignListenerPlan"),
         "broken repair member left the listener plan applied");
     require(
-        countCalls(method(independentNode, "advance", "(FLcom/fs/starfarer/util/A/new;)V"), Opcodes.INVOKESTATIC, HOOKS,
+        countCalls(method(independentNode, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V"), Opcodes.INVOKESTATIC, HOOKS,
             "readdChangeListenersIfNeeded", "(Ljava/lang/Object;Ljava/util/List;Ljava/lang/Object;)V") == 0,
         "broken repair member left the throttle member applied alone");
     require("SKIPPED_STRUCTURAL".equals(System.getProperty(status)),
@@ -1843,7 +1807,7 @@ public final class StructuralCompatibilityTest {
 
         if (className.equals(PrepatcherTransformer.BASE_LOCATION)) {
           ClassNode unscoped = read(patched);
-          removeScratchScope(method(unscoped, "advance", "(FLcom/fs/starfarer/util/A/new;)V"));
+          removeScratchScope(method(unscoped, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V"));
           byte[] unscopedResult =
               new PrepatcherTransformer(config).transform(null, className, null, null, write(unscoped));
           require(unscopedResult == null, "BaseLocation snapshot hooks without an advance scope were modified");
@@ -2057,7 +2021,7 @@ public final class StructuralCompatibilityTest {
         null, null, classBytes(jarPaths, PrepatcherTransformer.CAMPAIGN_ENGINE));
     require(enginePatched != null, "CampaignEngine market-scheduler tick transform failed");
     ClassNode unticked = read(enginePatched);
-    removeHookScope(method(unticked, "advance", "(FLcom/fs/starfarer/util/A/new;)V"), "beginMarketSchedulerTick",
+    removeHookScope(method(unticked, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V"), "beginMarketSchedulerTick",
         "endMarketSchedulerTick", "market scheduler tick");
     byte[] untickedResult = new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.CAMPAIGN_ENGINE,
         null, null, write(unticked));
@@ -2176,7 +2140,7 @@ public final class StructuralCompatibilityTest {
     require(unownedResult == null, "foreign hook-shaped retainAll state was modified");
     require(
         "SKIPPED_STRUCTURAL"
-            .equals(System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.coreui.A.H.mapRenderStuff")),
+            .equals(System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.coreui.oOOO.H.mapRenderStuff")),
         "foreign hook-shaped mapRenderStuff state was not rejected structurally");
 
     ClassNode unscoped = read(patched);
@@ -2186,7 +2150,7 @@ public final class StructuralCompatibilityTest {
     require(unscopedResult == null, "owned scratch hooks without a scope were modified");
     require(
         "SKIPPED_STRUCTURAL"
-            .equals(System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.coreui.A.H.mapRenderStuff")),
+            .equals(System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.coreui.oOOO.H.mapRenderStuff")),
         "owned mapRenderStuff hooks without a scratch scope were accepted");
 
     ClassNode partial = read(patched);
@@ -2211,7 +2175,7 @@ public final class StructuralCompatibilityTest {
     require(partialResult == null, "owned partial renderStuff group was modified");
     require(
         "SKIPPED_STRUCTURAL"
-            .equals(System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.coreui.A.H.mapRenderStuff")),
+            .equals(System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.coreui.oOOO.H.mapRenderStuff")),
         "owned partial renderStuff group was not rejected structurally");
 
     ClassNode tampered = read(patched);
@@ -2222,7 +2186,7 @@ public final class StructuralCompatibilityTest {
     require(tamperedResult == null, "tampered wrapper was modified instead of rejected");
     require(
         "SKIPPED_STRUCTURAL".equals(
-            System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.coreui.A.H.intelEntityIndex")),
+            System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.coreui.oOOO.H.intelEntityIndex")),
         "tampered wrapper was not rejected structurally");
 
     ClassNode annotated = read(h);
@@ -2683,12 +2647,8 @@ public final class StructuralCompatibilityTest {
         expected.put("removeExpiredParticles", 1);
       }
       case PrepatcherTransformer.LOADING_UTILS -> {
-        require(countHook(bytes, HOOKS, "readUtf8Normalized") + countHook(bytes, HOOKS, "readUtf8NormalizedWithoutBom") == 1, "text reader must contain exactly one normalization hook");
+        require(countHook(bytes, HOOKS, "readUtf8NormalizedWithoutBom") == 1, "text reader must contain exactly one normalization hook");
         expected.put("startupLogSuppressed", 5);
-      }
-      case PrepatcherTransformer.SCRIPT_STORE_RUNNER -> {
-        if (hasOwnershipMarker(read(bytes), "startupLogAggregation")) expected.put("startupLogSuppressed", 1);
-        else require(countHook(bytes, HOOKS, "startupLogSuppressed") == 0, "unowned script suppression hook");
       }
       case PrepatcherTransformer.RULES -> {
         expected.put("startupLogSuppressed", 1);
@@ -2757,7 +2717,7 @@ public final class StructuralCompatibilityTest {
     if (className.equals(PrepatcherTransformer.H)) {
       assertScratchScope(bytes, "renderStuff", "(FZ)V");
       assertScratchScope(bytes, "getTextAlignmentFor",
-          "(Lcom/fs/starfarer/coreui/A/ooOO;)Lcom/fs/starfarer/api/ui/Alignment;");
+          "(Lcom/fs/starfarer/coreui/oOOO/B;)Lcom/fs/starfarer/api/ui/Alignment;");
     } else if (className.equals(PrepatcherTransformer.A)) {
       assertScratchScope(bytes, "smo$originalHitTest", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;");
     } else if (className.equals(PrepatcherTransformer.Z)) {
@@ -2767,8 +2727,8 @@ public final class StructuralCompatibilityTest {
     } else if (className.equals(PrepatcherTransformer.CAMPAIGN_ENGINE)) {
       assertMarketSchedulerTickScope(bytes);
     } else if (className.equals(PrepatcherTransformer.BASE_LOCATION)) {
-      assertScratchScope(bytes, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
-      assertScratchScope(bytes, "advanceEvenIfPaused", "(FLcom/fs/starfarer/util/A/new;)V");
+      assertScratchScope(bytes, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
+      assertScratchScope(bytes, "advanceEvenIfPaused", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     } else if (className.equals(PrepatcherTransformer.BASE_CAMPAIGN_ENTITY)) {
       assertEntityScriptEmptyGuard(bytes);
     } else if (className.equals(PrepatcherTransformer.MEMORY)) {
@@ -3059,10 +3019,8 @@ public final class StructuralCompatibilityTest {
   private static void assertMemoryEmptyGuard(byte[] bytes) {
     ClassNode node = read(bytes);
     MethodNode method = method(node, "advance", "(F)V");
-    require(countCalls(method, "memoryExpireIterator") == 0 && countCalls(method, "memoryRequireIterator") == 0,
-        "Memory.advance still calls the retired iterator helpers");
     int listIterators = countCalls(method, Opcodes.INVOKEINTERFACE, "java/util/List", "iterator", "()Ljava/util/Iterator;");
-    require(listIterators == 1 || listIterators == 2,
+    require(listIterators == 2,
         "Memory.advance expire/deferred-removal iterator semantics changed");
     require(
         countCalls(method, Opcodes.INVOKEINTERFACE, "java/util/Collection", "iterator", "()Ljava/util/Iterator;") == 1,
@@ -3113,13 +3071,13 @@ public final class StructuralCompatibilityTest {
 
   private static void assertRedundantSaveBufferRemoved(byte[] bytes) {
     ClassNode node = read(bytes);
-    MethodNode save = method(node, "o00000", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
+    MethodNode save = method(node, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
     require(countRedundantSaveBuffers(save) == 0, "redundant outer 1 MiB save buffer is still present");
   }
 
   private static void assertMarketSchedulerTickScope(byte[] bytes) {
     ClassNode node = read(bytes);
-    MethodNode scoped = method(node, "advance", "(FLcom/fs/starfarer/util/A/new;)V");
+    MethodNode scoped = method(node, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     require(countCalls(scoped, "beginMarketSchedulerTick") == 1,
         node.name + ".advance has no unique market-scheduler tick entry");
     int returns = 0;
@@ -3206,7 +3164,7 @@ public final class StructuralCompatibilityTest {
     return locals;
   }
 
-  private static void prepatchOneViewportRange(ClassNode node) {
+  private static void corruptOneViewportRange(ClassNode node) {
     for (MethodNode method : node.methods) {
       int width = -1;
       int height = -1;
@@ -3222,21 +3180,12 @@ public final class StructuralCompatibilityTest {
         }
       }
       if (width < 0 || height < 0 || afterHeight == null) continue;
-      List<VarInsnNode> widthLoads = new ArrayList<>();
-      for (AbstractInsnNode insn = afterHeight.getNext(); insn != null; insn = insn.getNext()) {
-        if (insn instanceof VarInsnNode load && load.getOpcode() == Opcodes.FLOAD && load.var == width) {
-          widthLoads.add(load);
-        }
+      VarInsnNode lastHeight = null;
+      for (AbstractInsnNode n = afterHeight.getNext(); n != null; n = n.getNext()) {
+        if (n instanceof VarInsnNode load && load.getOpcode() == Opcodes.FLOAD && load.var == height) lastHeight = load;
       }
-      if (widthLoads.size() == 3) widthLoads.get(2).var = height;
-      else if (widthLoads.size() == 2) {
-        VarInsnNode lastHeight = null;
-        for (AbstractInsnNode n = afterHeight.getNext(); n != null; n = n.getNext()) {
-          if (n instanceof VarInsnNode load && load.getOpcode() == Opcodes.FLOAD && load.var == height) lastHeight = load;
-        }
-        require(lastHeight != null, "new terrain height fixture missing");
-        lastHeight.var = width;
-      } else continue;
+      require(lastHeight != null, "terrain height fixture missing");
+      lastHeight.var = width;
       return;
     }
     throw new AssertionError("viewport vertical-range fixture site not found");

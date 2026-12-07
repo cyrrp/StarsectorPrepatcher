@@ -8,6 +8,5 @@ public final class JavaCompatibilityRouteSmokeMain {
     System.out.println("profile=" + System.getProperty("starsector.prepatcher.javaCompatibilityProfile"));
     System.out.println("probe=" + System.getProperty("starsector.prepatcher.javaCompatibilityProbe"));
     System.out.println("status=" + System.getProperty("starsector.prepatcher.status"));
-    System.out.println("legacyPreloaded=" + System.getProperty("starsector.prepatcher.test.legacyFrPreloaded"));
   }
 }

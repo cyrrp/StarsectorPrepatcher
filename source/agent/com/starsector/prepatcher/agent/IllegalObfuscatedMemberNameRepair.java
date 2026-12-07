@@ -5,7 +5,7 @@ import java.util.Set;
 /**
  * Repairs illegal obfuscator member names before Java 27 parses a game class.
  *
- * <p>Vanilla game bytes and the bytes returned by the legacy Faster Rendering loader contain
+ * <p>Vanilla game bytes contain
  * names such as {@code while.new}. Java 17 accepted them when verification was disabled; Java 27
  * rejects them in the class-file parser. The replacement is deliberately performed directly in
  * CONSTANT_Utf8 entries: a dot becomes an underscore, so indices, lengths, descriptors, frames,

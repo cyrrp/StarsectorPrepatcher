@@ -18,7 +18,7 @@ public final class CampaignSnapshotReuse implements StructuredPatch<CampaignSnap
 
   @Override
   public Match<Plan> match(ClassNode node) {
-    String methodDesc = "(FLcom/fs/starfarer/util/A/new;)V";
+    String methodDesc = "(FLcom/fs/starfarer/util/oOOO/new;)V";
     String hookDesc = "(Ljava/util/Collection;)Ljava/util/List;";
     AllocationSpec advanceSnapshots = new AllocationSpec("java/util/ArrayList", "(Ljava/util/Collection;)V",
         "borrowLocationAdvanceSnapshot", hookDesc, 3);

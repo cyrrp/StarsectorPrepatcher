@@ -23,10 +23,10 @@ import com.starsector.prepatcher.agent.aotd.AoTDDetachedCargoContextTransformer;
 
 /** Exact structural coverage for Cargo skip/local guard and global fallback. */
 public final class AoTDDetachedCargoContextTransformerTest {
-  private static final String TARGET = "com/fs/starfarer/campaign/ui/class";
+  private static final String TARGET = "com/fs/starfarer/campaign/ui/o0OO";
   private static final String ENTRY = TARGET + ".class";
   private static final String CTOR_DESC =
-      "(Lcom/fs/starfarer/campaign/ui/class$Oo;" + "Lcom/fs/starfarer/api/campaign/SectorEntityToken;"
+      "(Lcom/fs/starfarer/campaign/ui/o0OO$Oo;" + "Lcom/fs/starfarer/api/campaign/SectorEntityToken;"
           + "Lcom/fs/starfarer/campaign/command/OutpostListPanel$Oo;" + "Lcom/fs/starfarer/campaign/fleet/CargoData;"
           + "Ljava/lang/String;Lcom/fs/starfarer/coreui/_$o;" + "Lcom/fs/starfarer/ui/U;)V";
   private static final String RUNTIME = "com/fs/starfarer/api/StarsectorPrepatcherUiEconomyRuntime";

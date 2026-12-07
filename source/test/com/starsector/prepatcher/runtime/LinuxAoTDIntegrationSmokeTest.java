@@ -9,18 +9,13 @@ import java.util.List;
 /** Real fork JAR in a child mod loader, real Linux game/runtime in the parent. */
 public final class LinuxAoTDIntegrationSmokeTest {
   public static void main(String[] args) throws Exception {
-    boolean legacyFr = args.length > 0 && "--legacy-fr-script-loader".equals(args[0]);
     List<URL> jars = new ArrayList<>();
-    for (int index = legacyFr ? 1 : 0; index < args.length; index++) {
-      jars.add(Path.of(args[index]).toUri().toURL());
+    for (String argument : args) {
+      jars.add(Path.of(argument).toUri().toURL());
     }
     ClassLoader parent = ClassLoader.getSystemClassLoader();
     URL[] urls = jars.toArray(URL[]::new);
-    URLClassLoader selectedLoader = legacyFr
-        ? (URLClassLoader) Class.forName("com.genir.renderer.loaders.ScriptClassLoader")
-            .getConstructor(URL[].class, ClassLoader.class).newInstance(urls, parent)
-        : new URLClassLoader(urls, parent);
-    try (URLClassLoader modLoader = selectedLoader) {
+    try (URLClassLoader modLoader = new URLClassLoader(urls, parent)) {
       // Ownership proof must work before the runtime handshake, without eagerly
       // loading/initializing SchedulerBridge from inside a transformer.
       String constructionName = "data.kaysaar.aotd.tot.industries.AoTDConstructionSite";

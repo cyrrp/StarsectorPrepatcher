@@ -2,7 +2,6 @@ package com.starsector.prepatcher.agent;
 
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
-import java.lang.management.ManagementFactory;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,7 +28,7 @@ import com.starsector.prepatcher.agent.uieconomy.VanillaDetachedCargoEconomyCont
 import com.starsector.prepatcher.agent.uieconomy.VanillaMarketOpenLocalizationContractTransformer;
 
 public final class PrepatcherAgent {
-  public static final String VERSION = "0.18.9";
+  public static final String VERSION = "0.19.0";
   private PrepatcherAgent() {}
 
   public static void premain(String agentArgs, Instrumentation instrumentation) {
@@ -40,7 +39,6 @@ public final class PrepatcherAgent {
     PrepatcherLog.info("StarsectorPrepatcher " + VERSION + " javaagent starting");
     PrepatcherLog.info("Agent JAR: " + agentJar);
     PrepatcherLog.info("Mod root: " + modRoot);
-    warnIfStandalonePresentationAgentPresent();
 
     try {
       Path configPath = resolveConfigPath(agentArgs, modRoot);
@@ -177,10 +175,9 @@ public final class PrepatcherAgent {
 
       OrderedTransformerPipeline pipeline = createOrderedPipeline(config, runtimeLoader, modRoot,
           presentationMarkerLoaded, syntheticCargoEconomySkipEnabled, marketOpenContextEnabled, syntheticCargoUiEnabled,
-          directObserverEnabled, compatibilityRoute.usesPredefineBridge(),
+          directObserverEnabled,
           compatibilityRoute.repairsIllegalNamesInAgentPipeline());
       instrumentation.addTransformer(pipeline, false);
-      compatibilityRoute.armBridge(pipeline);
       System.setProperty("starsector.prepatcher.status", "transformer-installed");
       if (presentationMarkerLoaded) {
         PrepatcherLog.info("Ordered transformer pipeline installed; its presentation"
@@ -205,7 +202,7 @@ public final class PrepatcherAgent {
   static OrderedTransformerPipeline createOrderedPipeline(PrepatcherConfig config, ClassLoader runtimeLoader,
       Path modRoot, boolean presentationMarkerLoaded, boolean syntheticCargoEconomySkipEnabled,
       boolean marketOpenContextEnabled, boolean syntheticCargoUiEnabled, boolean directObserverEnabled,
-      boolean predefineBridgeRoute, boolean repairIllegalNamesInAgentPipeline) {
+      boolean repairIllegalNamesInAgentPipeline) {
     List<OrderedTransformerPipeline.Stage> stages = new ArrayList<>();
     stages.add(new OrderedTransformerPipeline.Stage("AoTD economy completion",
         new AoTDEconomyRestoreCompletionTransformer(config.aotdEconomyRestoreCoordination, runtimeLoader)));
@@ -239,8 +236,7 @@ public final class PrepatcherAgent {
         new AoTDDetachedCargoContextTransformer(syntheticCargoUiEnabled, runtimeLoader)));
     stages.add(new OrderedTransformerPipeline.Stage("direct-market observer", directObserverEnabled
         ? new DirectMarketObserveTransformer(config, runtimeLoader, modRoot) : new NoOpTransformer()));
-    return new OrderedTransformerPipeline(stages, runtimeLoader, predefineBridgeRoute,
-        repairIllegalNamesInAgentPipeline);
+    return new OrderedTransformerPipeline(stages, repairIllegalNamesInAgentPipeline);
   }
 
   private static final class NoOpTransformer implements ClassFileTransformer {
@@ -311,21 +307,11 @@ public final class PrepatcherAgent {
     for (Class<?> loaded : instrumentation.getAllLoadedClasses()) {
       String internalName = GameNamespace.current().canonicalName(loaded.getName().replace('.', '/'));
       if (!startupAuditTargets.contains(internalName)) continue;
-      ClassLoader expectedLoader = runtimeLoader;
-      if (PrepatcherTransformer.SOUND.equals(internalName) && runtimeLoader != null
-          && runtimeLoader.getParent() != null) {
-        // Vanilla owns sound.Sound in the system loader; FR keeps it
-        // in that custom loader's parent. Ignore unrelated duplicate
-        // names, but fail closed if the actual enabled target is late.
-        ClassLoader actual = loaded.getClassLoader();
-        if (actual == runtimeLoader || actual == runtimeLoader.getParent()) return loaded;
-        continue;
-      }
       if (ReadOnlyUiEconomyStepTransformer.NEX_MARKET_CMD.equals(internalName)) {
         if (ReadOnlyUiEconomyStepTransformer.isSameOrChildLoader(loaded.getClassLoader(), runtimeLoader)) return loaded;
         continue;
       }
-      if (loaded.getClassLoader() == expectedLoader) return loaded;
+      if (loaded.getClassLoader() == runtimeLoader) return loaded;
     }
     return null;
   }
@@ -388,25 +374,6 @@ public final class PrepatcherAgent {
         : loader.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(loader));
     PrepatcherLog.warn("Target class was already loaded " + phase + "; no bytecode patches registered: "
         + target.getName() + " (loader=" + loaderName + ")");
-  }
-
-  private static void warnIfStandalonePresentationAgentPresent() {
-    try {
-      for (String argument : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
-        String normalized = argument.toLowerCase(java.util.Locale.ROOT);
-        if (!normalized.startsWith("-javaagent:") || !normalized.contains("fastforwardpresentationpatch")) {
-          continue;
-        }
-        System.setProperty("starsector.prepatcher.presentationStandaloneAgent", "detected");
-        PrepatcherLog.warn("A standalone FastForward Presentation Patch javaagent is also"
-            + " configured. Remove that entry: its patches are integrated into"
-            + " StarsectorPrepatcher and running both agents is unsupported.");
-        return;
-      }
-    } catch (Throwable failure) {
-      PrepatcherLog.warn("Could not inspect JVM arguments for a duplicate standalone"
-          + " FastForward Presentation Patch agent: " + failure);
-    }
   }
 
   private static Path locateAgentJar() {

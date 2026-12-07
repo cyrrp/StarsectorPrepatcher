@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset PREPATCHER_ARGS  # Each fixture supplies its own Mikohime argument file.
 MOD_ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 source "$MOD_ROOT/scripts/common.sh"
 fixture="$(mktemp -d /tmp/prepatcher-shell.XXXXXX)"
@@ -26,7 +27,13 @@ STARSECTOR_ROOT="$flat" bash "$flat/mods/Test Mod/StarsectorPrepatcher.sh" > "$f
 # an accidental javac/jar requirement in the runtime helper.
 mkdir -p "$fixture/runtime/bin"
 for utility in java dirname mkdir mktemp awk rm; do
-  ln -s "$(command -v "$utility")" "$fixture/runtime/bin/$utility"
+  if [[ $OSTYPE == msys ]]; then
+    # MSYS executable symlinks can change DLL/JRE lookup. Execute the real installed binary.
+    printf '#!%s\nexec %q "$@"\n' "$BASH" "$(command -v "$utility")" > "$fixture/runtime/bin/$utility"
+    chmod +x "$fixture/runtime/bin/$utility"
+  else
+    ln -s "$(command -v "$utility")" "$fixture/runtime/bin/$utility"
+  fi
 done
 JAVA_HOME="$fixture/runtime" PATH="$fixture/runtime/bin" STARSECTOR_ROOT="$flat" \
   "$BASH" "$flat/mods/Test Mod/StarsectorPrepatcher.sh" > "$fixture/jre-only.log" 2>&1
@@ -46,7 +53,9 @@ if STARSECTOR_ROOT="$flat" bash "$flat/mods/Test Mod/StarsectorPrepatcher.sh" --
   echo 'Launcher accepted an agent after its insertion point' >&2; exit 1
 fi
 mkdir -p "$fixture/outside"
-ln -s "$fixture/outside" "$flat/mods/Test Mod/.build"
+printf '%s\n' '-classpath .' '-version' > "$flat/Miko_Simple.txt"
+MSYS=winsymlinks:nativestrict ln -s "$fixture/outside" "$flat/mods/Test Mod/.build"
+[[ -L "$flat/mods/Test Mod/.build" ]]
 if STARSECTOR_ROOT="$flat" bash "$flat/mods/Test Mod/StarsectorPrepatcher.sh" --check > "$fixture/symlink.log" 2>&1; then
   echo 'Accepted symlinked build directory' >&2; exit 1
 fi

@@ -18,7 +18,7 @@ public final class PlatformNamespaceIsolationTest {
     };
     OrderedTransformerPipeline pipeline = new OrderedTransformerPipeline(
         List.of(new OrderedTransformerPipeline.Stage("platform isolation", stage)),
-        ClassLoader.getSystemClassLoader(), false, true);
+        true);
     // Deliberately unparseable input proves that no ASM/version check is involved.
     byte[] bytes = {0};
     for (ClassLoader loader : new ClassLoader[] {null, ClassLoader.getPlatformClassLoader()}) {

@@ -17,7 +17,7 @@ public final class HyperspacePatches {
   public static final String BASE_TILED = "com/fs/starfarer/api/impl/campaign/terrain/BaseTiledTerrain";
   public static final String HYPER_TERRAIN = "com/fs/starfarer/api/impl/campaign/terrain/HyperspaceTerrainPlugin";
   public static final String AUTOMATON = "com/fs/starfarer/api/impl/campaign/terrain/HyperspaceAutomaton";
-  public static final String STARFIELD = "com/fs/starfarer/combat/OOOo";
+  public static final String STARFIELD = "com/fs/starfarer/combat/o00O";
   public static final List<String> TARGET_CLASSES = List.of(BASE_TILED, HYPER_TERRAIN, AUTOMATON, STARFIELD);
 
   private HyperspacePatches() {}

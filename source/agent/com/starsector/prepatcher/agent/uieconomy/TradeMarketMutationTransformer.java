@@ -21,7 +21,7 @@ import com.starsector.prepatcher.agent.patch.StructuralMismatchException;
  * whenever transaction inspection or the targeted refresh cannot be proven safe.
  */
 public final class TradeMarketMutationTransformer implements ClassFileTransformer {
-  public static final String TARGET = "com/fs/starfarer/campaign/ui/class";
+  public static final String TARGET = "com/fs/starfarer/campaign/ui/o0OO";
 
   private final boolean enabled;
   private final ClassLoader runtimeLoader;

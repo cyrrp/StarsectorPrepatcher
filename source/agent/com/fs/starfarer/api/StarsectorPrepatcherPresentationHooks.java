@@ -83,7 +83,7 @@ public final class StarsectorPrepatcherPresentationHooks {
 
     private static MethodHandle resolve() {
       try {
-        Class<?> type = Class.forName("com.fs.starfarer.campaign.ui.oOO0", false,
+        Class<?> type = Class.forName("com.fs.starfarer.campaign.ui.k", false,
             StarsectorPrepatcherPresentationHooks.class.getClassLoader());
         Method method = type.getDeclaredMethod("new", float.class);
         method.trySetAccessible();

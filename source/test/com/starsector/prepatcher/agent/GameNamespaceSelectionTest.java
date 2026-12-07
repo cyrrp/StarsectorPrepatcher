@@ -26,23 +26,28 @@ public final class GameNamespaceSelectionTest {
                     .collect(Collectors.toSet());
             if (!files.equals(expected)) throw new AssertionError("Unexpected namespace table inventory: " + files);
             GameNamespaceDetector.TableSource tables = id -> jar.getInputStream(jar.getJarEntry(PREFIX + id + ".tsv"));
-            check(tables, "windows-0.98a-RC8", OWNER, "Object/String");
-            check(tables, "linux-0.98a-RC8", OWNER, "Object/E");
-            check(tables, "windows-0.98.5a-RC8", OWNER, "OoOO/D");
-            check(tables, "linux-0.98.5a-RC8", OWNER, "B/D");
-            check(tables, null, OWNER, "Unrecognized");
-            check(tables, null, OWNER, "Object/E", "B/D");
-            check(tables, null, OWNER);
-            check(tables, null, "foreign/CombatEngine", "Object/String");
-            check(id -> tables.open("linux-0.98a-RC8"), null, OWNER, "Object/E");
+            check(tables, "windows-0.98.5a-RC9", OWNER, "A/super", "B/D");
+            check(tables, "linux-0.98.5a-RC9", OWNER, "A/A", "OoOO/D");
+            check(tables, null, OWNER, "A/oOOO", "OoOO/D"); // Windows RC8
+            check(tables, null, OWNER, "super/oOOO", "B/D"); // Linux RC8
+            check(id -> new ByteArrayInputStream(("C\tcom/fs/starfarer/combat/B/D\tcom/fs/starfarer/combat/B/D\n"
+                    + "C\tcom/fs/starfarer/combat/A/super\tcom/fs/starfarer/combat/A/super\n")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8)), null, OWNER, "A/super", "B/D");
+            check(tables, null, OWNER, "A/A", "B/D");
+            check(tables, null, OWNER, null, "B/D");
+            check(tables, null, OWNER, "A/super", "B/D", "OoOO/D");
+            check(tables, null, OWNER, "A/super");
+            check(tables, null, "foreign/CombatEngine", "A/super", "B/D");
         }
         System.out.println("OK namespace selection " + actual + ", shipped tables, ambiguous and unknown probes");
     }
 
     private static void check(GameNamespaceDetector.TableSource tables, String expected, String owner,
-            String... results) throws IOException {
+            String map, String... results) throws IOException {
         ClassWriter writer = new ClassWriter(0);
         writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, owner, null, "java/lang/Object", null);
+        if (map != null) writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "getCombatMap",
+                "()Lcom/fs/starfarer/combat/" + map + ";", null, null).visitEnd();
         for (String result : results) {
             writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "getResults",
                     "()Lcom/fs/starfarer/combat/" + result + ";", null, null).visitEnd();

@@ -15,8 +15,8 @@ mutable-буферы или меняют bytecode. Его цель — лови�
 profiles, license, player README files, log-directory guidance, and installation/launch
 scripts with their runtime helper. Source, tests, build/verification/release tools,
 development dependencies, internal documentation and demonstration media stay in the repository.
-The Windows launcher exposes installation, removal and help; developers invoke build and
-verification scripts directly from a source checkout.
+The Windows launcher exposes installation, removal and help; developers invoke the builder and
+verification runner directly from a source checkout.
 
 The source `SHA256SUMS.txt` must pass before packaging. Root-level generated
 `StarsectorPrepatcher-*.zip` and `.zip.sha256` outputs are excluded from source inputs in both
@@ -37,26 +37,23 @@ Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-instal
 The isolated fixtures must cover original Mikohime install/reinstall/uninstall, persistent
 generator output and agent order, backups, foreign agents, all three supported quoting forms,
 and rejection of missing or unknown original layouts before any selected file is written.
-For Gaius native integration, cover monolithic and modular generators, absent generated files,
+For modular Gaius v0.8.3, cover the upstream generator, absent generated files,
 enabled/disabled agents, another selected mod folder, and a stale `DefaultVM`. Installation
 and removal must return guidance without modifying or backing up any Mikohime files.
 Combined targets and `All` must still process Vanilla/FasterRendering, preserving other agents.
 Use the `GaiusConfigurator` string-array parameter when invoking the script from PowerShell
 to include locally downloaded upstream `Configure_Me.cmd` files in the same preservation matrix.
 No fixture executes Java, the installed game's generator, or a downloaded upstream script.
-Original fixtures also cover a merged FR agent/runtime JAR, with and without a stale split
-agent beside it: install/reinstall/regeneration must retain exactly one `fr.jar` agent before
+Original fixtures cover the merged FR agent/runtime JAR. Regeneration must retain exactly one `fr.jar` agent before
 Prepatcher, preserve foreign agents/memory, and leave FR disabled when the user selected that.
 
 ## Linux native gate
 
-Release coverage includes clean Windows/Linux 0.98a-RC8 and 0.98.5a-RC8 JARs.
+Release coverage includes clean Windows and Linux 0.98.5a-RC9 JARs.
 For each supported Windows/Linux JAR check the exact namespace ID in the builder and running agent.
-At RC rollover, exercise the superseded RCs as negative inputs and verify the exact table inventory
-in the player agent. Exercise an unknown result type, overlapping matches, a wrong or missing probe,
-and the no-game JVM path.
+Require the sole Linux RC9 table. Reject both superseded RC8 builds, wrong or missing declarations of either probe, unknown return types and ambiguous pairs. Exercise the no-game JVM path.
 Both builders detect the native namespace and create a private canonical compilation view.
-The Windows verifier runs its complete existing suite on that view, then
+The verifier runs the complete canonical suite, then
 `NativeNamespaceCompatibilityTest` on the original JARs and an actual-agent
 `NativeRuntimeLinkageSmokeTest` with a classpath containing only native game JARs.
 `COMPATIBILITY_JAVA` can select an installed Java 27+ executable independently of the game directory.
@@ -68,15 +65,13 @@ require preservation of their member spellings. In particular, `Ship.initSlotCov
 retain every native call after `shipAdvanceScratch` commits; resolving target descriptors
 alone does not prove linkage of method bodies. Keep the plain Java 17 case with dotted names.
 
-`GameUpdateBehaviorTest`, invoked by the structural gate on both versions, executes real isolated
+`GameUpdateBehaviorTest`, invoked by the structural gate on RC9, executes real isolated
 `Memory.advance` bodies for empty, data-only, expiry, requirement and paused cases and compares raw
 and transformed results. It also executes `BaseTiledTerrain.render/isTileVisible` with square,
 wide and tall arrays and short/oversized viewports; both the viewport-height calculation and the
 comparison/assignment clamp must agree. Only the graphics call is stubbed; no GL context is opened.
 Loading/save tests cover leading, repeated and interior BOMs, CR normalization, stream closure and
-read errors while retaining the old reader's BOM behavior. New rules parsing keeps all nine sites.
-For a script runner with no INFO cost, require `NOT_NEEDED`, unchanged bytes and no hook or marker;
-foreign hooks/markers and reintroduced INFO cost must never receive that status.
+read errors, including the native removal of one leading BOM. Rules parsing must retain all nine sites.
 `ParticleArrayCleanupCompatibilityTest` checks byte/counter preservation, repeat handling,
 changed increments, static field drift, foreign ownership and changed calls, plus revalidation
 of the absence contract after a later mutation. Supplying the real current FR JAR exercises its
@@ -87,11 +82,11 @@ Release validation uses clean official Windows/Linux game JARs. On Windows,
 on Linux it selects the flat game directory. Installed modpack-modified core JARs are
 outside this release's validation scope. Synthetic mutation/negative fixtures remain required.
 
-Run `STARSECTOR_ROOT=/path/to/starsector JAVA_HOME=/path/to/jdk bash verify-linux.sh`
-against native Linux JARs and a generated Mikohime/FR argument file. `verify-structural.sh`
-dispatches to the same gate when its bytecode probe detects Linux. `REFERENCE_JAVA` selects
-Java 17 for canonical structural fixtures; the installed Java/FR chain is used separately
-for native agent smoke tests. `AOTD_TOOLBOX_JAR` selects the real maintained fork JAR.
+Run `java tools/Verify.java` from the checkout with a JDK and built agent/bootstrap JARs.
+The runner detects the game namespace, regenerates the Linux compile view under
+`.build/canonical-core` and writes reports to `.build/reports`. `REFERENCE_JAVA` selects
+Java 17 for reference tests. The Linux native launcher checks use the installed Mikohime/FR
+argument file with Java 27+. Run `java tools/Verify.java --help` for artifact overrides.
 
 Required checks are native/canonical roundtrip, the complete ordered patch pipeline,
 native identity, ASM verification, idempotence, rollback and mandatory name-repair preservation;
@@ -99,7 +94,7 @@ runtime payload/target linkage on Java 28 + FR; and DOM/SAX/XML transformer plus
 import/export/flush with no pipeline failures. Platform isolation must also reject unparseable
 input before any patch stage, using bootstrap/platform ownership instead of package names.
 Control-plane isolation must reject the agent's own loader/CodeSource pair before parsing or
-transaction initialization, including a legacy FR predefine entry. Foreign and unknown code
+transaction initialization. Foreign and unknown code
 sources in that same parent loader must still reach the pipeline.
 
 When the real AoTD fork is supplied, run its existing structural/behavior contract tests and
@@ -108,9 +103,6 @@ The native smoke parent classpath must exclude test-only AoTD stub classes. A mi
 must be reported as untested, never as supported by the core-only gate.
 The construction ownership regression includes encoded file URLs and legacy FR JAR-root URLs
 with literal spaces, plus signs and Unicode paths, with foreign-archive and JAR-entry negatives.
-With the legacy FR loader, run the real child-loader smoke in `--legacy-fr-script-loader` mode:
-the construction patch must apply before handshake, followed by `0xfff` negotiation and the
-exactly-once restore callback. The parent classpath must still exclude test-only AoTD stubs.
 
 Shell checks cover flat Linux and split Windows layouts, spaces in paths, LF scripts, Java
 argument parsing, agent order, unchanged Mikohime settings and safe build cleanup. Build and
@@ -220,45 +212,17 @@ explicit special policy must fail this gate.
 
 ## Java 17/27 и Faster Rendering
 
-Release gate выполняется на Java 17 и на **любом установленном рантайме с feature ≥ 27** —
-`JavaCompatibilityRoute` разделяет маршруты именно по этому порогу, а не по конкретной сборке, и
-гейт выбирает первый подходящий `jdk-*` в корне игры. Привязка к точной Miko Java `27+22` снята:
-игроки давно на 28, и проверяется то, что у них стоит.
-
-Обязательны два реальных subprocess-сценария: обычный Prepatcher без FR и `fr.agent.jar →
-Prepatcher` с текущим `fr.jar`. Третий, legacy `AppClassLoader + Prepatcher`, выполняется **только
-если legacy-раскладка действительно установлена** — то есть внутри `fr.jar` лежит
-`com/genir/renderer/loaders/AppClassLoader.class`. На современной поставке FR такого класса нет, и
-сценарий печатает `SKIPPED` с указанием причины. Поддержка старого FR не снимается и код её не
-теряет; снимается требование проверять её там, где её нечем проверить. Если на старую раскладку
-пожалуются, сценарий вернётся к обязательным.
+Run the structural suite on Java 17 and the compatibility subprocesses on an installed Java 27+ runtime. Use `COMPATIBILITY_JAVA` to select the executable and `FR_JAR` to supply the real merged Faster Rendering v1.0.8 JAR. Run both vanilla and FR-before-Prepatcher configurations.
 
 Проверяются выбранный профиль, порядок единого pipeline, все presentation/structural targets,
 отсутствие нелегальных method names, загрузка `CampaignState` и полная verification-загрузка
 Local Resources.
 
-No-FR gate использует эффективные JVM arguments без `fr.agent.jar`, legacy system loader и
-`fr.jar` в classpath. Он обязан выбрать `JAVA27_STANDARD`, загрузить все 24 presentation targets и
-оба Local Resources patches с `-Xverify:all`. Отдельный classification test проверяет новый FR по
-имени и по `Premain-Class`, legacy loader, конфликт обоих маршрутов, agent после Prepatcher,
-осиротевший `fr.jar` в classpath и duplicate Prepatcher.
+Require `JAVA27_STANDARD` in the vanilla subprocess and `FR_AGENT_CHAIN` with the merged JAR. Check manifest-based FR detection, duplicate Prepatcher, a later agent and an orphaned FR classpath entry. Verify vanilla constant-pool repair on real and synthetic classes, including declaration/reference agreement and idempotence.
 
-Для `JAVA27_STANDARD` и legacy FR отдельно проверяется общий length-preserving constant-pool
-repair: реальный `CampaignState`, согласованная synthetic declaration/reference, неизменность всех
-байтов вне точного UTF8-имени, identity-idempotence и отказ на повреждённом class file.
+Exercise the real trade and market overview classes on Java 17, vanilla Java 27 and FR-repaired input. Check field identity and descriptor, idempotence, ASM verification and rollback after damage to the later Cargo stage.
 
-UI market alias gate дополнительно использует настоящие `campaign.ui.class` и `marketinfo.s` в
-четырёх формах pipeline: raw Java 17, repair внутри `JAVA27_STANDARD`, уже исправленные bytes
-`FR_AGENT_CHAIN` и pre-define вызов `FR_PREDEFINE_BRIDGE`. Для обоих полей проверяются raw/repaired
-alias, точный descriptor, неоднозначность, неизвестное имя, idempotence и `BasicVerifier`. Trade
-обязательно проходит в порядке `Trade mutation → AoTD detached-cargo context`; повреждение поздней
-Cargo surface откатывает оба маркера к совместимому входу pipeline.
-
-Agent probe имеет отрицательные fixtures: FR заявлен, но ничего не меняет; зарегистрирован после
-Prepatcher; исправляет только declaration без call; либо повреждает тело класса. Каждый случай
-обязан завершить JVM до игровых targets со статусом `fatal-incompatible-java-route`. Legacy route
-проверяется как для ещё не загруженного `ClassTransformer`, так и через retransformation; ошибка
-handshake обязана удалить property/временный transformer и восстановить исходный класс.
+Negative subprocesses cover a configured no-op agent, wrong order, a declaration-only repair and a corrupted method body. Require startup failure before game targets load.
 
 Для `localResourcesTooltipSnapshot` gate требует ровно один `F_SAME` сразу после fallback label,
 неизменённые locals/stack, совместные postconditions обоих Local Resources patches, idempotent
@@ -267,8 +231,8 @@ Package gate дважды собирает JAR каждым build script и ср
 private ASM, `META-INF/LICENSES/ASM.txt`, и не должно быть `jdk/internal/org/objectweb/asm`,
 `org/objectweb/asm`, `module-info.class`, чужих manifests или signatures.
 
-Miko install/reinstall/uninstall тестируется для обоих layouts FR. Проверяются backups, rollback
-при ошибке, завершающие переводы строк, отсутствие duplicate agents и `spp.dump.campaignState`,
+Miko install/reinstall/uninstall тестируется без FR и с объединённым `fr.jar`. Проверяются backups, rollback
+при ошибке, завершающие переводы строк, отсутствие duplicate agents и legacy `AppClassLoader`,
 порядок остальные agents → FR → Prepatcher → classpath и сохранение реального `%ERRORLEVEL%` в
 `Miko_Rouge.bat`. Финальный игровой запуск не завершается автоматизацией: она только читает log,
 а процесс завершает пользователь либо он заканчивается сам.
@@ -295,7 +259,6 @@ Miko install/reinstall/uninstall тестируется для обоих layout
 | Failed-cache storm | failed build не memoize-ится и повторяет allocation/full scan каждый вызов | malformed/custom объект многократно вызывает path; build выполняется ограниченно, fallback остаётся полным |
 | Encoding/platform drift | `javac` использует системную code page; PowerShell содержит bash syntax; проверка шла на другой JDK | explicit UTF-8, parser/syntax check для каждого script, полный прогон на целевом JDK 17 и ОС |
 | Loader constraint violation | typed hook и target определены sibling/child classloader'ами и имеют разные копии `com.fs.*` | payload определяется через game-loader lookup; hooks, API и targets имеют identity-equal loader; wrong-loader target получает `SKIPPED_LOADER` без изменения bytes |
-| FR resolver drift | payload больше не может разрешить `PrepatcherConfig`/`PrepatcherLog` через fallback FR `AppClassLoader` → `JavaAgentLoader` | FR smoke выполняет bridge configuration и runtime logging; install failure происходит до регистрации transformer; остаточная связь явно учитывается до перехода на полностью JDK-only boundary |
 
 ## Обязательные review gates
 
@@ -343,7 +306,7 @@ Review не считается завершённым без следующих 
   на `ACONST_NULL`; в `Ship.advance(F)V` аналогично меняется receiver `Set.add`. Оба candidate
   должны пройти `BasicVerifier`, получить точный structural refusal из `match` и сохранить
   serialized bytes. Positive controls подтверждают read-only match исходного класса, успешные
-  mutate/verify и полный already-applied state. Эти проверки обязательны под `verify-structural.sh`.
+  mutate/verify и полный already-applied state. Эти проверки обязательны под `java tools/Verify.java`.
 - exact-count verifier: один missing/unchanged/duplicate target обязан завершать процесс ненулевым кодом;
 - lifecycle GC: несколько load/reset generations, reentrant reset, normal/exceptional unwind и GC без
   «лечащего» обращения к cache;
@@ -351,29 +314,28 @@ Review не считается завершённым без следующих 
 - TTL tests с mutation непосредственно после build и на boundary истечения;
 - repeated malformed/failure test, подтверждающий bounded rebuild/allocation rate;
 - documentation consistency: строгий `X.Y.Z` совпадает в `mod_info.json`, agent sources и
-  manifests; changelog упорядочен, все актуальные документы достижимы от README, ссылки целы,
+  manifests; changelog упорядочен, текущий выпуск ссылается на свой отчёт, относительные ссылки целы,
   а `SHA256SUMS.txt` полностью покрывает поставляемое дерево и совпадает с его содержимым;
 - agent JAR содержит все top-level/nested entries `com/fs/starfarer/api/StarsectorPrepatcher*`, а
   control plane не имеет typed-ссылок, которые заставят agent loader определить payload;
-- loader harness подтверждает vanilla и FR-like topology: payload/API/targets принадлежат одному
-  system/game loader, premain control code — отдельному agent loader; wrong-loader negative case
+- проверки vanilla и объединённого FR подтверждают общий defining loader для payload, API и targets. Отдельная проверка с несовместимым loader
   оставляет bytes без изменений и публикует `SKIPPED_LOADER`;
 - packaged startup использует один `StarsectorPrepatcherAgent.jar`: presentation transformer
   зарегистрирован перед structural transformer, presentation hooks входят в тот же game-loader
   payload, отдельной FFP `-javaagent` записи или второго runtime нет;
 - structural test `sound.Sound` подтверждает exact inline suppression, отсутствие helper
   `INVOKESTATIC` и полную postcondition/idempotency marker;
-- полный `verify-structural` на целевой Java 17; PowerShell parser check и POSIX shell syntax check;
+- полный `java tools/Verify.java` на целевой Java 17; PowerShell parser check и POSIX shell syntax check;
 - startup/activity smoke на чистых игровых JAR целевой платформы и поддерживаемом Java/FR-маршруте.
 
 Численное performance-заявление делается только после этих gates и одинакового A/B-прогона. Если
 какой-либо gate временно неприменим, патч остаётся experimental/disabled by default. Исключение
 допустимо только по явному решению владельца релиза, при наличии отдельного kill switch и записи
-причины/остаточного риска в отчёте соответствующего выпуска из [`releases/`](releases/0.18.4.md).
+причины/остаточного риска в отчёте соответствующего выпуска из [отчётов о выпусках](releases/0.19.0.md).
 
 ## Матрица запуска vanilla и Faster Rendering
 
-Loader harness необходим, но не заменяет запуск настоящего `fr.jar`. Перед merge/release нужно
+После автоматической проверки с объединённым `fr.jar` перед merge/release нужно
 проверить одну и ту же mod-сборку и порядок agents как минимум в двух режимах:
 
 1. Vanilla: root `vmparams`, запуск обычного launcher.
@@ -406,7 +368,7 @@ types, `SKIPPED_LOADER`, неожиданный structural status, опреде�
 ## Временно отключённые startup-патчи
 
 `patch.loadingTextReader` и `patch.startupLogAggregation` имеют подтверждённую регрессию запуска
-миссий в текущей modded-сборке. В `0.7.1` оба переключателя установлены в `false` во всех
+миссий в текущей modded-сборке. Оба переключателя установлены в `false` во всех
 поставляемых профилях: default, safe, aggressive и debug. Их реализация и тестовые сценарии сохранены для
 отдельной диагностики, но повторное включение в поставляемом профиле запрещено до изоляции причины,
 исправления и нового startup/mission B-прогона каждого патча по отдельности.

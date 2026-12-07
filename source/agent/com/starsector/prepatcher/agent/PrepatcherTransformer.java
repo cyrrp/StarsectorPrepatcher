@@ -102,13 +102,13 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   static final String PUNITIVE_PLAYER_SHARE_PATCH_ID = "punitivePlayerShareLocalCache";
 
 
-  public static final String H = "com/fs/starfarer/coreui/A/H";
-  public static final String A = "com/fs/starfarer/coreui/A/A";
-  public static final String Z = "com/fs/starfarer/coreui/A/Z";
+  public static final String H = "com/fs/starfarer/coreui/oOOO/H";
+  public static final String A = "com/fs/starfarer/coreui/oOOO/A";
+  public static final String Z = "com/fs/starfarer/coreui/oOOO/OoooOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO";
   public static final String EVENTS = "com/fs/starfarer/campaign/comms/v2/EventsPanel";
   public static final String CAMPAIGN_STATE = "com/fs/starfarer/campaign/CampaignState";
   public static final String CAMPAIGN_ENGINE = "com/fs/starfarer/campaign/CampaignEngine";
-  public static final String COURSE_WIDGET = "com/fs/starfarer/coreui/A/O0Oo";
+  public static final String COURSE_WIDGET = "com/fs/starfarer/coreui/oOOO/V";
   public static final String STRATEGIC_MODULE = "com/fs/starfarer/campaign/ai/StrategicModule";
   public static final String JUMP_POINT = "com/fs/starfarer/campaign/JumpPoint";
   public static final String JUMP_DESTINATION = "com/fs/starfarer/api/campaign/JumpPointAPI$JumpDestination";
@@ -161,13 +161,12 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   public static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
   public static final String DYNAMIC_PARTICLE_GROUP = "com/fs/graphics/particle/DynamicParticleGroup";
   public static final String LOADING_UTILS = "com/fs/starfarer/loading/LoadingUtils";
-  public static final String SCRIPT_STORE_RUNNER = "com/fs/starfarer/loading/scripts/ScriptStore$3";
   public static final String RULES = "com/fs/starfarer/campaign/rules/Rules";
   public static final String SPEC_STORE = "com/fs/starfarer/loading/SpecStore";
   public static final String TEXTURE_LOADER = "com/fs/graphics/TextureLoader";
   public static final String SOUND = "sound/Sound";
   public static final String PROGRESS_INPUT =
-      "com/fs/starfarer/util/oOoOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO";
+      "com/fs/starfarer/util/void";
   public static final String PROGRESS_OUTPUT = "com/fs/starfarer/util/do";
   public static final String CAMPAIGN_GAME_MANAGER = "com/fs/starfarer/campaign/save/CampaignGameManager";
   public static final String PLANET_SURVEY_PANEL = "com/fs/starfarer/campaign/ui/marketinfo/PlanetSurveyPanel";
@@ -181,7 +180,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       CORE_SCRIPT, ECONOMY, MARKET, BASE_INDUSTRY, COMMODITY_MARKET_DATA, PUNITIVE_EXPEDITION_MANAGER, MILITARY_BASE,
       LIONS_GUARD_HQ, RECENT_UNREST, CONSTRUCTION_QUEUE, COMMODITY_ON_MARKET, LOCAL_RESOURCES_SUBMARKET, REACH_ECONOMY,
       MUTABLE_STAT, MUTABLE_STAT_WITH_TEMP_MODS, INTEL_MANAGER, SHIP, DYNAMIC_PARTICLE_GROUP, LOADING_UTILS,
-      SCRIPT_STORE_RUNNER, RULES, SPEC_STORE, TEXTURE_LOADER, SOUND, PROGRESS_INPUT, PROGRESS_OUTPUT,
+      RULES, SPEC_STORE, TEXTURE_LOADER, SOUND, PROGRESS_INPUT, PROGRESS_OUTPUT,
       CAMPAIGN_GAME_MANAGER, PLANET_SURVEY_PANEL, LUDDIC_PATH_BASE_INTEL, PIRATE_BASE_INTEL, DECIV_TRACKER, PK_CMD,
       HyperspacePatches.BASE_TILED, HyperspacePatches.HYPER_TERRAIN, HyperspacePatches.AUTOMATON,
       HyperspacePatches.STARFIELD);
@@ -215,7 +214,6 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
     if ((!TARGET_CLASSES.contains(className) && !OPTIONAL_TARGET_CLASSES.contains(className))
         || !isTargetEnabled(className))
       return null;
-    // FR child-loads com.fs.* while keeping javaagents in a sibling loader.
     // Never emit a typed hook call unless caller and hook are owned by the
     // exact same loader; a mismatch would otherwise become a late
     // loader-constraint LinkageError at the first invocation.
@@ -357,10 +355,6 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
         envelope.apply(state, "loadingTextReader", config.loadingTextReader, new LoadingTextReader());
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation, new LoadingUtilsStartupLogs());
       }
-      case SCRIPT_STORE_RUNNER ->
-        envelope.apply(state, "startupLogAggregation", config.startupLogAggregation, new StartupInfoBlockSuppression(
-            "] already loaded (perhaps from jar file, or due to a reference from another class), skipping compilation.",
-            1, 2, true, "alreadyLoadedScriptInfo"));
       case RULES -> {
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation,
             new StartupInfoBlockSuppression("Loading rule: ", 1, 3, true, "perRuleInfo"));
@@ -372,17 +366,12 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation, new StartupInfoBlockSuppression(
             "Cleaned buffer for texture %s (using reflection)", 1, 5, true, "textureCleanupInfo"));
       case SOUND -> {
-        // sound.Sound is parent-loaded by Faster Rendering and cannot resolve
-        // the typed runtime installed in FR's child system loader. Removing
-        // this pure INFO block inline preserves the optimization without a
-        // cross-loader helper call. The structural marker remains the source
-        // of ownership/idempotency truth; only the optional runtime counter is
-        // intentionally absent for this one parent-owned target.
+        // Suppress the INFO block inline. The structural marker records application.
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation,
             new StartupInfoBlockSuppression("Loading sound [", 1, 6, false, "soundLoadInfo"));
       }
       case PROGRESS_INPUT -> envelope.apply(state, "saveLoadProgressThrottle", config.saveLoadProgressThrottle,
-          new SaveLoadProgressThrottle("super"));
+          new SaveLoadProgressThrottle("o00000"));
       case PROGRESS_OUTPUT -> envelope.apply(state, "saveLoadProgressThrottle", config.saveLoadProgressThrottle,
           new SaveLoadProgressThrottle("o00000"));
       case CAMPAIGN_GAME_MANAGER -> {
@@ -470,7 +459,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       case SHIP -> config.shipAdvanceScratch;
       case DYNAMIC_PARTICLE_GROUP -> config.particleCleanup;
       case LOADING_UTILS -> config.loadingTextReader || config.startupLogAggregation;
-      case SCRIPT_STORE_RUNNER, SPEC_STORE, TEXTURE_LOADER, SOUND -> config.startupLogAggregation;
+      case SPEC_STORE, TEXTURE_LOADER, SOUND -> config.startupLogAggregation;
       case RULES -> config.startupLogAggregation || config.rulesLiteralParser;
       case PROGRESS_INPUT, PROGRESS_OUTPUT -> config.saveLoadProgressThrottle;
       case CAMPAIGN_GAME_MANAGER -> saveMethodPlanEnabled() || config.saveOutputBufferDedup;

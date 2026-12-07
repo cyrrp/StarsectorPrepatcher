@@ -2,15 +2,9 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Current version: **0.18.9**. Supported game builds: **Starsector 0.98a-RC8 and 0.98.5a-RC8** (Windows/Linux).
-The metadata targets 0.98.5a-RC8; on other supported builds the launcher may show a different patch-version notice.
-For 0.98.5a-RC3 or RC5, use [Prepatcher 0.18.8](https://github.com/cyrrp/StarsectorPrepatcher/releases/tag/v0.18.8).
+Current version: **0.19.0** for **Starsector 0.98.5a-RC9** (Windows/Linux).
 
-[![Unplayable without Prepatcher versus smooth with Prepatcher](https://github.com/kirpoly/StarsectorPrepatcher/raw/HEAD/media/smoothness_comparison.gif)](https://github.com/kirpoly/StarsectorPrepatcher/releases/download/v0.8.0/StarsectorPrepatcher-0.8.0-comparison.webm)
-
-A collection of code optimizations for Starsector internals and selected mods.
-
-If you use Faster Rendering with Starsector 0.98.5a, use version 1.0.0 or later. Regenerate your Mikohime configuration after updating Faster Rendering.
+If you use Faster Rendering, install v1.0.8 with the merged `fr.jar`. Regenerate your Mikohime configuration after updating.
 
 ## Windows installation
 
@@ -26,7 +20,7 @@ If you use Faster Rendering with Starsector 0.98.5a, use version 1.0.0 or later.
 
    Run the included `StarsectorPrepatcher.bat`, choose **Install javaagent**, and select the launch paths you use. It edits vanilla, the separate [Faster Rendering](https://github.com/Halke1986/starsector-render) launcher (`fr.vmparams`), and original Mikohime automatically with timestamped backups. Configure original Mikohime once before installing the agent.
 
-   [Gaius's Mikohime configurator](https://github.com/GaiusCassiusL/Starsector_Mikohime-Unofficial-Java28-Configurator) has built-in Prepatcher support: enable **StarsectorPrepatcher** there, generate the configuration, and launch with `Miko_Rouge.bat` or `Miko_Silent.bat` if available. Our installer detects this integration and displays instructions without editing its files. Selecting **Mikohime** is sufficient when Faster Rendering runs through Mikohime; the separate **FasterRendering** target is not needed for that launch path.
+   [Gaius's modular Mikohime v0.8.3 configurator](https://github.com/GaiusCassiusL/Starsector_Mikohime-Unofficial-Java28-Configurator) has built-in Prepatcher support: enable **StarsectorPrepatcher** there, generate the configuration, and launch with `Miko_Rouge.bat` or `Miko_Silent.bat` if available. Our installer detects this integration and displays instructions without editing its files. Selecting **Mikohime** is sufficient when Faster Rendering runs through Mikohime; the separate **FasterRendering** target is not needed for that launch path.
 4. Enable **StarsectorPrepatcher** in the launcher (recommended — shows patch status in the game log) and start the game.
 5. If you use **AoTD — Theory of Toolbox**, also install the maintained [Scheduler Fork](https://github.com/cyrrp/AoTD-Theory-Of-Toolbox-Scheduler-Fork) mod (release `1.0.14-spp13`) and enable it. Without it, the market performance fixes do not apply when AoTD is installed.
 

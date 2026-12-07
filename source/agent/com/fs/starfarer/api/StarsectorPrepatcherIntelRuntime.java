@@ -257,17 +257,20 @@ final class StarsectorPrepatcherIntelRuntime {
     private static final ClassValue<Method> TOKEN_METHODS = new ClassValue<>() {
       @Override
       protected Method computeValue(Class<?> type) {
-        Class<?> current = type;
-        while (current != null) {
-          try {
-            Method method = current.getDeclaredMethod("int");
-            method.setAccessible(true);
-            return method;
-          } catch (NoSuchMethodException ignored) {
-            current = current.getSuperclass();
+        Method accessor = null;
+        for (Class<?> current = type; current != null && current != Object.class && accessor == null;
+            current = current.getSuperclass()) {
+          for (Method candidate : current.getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isStatic(candidate.getModifiers()) || candidate.isBridge()
+                || candidate.isSynthetic()) continue;
+            if (candidate.getParameterCount() != 0 || candidate.getReturnType() != SectorEntityToken.class) continue;
+            if (accessor != null) throw new IllegalStateException("Ambiguous map-icon token accessor for " + type.getName());
+            accessor = candidate;
           }
         }
-        throw new IllegalStateException("Unable to find map-icon token accessor for " + type.getName());
+        if (accessor == null) throw new IllegalStateException("Missing map-icon token accessor for " + type.getName());
+        accessor.setAccessible(true);
+        return accessor;
       }
     };
   }

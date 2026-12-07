@@ -13,7 +13,6 @@ import java.util.regex.Pattern;
 
 /** Reads the effective JVM configuration without treating installed FR files as active. */
 final class FasterRenderingConfiguration {
-  static final String LEGACY_SYSTEM_LOADER = "com.genir.renderer.loaders.AppClassLoader";
   static final String AGENT_PREMAIN = "com.genir.renderer.agent.Agent";
 
   private FasterRenderingConfiguration() {}
@@ -21,14 +20,14 @@ final class FasterRenderingConfiguration {
   static Result inspect(Path prepatcherAgentJar) {
     try {
       return inspect(ManagementFactory.getRuntimeMXBean().getInputArguments(), prepatcherAgentJar,
-          System.getProperty("java.system.class.loader"), System.getProperty("java.class.path", ""));
+          System.getProperty("java.class.path", ""));
     } catch (Throwable failure) {
       return Result.unreliable("could not inspect effective JVM arguments: " + failure.getClass().getSimpleName() + ": "
           + String.valueOf(failure.getMessage()));
     }
   }
 
-  static Result inspect(List<String> inputArguments, Path prepatcherAgentJar, String systemLoader, String classPath) {
+  static Result inspect(List<String> inputArguments, Path prepatcherAgentJar, String classPath) {
     Path self = normalize(prepatcherAgentJar);
     List<String> problems = new ArrayList<>();
     int javaAgentIndex = 0;
@@ -45,9 +44,8 @@ final class FasterRenderingConfiguration {
         selfIndex = javaAgentIndex;
         selfCount++;
       } else {
-        String fileName = agentJar.getFileName() == null ? "" : agentJar.getFileName().toString();
         String premain = readPremainClass(agentJar, problems);
-        if ("fr.agent.jar".equalsIgnoreCase(fileName) || AGENT_PREMAIN.equals(premain)) {
+        if (AGENT_PREMAIN.equals(premain)) {
           frAgentConfigured = true;
         }
       }
@@ -58,13 +56,12 @@ final class FasterRenderingConfiguration {
       problems.add("expected exactly one Prepatcher -javaagent entry, found " + selfCount);
     }
     boolean agentAfterPrepatcher = selfIndex >= 0 && selfIndex + 1 < javaAgentIndex;
-    boolean legacyLoaderConfigured = LEGACY_SYSTEM_LOADER.equals(systemLoader);
     boolean frRuntimeOnClasspath = containsJar(classPath, "fr.jar");
     boolean reliable = problems.isEmpty();
-    String detail = "newAgent=" + frAgentConfigured + ", legacyLoader=" + legacyLoaderConfigured
+    String detail = "frAgent=" + frAgentConfigured
         + ", frRuntimeClasspath=" + frRuntimeOnClasspath + ", prepatcherAgentIndex=" + selfIndex + ", javaAgentCount="
         + javaAgentIndex + (problems.isEmpty() ? "" : ", problems=" + problems);
-    return new Result(reliable, frAgentConfigured, legacyLoaderConfigured, frRuntimeOnClasspath, agentAfterPrepatcher,
+    return new Result(reliable, frAgentConfigured, frRuntimeOnClasspath, agentAfterPrepatcher,
         detail);
   }
 
@@ -129,22 +126,14 @@ final class FasterRenderingConfiguration {
     return false;
   }
 
-  record Result(boolean reliable, boolean frAgentConfigured, boolean legacyLoaderConfigured,
+  record Result(boolean reliable, boolean frAgentConfigured,
       boolean frRuntimeOnClasspath, boolean agentAfterPrepatcher, String detail) {
     private static Result unreliable(String detail) {
-      return new Result(false, false, false, false, false, detail);
-    }
-
-    boolean hasConfiguredRoute() {
-      return frAgentConfigured || legacyLoaderConfigured;
-    }
-
-    boolean hasConflict() {
-      return frAgentConfigured && legacyLoaderConfigured;
+      return new Result(false, false, false, false, detail);
     }
 
     boolean hasOrphanedFrRuntime() {
-      return frRuntimeOnClasspath && !hasConfiguredRoute();
+      return frRuntimeOnClasspath && !frAgentConfigured;
     }
   }
 }

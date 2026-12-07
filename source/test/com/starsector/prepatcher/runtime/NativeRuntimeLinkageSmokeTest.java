@@ -29,10 +29,13 @@ public final class NativeRuntimeLinkageSmokeTest {
         // The real fleet getter above independently establishes the required native class identity.
         String sensorAdvance="Ò00000";
         String namespace=System.getProperty("starsector.prepatcher.gameNamespace");
-        if(!namespace.equals("windows-0.98a-RC8")) try(JarFile jar=new JarFile(args[0])) {
+        String iconName="com/fs/starfarer/coreui/oOOO/B";
+        if(!namespace.equals("windows-0.98.5a-RC9")) try(JarFile jar=new JarFile(args[0])) {
             JarEntry table=jar.getJarEntry("com/starsector/prepatcher/agent/"+namespace+".tsv");
             if(table==null) throw new AssertionError("missing native namespace table: "+namespace);
             List<String> rows=new String(jar.getInputStream(table).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+            String iconPrefix="C\t"+iconName+"\t";
+            iconName=rows.stream().filter(r -> r.startsWith(iconPrefix)).findFirst().orElseThrow().substring(iconPrefix.length());
             String classPrefix="C\tcom/fs/starfarer/campaign/E\t";
             String expected=rows.stream().filter(r -> r.startsWith(classPrefix)).findFirst().orElseThrow().substring(classPrefix.length());
             if(!nativeSensor.getName().equals(expected.replace('/','.')))
@@ -42,6 +45,7 @@ public final class NativeRuntimeLinkageSmokeTest {
             if(members.size()>1) throw new AssertionError("ambiguous sensor advance correspondence");
             if(!members.isEmpty()) sensorAdvance=members.get(0).substring(memberPrefix.length());
         }
+        verifyIconAccess(Class.forName(iconName.replace('/', '.'), false, loader));
         nativeSensor.getDeclaredMethod(sensorAdvance,float.class);
         Class<?> bridge=Class.forName("com.fs.starfarer.api.StarsectorPrepatcherPresentationHooks$SelectionIndicatorBridge",true,loader);
         Field advance=bridge.getDeclaredField("ADVANCE"); advance.setAccessible(true);
@@ -53,7 +57,40 @@ public final class NativeRuntimeLinkageSmokeTest {
             type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();
             nativeTargets++;
         }
-        if(nativeTargets!=73) throw new AssertionError("native target inventory changed: "+nativeTargets);
-        System.out.println("OK native runtime linkage payload="+count+" nativeTargets="+nativeTargets+" sensor-native-descriptor/member selection-reflection-bridge");
+        if(nativeTargets!=72) throw new AssertionError("native target inventory changed: "+nativeTargets);
+        System.out.println("OK native runtime linkage payload="+count+" nativeTargets="+nativeTargets+" sensor-native-descriptor/member selection-reflection-bridge icon-access");
+    }
+
+    private interface AmbiguousIcon {
+        com.fs.starfarer.api.campaign.SectorEntityToken first();
+        com.fs.starfarer.api.campaign.SectorEntityToken second();
+    }
+
+    private static class BaseIcon {
+        com.fs.starfarer.api.campaign.SectorEntityToken token() { return null; }
+    }
+
+    private static final class InheritedIcon extends BaseIcon {}
+
+    private static void verifyIconAccess(Class<?> icon) throws Exception {
+        Class<?> access = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherIntelRuntime$IconAccess");
+        Field methods = access.getDeclaredField("TOKEN_METHODS");
+        methods.setAccessible(true);
+        ClassValue<?> cache = (ClassValue<?>) methods.get(null);
+        Method token = (Method) cache.get(icon);
+        if (token.getDeclaringClass() != icon || token.getParameterCount() != 0
+                || token.getReturnType() != com.fs.starfarer.api.campaign.SectorEntityToken.class)
+            throw new AssertionError("map icon token accessor unresolved");
+        Method inherited = (Method) cache.get(InheritedIcon.class);
+        if (inherited.getDeclaringClass() != BaseIcon.class || !"token".equals(inherited.getName()))
+            throw new AssertionError("inherited map icon token accessor unresolved");
+        for (Class<?> invalid : List.of(Object.class, AmbiguousIcon.class)) {
+            try {
+                cache.get(invalid);
+                throw new AssertionError("unexpected icon accessor for " + invalid.getName());
+            } catch (IllegalStateException expected) {
+                // Both missing and ambiguous token getters must reject the icon class.
+            }
+        }
     }
 }

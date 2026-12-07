@@ -29,20 +29,20 @@ public final class FasterRenderingIllegalNameRepairTest {
     byte[] repaired = IllegalObfuscatedMemberNameRepair.repair(CAMPAIGN_STATE, original);
     require(repaired != original, "CampaignState did not require illegal-name repair");
     require(!Arrays.equals(repaired, original), "CampaignState repair changed no bytes");
-    require(originalContains(original, "while.new"), "fixture no longer contains while.new");
-    require(!originalContains(repaired, "while.new"), "repaired bytes retain while.new");
-    require(originalContains(repaired, "while_new"), "repaired bytes lack while_new");
+    require(originalContains(original, "while.Object"), "fixture no longer contains while.Object");
+    require(!originalContains(repaired, "while.Object"), "repaired bytes retain while.Object");
+    require(originalContains(repaired, "while_Object"), "repaired bytes lack while_Object");
     require(IllegalObfuscatedMemberNameRepair.repair(CAMPAIGN_STATE, repaired) == repaired,
         "repair is not identity-idempotent");
-    verifyExactFieldRepair(Path.of(args[0]), TradeMarketMutationTransformer.TARGET, "if.new$class", "if_new$class");
-    verifyExactFieldRepair(Path.of(args[0]), MarketOverviewMutationTransformer.TARGET, "String.interface$float",
-        "String_interface$float");
+    verifyExactFieldRepair(Path.of(args[0]), TradeMarketMutationTransformer.TARGET, "class.new$class", "class_new$class");
+    verifyExactFieldRepair(Path.of(args[0]), MarketOverviewMutationTransformer.TARGET, "class.new$for",
+        "class_new$for");
     require(IllegalObfuscatedMemberNameRepair.repair("example/Unrelated.class", original) == original,
         "repair changed a non-FR game namespace");
     verifyNoIllegalMethodNames(repaired);
     byte[] synthetic = syntheticDeclarationAndCall();
     byte[] syntheticRepaired =
-        IllegalObfuscatedMemberNameRepair.repair("com/fs/starfarer/api/LegacyFrRepairFixture.class", synthetic);
+        IllegalObfuscatedMemberNameRepair.repair("com/fs/starfarer/api/IllegalNameRepairFixture.class", synthetic);
     verifyDeclarationAndCalls(syntheticRepaired);
 
     byte[] truncated = Arrays.copyOf(original, 12);
@@ -122,7 +122,7 @@ public final class FasterRenderingIllegalNameRepairTest {
   }
 
   private static byte[] syntheticDeclarationAndCall() {
-    String owner = "com/fs/starfarer/api/LegacyFrRepairFixture";
+    String owner = "com/fs/starfarer/api/IllegalNameRepairFixture";
     ClassWriter writer = new ClassWriter(0);
     writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, owner, null, "java/lang/Object", null);
     MethodVisitor declaration =

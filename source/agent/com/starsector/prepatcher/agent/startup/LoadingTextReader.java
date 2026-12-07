@@ -30,15 +30,13 @@ import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 
 public final class LoadingTextReader implements StructuredPatch<LoadingTextReader.Plan> {
-  record Plan(MethodNode method, String hook) {
+  record Plan(MethodNode method) {
   }
 
   @Override
   public Match<Plan> match(ClassNode node) {
-    MethodNode method = requireMethod(node, "super", "(Ljava/io/InputStream;)Ljava/lang/String;");
-    int hooks = countCalls(method, Opcodes.INVOKESTATIC, HOOKS, "readUtf8Normalized",
-        "(Ljava/io/InputStream;)Ljava/lang/String;");
-    hooks += countCalls(method, Opcodes.INVOKESTATIC, HOOKS, "readUtf8NormalizedWithoutBom",
+    MethodNode method = requireMethod(node, "o00000", "(Ljava/io/InputStream;)Ljava/lang/String;");
+    int hooks = countCalls(method, Opcodes.INVOKESTATIC, HOOKS, "readUtf8NormalizedWithoutBom",
         "(Ljava/io/InputStream;)Ljava/lang/String;");
     int buffers = 0;
     int oneMiB = 0;
@@ -58,9 +56,8 @@ public final class LoadingTextReader implements StructuredPatch<LoadingTextReade
     requireCount("text reader 1 MiB constant", oneMiB, 1);
     requireCount("text reader StringBuffer", stringBuffers, 1);
     requireCount("text reader CR regex", replaceAll, 1);
-    boolean removesBom = countCalls(method, Opcodes.INVOKEVIRTUAL, "java/lang/String", "startsWith", "(Ljava/lang/String;)Z") == 1;
-    requireOriginalLoadingTextReaderShape(method, removesBom);
-    return Match.plan(new Plan(method, removesBom ? "readUtf8NormalizedWithoutBom" : "readUtf8Normalized"));
+    requireOriginalLoadingTextReaderShape(method);
+    return Match.plan(new Plan(method));
   }
 
   @Override
@@ -72,7 +69,7 @@ public final class LoadingTextReader implements StructuredPatch<LoadingTextReade
     if (method.visibleLocalVariableAnnotations != null) method.visibleLocalVariableAnnotations.clear();
     if (method.invisibleLocalVariableAnnotations != null) method.invisibleLocalVariableAnnotations.clear();
     method.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
-    method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, plan.hook(),
+    method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "readUtf8NormalizedWithoutBom",
         "(Ljava/io/InputStream;)Ljava/lang/String;", false));
     method.instructions.add(new InsnNode(Opcodes.ARETURN));
     method.maxLocals = 1;
@@ -85,11 +82,11 @@ public final class LoadingTextReader implements StructuredPatch<LoadingTextReade
 
   @Override
   public void verify(Plan plan, ClassNode node) {
-    requireCount("text reader hook", countCalls(plan.method(), Opcodes.INVOKESTATIC, HOOKS, plan.hook(),
+    requireCount("text reader hook", countCalls(plan.method(), Opcodes.INVOKESTATIC, HOOKS, "readUtf8NormalizedWithoutBom",
         "(Ljava/io/InputStream;)Ljava/lang/String;"), 1);
   }
 
-  private static void requireOriginalLoadingTextReaderShape(MethodNode method, boolean removesBom) {
+  private static void requireOriginalLoadingTextReaderShape(MethodNode method) {
     requireCount("text reader String(byte[],int,int,String) constructor",
         countCalls(method, Opcodes.INVOKESPECIAL, "java/lang/String", "<init>", "([BIILjava/lang/String;)V"), 1);
     requireCount("text reader StringBuffer append", countCalls(method, Opcodes.INVOKEVIRTUAL, "java/lang/StringBuffer",
@@ -100,14 +97,14 @@ public final class LoadingTextReader implements StructuredPatch<LoadingTextReade
         countCalls(method, Opcodes.INVOKEVIRTUAL, "java/io/InputStream", "close", "()V"), 3);
     requireCount("text reader StringBuffer.toString",
         countCalls(method, Opcodes.INVOKEVIRTUAL, "java/lang/StringBuffer", "toString", "()Ljava/lang/String;"), 1);
-    requireCount("text reader total method calls", countMethodInstructions(method), removesBom ? 11 : 9);
-    if (removesBom) requireBomTail(method);
+    requireCount("text reader total method calls", countMethodInstructions(method), 11);
+    requireBomTail(method);
     requireCount("text reader field accesses", countFieldInstructions(method), 0);
     requireCount("text reader invokedynamic sites", countOpcode(method, Opcodes.INVOKEDYNAMIC), 0);
     requireCount("text reader try/catch regions", method.tryCatchBlocks.size(), 2);
     requireCount("text reader UTF-8 literals", countStringConstants(method, "UTF-8"), 1);
     requireCount("text reader CR literals", countStringConstants(method, "\\r"), 1);
-    requireCount("text reader empty literals", countStringConstants(method, ""), removesBom ? 2 : 1);
+    requireCount("text reader empty literals", countStringConstants(method, ""), 2);
 
     int newString = 0;
     int newStringBuffer = 0;

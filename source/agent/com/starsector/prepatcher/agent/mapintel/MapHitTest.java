@@ -23,7 +23,7 @@ import com.starsector.prepatcher.agent.PrepatcherTransformer;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 
 /**
- * Owns the complete A.OO0000 hit-test method: the original body is preserved as
+ * Owns the complete A.for hit-test method: the original body is preserved as
  * a private synthetic method with a scratch scope and reusable hit list/point
  * allocations, and the public name becomes a thin wrapper over the bounded
  * exact-result hover cache. This member runs inside MapInteractionPlan so
@@ -31,11 +31,11 @@ import com.starsector.prepatcher.agent.patch.StructuredPatch;
  * wrapper split.
  */
 public final class MapHitTest implements StructuredPatch<MapHitTest.Plan> {
-  private static final String PUBLIC_NAME = "OO0000";
+  private static final String PUBLIC_NAME = "for";
   private static final String RENAMED = "smo$originalHitTest";
   private static final String HOOK = "hitTestCached";
-  private static final String SCOPE = "A.OO0000";
-  private static final String SCRATCH = "A.OO0000 hit-test scratch";
+  private static final String SCOPE = "A.for";
+  private static final String SCRATCH = "A.for hit-test scratch";
 
   /** The proven original body plus the descriptors and scratch specs it was proven against. */
   record Plan(String owner, List<MethodNode> classMethods, MethodNode original, String desc, String hookDesc,
@@ -139,9 +139,9 @@ public final class MapHitTest implements StructuredPatch<MapHitTest.Plan> {
   }
 
   private static void requireHitTestWrapper(ClassNode node, String desc, String hookDesc) {
-    MethodNode wrapper = requireMethod(node, "OO0000", desc);
+    MethodNode wrapper = requireMethod(node, "for", desc);
     List<AbstractInsnNode> code = meaningfulInstructions(wrapper);
-    requireCount("OO0000 wrapper instruction count", code.size(), 6);
+    requireCount("for wrapper instruction count", code.size(), 6);
     requireVar(code.get(0), Opcodes.ALOAD, 0, "hit-test wrapper owner");
     requireVar(code.get(1), Opcodes.FLOAD, argumentLocal(wrapper, 0), "hit-test wrapper x");
     requireVar(code.get(2), Opcodes.FLOAD, argumentLocal(wrapper, 1), "hit-test wrapper y");

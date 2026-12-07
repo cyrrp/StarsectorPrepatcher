@@ -9,8 +9,8 @@
 
 Основной agent выполняет независимое structural matching фактически загружаемого bytecode. Каждый
 блок имеет ownership marker, postcondition, ASM verification и fail-open fallback.
-Имена внутренних классов и descriptors ниже приведены в каноническом Windows 0.98a-RC8 namespace;
-Windows/Linux 0.98.5a-RC8 и Linux 0.98a-RC8 переводятся согласно
+Имена внутренних классов и descriptors ниже приведены в каноническом Windows 0.98.5a-RC9 namespace.
+Имена Linux 0.98.5a-RC9 переводятся согласно
 [правилам namespace](COMPATIBILITY.md#native-game-namespaces).
 
 Hyperspace-патчи проходят тот же независимый structural pipeline единого agent: каждый патч
@@ -30,12 +30,12 @@ classfile или JAR не участвует в решении.
 
 | Config | Target/область | Изменение | Основной compatibility-инвариант |
 |---|---|---|---|
-| `patch.mapRenderStuff` | map `A.H.renderStuff` | atomic linear reconciliation plus reusable entity/class collections under one scratch scope | all three semantic sites, ownership marker, non-escape contracts and scope must match together; `LinkedHashMap` order and equality-aware fallback remain |
-| `patch.labelSpatialCandidates` | map labels | spatial candidate buckets | original exact overlap checks остаются |
+| `patch.mapRenderStuff` | map `coreui.oOOO.H.renderStuff` | atomic linear reconciliation plus reusable entity/class collections under one scratch scope | all three semantic sites, ownership marker, non-escape contracts and scope must match together; `LinkedHashMap` order and equality-aware fallback remain |
+| `patch.labelSpatialCandidates` | map labels | spatial candidate buckets | resolves the unique inherited or declared non-static zero-argument accessor returning `SectorEntityToken`; original exact overlap checks остаются |
 | `patch.intelCallbackCache` | `EventsPanel` Intel map locations | short TTL для `getMapLocation` | miss/error вызывает callback; class-A instance belongs to `mapInteractionPlan` |
 | `patch.intelEntityIndex` | Intel synthetic entities | identity index | generation/TTL/fallback |
 | `patch.intelReconciliation` | `EventsPanel.addMissingIconsAndRows` | atomic missing-plugin hash membership plus direct existing-icon candidates under one scratch scope | both semantic sites, scope and ownership marker must match together; vanilla equality and full-scan fallback remain |
-| `patch.intelCallbackCache` + `patch.mapHitTest` | class-A `o00000(A/new;)` Intel callback site и `A.OO0000(FFF)` hit test | one atomic `mapInteractionPlan`: short-TTL `getMapLocation` cache plus reusable hit list/point and bounded exact-result cache wrapper | both keys form a feature mask; either member may run alone; the two member surfaces are disjoint methods on one class and commit or roll back together; original method, two non-escaping allocations, one scratch scope, wrapper and vanilla fallback must match together |
+| `patch.intelCallbackCache` + `patch.mapHitTest` | class-A `o00000(oOOO/new;)` Intel callback site и `A.for(FFF)` hit test | one atomic `mapInteractionPlan`: short-TTL `getMapLocation` cache plus reusable hit list/point and bounded exact-result cache wrapper | both keys form a feature mask; either member may run alone; the two member surfaces are disjoint methods on one class and commit or roll back together; original method, two non-escaping allocations, one scratch scope, wrapper and vanilla fallback must match together |
 | `patch.systemNebulaCache` | map construction | immutable system metadata cache | synthetic entities создаются заново |
 | `patch.sampleCacheClearThrottle` | map construction | suppress rapid repeated clear | configurable interval |
 | `patch.gridLineCap` | huge sector map | dynamic grid spacing | визуальный LOD only |
@@ -125,12 +125,7 @@ instead collects its immutable transaction IDs directly inside its guard and use
 round trip. No
 static `Class`, `Method`, `ClassLoader`, campaign object or mod instance is cached for dispatch.
 
-Две UI-поверхности, читающие обфусцированное поле рынка, принимают только точную пару представлений
-одного имени. Trade допускает `if.new$class` или исправленное `if_new$class`; market overview —
-`String.interface$float` или `String_interface$float`. В текущих bytes должен существовать ровно один
-вариант с ожидаемым descriptor и без `static`; неизвестное имя, неправильный тип или оба alias сразу
-оставляют исходный глобальный путь. Выбранное имя используется и в добавленных `GETFIELD`, и в
-postcondition, поэтому Java 17, Java 27 и оба маршрута FR не требуют отдельных вариантов патча.
+Trade и market overview читают поля рынка `öõõ000` и `ooøO00` соответственно. Matcher проверяет объявление, тип и доступ к тому же полю при повторной обработке.
 
 Only exact Scheduler Fork `1.0.14-spp13` registers. The current declared mask must be exactly
 `0xfff`; `spp4`–`spp9`, future and partially declared contracts are logged and rejected wholesale
@@ -187,13 +182,13 @@ commodity loop → entry observation, затем одним commit заменя�
 | `patch.commRelaySystemIndex` | `IntelManager` | conservative spatial system candidates + TTL position audit | original order/live relay checks; bounded coordinate staleness |
 | `patch.shipAdvanceScratch` | `Ship.advance` | reuse 3 lists + command snapshot + 2 sets | fresh listener snapshot, no API objects pooled |
 | `patch.particleCleanup` | `DynamicParticleGroup.advance(F)V` | reuse expiry list + stable linear removal; `NOT_NEEDED` for proven allocation-free array compaction | vanilla keeps advance-before-removal; the already optimized input is preserved byte-for-byte |
-| `patch.loadingTextReader` | `LoadingUtils.super(InputStream)String` | streaming UTF-8 normalization; retain a BOM on the legacy body, remove one leading BOM on the body that does so natively | **known-disabled in profiles:** mission startup regression requires separate fix |
-| `patch.startupLogAggregation` | loaders/specs/rules/sound | remove/aggregate high-volume INFO | **known-disabled in 0.7.1 profiles:** mission startup regression requires separate fix |
-| `patch.rulesLiteralParser` | `Rules` loader body, `(ResourceLoaderState)V` or `(String,ResourceLoaderState)V` | the same nine literal fixed-delimiter operations in the unique parsing body | randomized differential semantics; orchestration wrapper untouched |
+| `patch.loadingTextReader` | `LoadingUtils.o00000(InputStream)String` | streaming UTF-8 normalization; remove one leading BOM | **known-disabled in profiles:** mission startup regression requires separate fix |
+| `patch.startupLogAggregation` | loaders/specs/rules/sound | remove/aggregate high-volume INFO | **known-disabled in shipped profiles:** mission startup regression requires separate fix |
+| `patch.rulesLiteralParser` | `Rules` loader body, `(String,ResourceLoaderState)V` | the same nine literal fixed-delimiter operations in the unique parsing body | randomized differential semantics; orchestration wrapper untouched |
 | `patch.saveLoadProgressThrottle` | progress streams | redraw ceiling | final forced updates retained |
 | `patch.saveOutputBufferDedup` | save output chain | remove one duplicate outer buffer | save bytes/format/close chain unchanged |
 
-`CampaignGameManager.o00000(CampaignEngine$o,J,Z)` имеет correctness-critical structural-владельца
+`CampaignGameManager.super(CampaignEngine$o,J,Z)` имеет correctness-critical structural-владельца
 `saveMethodPlan` только для pre-save barrier. Его feature mask включает forced cache maintenance и
 scheduler debt flush; maintenance-компонент включается при наличии campaign-cache lifecycle или
 scratch/starfield trimming, а scheduler-компонент — при `patch.marketScheduler=true`. Оба компонента
@@ -423,8 +418,7 @@ save. Reflection-чтение package-private `timeRemaining` без `getMods()`
 
 ### Dormant inherited BaseIndustry callbacks
 
-`patch.marketNoOpCallbacks` в `0.9.5` не переносит параллельный callback-helper буквально.
-Transformer сохраняет полное исходное `BaseIndustry.advance(float)` как private synthetic raw method
+Transformer `patch.marketNoOpCallbacks` сохраняет полное исходное `BaseIndustry.advance(float)` как private synthetic raw method
 и устанавливает прямой wrapper с двумя `private transient synthetic int` fields. После одного полного
 vanilla-вызова exact inherited implementation считается dormant, если `building=false` и
 `wasDisrupted=false`. Следующие вызовы выполняют только два field checks и countdown decrement.
@@ -703,8 +697,7 @@ references only; there is no static game-object map, `ThreadLocal`,
 game-instance field or serialized state. Runtime failures clear the index, execute the vanilla
 calculation for the current call and rebuild from one authoritative snapshot on the next call.
 
-Design rationale, complexity and release evidence:
-[release report 0.12.0](releases/0.12.0.md#incremental-core-worlds-extent-index).
+The [validation matrix](VALIDATION.md) covers index invalidation and fallback.
 
 ## Fast-forward presentation coalescing
 
@@ -790,7 +783,7 @@ arguments или control-flow anchor, соответствующий класс 
 
 | Config | Target | Изменение | Принятое поведение/риск |
 |---|---|---|---|
-| `patch.hyperspaceViewportBounds` | `BaseTiledTerrain.render/isTileVisible`, vertical range and yEnd clamp | viewport height, inner dimension in both clamp comparison and assignment | both methods must match the same original or upstream-corrected form before mutation; complete postcondition covers range, comparison and assignment; affects every subclass by design |
+| `patch.hyperspaceViewportBounds` | `BaseTiledTerrain.render/isTileVisible`, vertical range and yEnd clamp | viewport height, inner dimension in both clamp comparison and assignment | both methods must already use viewport height and the inner dimension for the assignment; only the comparison changes; complete postcondition covers range, comparison and assignment; affects every subclass by design |
 | `patch.skipNoOpTerrainLayer` | `HyperspaceTerrainPlugin.getActiveLayers` | removes `TERRAIN_9` from backing set | also skips that layer's `preRender` sequence by design |
 | `patch.terrainRandomReuse` | tiled/hyperspace terrain | seeded `Random` ring + batched diagnostics | same seed/draw sequence; cumulative approximate counter; no per-tile `LongAdder`/clock call |
 | `patch.automatonBufferReuse` | automaton + terrain internal reads | owner-local spare `int[][]`; confirmed exact-owner internal reads bypass public escape mark | public/mod/subclass/unconfirmed paths use virtual getter; escaped aliases are never reused; transient state, zero-init |

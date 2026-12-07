@@ -163,7 +163,7 @@ public final class OrderedTransformerPipelineTest {
   }
 
   private static OrderedTransformerPipeline pipeline(OrderedTransformerPipeline.Stage... stages) {
-    return new OrderedTransformerPipeline(List.of(stages), OrderedTransformerPipelineTest.class.getClassLoader(), false, false);
+    return new OrderedTransformerPipeline(List.of(stages), false);
   }
 
   private static OrderedTransformerPipeline.Stage stage(String label, Body body) {

@@ -40,7 +40,7 @@ public final class NearbyLabelIconLookup implements StructuredPatch<NearbyLabelI
   @Override
   public Match<Plan> match(ClassNode node) {
     MethodNode method = requireMethod(node, "getTextAlignmentFor",
-        "(Lcom/fs/starfarer/coreui/A/ooOO;)Lcom/fs/starfarer/api/ui/Alignment;");
+        "(Lcom/fs/starfarer/coreui/oOOO/B;)Lcom/fs/starfarer/api/ui/Alignment;");
     // The original flow installed the scope here; running the install guards in match
     // keeps the refusal order identical without mutating.
     PatchState scopeState = scratchScopeState(node.name, method, SCOPE);
@@ -63,7 +63,7 @@ public final class NearbyLabelIconLookup implements StructuredPatch<NearbyLabelI
     MethodInsnNode iterator = asMethod(nextMeaningful(values), "label values iterator");
     requireCall(iterator, Opcodes.INVOKEINTERFACE, "java/util/Collection", "iterator", "()Ljava/util/Iterator;",
         "label values iterator");
-    if (countCalls(method, -1, "com/fs/starfarer/coreui/A/ooOO", "int", "()" + ENTITY_TOKEN_DESC) < 1) {
+    if (countCalls(method, -1, "com/fs/starfarer/coreui/oOOO/B", "õ00000", "()" + ENTITY_TOKEN_DESC) < 1) {
       return Match.incompatible("label icon SectorEntityToken accessor is absent");
     }
     return Match.plan(new Plan(node.name, method, values, argumentLocal(method, 0)));

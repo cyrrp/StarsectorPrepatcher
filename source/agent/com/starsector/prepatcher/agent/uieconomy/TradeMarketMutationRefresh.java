@@ -28,7 +28,7 @@ import com.starsector.prepatcher.agent.patch.StructuredPatch;
  * inspection or the targeted refresh cannot be proven safe.
  */
 final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMutationRefresh.Plan> {
-  private static final String TARGET = "com/fs/starfarer/campaign/ui/class";
+  private static final String TARGET = "com/fs/starfarer/campaign/ui/o0OO";
   private static final String METHOD = "confirmTransaction";
   private static final String METHOD_DESC = "()V";
   private static final String MARKET = "com/fs/starfarer/campaign/econ/Market";
@@ -36,8 +36,7 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
   private static final String ECONOMY_API = "com/fs/starfarer/api/campaign/econ/EconomyAPI";
   private static final String TRANSACTION = "com/fs/starfarer/api/campaign/PlayerMarketTransaction";
   private static final String RUNTIME = "com/fs/starfarer/api/StarsectorPrepatcherUiEconomyRuntime";
-  private static final String LEGACY_MARKET_FIELD = "if.new$class";
-  private static final String REPAIRED_MARKET_FIELD = "if_new$class";
+  private static final String MARKET_FIELD = "öõõ000";
   private static final String MARKET_DESC = "L" + MARKET + ";";
   private static final String GUARD = "shouldHandleTradeMarketMutationEconomyStep";
   private static final String GUARD_DESC = "(L" + ECONOMY_API + ";L" + MARKET_API + ";L" + TRANSACTION + ";)Z";
@@ -45,7 +44,7 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
   private static final String MARKER_VALUE = "StarsectorPrepatcher:trade-market-mutation-refresh-v2";
   private static final String PREPARE = "prepareTradeMarketMutation";
   private static final String PREPARE_DESC = "(L" + MARKET_API + ";)V";
-  private static final String TRADE_UI = "com/fs/starfarer/campaign/ui/class";
+  private static final String TRADE_UI = "com/fs/starfarer/campaign/ui/o0OO";
   private static final String TW_CONFIRM = "twConfirm";
 
   record Plan(MethodNode method, MethodInsnNode twConfirm, MethodInsnNode doubleStep, String marketField,
@@ -260,10 +259,10 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
   private static String requireMarketFieldName(ClassNode node) {
     FieldNode match = null;
     for (FieldNode candidate : node.fields) {
-      if (!LEGACY_MARKET_FIELD.equals(candidate.name) && !REPAIRED_MARKET_FIELD.equals(candidate.name)) {
+      if (!MARKET_FIELD.equals(candidate.name)) {
         continue;
       }
-      if (match != null) { throw mismatch("market field aliases are ambiguous"); }
+      if (match != null) { throw mismatch("duplicate market field"); }
       match = candidate;
     }
     if (match == null) { throw mismatch("exact market field changed"); }
@@ -275,7 +274,7 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
 
   private static void requireResolvedMarketField(ClassNode node, String name) {
     String resolved = requireMarketFieldName(node);
-    if (!resolved.equals(name)) { throw mismatch("market field alias changed during transformation"); }
+    if (!resolved.equals(name)) { throw mismatch("market field changed during transformation"); }
   }
 
   private static void requireMarker(FieldNode marker) {

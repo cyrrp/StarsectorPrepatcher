@@ -69,7 +69,7 @@ public final class IndustryMarketMutationTransformerTest {
         "partial-group failure did not disable the atomic group");
 
     ClassNode future = read(dialogOriginal);
-    MethodNode dismissed = method(future, "dialogDismissed", "(Lcom/fs/starfarer/ui/oo0O;I)V");
+    MethodNode dismissed = method(future, "dialogDismissed", "(Lcom/fs/starfarer/ui/public;I)V");
     MethodInsnNode start = uniqueCall(dismissed, INDUSTRY, "startUpgrading", "()V");
     start.name = "futureStartUpgrading";
     require(transformer.transform(null, IndustryMarketMutationTransformer.INDUSTRY_DIALOG, null, null,
@@ -86,7 +86,7 @@ public final class IndustryMarketMutationTransformerTest {
   private static void inspectDialog(byte[] bytes) {
     ClassNode node = read(bytes);
     require(field(node, "spp$patched$industryMarketMutations") != null, "dialog marker missing");
-    MethodNode method = method(node, "dialogDismissed", "(Lcom/fs/starfarer/ui/oo0O;I)V");
+    MethodNode method = method(node, "dialogDismissed", "(Lcom/fs/starfarer/ui/public;I)V");
     require(calls(method, RUNTIME, "applyVanillaIndustryStartUpgrading", "(L" + INDUSTRY + ";)V") == 1,
         "start wrapper mismatch");
     require(calls(method, RUNTIME, "applyVanillaIndustryDowngrade", "(L" + INDUSTRY + ";)V") == 1,

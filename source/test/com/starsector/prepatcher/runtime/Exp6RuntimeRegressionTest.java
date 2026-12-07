@@ -17,7 +17,6 @@ import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -40,10 +39,8 @@ public final class Exp6RuntimeRegressionTest {
       assertSnapshotReentrancy();
       assertSnapshotFallback();
       installConfig(enabled);
-      assertMemoryIteratorMatrix();
       assertSnapshotReachability();
       assertExceptionalSnapshotReachability();
-      assertEmptyIteratorReachability();
     } finally {
       drainScratchScopes();
       installConfig(null);
@@ -51,8 +48,6 @@ public final class Exp6RuntimeRegressionTest {
 
     System.out.println("OK exp6-runtime snapshot-isolation snapshot-reuse snapshot-reentrancy"
         + " snapshot-fallback snapshot-no-retention empty-snapshot-singleton" + " exceptional-snapshot-no-retention"
-        + " memory-iterator-empty-singleton memory-iterator-order"
-        + " memory-iterator-remove memory-iterator-no-retention"
         + " empty-identity-clear-elision retain-empty-clear-elision"
         + " identity-normal-cleanup identity-exceptional-cleanup" + " identity-nested-cleanup");
   }
@@ -283,36 +278,6 @@ public final class Exp6RuntimeRegressionTest {
         "disabled snapshot fallback was not isolated from its source");
   }
 
-  private static void assertMemoryIteratorMatrix() {
-    Iterator<?> canonicalEmpty = Collections.emptyIterator();
-    Iterator<?> expireEmpty = StarsectorPrepatcherHooks.memoryExpireIterator(new ArrayList<>());
-    Iterator<?> requireEmpty = StarsectorPrepatcherHooks.memoryRequireIterator(new ArrayList<>());
-    require(expireEmpty == canonicalEmpty && requireEmpty == canonicalEmpty,
-        "empty memory collections did not use the shared empty iterator");
-    require(!expireEmpty.hasNext() && !requireEmpty.hasNext(),
-        "empty memory iterator unexpectedly contained an element");
-
-    ArrayList<String> expire = new ArrayList<>(List.of("first", "second"));
-    Iterator expireIterator = StarsectorPrepatcherHooks.memoryExpireIterator(expire);
-    require(expireIterator.next().equals("first"), "expire iterator changed source order");
-    expireIterator.remove();
-    require(expire.equals(List.of("second")), "expire iterator did not delegate remove()");
-    require(expireIterator.next().equals("second") && !expireIterator.hasNext(),
-        "expire iterator did not visit every remaining source value");
-
-    LinkedHashMap<String, String> requireMap = new LinkedHashMap<>();
-    requireMap.put("one", "first");
-    requireMap.put("two", "second");
-    Collection<String> values = requireMap.values();
-    Iterator requireIterator = StarsectorPrepatcherHooks.memoryRequireIterator(values);
-    require(requireIterator.next().equals("first"), "require iterator changed values order");
-    requireIterator.remove();
-    require(!requireMap.containsKey("one") && requireMap.size() == 1,
-        "require iterator did not preserve backing-map remove semantics");
-    require(requireIterator.next().equals("second") && !requireIterator.hasNext(),
-        "require iterator did not visit every remaining value");
-  }
-
   private static void assertSnapshotReachability() throws Exception {
     ReferenceQueue<Object> valueQueue = new ReferenceQueue<>();
     ReferenceQueue<Collection<?>> sourceQueue = new ReferenceQueue<>();
@@ -373,30 +338,6 @@ public final class Exp6RuntimeRegressionTest {
       StarsectorPrepatcherHooks.endScratchScope();
     }
     return reference;
-  }
-
-  private static void assertEmptyIteratorReachability() throws Exception {
-    ReferenceQueue<Collection<?>> expireQueue = new ReferenceQueue<>();
-    EmptyIteratorProbe expire = emptyExpireIterator(expireQueue);
-    awaitCollected(expire.source(), expireQueue, "empty expire iterator retained its source collection");
-    require(!expire.iterator().hasNext(), "collected expire source changed the empty iterator");
-
-    ReferenceQueue<Collection<?>> requireQueue = new ReferenceQueue<>();
-    EmptyIteratorProbe require = emptyRequireIterator(requireQueue);
-    awaitCollected(require.source(), requireQueue, "empty require iterator retained its source collection");
-    require(!require.iterator().hasNext(), "collected require source changed the empty iterator");
-  }
-
-  private static EmptyIteratorProbe emptyExpireIterator(ReferenceQueue<Collection<?>> queue) {
-    ArrayList<Object> source = new ArrayList<>();
-    WeakReference<Collection<?>> reference = new WeakReference<>(source, queue);
-    return new EmptyIteratorProbe(reference, StarsectorPrepatcherHooks.memoryExpireIterator(source));
-  }
-
-  private static EmptyIteratorProbe emptyRequireIterator(ReferenceQueue<Collection<?>> queue) {
-    ArrayList<Object> source = new ArrayList<>();
-    WeakReference<Collection<?>> reference = new WeakReference<>(source, queue);
-    return new EmptyIteratorProbe(reference, StarsectorPrepatcherHooks.memoryRequireIterator(source));
   }
 
   private static void assertReadOnly(List<?> snapshot, String label) {
@@ -460,9 +401,6 @@ public final class Exp6RuntimeRegressionTest {
   }
 
   private record SnapshotProbe(WeakReference<Object> value, WeakReference<Collection<?>> source) {
-  }
-
-  private record EmptyIteratorProbe(WeakReference<Collection<?>> source, Iterator<?> iterator) {
   }
 
   private static final class PartiallyWritingCollection extends AbstractCollection<Object> {

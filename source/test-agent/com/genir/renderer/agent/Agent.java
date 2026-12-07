@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.agent;
+package com.genir.renderer.agent;
 
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
@@ -13,10 +13,10 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
 /** Deliberately incomplete/corrupt earlier agent used by Java 27 negative probes. */
-public final class ProbeMutationTestAgent {
+public final class Agent {
   private static final String OWNER = "com/fs/starfarer/api/PrepatcherJavaCompatibilityProbe";
 
-  private ProbeMutationTestAgent() {}
+  private Agent() {}
 
   public static void premain(String mode, Instrumentation instrumentation) {
     if (!"valid".equals(mode) && !"no-op".equals(mode) && !"declaration-only".equals(mode)
