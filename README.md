@@ -2,7 +2,7 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Current version: **0.19.0** for **Starsector 0.98.5a-RC9** (Windows/Linux).
+Current version: **0.19.1** for **Starsector 0.98.5a-RC9** (Windows/Linux).
 
 If you use Faster Rendering, install v1.0.8 with the merged `fr.jar`. Regenerate your Mikohime configuration after updating.
 
@@ -22,14 +22,14 @@ If you use Faster Rendering, install v1.0.8 with the merged `fr.jar`. Regenerate
 
    [Gaius's modular Mikohime v0.8.3 configurator](https://github.com/GaiusCassiusL/Starsector_Mikohime-Unofficial-Java28-Configurator) has built-in Prepatcher support: enable **StarsectorPrepatcher** there, generate the configuration, and launch with `Miko_Rouge.bat` or `Miko_Silent.bat` if available. Our installer detects this integration and displays instructions without editing its files. Selecting **Mikohime** is sufficient when Faster Rendering runs through Mikohime; the separate **FasterRendering** target is not needed for that launch path.
 4. Enable **StarsectorPrepatcher** in the launcher (recommended — shows patch status in the game log) and start the game.
-5. If you use **AoTD — Theory of Toolbox**, also install the maintained [Scheduler Fork](https://github.com/cyrrp/AoTD-Theory-Of-Toolbox-Scheduler-Fork) mod (release `1.0.14-spp13`) and enable it. Without it, the market performance fixes do not apply when AoTD is installed.
+5. If you use **AoTD — Theory of Toolbox**, also install the maintained [Scheduler Fork](https://github.com/cyrrp/AoTD-Theory-Of-Toolbox-Scheduler-Fork) mod (release `2.0.1-spp1`) and enable it. Without it, the market performance fixes do not apply when AoTD is installed.
 
 To remove: for Gaius's Mikohime with built-in integration, disable **StarsectorPrepatcher** in `Configure_Me.cmd` and regenerate the configuration before deleting the mod folder. For other launch paths, run `StarsectorPrepatcher.bat` and choose **Remove javaagent** (it backs up each changed file with a timestamp), or delete the `-javaagent` entry manually.
 
 ## Linux installation
 
 1. Close Starsector.
-2. Extract the release ZIP as `<Starsector>/mods/StarsectorPrepatcher`. If you use **AoTD — Theory of Toolbox**, also install the maintained [Scheduler Fork](https://github.com/cyrrp/AoTD-Theory-Of-Toolbox-Scheduler-Fork) mod (release `1.0.14-spp13`) now — without it, the market performance fixes do not apply when AoTD is installed.
+2. Extract the release ZIP as `<Starsector>/mods/StarsectorPrepatcher`. If you use **AoTD — Theory of Toolbox**, also install the maintained [Scheduler Fork](https://github.com/cyrrp/AoTD-Theory-Of-Toolbox-Scheduler-Fork) mod (release `2.0.1-spp1`) now — without it, the market performance fixes do not apply when AoTD is installed.
 3. Choose the launch method matching the script you run:
 
    - **Vanilla (`starsector.sh`) or standalone Faster Rendering shell launcher:** back up that launch script, open it in a text editor, and add this line inside its existing `java` command, after any other `-javaagent` lines and before `-classpath` (keep the trailing `\`):

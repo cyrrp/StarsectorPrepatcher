@@ -31,7 +31,7 @@ public final class LinuxAoTDIntegrationSmokeTest {
       Object state = bridge.getMethod("initialize").invoke(null);
       require("ACTIVE".equals(String.valueOf(state)), "fork handshake: " + state);
       long capabilities = (Long) bridge.getMethod("getNegotiatedCapabilities").invoke(null);
-      require(capabilities == 0xfffL, "incomplete capabilities: 0x" + Long.toHexString(capabilities));
+      require(capabilities == 0x7ffL, "incomplete capabilities: 0x" + Long.toHexString(capabilities));
       Class<?> runtime = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherAotdContract", false, parent);
       require(runtime.getClassLoader() == parent, "runtime not in parent");
       long before = (Long) bridge.getMethod("getEconomyRestoreCompleteSignalCount").invoke(null);

@@ -58,14 +58,14 @@ fi
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Agent' \
-  'Implementation-Version: 0.19.0' \
+  'Implementation-Version: 0.19.1' \
   'Premain-Class: com.starsector.prepatcher.agent.PrepatcherAgent' \
   'Can-Redefine-Classes: false' \
   'Can-Retransform-Classes: false' '' > "$BUILD/agent.mf"
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Bootstrap' \
-  'Implementation-Version: 0.19.0' '' > "$BUILD/bootstrap.mf"
+  'Implementation-Version: 0.19.1' '' > "$BUILD/bootstrap.mf"
 jar --create --file "$MOD_ROOT/agent/StarsectorPrepatcherAgent.jar" --manifest "$BUILD/agent.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/agent-classes" .
 jar --create --file "$MOD_ROOT/jars/StarsectorPrepatcherBootstrap.jar" --manifest "$BUILD/bootstrap.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/bootstrap-classes" .
 
@@ -91,7 +91,7 @@ for payload_entry in "${REQUIRED_RUNTIME_PAYLOAD[@]}"; do
     exit 1
   fi
 done
-EXPECTED_RUNTIME_PAYLOAD_COUNT=138
+EXPECTED_RUNTIME_PAYLOAD_COUNT=139
 runtime_payload_count="$(grep -Ec '^com/fs/starfarer/api/StarsectorPrepatcher[^/]*\.class$' "$AGENT_ENTRIES" || true)"
 if [[ "$runtime_payload_count" -ne "$EXPECTED_RUNTIME_PAYLOAD_COUNT" ]]; then
   echo "Target-loader runtime payload inventory changed: expected $EXPECTED_RUNTIME_PAYLOAD_COUNT class entries, found $runtime_payload_count." >&2
@@ -115,7 +115,7 @@ fi
       printf '%s\n' "$top_level"
     fi
   done
-  find agent baseline decisions docs jars lib media profiles scripts source tools -type f -print
+  find agent decisions docs jars lib media profiles scripts source tools -type f -print
   printf '%s\n' 'logs/README.txt'
 ) | sed 's#^\./##' | LC_ALL=C sort -u > "$CHECKSUM_INPUTS"
 

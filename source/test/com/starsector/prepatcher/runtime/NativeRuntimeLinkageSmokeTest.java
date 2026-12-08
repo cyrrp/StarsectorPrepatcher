@@ -50,7 +50,7 @@ public final class NativeRuntimeLinkageSmokeTest {
         Class<?> bridge=Class.forName("com.fs.starfarer.api.StarsectorPrepatcherPresentationHooks$SelectionIndicatorBridge",true,loader);
         Field advance=bridge.getDeclaredField("ADVANCE"); advance.setAccessible(true);
         if(!(advance.get(null) instanceof MethodHandle)) throw new AssertionError("selection indicator MethodHandle unresolved");
-        if(count!=138) throw new AssertionError("payload inventory changed: "+count);
+        if(count!=139) throw new AssertionError("payload inventory changed: "+count);
         int nativeTargets=0;
         for(String target:java.nio.file.Files.readAllLines(java.nio.file.Path.of(args[1]))) {
             Class<?> type=Class.forName(target,false,loader);

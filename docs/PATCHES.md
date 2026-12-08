@@ -50,12 +50,12 @@ classfile или JAR не участвует в решении.
 | `patch.strategicJumpDestinationFirst` + `patch.strategicJumpDestinationIndex` | `StrategicModule.findNearestSafeJumpPoint`, expired `JumpPlan`, jump/location topology mutators | one atomic destination plan: lazy hostile-market score plus budgeted ordered index keyed by destination `LocationAPI` identity | both keys form a feature mask; index requires first and index-only normalizes to disabled; no location type/size admission rule; cold/dirty work is deferred under one global frame budget |
 | `patch.economyLocationCache` | `Economy.advance` | omit only redundant automatic dirty write | explicit mod dirty state authoritative |
 | `patch.marketScheduler` | `Economy.advance`, `BaseCampaignEntity.advance`, pre-save boundary | one stable-phase scheduler for all transformed engine-owned market updates with exact accumulated amount | one identity state and policy; direct mod calls immediate; hot markets full-rate; callback cadence intentionally changes |
-| `patch.aotdEconomyRestoreCoordination` | exact `CoreLifecyclePluginImpl.econPostSaveRestore()V` successful tail | publishes one O(1) loader-neutral completion signal after all industry restore and market reapply work | exact public-static method, unique calls/order, sole successful `RETURN`, loader visibility and verified V10 callback; structural mismatch keeps bit 11 unavailable, ordinary callback failures are contained and retryable with sampled logging, and only `LinkageError` removes bit 11 after negotiation |
+| `patch.aotdEconomyRestoreCoordination` | exact `CoreLifecyclePluginImpl.econPostSaveRestore()V` successful tail | publishes one O(1) loader-neutral completion signal after all industry restore and market reapply work | exact public-static method, unique calls/order, sole successful `RETURN`, loader visibility and verified V11 callback; structural mismatch keeps bit 10 unavailable, ordinary callback failures are contained and retryable with sampled logging, and only `LinkageError` removes bit 10 after negotiation |
 | `patch.campaignCargoNoGlobalEconomyStep` | exact detached campaign-Cargo `fake_market` constructor branch | exact vanilla `Economy + ReachEconomy` skips the unrelated three-step refresh; owned AoTD receives an explicit synthetic-Cargo dispatch | structural anchors, `CARGO` mode, null outpost/other-cargo and final `Economy.tripleStep/getEconomy` contract; rejected/failed dispatch, subclasses and replacement economies execute the original global call |
 | `patch.lootTransferNoGlobalEconomyStep` | exact generated-loot `fake_market` constructor branch | exact vanilla skips the unrelated three-step refresh; owned AoTD receives the same explicit synthetic-Cargo dispatch after loot generation | structural anchors, `LOOT` mode, null outpost and real `CargoData`; unknown modes/economies preserve the original global call |
 | `patch.planetConditionMarketOpenNoGlobalEconomyStep` | `CampaignEngine.reportPlayerOpenedMarket` for non-economy condition-only markets | skip only the initial all-market `Economy.nextStep`; keep ability/listener callbacks and `currentlyOpenMarket` publication | exact vanilla `Economy + ReachEconomy` identity scan or accepted owned-AoTD market-open dispatch; live/unknown markets fall back |
 | `patch.vanillaMarketOpenLocalization` | `CampaignEngine.reportPlayerOpenedMarket` plus the immediate live-market Cargo constructor | exact vanilla uses a synchronous one-market refresh and consumes the following duplicate `tripleStep`; owned AoTD receives explicit market-open/Cargo intents | final vanilla `Economy`/`ReachEconomy` contracts, exact class/loader/economy membership, scheduler debt barrier and one-shot vanilla coalescing token; any failed guard or dispatcher executes the original global call |
-| `patch.uiMarketMutationRefresh` | exact vanilla market-overview policy mutations and shared helper; trade `confirmTransaction()V`; five industry-dialog branches plus `IndustryListPanel`; final vanilla `CommodityMarketData`; AoTD Scheduler Bridge V10 | one atomic mutation feature: setter/helper paths use an internal one-shot context, while trade uses a boolean guard around the preserved original `doubleStep()`; vanilla refreshes locally and owned AoTD receives one explicit dispatch; affected IDs rebuild only their global/econ-group records | each independent bytecode surface fails closed locally; every preparation, snapshot, proof and publication read is best-effort; the industry dialog/panel pair activates only after both postconditions hold; changed inventory, non-stock economy, poisoned/stale context, `GLOBAL_TOPOLOGY`, missing barrier/capability, admin, construction queue, custom providers and unknown helpers execute the original global step |
+| `patch.uiMarketMutationRefresh` | exact vanilla market-overview policy mutations and shared helper; trade `confirmTransaction()V`; five industry-dialog branches plus `IndustryListPanel`; final vanilla `CommodityMarketData`; AoTD Scheduler Bridge V11 | one atomic mutation feature: setter/helper paths use an internal one-shot context, while trade uses a boolean guard around the preserved original `doubleStep()`; vanilla refreshes locally and owned AoTD receives one explicit dispatch; affected IDs rebuild only their global/econ-group records | each independent bytecode surface fails closed locally; every preparation, snapshot, proof and publication read is best-effort; the industry dialog/panel pair activates only after both postconditions hold; changed inventory, non-stock economy, poisoned/stale context, `GLOBAL_TOPOLOGY`, missing barrier/capability, admin, construction queue, custom providers and unknown helpers execute the original global step |
 | `patch.commandTabNoGlobalEconomyStep` | `com.fs.starfarer.campaign.command.F.<init>` | opening Command/Colonies consumes the last committed economy state without a terminal sector-wide `tripleStep()` | exact public constructor descriptor, one class-local `tripleStep`, exact `Global.getSector → getEconomy` chain and terminal `RETURN`; any changed shape remains vanilla |
 | `patch.commodityDetailNoGlobalEconomyStep` | current `CommodityDetailDialogV2` and dormant legacy `CommodityDetailDialog` constructors | commodity producer/consumer/import/export details use already-published `CommodityMarketData` without three synchronous global passes | each class is matched independently by exact constructor descriptor, unique call chain and post-step `CommodityOnMarket.getMarket()` anchor; one mismatch does not disable the other |
 | `patch.marketDefensesNoGlobalEconomyStep` | vanilla `MarketCMD.showDefenses(boolean)` and optional Nexerelin `Nex_MarketCMD.showDefenses(boolean)` | removes each owner-local guarded global `tripleStep()` after interaction fleet, station fleet and station state have already been captured | exact protected method, owner/superclass, market-null guard/join and ordering proof; changed military/UI flow preserves that class's original call |
@@ -65,7 +65,7 @@ classfile или JAR не участвует в решении.
 | `patch.localResourcesTooltipSnapshot` | `LocalResourcesSubmarketPlugin.createTooltipAfterDescription` plus owned AoTD overrides | one stockpile-limit snapshot per commodity; sort compares saved integers only | exact vanilla/Nex classes or fork-owned helper only; unknown subclasses execute preserved raw tooltip; no persistent cache |
 | `patch.economyGroupIndex` | `ReachEconomy.getMarketsInGroup`, market/group mutators | owner-local ordered `econGroup` index; each caller still receives a fresh mutable list | exact vanilla and verified `AoTDReachEconomy`; mutation epoch, source identity/size and bounded ordered audit prevent stale publication |
 | `patch.commodityEventModDirtyCache` | `CommodityOnMarket.reapplyEventMod` | skip repeated removal after zero quantity proved private `eMod` absent | first zero call/load and the complete nonzero remove/calculate/add path stay vanilla; direct external mutation of the private key is unsupported |
-| `patch.commodityTemporalFastPath` | `Market.advance` + `MutableStat` | ordered active set: stable commodity skips 4 temp-stat advances and event-mod reapply | API mutations wake immediately; subclasses/shared stats fall back; direct live-map edits bounded by audit |
+| `patch.commodityTemporalFastPath` | `Market.advance` + `MutableStat` | ordered active set: stable commodity skips 4 temp-stat advances and event-mod reapply | API mutations wake immediately; unknown subclasses/shared stats fall back; direct live-map edits bounded by audit |
 
 ### Read-only UI economy-step removals
 
@@ -94,7 +94,7 @@ fail-closed: original bytes, including `tripleStep()`, are returned unchanged.
 
 ### Explicit AoTD UI economy dispatch
 
-Scheduler Fork `1.0.14-spp13` restores the standard virtual-step contract:
+Scheduler Fork `2.0.1-spp1` restores the standard virtual-step contract:
 `AoTDEconomy.nextStep(EconWorkParams)`, `doubleStep()`, `tripleStep()` and
 `AoTDReachEconomy.nextStep(EconWorkParams)` always run the full all-market pipeline. They do not
 inspect `currentlyOpenMarket`, infer UI intent from a null payload or consume a Prepatcher context;
@@ -109,8 +109,8 @@ boundary: `false` or an escaped failure leaves the original call in bytecode to 
 the helper, including when the exact fork/capability is unavailable or a debt barrier cannot prove
 the local cut safe. A successful dispatcher/local refresh is the boolean commit point. Fork and
 Prepatcher diagnostics after that point are contained and cannot turn the committed `true` back into
-`false` or select a duplicate global fallback. The exact fork loader is derived from the three
-callbacks registered by verified Scheduler Bridge V10, so the
+`false` or select a duplicate global fallback. The exact fork loader is derived from the two
+callbacks registered by verified Scheduler Bridge V11, so the
 real parent-runtime/child-mod topology is accepted while an equal-name economy from another loader
 is not eligible.
 
@@ -127,11 +127,10 @@ static `Class`, `Method`, `ClassLoader`, campaign object or mod instance is cach
 
 Trade и market overview читают поля рынка `öõõ000` и `ooøO00` соответственно. Matcher проверяет объявление, тип и доступ к тому же полю при повторной обработке.
 
-Only exact Scheduler Fork `1.0.14-spp13` registers. The current declared mask must be exactly
-`0xfff`; `spp4`–`spp9`, future and partially declared contracts are logged and rejected wholesale
-with mask `0`. For the exact current fork, required economy-restore bit 11 is independent of optional
-optimization switches: every shipped profile negotiates `0xbff`, while
-`patch.uiMarketMutationRefresh=true` adds optional bit 10 and negotiates `0xfff`.
+Only exact Scheduler Fork `2.0.1-spp1` registers. The current declared mask must be exactly
+`0x7ff`. Older, future and partially declared contracts are logged and rejected wholesale
+with mask `0`. Every shipped profile requires economy-restore bit 10. With restore proven, safe
+negotiates `0x5ff`. Enabling `patch.uiMarketMutationRefresh` adds bit 9 and yields `0x7ff`.
 
 ### AoTD economy-restore coordination
 
@@ -152,7 +151,7 @@ the complete snapshot and their exceptions remain visible failures. Derived per-
 supply/demand cache contents and references are absent from newly written saves and are rebuilt
 behind this barrier.
 
-Structural mismatch or disabled config prevents restore-capability admission, while a missing V10
+Structural mismatch or disabled config prevents restore-capability admission, while a missing V11
 listener rejects the whole required handshake with mask `0`; Starsector's save/load restoration
 continues in both cases. After a successful negotiation only callback `LinkageError` removes
 `ECONOMY_RESTORE_COORDINATION`. Other callback exceptions remain retryable, are contained and are
@@ -371,7 +370,7 @@ signal и audit work не вызывает:
 В точном vanilla `MutableStat` synthetic owner/role fields связывают stat с единственным commodity.
 Четырнадцать штатных mutation methods имеют null-guard notification: `setBaseValue`, `modify*`,
 `unmodify*` и temporary-mod operations будят entry до следующего `Market.advance()`. Internal source
-`eMod` игнорируется как self-write `reapplyEventMod()`. Shared stats, subclasses и foreign shape
+`eMod` игнорируется как self-write `reapplyEventMod()`. Shared stats, unrecognized subclasses и foreign shape
 получают полный vanilla loop.
 
 `commodity.temporalAuditFrames` ограничивает задержку для прямых изменений backing maps/lists в
@@ -391,6 +390,27 @@ commodities не меняется, а никакие condition/industry/submarke
 throttling'уются. Dirty mutation другого inactive commodity из callback может перенести его работу
 на следующий market tick; это документированная aggressive-семантика. Active set автоматически
 устанавливает direct temp-mod scheduler, от которого зависит его membership logic.
+
+### Commodity temporal work
+
+For the registered V11 fork, bind the exact `AoTDCommodityOnMarket` and its same-loader
+`AoTDAvailableStat`. Each successful bind, including a rebuild after load, queries the stat once
+for outstanding `AoTDAdditionalProdData` work. A market first seen before the handshake runs the
+original commodity loop for that entry and rebinds on the first delivery after registration. AoTD owns the authoritative state, including
+reconstruction from a save. On the campaign thread it publishes each aggregate empty/nonempty
+transition after committing it, passing the same available stat and the new boolean. An unbound
+notification needs no storage because the next bind reads current state.
+
+The market entry keeps one transient boolean. A transition dirties the available role. Additional
+work keeps the original virtual `available.advance(days)` in the availability group, once per
+delivered market step even when excess, deficit or base temporary modifiers also need it. Clearing
+work during delivery takes effect in the same post-delivery mask refresh. Once all roles are idle,
+sleeping frames and periodic base-map audits make zero AoTD work queries or advance calls.
+The fork's callback and descriptors are specified in [compatibility](COMPATIBILITY.md#aotd-scheduler-fork).
+
+RC9 delivers industry deficits through `BaseIndustry.getMaxDeficit(String...)` and
+`ListenerUtil.modifyIndustryMaxDeficit` to the fork's registered `AoTDEconomyDeficitListener`.
+Prepatcher's BaseIndustry patches operate on other methods.
 
 ### Expiry-aware temporary stats
 
@@ -505,11 +525,12 @@ structural transformer сохраняет исходное тело как priva
 `patch.marketScheduler`, не создаёт cache/listener/state и отклоняет future implementation, если
 изменились write/call/return invariants. До изменения проверяется принадлежность форку:
 ресурсы construction class, `SchedulerBridge`, его `State` и `PrepatcherContract` должны
-разрешаться загрузчиком из того же CodeSource; V10 ABI и текущий контракт проверяются по байтам.
+разрешаться загрузчиком из того же CodeSource; V11 ABI и текущий контракт проверяются по байтам.
 Обычный ToT без этого доказательства получает `NOT_APPLICABLE_UNOWNED` и остаётся нетронутым.
 
 После завершения строительства рынок автоматически возвращается к coalescing. Полный detector scan
-выполняется после mutation epoch и через редкий safety audit, а не на каждом simulation input.
+выполняется после mutation epoch и при safety audit. Сроки периодических проверок construction,
+memory opt-out и кэшированной policy condition-only рынков распределены по стабильным фазам рынков.
 
 Периодическая строка stats всегда содержит причины и стоимость detector scan: queue/effective-
 building/upgrading/reported-without-raw gauges, dirty/safety/forced scans, cached decisions,
@@ -522,8 +543,10 @@ reason/transition bucket; строки содержат только identity ha
 `MarketAPI`, `Industry` или queue objects. Этот observer не влияет на policy result.
 
 Direct/event/fail-open barrier сначала доставляет старую history, затем выполняет текущий amount
-отдельно. Save по умолчанию coalesced с batch context; `market.remote.exactReplayBeforeSave=true`
-включает exact replay всех рынков. Construction markets всегда exact-replay’ятся.
+отдельно. Save и AoTD hard boundary обходят только рынки с долгом в порядке первого накопленного
+шага. По умолчанию свежий construction audit для такого рынка определяет способ доставки:
+exact replay при активном строительстве, иначе coalesced с batch context.
+`market.remote.exactReplayBeforeSave=true` выбирает exact replay без этого audit.
 
 `observer.marketSchedulerFlushSnapshots=false` во всех профилях и при отсутствии ключа.
 При `true` каждый сброс накопленных шагов перед сохранением или по запросу AoTD записывает
@@ -937,14 +960,4 @@ Optional Nex class не добавляется в обязательный core 
 - GL batching/FBO/VBO;
 - inter-frame terrain geometry cache;
 - изменения формата сохранений Starsector со стороны Prepatcher; owned fork отдельно исключает
-  содержимое и ссылки только собственных derived caches из новых saves по schema V10 contract.
-
-## `aotdCleanDeficitPath`
-
-Target: clean game `BaseIndustry.getMaxDeficit(String...)`.
-
-The patch preserves the original method under a private synthetic name and installs a thin
-resolver wrapper. Without the complete active AoTD native contract, the original vanilla code is
-called.
-With the complete current `0xbff` required contract, the source-level AoTD priority-deficit
-resolver is used.
+  содержимое и ссылки только собственных derived caches из новых saves по schema V11 contract.

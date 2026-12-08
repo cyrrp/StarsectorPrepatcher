@@ -119,7 +119,7 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
     uiMarketMutationRefreshConfigured = config.uiMarketMutationRefresh;
     aotdUiEconomyDispatchConfigured = detachedCargoSkipConfigured || lootTransferSkipConfigured
         || conditionOnlyMarketOpenSkipConfigured || uiMarketMutationRefreshConfigured;
-    // Capability bit 9 describes the bridge ABI, not whether a particular
+    // The UI economy dispatch capability describes the bridge ABI, not whether a particular
     // optional UI optimization is enabled in this profile.
     aotdUiEconomyDispatchOperational = true;
     vanillaDetachedCargoEconomyContractOperational = false;

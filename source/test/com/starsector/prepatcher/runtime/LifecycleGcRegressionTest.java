@@ -240,12 +240,14 @@ public final class LifecycleGcRegressionTest {
   }
 
   private static Object[] campaignCacheRoots() throws Exception {
-    Object[] roots = new Object[MAP_CACHE_FIELDS.size() + 2];
+    Object[] roots = new Object[MAP_CACHE_FIELDS.size() + 3];
     for (int i = 0; i < MAP_CACHE_FIELDS.size(); i++) {
       roots[i] = staticField(MAP_CACHE_FIELDS.get(i)).get(null);
     }
-    roots[MAP_CACHE_FIELDS.size()] = staticField("MARKET_SCHEDULER_STATES").get(null);
-    roots[MAP_CACHE_FIELDS.size() + 1] = staticField("nebulaCacheSlot").get(null);
+    roots[MAP_CACHE_FIELDS.size()] = staticField("schedulerCampaign").get(null);
+    Object campaign = roots[MAP_CACHE_FIELDS.size()];
+    roots[MAP_CACHE_FIELDS.size() + 1] = instanceField(campaign.getClass(), "states").get(campaign);
+    roots[MAP_CACHE_FIELDS.size() + 2] = staticField("nebulaCacheSlot").get(null);
     return roots;
   }
 
@@ -265,7 +267,8 @@ public final class LifecycleGcRegressionTest {
 
   private static String campaignRootName(int index) {
     if (index < MAP_CACHE_FIELDS.size()) return MAP_CACHE_FIELDS.get(index);
-    return index == MAP_CACHE_FIELDS.size() ? "MARKET_SCHEDULER_STATES" : "nebulaCacheSlot";
+    if (index == MAP_CACHE_FIELDS.size()) return "schedulerCampaign";
+    return index == MAP_CACHE_FIELDS.size() + 1 ? "schedulerCampaign.states" : "nebulaCacheSlot";
   }
 
   @SuppressWarnings("rawtypes")
@@ -309,11 +312,12 @@ public final class LifecycleGcRegressionTest {
     }
     require(actualMapFields.equals(new HashSet<>(MAP_CACHE_FIELDS)),
         "static Map cache inventory changed; expected=" + MAP_CACHE_FIELDS + " actual=" + actualMapFields);
-    Field schedulerStates = staticField("MARKET_SCHEDULER_STATES");
+    Field campaign = staticField("schedulerCampaign");
+    Field schedulerStates = instanceField(campaign.getType(), "states");
     require(
-        Modifier.isVolatile(schedulerStates.getModifiers())
+        Modifier.isVolatile(campaign.getModifiers()) && Modifier.isFinal(schedulerStates.getModifiers())
             && schedulerStates.getType().getName().endsWith("$WeakIdentityMap"),
-        "MARKET_SCHEDULER_STATES is not a volatile weak-identity root");
+        "schedulerCampaign is not a volatile weak-identity root");
 
     Field scratch = staticField("SCRATCH");
     require(Modifier.isFinal(scratch.getModifiers()) && scratch.getType() == ThreadLocal.class,
@@ -460,7 +464,7 @@ public final class LifecycleGcRegressionTest {
       case "CAMPAIGN_LISTENER_STATES" -> "CampaignListeners";
       case "ROUTE_JUMP_INDEXES", "ROUTE_SYSTEM_INDEXES" -> "RouteIndex";
       case "ECONOMY_LOCATION_STATES" -> "EconomyRuntime";
-      case "MARKET_SCHEDULER_STATES" -> "MarketScheduler";
+      case "schedulerCampaign" -> "MarketScheduler";
       case "SCRATCH" -> "Scratch";
       case "activeCampaignEngine", "activeReachEconomy", "pendingCampaignEngine", "campaignCacheGeneration",
           "campaignCacheGenerationActive" ->

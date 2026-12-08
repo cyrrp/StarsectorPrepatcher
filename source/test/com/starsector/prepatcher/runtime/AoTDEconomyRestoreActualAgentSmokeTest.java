@@ -2,9 +2,9 @@ package com.starsector.prepatcher.runtime;
 
 import java.lang.reflect.Method;
 
-/** Proves CoreLifecycle is patched before the real fork negotiates required capability bit 11. */
+/** Proves CoreLifecycle is patched before the real fork negotiates required capability bit 10. */
 public final class AoTDEconomyRestoreActualAgentSmokeTest {
-  private static final long RESTORE_CAPABILITY = 1L << 11;
+  private static final long RESTORE_CAPABILITY = 1L << 10;
 
   private AoTDEconomyRestoreActualAgentSmokeTest() {}
 

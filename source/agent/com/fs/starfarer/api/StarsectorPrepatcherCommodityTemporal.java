@@ -15,6 +15,7 @@ import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /** Ordered commodity active set, AoTD stat compatibility, and per-market temporal state. */
 final class StarsectorPrepatcherCommodityTemporal {
@@ -63,6 +64,17 @@ final class StarsectorPrepatcherCommodityTemporal {
     entry.markDirty(role);
     StarsectorPrepatcherMetrics.COMMODITY_TEMPORAL_DIRTY_SIGNALS.increment();
   }
+
+  static void setCommodityTemporalWorkActive(Object rawStat, boolean active) {
+    if (!(rawStat instanceof MutableStatWithTempMods stat)) return;
+    CommodityTemporalStatAccess access = commodityTemporalBaseStatAccess();
+    if (access.supported && access.owner.get(stat) instanceof CommodityTemporalEntry entry
+        && entry.mode == COMMODITY_MODE_AOTD_NATIVE && entry.available == stat && entry.additionalWork != active) {
+      entry.additionalWork = active;
+      entry.markDirty(COMMODITY_STAT_AVAILABLE);
+    }
+  }
+
   /** Wakes a bound commodity when public getMods() exposes a live mutable map. */
   public static void markCommodityTemporalStatExposed(Object rawStat) {
     PrepatcherConfig c = StarsectorPrepatcherHooks.config;
@@ -337,6 +349,7 @@ final class StarsectorPrepatcherCommodityTemporal {
     int dirtyMask;
     boolean active = true;
     boolean forceAudit = true;
+    boolean additionalWork;
     boolean vanillaOnly;
     boolean listedActive;
     boolean queuedWakeup;
@@ -359,7 +372,12 @@ final class StarsectorPrepatcherCommodityTemporal {
         if (commodityType == CommodityOnMarket.class) {
           selectedMode = COMMODITY_MODE_EXACT_VANILLA;
         } else if (AOTD_COMMODITY_CLASS.equals(commodityType.getName())) {
-          selectedMode = COMMODITY_MODE_AOTD_NATIVE;
+          if (!StarsectorPrepatcherAotdContract.isAoTDForkRegistered()) owner.awaitingForkRegistration = true;
+          if (StarsectorPrepatcherAotdContract.isRegisteredAoTDForkLoader(commodityType.getClassLoader())) {
+            selectedMode = COMMODITY_MODE_AOTD_NATIVE;
+          } else {
+            unsupported = true;
+          }
         } else {
           unsupported = true;
         }
@@ -390,7 +408,9 @@ final class StarsectorPrepatcherCommodityTemporal {
           unsupported =
               !isSupportedBaseStat(a) || !isSupportedBaseStat(t) || !isSupportedBaseStat(p) || !isSupportedBaseStat(m);
         } else {
-          unsupported = !isSupportedAoTDAvailableStat(a) || !isSupportedBaseStat(x) || !isSupportedBaseStat(d)
+          unsupported = !isSupportedAoTDAvailableStat(a)
+              || a.getClass().getClassLoader() != commodity.getClass().getClassLoader()
+              || !isSupportedBaseStat(x) || !isSupportedBaseStat(d)
               || !isSupportedBaseStat(t) || !isSupportedBaseStat(p) || !isSupportedBaseStat(m);
         }
       }
@@ -415,7 +435,7 @@ final class StarsectorPrepatcherCommodityTemporal {
     }
 
     private static boolean isSupportedAoTDAvailableStat(MutableStatWithTempMods stat) {
-      return stat != null && AOTD_AVAILABLE_STAT_CLASS.equals(stat.getClass().getName())
+      return stat instanceof BooleanSupplier && AOTD_AVAILABLE_STAT_CLASS.equals(stat.getClass().getName())
           && commodityTemporalBaseStatAccess().supported;
     }
 
@@ -461,6 +481,9 @@ final class StarsectorPrepatcherCommodityTemporal {
               && access.bind(deficit, this, COMMODITY_STAT_AOTD_DEFICIT)))
           && access.bind(trade, this, COMMODITY_STAT_TRADE) && access.bind(tradePlus, this, COMMODITY_STAT_TRADE_PLUS)
           && access.bind(tradeMinus, this, COMMODITY_STAT_TRADE_MINUS);
+      if (ok && mode == COMMODITY_MODE_AOTD_NATIVE) {
+        additionalWork = ((BooleanSupplier) available).getAsBoolean();
+      }
       if (!ok) {
         promoteToVanillaOnly();
       }
@@ -484,7 +507,7 @@ final class StarsectorPrepatcherCommodityTemporal {
 
     private int liveMask(CommodityTemporalStatAccess access, int mask) {
       int result = 0;
-      if ((mask & COMMODITY_STAT_AVAILABLE) != 0 && access.hasMods(available)) {
+      if ((mask & COMMODITY_STAT_AVAILABLE) != 0 && (additionalWork || access.hasMods(available))) {
         result |= COMMODITY_STAT_AVAILABLE;
       }
       if ((mask & COMMODITY_STAT_AOTD_EXCESS) != 0 && access.hasMods(excess)) {
@@ -587,6 +610,7 @@ final class StarsectorPrepatcherCommodityTemporal {
     Object first;
     Object last;
     int auditCountdown;
+    boolean awaitingForkRegistration;
     int exactVanillaEntries;
     int aotdNativeEntries;
     int vanillaOnlyEntries;
@@ -598,7 +622,8 @@ final class StarsectorPrepatcherCommodityTemporal {
 
     boolean prepare(List<CommodityOnMarket> live, int auditFrames) {
       try {
-        boolean rebuild = source != live || sourceSize != live.size();
+        boolean rebuild = source != live || sourceSize != live.size()
+            || (awaitingForkRegistration && StarsectorPrepatcherAotdContract.isAoTDForkRegistered());
         if (!rebuild && sourceSize > 0) {
           rebuild = first != live.get(0) || last != live.get(sourceSize - 1);
         }
@@ -636,6 +661,7 @@ final class StarsectorPrepatcherCommodityTemporal {
     private boolean rebuild(List<CommodityOnMarket> live, int auditFrames) {
       unbindAll();
       entries.clear();
+      awaitingForkRegistration = false;
       exactVanillaEntries = 0;
       aotdNativeEntries = 0;
       vanillaOnlyEntries = 0;

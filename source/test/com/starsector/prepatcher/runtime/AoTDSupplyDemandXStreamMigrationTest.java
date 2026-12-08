@@ -9,130 +9,46 @@ import java.lang.reflect.Field;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Actual-fork/XStream 1.4.10 migration and round-trip gate for AoTD derived state. */
+/** Actual-fork/XStream 1.4.10 round-trip gate for AoTD 2.0.1-spp1 derived state. */
 public final class AoTDSupplyDemandXStreamMigrationTest {
   private static final String DATA_CLASS = "data.kaysaar.aotd.tot.scripts.commoditydata.AoTDSupplyDemandData";
-
-  /**
-   * Exact spp9 field layout with a shared MutableStat in both derived maps. The relative XStream
-   * reference is intentional: migration must accept old aliasing before readResolve drops the
-   * detached industry graph.
-   */
-  private static final String SPP9_XML = """
-            <data.kaysaar.aotd.tot.scripts.commoditydata.AoTDSupplyDemandData>
-              <demandUnitsFromIndustries>
-                <entry>
-                  <string>legacy_industry</string>
-                  <com.fs.starfarer.api.combat.MutableStat>
-                    <base>3.0</base>
-                    <modified>3.0</modified>
-                    <flatMods>
-                      <entry>
-                        <string>legacy-industry</string>
-                        <com.fs.starfarer.api.combat.MutableStat_-StatMod>
-                          <source>legacy-industry</source>
-                          <desc>legacy</desc>
-                          <value>4.0</value>
-                        </com.fs.starfarer.api.combat.MutableStat_-StatMod>
-                      </entry>
-                    </flatMods>
-                  </com.fs.starfarer.api.combat.MutableStat>
-                </entry>
-              </demandUnitsFromIndustries>
-              <supplyUnitsFromIndustries>
-                <entry>
-                  <string>legacy_industry</string>
-                  <com.fs.starfarer.api.combat.MutableStat reference="../../../demandUnitsFromIndustries/entry/com.fs.starfarer.api.combat.MutableStat"/>
-                </entry>
-              </supplyUnitsFromIndustries>
-              <commodityID>fixture_commodity</commodityID>
-              <supply>17</supply>
-              <demand>9</demand>
-              <available>6</available>
-              <additionalProduction>
-                <base>0.0</base>
-                <modified>0.0</modified>
-                <flatMods>
-                  <entry>
-                    <string>legacy-temp</string>
-                    <com.fs.starfarer.api.combat.MutableStat_-StatMod>
-                      <source>legacy-temp</source>
-                      <desc>legacy temp</desc>
-                      <value>5.0</value>
-                    </com.fs.starfarer.api.combat.MutableStat_-StatMod>
-                  </entry>
-                </flatMods>
-                <tempMods>
-                  <entry>
-                    <string>legacy-temp</string>
-                    <com.fs.starfarer.api.combat.MutableStatWithTempMods_-TemporaryStatMod>
-                      <timeRemaining>8.0</timeRemaining>
-                      <source>legacy-temp</source>
-                    </com.fs.starfarer.api.combat.MutableStatWithTempMods_-TemporaryStatMod>
-                  </entry>
-                </tempMods>
-              </additionalProduction>
-              <additionalDemand>
-                <base>0.0</base>
-                <modified>0.0</modified>
-              </additionalDemand>
-              <additionalImport>
-                <base>0.0</base>
-                <modified>0.0</modified>
-              </additionalImport>
-              <additionalExport>
-                <base>0.0</base>
-                <modified>0.0</modified>
-              </additionalExport>
-            </data.kaysaar.aotd.tot.scripts.commoditydata.AoTDSupplyDemandData>
-            """;
 
   private AoTDSupplyDemandXStreamMigrationTest() {}
 
   public static void main(String[] args) throws Exception {
     String xstreamVersion = XStream.class.getPackage().getImplementationVersion();
-    require("1.4.10".equals(xstreamVersion), "migration gate requires XStream 1.4.10, found " + xstreamVersion);
-
-    validateLegacyFixtureAlias();
+    require("1.4.10".equals(xstreamVersion), "round-trip gate requires XStream 1.4.10, found " + xstreamVersion);
 
     Class<?> dataType = Class.forName(DATA_CLASS);
-    XStream current = xstream(dataType.getClassLoader());
-    Object migrated = current.fromXML(SPP9_XML);
-    require(dataType.isInstance(migrated), "spp9 XML did not load as the actual fork class");
-    require("fixture_commodity".equals(field(dataType, "commodityID").get(migrated)),
-        "commodity id changed during spp9 migration");
-    require(
-        intField(dataType, migrated, "supply") == 17 && intField(dataType, migrated, "demand") == 9
-            && intField(dataType, migrated, "available") == 6,
-        "aggregate supply/demand/available values changed during spp9 migration");
-    require(
-        derivedMap(dataType, migrated, "demandUnitsFromIndustries").isEmpty()
-            && derivedMap(dataType, migrated, "supplyUnitsFromIndustries").isEmpty(),
-        "spp9 detached per-industry cache contents survived readResolve");
-    assertTemporaryModifier((MutableStatWithTempMods) field(dataType, "additionalProduction").get(migrated),
-        "legacy-temp", 8f, "spp9 migration");
+    XStream xstream = xstream(dataType.getClassLoader());
+    Object original = dataType.getConstructor(String.class).newInstance("fixture_commodity");
+    field(dataType, "supply").setInt(original, 17);
+    field(dataType, "demand").setInt(original, 9);
+    field(dataType, "available").setInt(original, 6);
+
+    MutableStatWithTempMods additionalProduction =
+        (MutableStatWithTempMods) field(dataType, "additionalProduction").get(original);
+    additionalProduction.addTemporaryModFlat(8f, "persistent-temp", "persistent temp", 5f);
 
     MutableStat sharedDerived = new MutableStat(1f);
     sharedDerived.modifyFlat("fresh-cache-mod", 7f, "must not be serialized");
-    derivedMap(dataType, migrated, "demandUnitsFromIndustries").put("fresh_industry", sharedDerived);
-    derivedMap(dataType, migrated, "supplyUnitsFromIndustries").put("fresh_industry", sharedDerived);
+    derivedMap(dataType, original, "demandUnitsFromIndustries").put("fresh_industry", sharedDerived);
+    derivedMap(dataType, original, "supplyUnitsFromIndustries").put("fresh_industry", sharedDerived);
 
-    MutableStatWithTempMods sharedPersistent = new MutableStatWithTempMods(2f);
-    sharedPersistent.modifyFlat("shared-persistent", 3f, "shared persistent state");
-    field(dataType, "additionalDemand").set(migrated, sharedPersistent);
-    field(dataType, "additionalImport").set(migrated, sharedPersistent);
-
-    String newXml = current.toXML(migrated);
+    String newXml = xstream.toXML(original);
     require(
         !newXml.contains("fresh_industry") && !newXml.contains("fresh-cache-mod")
             && !newXml.contains("must not be serialized"),
         "new save retained derived per-industry cache contents or references");
     require(newXml.contains("<supply>17</supply>") && newXml.contains("<demand>9</demand>")
         && newXml.contains("<available>6</available>"), "new save omitted persistent aggregates");
-    require(newXml.contains("legacy-temp") && newXml.contains("<timeRemaining>8.0</timeRemaining>"),
+    require(newXml.contains("persistent-temp") && newXml.contains("<timeRemaining>8.0</timeRemaining>"),
         "new save omitted the persistent gameplay modifier");
 
-    Object roundTripped = current.fromXML(newXml);
+    Object roundTripped = xstream.fromXML(newXml);
+    require(dataType.isInstance(roundTripped), "round-trip XML did not load as the actual fork class");
+    require("fixture_commodity".equals(field(dataType, "commodityID").get(roundTripped)),
+        "commodity id changed during round trip");
     require(
         derivedMap(dataType, roundTripped, "demandUnitsFromIndustries").isEmpty()
             && derivedMap(dataType, roundTripped, "supplyUnitsFromIndustries").isEmpty(),
@@ -140,26 +56,10 @@ public final class AoTDSupplyDemandXStreamMigrationTest {
     require(intField(dataType, roundTripped, "supply") == 17 && intField(dataType, roundTripped, "demand") == 9
         && intField(dataType, roundTripped, "available") == 6, "new-save round trip changed persistent aggregates");
     assertTemporaryModifier((MutableStatWithTempMods) field(dataType, "additionalProduction").get(roundTripped),
-        "legacy-temp", 8f, "spp13 round trip");
-    require(
-        field(dataType, "additionalDemand").get(roundTripped) == field(dataType, "additionalImport").get(roundTripped),
-        "writeReplace/readResolve broke a shared persistent-stat alias");
+        "persistent-temp", 8f, "2.0.1-spp1 round trip");
 
-    System.out.println(
-        "OK actual-fork AoTDSupplyDemandData XStream " + xstreamVersion + " spp9-migration/spp13-round-trip xmlBytes="
-            + newXml.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
-  }
-
-  private static void validateLegacyFixtureAlias() throws Exception {
-    XStream legacy = xstream(AoTDSupplyDemandXStreamMigrationTest.class.getClassLoader());
-    legacy.alias(DATA_CLASS, LegacySupplyDemandData.class);
-    LegacySupplyDemandData value = (LegacySupplyDemandData) legacy.fromXML(SPP9_XML);
-    MutableStat demand = value.demandUnitsFromIndustries.get("legacy_industry");
-    MutableStat supply = value.supplyUnitsFromIndustries.get("legacy_industry");
-    require(demand != null && demand == supply, "embedded spp9 fixture lost its shared derived MutableStat alias");
-    require(value.supply == 17 && value.demand == 9 && value.available == 6,
-        "embedded spp9 fixture aggregates changed");
-    assertTemporaryModifier(value.additionalProduction, "legacy-temp", 8f, "embedded spp9 fixture");
+    System.out.println("OK actual-fork AoTDSupplyDemandData XStream " + xstreamVersion
+        + " 2.0.1-spp1-round-trip xmlBytes=" + newXml.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
   }
 
   private static XStream xstream(ClassLoader loader) {
@@ -210,20 +110,6 @@ public final class AoTDSupplyDemandXStreamMigrationTest {
       }
     }
     throw new NoSuchFieldException(type.getName() + "." + name);
-  }
-
-  /** Deserialization-only model of the fields written by spp9. */
-  private static final class LegacySupplyDemandData {
-    private LinkedHashMap<String, MutableStat> demandUnitsFromIndustries;
-    private LinkedHashMap<String, MutableStat> supplyUnitsFromIndustries;
-    private String commodityID;
-    private int supply;
-    private int demand;
-    private int available;
-    private MutableStatWithTempMods additionalProduction;
-    private MutableStatWithTempMods additionalDemand;
-    private MutableStatWithTempMods additionalImport;
-    private MutableStatWithTempMods additionalExport;
   }
 
   private static void require(boolean condition, String message) {

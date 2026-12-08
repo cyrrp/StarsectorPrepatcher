@@ -7,12 +7,12 @@ import com.starsector.prepatcher.agent.PrepatcherLog;
 
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
-import java.util.function.BiFunction;
 
 /** AoTD fork handshake, capability negotiation and loader-neutral callbacks. */
 public final class StarsectorPrepatcherAotdContract {
@@ -40,19 +40,20 @@ public final class StarsectorPrepatcherAotdContract {
   private static volatile long aotdNegotiatedCapabilities;
   private static volatile Consumer<Object> aotdDeliveryListener;
   private static volatile String aotdDeliveryListenerStatus = "unregistered";
-  private static volatile BiFunction<Object, Object, Object> aotdDeficitResolver;
+  private static volatile WeakReference<ClassLoader> aotdForkLoader = new WeakReference<>(null);
   private static volatile Runnable aotdEconomyRestoreListener;
   private static volatile String aotdEconomyRestoreListenerStatus = "unregistered";
-  private static volatile boolean aotdCleanDeficitConfigured;
   private static volatile boolean aotdEconomyRestoreConfigured;
   private static volatile boolean aotdEconomyRestoreContractOperational;
 
   private StarsectorPrepatcherAotdContract() {}
 
+  private static volatile boolean aotdUiEconomyDispatchDisabled;
+
   static void configure(PrepatcherConfig config) {
-    aotdCleanDeficitConfigured = config.aotdCleanDeficitPath;
     aotdEconomyRestoreConfigured = config.aotdEconomyRestoreCoordination;
     aotdEconomyRestoreContractOperational = false;
+    aotdUiEconomyDispatchDisabled = false;
     synchronized (AOTD_CONTRACT_LOCK) {
       aotdNegotiatedCapabilities &= ~AOTD_CAPABILITY_ECONOMY_RESTORE_COORDINATION;
       aotdEconomyRestoreListener = null;
@@ -64,10 +65,13 @@ public final class StarsectorPrepatcherAotdContract {
 
   private static long supportedAoTDCapabilities() {
     long supported = AOTD_REQUIRED_CAPABILITIES & ~AOTD_CAPABILITY_ECONOMY_RESTORE_COORDINATION;
+    if (aotdUiEconomyDispatchDisabled) {
+      supported &= ~AOTD_CAPABILITY_UI_ECONOMY_DISPATCH;
+    }
     if (aotdEconomyRestoreConfigured && aotdEconomyRestoreContractOperational) {
       supported |= AOTD_CAPABILITY_ECONOMY_RESTORE_COORDINATION;
     }
-    if (StarsectorPrepatcherUiEconomyRuntime.isUiMarketMutationRefreshOperational()) {
+    if (!aotdUiEconomyDispatchDisabled && StarsectorPrepatcherUiEconomyRuntime.isUiMarketMutationRefreshOperational()) {
       supported |= AOTD_CAPABILITY_UI_MARKET_MUTATION_REFRESH;
     }
     return supported;
@@ -75,8 +79,7 @@ public final class StarsectorPrepatcherAotdContract {
 
   /** Registers the fork contract and its loader-neutral callbacks. */
   public static long registerAoTDForkContract(String modId, String forkVersion, long declaredCapabilities,
-      Consumer<Object> deliveryListener, BiFunction<Object, Object, Object> deficitResolver,
-      Runnable economyRestoreListener) {
+      Consumer<Object> deliveryListener, Runnable economyRestoreListener) {
     String rejection = null;
     if (!AOTD_MOD_ID.equals(modId)) rejection = "mod-id-mismatch";
     else if (!AOTD_CURRENT_FORK_VERSION.equals(forkVersion)) {
@@ -84,17 +87,13 @@ public final class StarsectorPrepatcherAotdContract {
     } else if (declaredCapabilities != AOTD_CURRENT_DECLARED_CAPABILITIES) {
       rejection = "declared-capabilities-mismatch";
     } else if (deliveryListener == null) rejection = "delivery-listener-missing";
-    else if (!aotdCleanDeficitConfigured) rejection = "clean-deficit-disabled";
-    else if (deficitResolver == null) rejection = "deficit-resolver-missing";
     else if (economyRestoreListener == null) {
       rejection = "economy-restore-listener-missing";
-    } else if (deliveryListener.getClass().getClassLoader() != deficitResolver.getClass().getClassLoader()
-        || deliveryListener.getClass().getClassLoader() != economyRestoreListener.getClass().getClassLoader()) {
-          rejection = "callback-loader-mismatch";
-        } else
-      if (deliveryListener.getClass().getClassLoader() == null) {
-        rejection = "callback-loader-bootstrap";
-      }
+    } else if (deliveryListener.getClass().getClassLoader() != economyRestoreListener.getClass().getClassLoader()) {
+      rejection = "callback-loader-mismatch";
+    } else if (deliveryListener.getClass().getClassLoader() == null) {
+      rejection = "callback-loader-bootstrap";
+    }
     if (rejection != null) { return rejectAoTDForkContract(rejection, modId, forkVersion, declaredCapabilities); }
     ensureAoTDEconomyRestoreCompletionProof();
     long negotiated = supportedAoTDCapabilities();
@@ -111,23 +110,22 @@ public final class StarsectorPrepatcherAotdContract {
             + Long.toHexString(declaredCapabilities));
         return 0L;
       }
-      if (aotdContractRegistered && aotdDeficitResolver != null
-          && aotdDeficitResolver.getClass().getClassLoader() != deficitResolver.getClass().getClassLoader()) {
+      if (aotdContractRegistered && aotdForkLoader.get() != deliveryListener.getClass().getClassLoader()) {
         System.setProperty("starsector.prepatcher.aotdContract", "conflicting-loader-registration");
         PrepatcherLog.warn("Conflicting AoTD fork loader registration: existing="
-            + describeLoader(aotdDeficitResolver.getClass().getClassLoader()) + ", incoming="
-            + describeLoader(deficitResolver.getClass().getClassLoader()));
+            + describeLoader(aotdForkLoader.get()) + ", incoming="
+            + describeLoader(deliveryListener.getClass().getClassLoader()));
         return 0L;
       }
-      aotdContractRegistered = true;
       aotdForkVersion = forkVersion;
       aotdDeclaredCapabilities = declaredCapabilities;
       aotdNegotiatedCapabilities = negotiated;
       aotdDeliveryListener = deliveryListener;
-      aotdDeliveryListenerStatus = deliveryListener == null ? "not-negotiated" : "active";
-      aotdDeficitResolver = deficitResolver;
+      aotdDeliveryListenerStatus = "active";
+      aotdForkLoader = new WeakReference<>(deliveryListener.getClass().getClassLoader());
       aotdEconomyRestoreListener = economyRestoreListener;
       aotdEconomyRestoreListenerStatus = "active";
+      aotdContractRegistered = true;
     }
     System.setProperty("starsector.prepatcher.aotdContract", "active");
     System.setProperty("starsector.prepatcher.aotdForkVersion", forkVersion);
@@ -139,7 +137,7 @@ public final class StarsectorPrepatcherAotdContract {
   }
 
   /**
-   * Resolves the only ordering race in the required spp13 handshake. Loading without
+   * Resolves the only ordering race in the required 2.0.1-spp1 handshake. Loading without
    * initialization is enough to run the already-installed exact transformer; it neither
    * executes CoreLifecycle code nor retains a fork loader. The structural transformer publishes
    * the operational gate synchronously before Class.forName returns.
@@ -175,7 +173,7 @@ public final class StarsectorPrepatcherAotdContract {
     int markets = StarsectorPrepatcherAotdRuntimeState.trackedMarketCount();
     return "active; fork=" + aotdForkVersion + "; declared=0x" + Long.toHexString(aotdDeclaredCapabilities)
         + "; negotiated=0x" + Long.toHexString(aotdNegotiatedCapabilities) + "; trackedMarkets=" + markets
-        + "; deficitResolver=" + (aotdDeficitResolver != null) + "; deliveryListener=" + aotdDeliveryListenerStatus
+        + "; deliveryListener=" + aotdDeliveryListenerStatus
         + "; callbackFailures=" + AOTD_DELIVERY_LISTENER_FAILURES.get() + "; economyRestoreListener="
         + aotdEconomyRestoreListenerStatus + "; economyRestoreSignals=" + AOTD_ECONOMY_RESTORE_SIGNALS.get()
         + "; economyRestoreCompletions=" + AOTD_ECONOMY_RESTORE_COMPLETIONS.get() + "; economyRestoreFailures="
@@ -299,18 +297,6 @@ public final class StarsectorPrepatcherAotdContract {
 
   public static long getAoTDEconomyRestoreFailureCount() { return AOTD_ECONOMY_RESTORE_FAILURES.get(); }
 
-  /** Called by the clean BaseIndustry wrapper. Null means use preserved vanilla code. */
-  public static Object resolveAoTDMaxDeficit(Object industry, String[] commodityIds) {
-    if ((aotdNegotiatedCapabilities & AOTD_CAPABILITY_CLEAN_DEFICIT_SEMANTICS) == 0L) { return null; }
-    BiFunction<Object, Object, Object> resolver = aotdDeficitResolver;
-    if (resolver == null) {
-      throw new IllegalStateException("AoTD clean deficit capability is active without a resolver");
-    }
-    Object result = resolver.apply(industry, commodityIds);
-    if (result == null) { throw new IllegalStateException("AoTD deficit resolver returned null"); }
-    return result;
-  }
-
   /** Called by Hooks only after a real Market.advance callback returned. */
   public static void publishAoTDMarketTimeDelivered(Object market, float deliveredAmount, int origin) {
     if (market == null || !aotdContractRegistered) return;
@@ -360,16 +346,10 @@ public final class StarsectorPrepatcherAotdContract {
     return false;
   }
 
-  /**
-   * Proves ownership from the loader-local callbacks supplied by the exact
-   * transformed SchedulerBridge. No Class or ClassLoader is cached here.
-   */
-  private static boolean isRegisteredAoTDForkLoader(ClassLoader candidate) {
-    if (!aotdContractRegistered || candidate == null) return false;
-    BiFunction<Object, Object, Object> resolver = aotdDeficitResolver;
-    if (resolver == null || resolver.getClass().getClassLoader() != candidate) { return false; }
-    Consumer<Object> listener = aotdDeliveryListener;
-    return listener == null || listener.getClass().getClassLoader() == candidate;
+  static boolean isAoTDForkRegistered() { return aotdContractRegistered; }
+
+  static boolean isRegisteredAoTDForkLoader(ClassLoader candidate) {
+    return candidate != null && aotdContractRegistered && aotdForkLoader.get() == candidate;
   }
 
   private static String describeLoader(ClassLoader loader) {
@@ -425,6 +405,7 @@ public final class StarsectorPrepatcherAotdContract {
 
   /** Fail-stop downgrade used by exact UI call-site transformers. */
   public static void disableAoTDUiEconomyDispatch(String reason) {
+    aotdUiEconomyDispatchDisabled = true;
     StarsectorPrepatcherUiEconomyRuntime.disableUiEconomyDispatch();
     synchronized (AOTD_CONTRACT_LOCK) {
       aotdNegotiatedCapabilities &= ~(AOTD_CAPABILITY_UI_ECONOMY_DISPATCH | AOTD_CAPABILITY_UI_MARKET_MUTATION_REFRESH);

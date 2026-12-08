@@ -86,7 +86,7 @@ public final class AoTDUIEconomyBehaviorCompatibilityTest {
     verifyListenerOnlyBoundary(finish);
     verifySubsetRegistryAudit(post);
 
-    System.out.println("OK aotd-ui-economy-behavior" + " spp13-explicit-dispatch standard-steps-global"
+    System.out.println("OK aotd-ui-economy-behavior" + " 2.0.1-spp1-explicit-dispatch standard-steps-global"
         + " owner-local-transient-revision-gate" + " post-commit-no-throw baseline-fail-open"
         + " diagnostic-arguments-no-throw" + " transient-linear-supply-demand-snapshot"
         + " single-market-main/update/immigration/snapshot" + " no-ui-global-commodity-build no-ui-global-trade-cut"
@@ -121,19 +121,19 @@ public final class AoTDUIEconomyBehaviorCompatibilityTest {
   }
 
   private static void verifyExplicitDispatcherContract(ClassNode contract, ClassNode bridge, ClassNode economy) {
-    requireConstant(contract, "FORK_VERSION", "Ljava/lang/String;", "1.0.14-spp13");
-    requireConstant(contract, "PRODUCTION_CAPABILITIES", "J", Long.valueOf(0xbffL));
-    requireConstant(contract, "DECLARED_CAPABILITIES", "J", Long.valueOf(0xfffL));
-    requireConstant(contract, "CAPABILITY_UI_ECONOMY_DISPATCH", "J", Long.valueOf(1L << 9));
-    requireConstant(contract, "CAPABILITY_ECONOMY_RESTORE_COORDINATION", "J", Long.valueOf(1L << 11));
+    requireConstant(contract, "FORK_VERSION", "Ljava/lang/String;", "2.0.1-spp1");
+    requireConstant(contract, "PRODUCTION_CAPABILITIES", "J", Long.valueOf(0x5ffL));
+    requireConstant(contract, "DECLARED_CAPABILITIES", "J", Long.valueOf(0x7ffL));
+    requireConstant(contract, "CAPABILITY_UI_ECONOMY_DISPATCH", "J", Long.valueOf(1L << 8));
+    requireConstant(contract, "CAPABILITY_ECONOMY_RESTORE_COORDINATION", "J", Long.valueOf(1L << 10));
     requireConstant(contract, "UI_ECONOMY_ACTION_MARKET_OPEN", "I", Integer.valueOf(1));
     requireConstant(contract, "UI_ECONOMY_ACTION_CARGO", "I", Integer.valueOf(2));
     requireConstant(contract, "UI_ECONOMY_ACTION_MARKET_MUTATION", "I", Integer.valueOf(3));
     require(!hasField(contract, "ABI_VERSION"), "current fork contract retained obsolete ABI_VERSION");
     require(!hasField(contract, "CAPABILITY_UI_CALL_CONTEXTS"),
         "current fork contract retained obsolete UI capability alias");
-    requireConstant(bridge, "BRIDGE_SCHEMA", "I", Integer.valueOf(10));
-    requireConstant(bridge, "BRIDGE_MARKER", "Ljava/lang/String;", "AOTD_SCHEDULER_BRIDGE_V10");
+    requireConstant(bridge, "BRIDGE_SCHEMA", "I", Integer.valueOf(11));
+    requireConstant(bridge, "BRIDGE_MARKER", "Ljava/lang/String;", "AOTD_SCHEDULER_BRIDGE_V11");
     for (String legacy : new String[]{"consumeOpeningMarket", "consumeDetachedCargoOpen", "consumeUiMarketMutation",
         "consumeUiMarketMutationPayload"}) {
       require(!hasMethod(bridge, legacy), "current SchedulerBridge retained legacy consumer " + legacy);
@@ -335,8 +335,6 @@ public final class AoTDUIEconomyBehaviorCompatibilityTest {
     require(countCalls(openCut, ROOT + "scripts/trade/models/AoTDInternalTradeBatch", "size", "()I") == 0,
         "openCut still reads batch.size solely for diagnostics");
 
-    requireSimpleBaselineArgumentRegion(requireMethod(main, "waitForMarketPriceWorkers", "()V"),
-        "main-work.wait-for-price-workers", "begin", beginDesc, Set.of("size"));
     requireSimpleBaselineArgumentRegion(requireMethod(main, "notifyCommoditiesUpdated", "(Ljava/util/Collection;)V"),
         "main-work.notify-all-commodity-listeners", "begin", beginDesc, Set.of("size"));
     requireSimpleBaselineArgumentRegion(

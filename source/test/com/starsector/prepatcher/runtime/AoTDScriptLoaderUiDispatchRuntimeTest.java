@@ -13,7 +13,6 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /** Reproduces Starsector's parent-runtime/child-mod loader topology. */
@@ -31,8 +30,7 @@ public final class AoTDScriptLoaderUiDispatchRuntimeTest {
     try {
       Files.writeString(configFile,
           "patch.campaignCargoNoGlobalEconomyStep=true\n" + "patch.planetConditionMarketOpenNoGlobalEconomyStep=true\n"
-              + "patch.vanillaMarketOpenLocalization=true\n" + "patch.uiMarketMutationRefresh=true\n"
-              + "patch.aotdCleanDeficitPath=true\n",
+              + "patch.vanillaMarketOpenLocalization=true\n" + "patch.uiMarketMutationRefresh=true\n",
           StandardCharsets.UTF_8);
       StarsectorPrepatcherRuntimeBridge.configure(PrepatcherConfig.load(configFile), configFile.getParent());
       StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "runtime-test");
@@ -42,11 +40,10 @@ public final class AoTDScriptLoaderUiDispatchRuntimeTest {
       try (ChildFirstEconomyLoader forkLoader = new ChildFirstEconomyLoader(new URL[]{testClasses}, parent);
           ChildFirstEconomyLoader foreignLoader = new ChildFirstEconomyLoader(new URL[]{testClasses}, parent)) {
         Consumer<Object> delivery = callback(forkLoader, Consumer.class, "accept");
-        BiFunction<Object, Object, Object> resolver = callback(forkLoader, BiFunction.class, "apply");
         Runnable economyRestore = callback(forkLoader, Runnable.class, "run");
         long negotiated = StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
             StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
-            StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, delivery, resolver, economyRestore);
+            StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, delivery, economyRestore);
         require(negotiated == StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES,
             "child-loader fork contract was not negotiated");
 

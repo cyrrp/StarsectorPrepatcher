@@ -21,7 +21,6 @@ import static com.starsector.prepatcher.agent.economy.PersistentState.*;
 import static com.starsector.prepatcher.agent.bytecode.Queries.*;
 import com.starsector.prepatcher.agent.hyperspace.AutomatonBufferReuse;
 import com.starsector.prepatcher.agent.hyperspace.AutomatonInternalReads;
-import com.starsector.prepatcher.agent.economy.BaseIndustryCleanDeficitPath;
 import com.starsector.prepatcher.agent.economy.BaseIndustryConstructionBarriers;
 import com.starsector.prepatcher.agent.economy.BaseIndustryDormantFastPath;
 import com.starsector.prepatcher.agent.campaign.CacheMaintenanceBeforeSave;
@@ -94,7 +93,6 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
 
   static final String CORE_WORLDS_PATCH_ID = "coreWorldsExtentCache";
 
-  static final String AOTD_DEFICIT_PATCH_ID = "aotdCleanDeficitPath";
 
 
   static final String MARKET_SHARE_LINEAR_PATCH_ID = "marketShareLinearAggregation";
@@ -325,7 +323,6 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       case NEX_PUNITIVE_EXPEDITION_MANAGER -> envelope.apply(state, PUNITIVE_PLAYER_SHARE_PATCH_ID,
           config.nexPunitivePlayerShareLocalCache, new PunitivePlayerShareLocalCache());
       case BASE_INDUSTRY -> {
-        envelope.apply(state, AOTD_DEFICIT_PATCH_ID, config.aotdCleanDeficitPath, new BaseIndustryCleanDeficitPath());
         envelope.apply(state, "marketNoOpCallbacks",
             config.marketNoOpCallbacks && config.marketNoOpIndustryAuditFrames > 0,
             new BaseIndustryDormantFastPath(config.marketNoOpIndustryAuditFrames));
@@ -449,8 +446,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       case COMMODITY_MARKET_DATA -> config.marketShareLinearAggregation || config.marketShareDataPutElision;
       case PUNITIVE_EXPEDITION_MANAGER -> config.punitivePlayerShareLocalCache;
       case NEX_PUNITIVE_EXPEDITION_MANAGER -> config.nexPunitivePlayerShareLocalCache;
-      case BASE_INDUSTRY -> config.aotdCleanDeficitPath
-          || (config.marketNoOpCallbacks && config.marketNoOpIndustryAuditFrames > 0) || config.marketScheduler;
+      case BASE_INDUSTRY -> (config.marketNoOpCallbacks && config.marketNoOpIndustryAuditFrames > 0) || config.marketScheduler;
       case MILITARY_BASE, LIONS_GUARD_HQ, RECENT_UNREST, CONSTRUCTION_QUEUE -> config.marketScheduler;
       case COMMODITY_ON_MARKET -> config.commodityEventModDirtyCache;
       case MUTABLE_STAT -> config.commodityTemporalFastPath;

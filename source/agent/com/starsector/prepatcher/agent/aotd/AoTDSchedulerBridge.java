@@ -25,8 +25,9 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
   private static final String ACTIVATE_DESC = "(J)" + STATE_DESC;
   private static final String RUNTIME_CONTRACT = "com/fs/starfarer/api/StarsectorPrepatcherAotdContract";
   private static final String RUNTIME_STATE = "com/fs/starfarer/api/StarsectorPrepatcherAotdRuntimeState";
+  private static final String RUNTIME_BRIDGE = "com/fs/starfarer/api/StarsectorPrepatcherRuntimeBridge";
   static final String PATCH_FIELD = "smo$patched$aotdSchedulerBridge";
-  static final String PATCH_VALUE = "StarsectorPrepatcher:aotd-bridge-v10";
+  static final String PATCH_VALUE = "StarsectorPrepatcher:aotd-bridge-v11";
 
   record Rewritten(MethodNode method, String runtimeOwner, String runtimeName) {
   }
@@ -39,7 +40,6 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
     MethodNode initialize = require(node, "initialize", INITIALIZE_DESC);
     requireStatic(node, "activateFromPrepatcher", ACTIVATE_DESC);
     requireStatic(node, "deliverySignalConsumer", "()Ljava/util/function/Consumer;");
-    requireStatic(node, "deficitResolverFunction", "()Ljava/util/function/BiFunction;");
     requireStatic(node, "economyRestoreCompleteSignal", "()Ljava/lang/Runnable;");
     requireStatic(node, "acceptMarketMutation", "(Ljava/lang/Object;IJJ)V");
     List<Rewritten> rewritten = new ArrayList<>();
@@ -64,6 +64,8 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
         new Rewritten(requireStatic(node, "beforeGlobalBoundary", "(IZ)J"), RUNTIME_STATE, "beforeAoTDGlobalBoundary"));
     rewritten.add(
         new Rewritten(requireStatic(node, "afterGlobalBoundary", "(JJ)V"), RUNTIME_STATE, "afterAoTDGlobalBoundary"));
+    rewritten.add(new Rewritten(requireStatic(node, "setCommodityTemporalWorkActive", "(Ljava/lang/Object;Z)V"),
+        RUNTIME_BRIDGE, "setCommodityTemporalWorkActive"));
     return Match.plan(new Plan(node.fields, rewritten));
   }
 
@@ -81,6 +83,14 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
     rewrite(rewritten.get(8).method(), directNoArgLong(RUNTIME_CONTRACT, "getAoTDNegotiatedCapabilities"), 2, 0);
     rewrite(rewritten.get(9).method(), directBeforeGlobalBoundary(), 2, 2);
     rewrite(rewritten.get(10).method(), directAfterGlobalBoundary(), 4, 4);
+
+    InsnList notifyWork = new InsnList();
+    notifyWork.add(new VarInsnNode(Opcodes.ALOAD, 0));
+    notifyWork.add(new VarInsnNode(Opcodes.ILOAD, 1));
+    notifyWork.add(new MethodInsnNode(Opcodes.INVOKESTATIC, RUNTIME_BRIDGE, "setCommodityTemporalWorkActive",
+        "(Ljava/lang/Object;Z)V", false));
+    notifyWork.add(new InsnNode(Opcodes.RETURN));
+    rewrite(rewritten.get(11).method(), notifyWork, 2, 2);
 
     plan.classFields()
         .add(new FieldNode(Opcodes.ASM8,
@@ -116,13 +126,11 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
     code.add(new FieldInsnNode(Opcodes.GETSTATIC, contract, "DECLARED_CAPABILITIES", "J"));
     code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, TARGET, "deliverySignalConsumer",
         "()Ljava/util/function/Consumer;", false));
-    code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, TARGET, "deficitResolverFunction",
-        "()Ljava/util/function/BiFunction;", false));
     code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, TARGET, "economyRestoreCompleteSignal", "()Ljava/lang/Runnable;",
         false));
     code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, RUNTIME_CONTRACT, "registerAoTDForkContract",
         "(Ljava/lang/String;Ljava/lang/String;JLjava/util/function/Consumer;"
-            + "Ljava/util/function/BiFunction;Ljava/lang/Runnable;)J",
+            + "Ljava/lang/Runnable;)J",
         false));
     code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, TARGET, "activateFromPrepatcher", ACTIVATE_DESC, false));
     code.add(new InsnNode(Opcodes.ARETURN));

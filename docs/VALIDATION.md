@@ -98,7 +98,7 @@ transaction initialization. Foreign and unknown code
 sources in that same parent loader must still reach the pipeline.
 
 When the real AoTD fork is supplied, run its existing structural/behavior contract tests and
-the actual-agent child-loader handshake (`0xfff`) with exactly-once restore callback delivery.
+the actual-agent child-loader handshake (`0x7ff`) with exactly-once restore callback delivery.
 The native smoke parent classpath must exclude test-only AoTD stub classes. A missing fork
 must be reported as untested, never as supported by the core-only gate.
 The construction ownership regression includes encoded file URLs and legacy FR JAR-root URLs
@@ -183,6 +183,11 @@ LRU/active-user protection, stale-generation maintenance, scratch gauge/grace be
 starfield leases. Run `MarketSchedulerRuntimeTest` for exact delivery/RLE, nested invocation, save
 failure and construction transitions, plus immutable snapshots across flush/reset, private owner
 root/context detachment and preservation of process-lifetime registration/delivery sequence.
+With thousands of idle markets, exercise both the V11 hard boundary and save. Check that delivery
+avoids enumerating the full registry, preserves first-debt order after drain and reacquisition, and
+rejects nested save during a detached delivery. Verify GC of a pending market and its cached location.
+Observe actual memory, condition-policy and construction probes over multiple audit periods,
+including the batches after a simultaneous forced construction scan.
 Exercise a ready scheduler with pending market steps. With the flush-snapshot key absent, require
 delivery and no snapshot directory. With the key enabled, check both CSV/JSON pairs and their
 pending-step counts across delivery. Exercise explicit one-shot capture with automatic snapshots off.
@@ -194,9 +199,7 @@ the existing gate entries; changing the owning class must not silently drop thei
 
 The scenario matrix covers condition-only, Survey, salvage LOOT, detached Cargo, live-market,
 policy mutation, affected-commodity and colonization contracts. The release gate uses real game
-JARs for ordering checks and a real javaagent process for final transformer-status checks. The
-semantic baseline input under `baseline/aotd/` must be present in a clean unpacked tree and covered
-by `SHA256SUMS.txt`.
+JARs for ordering checks and a real javaagent process for final transformer-status checks.
 
 ## Startup non-retransformable target coverage
 
@@ -331,7 +334,7 @@ Review не считается завершённым без следующих 
 Численное performance-заявление делается только после этих gates и одинакового A/B-прогона. Если
 какой-либо gate временно неприменим, патч остаётся experimental/disabled by default. Исключение
 допустимо только по явному решению владельца релиза, при наличии отдельного kill switch и записи
-причины/остаточного риска в отчёте соответствующего выпуска из [отчётов о выпусках](releases/0.19.0.md).
+причины/остаточного риска в отчёте соответствующего выпуска из [отчётов о выпусках](releases/0.19.1.md).
 
 ## Матрица запуска vanilla и Faster Rendering
 
@@ -440,12 +443,12 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 | `patch.strategicJumpDestinationIndex` | cold lookup в arbitrary small/large location; exact target+fallback union; negative miss; point add/clear/remove, retarget, source add/remove, direct mutable edit, malformed getter, generation reset, capacity pressure и missing capability surface | `strategicJumpIndex*` admissions/deferred/deferred-plan/build/work/audit/retry-heap/queue/phase/oldest-age/full-maintenance/overrun/failure/eviction counters; ASM source+expiry+four topology surfaces; JFR post-load frame tails | lookup не читает destinations и не строит index; один maintenance ≤ `indexMaxWorkUnits`, полный lock+selection+queue+LRU+cleanup time вычитается из wall-clock bucket, overrun ограничен одной неделимой unit; retry/audit selection не сканирует LRU; `BUILDING`/`REFRESHING` не вытесняются capacity pressure; нет location type/size admission branch; non-READY не возвращает full list и сохраняет expired plan; READY subset сохраняет outer identity order/dedup; miss пустой; point delta не запускает full build; failures имеют один heap entry и cooldown; destination-first postcondition остаётся валидной |
 | `patch.economyLocationCache` | ускорение времени в секторе с большим числом markets | `economyLocationChecks/Dirty/Skips` + JFR | explicit dirty rebuild same-frame; add/remove/reorder/move/id сразу меняет fingerprint; reset очищает state |
 | `patch.marketScheduler` | ×1/×4/×10/×100 constant-step batches; mixed raw-float RLE runs; run-limit overflow; nested market context; all 12 capability bits and missing-registration negatives; MilitaryBase/LionsGuardHQ/RecentUnrest wrappers; JAR-wide construction-mutator inventory; exact real-fork `AoTDConstructionSite.setAssignedWonder` wrapper plus future changed fixture; dirty/safety/forced construction scans; queue/building/upgrading/multiple/probe-failure reasons; bounded per-reason diagnostic CSV; coalesced/exact save and callback-failure policy; two periodic + six core event sources; observer-only class containing direct Market.advance | tick/batch/source counters; pending steps/runs gauges and high-water; capability mask; coalesced/context/replay counters; construction reason gauges, scan/transition/cost counters, `logs/market-construction-diagnostics/session-*/samples.csv`; CSV risk report; ASM/actual-agent | scheduler remains synchronous if any semantic wrapper/barrier is absent; exact step order is available inside local wrappers; no averaging at run limit; steady state does not scan all industries per input; reasons distinguish queue/building/upgrading/uncertain states; diagnostic cap applies independently per category and retains no game objects; time does not cross mutation boundary; begun failing save callbacks are not replayed; observer-only mode returns original bytes; global intercomponent/RNG equivalence remains explicitly unproven |
-| `patch.aotdEconomyRestoreCoordination` | real RC8 `CoreLifecyclePluginImpl.econPostSaveRestore()V`; altered call count/order/tail/exception-region fixtures; repeated transform; disabled switch; missing, throwing and linkage-failing V10 listener | patch status; unique hook immediately before sole `RETURN`; restore signal/completion/failure counters; negotiated bit 11; ASM/actual-agent | hook occurs after all restore/reapply calls, performs no market scan, and never lets callback failure escape; structural or linkage failure removes only restore coordination |
-| `patch.campaignCargoNoGlobalEconomyStep` | detached Cargo in hyperspace/system under exact vanilla, economy subclasses and exact spp13 AoTD; real station/planet Cargo; unrelated `tripleStep`; changed cargo/Economy bytecode; dispatcher accept/reject/throw and missing capability | cargo transformer status; final `Economy.tripleStep/getEconomy` contract; vanilla skip, AoTD explicit-dispatch and original-call fallback counters; JFR absence of global work only on accepted paths | only the proven `fake_market` CARGO branch is eligible; exact vanilla skips all three steps and exact spp13 dispatches a synthetic intent; no wrapper context exists; rejection/error/subclass/replacement retains the original virtual global call |
-| `patch.lootTransferNoGlobalEconomyStep` | vanilla/AoTD ruins and generic salvage `showLoot`; exact `LOOT` mode with generated `CargoData`; altered mode/cargo-type fixtures; dispatcher accept/reject/throw; unknown synthetic modes and replacement economies | `lootTransferVanillaStepsSkipped`, AoTD explicit-dispatch and global-fallback counters; original virtual call inventory; JFR absence of all-market work only after accepted dispatch | only the proven `fake_market + LOOT + CargoData` branch is eligible and loot is generated first; exact vanilla skips, exact spp13 dispatches, and every rejected/unknown path executes the original global call without a ThreadLocal handoff |
-| `patch.planetConditionMarketOpenNoGlobalEconomyStep` | open/reopen an uninhabited condition-only planet in exact vanilla and spp13 AoTD; live colony/station; accidental economy member; economy subclasses; dispatcher failure; survey and real colonization | market-open transformer status; vanilla/AoTD accepted/fallback counters; original `nextStep` inventory; JFR absence of global work only on accepted paths | only the initial step for a non-economy `planetConditionMarketOnly` market is skipped; ability/listener callbacks and `currentlyOpenMarket` publication remain; live/unknown/rejected paths fall back; `addMarket + tripleStep` during colonization is untouched |
-| `patch.vanillaMarketOpenLocalization` | open/reopen a live colony/station under exact vanilla and spp13 AoTD; immediately enter Cargo; dirty local scheduler debt; intervening mutation; class/loader drift; dispatcher false/error | vanilla Economy/Reach contract properties; call-site guard and original-call inventory; vanilla token plus AoTD dispatcher/localized/fallback counters; ASM/actual-agent smoke; JFR | exact vanilla uses the proven local path and coalesces only an unchanged immediate Cargo call; exact spp13 receives classified market-open/Cargo intents; every barrier/capability/identity/dispatch failure executes the original virtual global step |
-| `patch.uiMarketMutationRefresh` | exact policy setter/helper, trade, free-port and five industry branches; partial dialog/panel application; changed/missing/duplicate fixtures; commodity-constructor drift; same/different market/thread/epochs; spp13 dispatch accept/reject/throw; `GLOBAL_TOPOLOGY` and missing barrier/capability; throwing transaction `getMarket/getBought/getSold`, Cargo `getStacksCopy`, stack getters, pre/post snapshots and pre/post-commit diagnostic faults | per-surface inventory; trade guard plus preserved original `doubleStep`; Throwable-region coverage of all proof reads; internal one-shot reason/scope/affected-ID context and sticky batch poison; sorted/deduplicated IDs; original mutation/step call counts and exception identity; industry atomic readiness; vanilla filtered rebuild counters; spp13 dispatcher/global-fallback paths; committed-boolean probes; real-fork/future-override gates | only proven mutations localize and only changed IDs rebuild; the guard never owns fallback; every pre-commit read/diagnostic/dispatcher failure returns `false` and executes the original virtual global call exactly once, while fork or Prepatcher diagnostic failure after semantic commit is contained and leaves the boolean `true` with zero original calls; original setters/mutators execute once outside instrumentation catches; a failed pre/post read cannot be erased by a later successful mutation in the batch; exact spp13 consumes/clears context once and subclass fallback cannot retain it; global topology, failed preparation, partial group, admin/queue/custom callers, old/future fork and structural drift preserve the original path |
+| `patch.aotdEconomyRestoreCoordination` | real RC9 `CoreLifecyclePluginImpl.econPostSaveRestore()V`; altered call count/order/tail/exception-region fixtures; repeated transform; disabled switch; missing, throwing and linkage-failing V11 listener | patch status; unique hook immediately before sole `RETURN`; restore signal/completion/failure counters; negotiated bit 10; ASM/actual-agent | hook occurs after all restore/reapply calls, performs no market scan, and never lets callback failure escape; structural or linkage failure removes only restore coordination |
+| `patch.campaignCargoNoGlobalEconomyStep` | detached Cargo in hyperspace/system under exact vanilla, economy subclasses and exact 2.0.1-spp1 AoTD; real station/planet Cargo; unrelated `tripleStep`; changed cargo/Economy bytecode; dispatcher accept/reject/throw and missing capability | cargo transformer status; final `Economy.tripleStep/getEconomy` contract; vanilla skip, AoTD explicit-dispatch and original-call fallback counters; JFR absence of global work only on accepted paths | only the proven `fake_market` CARGO branch is eligible; exact vanilla skips all three steps and exact 2.0.1-spp1 dispatches a synthetic intent; no wrapper context exists; rejection/error/subclass/replacement retains the original virtual global call |
+| `patch.lootTransferNoGlobalEconomyStep` | vanilla/AoTD ruins and generic salvage `showLoot`; exact `LOOT` mode with generated `CargoData`; altered mode/cargo-type fixtures; dispatcher accept/reject/throw; unknown synthetic modes and replacement economies | `lootTransferVanillaStepsSkipped`, AoTD explicit-dispatch and global-fallback counters; original virtual call inventory; JFR absence of all-market work only after accepted dispatch | only the proven `fake_market + LOOT + CargoData` branch is eligible and loot is generated first; exact vanilla skips, exact 2.0.1-spp1 dispatches, and every rejected/unknown path executes the original global call without a ThreadLocal handoff |
+| `patch.planetConditionMarketOpenNoGlobalEconomyStep` | open/reopen an uninhabited condition-only planet in exact vanilla and 2.0.1-spp1 AoTD; live colony/station; accidental economy member; economy subclasses; dispatcher failure; survey and real colonization | market-open transformer status; vanilla/AoTD accepted/fallback counters; original `nextStep` inventory; JFR absence of global work only on accepted paths | only the initial step for a non-economy `planetConditionMarketOnly` market is skipped; ability/listener callbacks and `currentlyOpenMarket` publication remain; live/unknown/rejected paths fall back; `addMarket + tripleStep` during colonization is untouched |
+| `patch.vanillaMarketOpenLocalization` | open/reopen a live colony/station under exact vanilla and 2.0.1-spp1 AoTD; immediately enter Cargo; dirty local scheduler debt; intervening mutation; class/loader drift; dispatcher false/error | vanilla Economy/Reach contract properties; call-site guard and original-call inventory; vanilla token plus AoTD dispatcher/localized/fallback counters; ASM/actual-agent smoke; JFR | exact vanilla uses the proven local path and coalesces only an unchanged immediate Cargo call; exact 2.0.1-spp1 receives classified market-open/Cargo intents; every barrier/capability/identity/dispatch failure executes the original virtual global step |
+| `patch.uiMarketMutationRefresh` | exact policy setter/helper, trade, free-port and five industry branches; partial dialog/panel application; changed/missing/duplicate fixtures; commodity-constructor drift; same/different market/thread/epochs; 2.0.1-spp1 dispatch accept/reject/throw; `GLOBAL_TOPOLOGY` and missing barrier/capability; throwing transaction `getMarket/getBought/getSold`, Cargo `getStacksCopy`, stack getters, pre/post snapshots and pre/post-commit diagnostic faults | per-surface inventory; trade guard plus preserved original `doubleStep`; Throwable-region coverage of all proof reads; internal one-shot reason/scope/affected-ID context and sticky batch poison; sorted/deduplicated IDs; original mutation/step call counts and exception identity; industry atomic readiness; vanilla filtered rebuild counters; 2.0.1-spp1 dispatcher/global-fallback paths; committed-boolean probes; real-fork/future-override gates | only proven mutations localize and only changed IDs rebuild; the guard never owns fallback; every pre-commit read/diagnostic/dispatcher failure returns `false` and executes the original virtual global call exactly once, while fork or Prepatcher diagnostic failure after semantic commit is contained and leaves the boolean `true` with zero original calls; original setters/mutators execute once outside instrumentation catches; a failed pre/post read cannot be erased by a later successful mutation in the batch; exact 2.0.1-spp1 consumes/clears context once and subclass fallback cannot retain it; global topology, failed preparation, partial group, admin/queue/custom callers, old/future fork and structural drift preserve the original path |
 | `patch.commandTabNoGlobalEconomyStep` | load exact Command/Colonies constructor; open the tab repeatedly; mutate terminal call/descriptor/return anchor fixtures; process already-patched bytes | per-class status property, raw/patched `tripleStep` count, ownership marker, ASM verifier and actual-javaagent class-load smoke | exact constructor loses only its unique terminal global chain; all other instructions remain ordered; disabled/mismatched/already-owned cases are isolated and deterministic |
 | `patch.commodityDetailNoGlobalEconomyStep` | open current commodity detail for legal/illegal commodities; structurally test V2 and legacy independently; mutate first post-step local/load anchor; repeated transform | separate V2/legacy status properties, raw/patched call inventory, marker/idempotency and ASM verifier | both exact constructors retain market/faction initialization and lose only the global chain; a changed/dormant legacy class cannot suppress the current V2 patch, and vice versa |
 | `patch.marketDefensesNoGlobalEconomyStep` | vanilla market plus real Nexerelin 0.12.1d `ExerelinCore.jar`; market with/without station, interaction fleet and disrupted defenses; child mod loader plus bootstrap/unrelated-loader rejection; mutate market-null branch/join, captured-state ordering and future Nex superclass; repeated transform | separate vanilla/Nex status properties, call-order indices for interaction/station/state versus `tripleStep`, raw/patched call inventory, marker/idempotency, ASM verifier and actual-javaagent child-loader load | each owner-local global call is removed only when all defense inputs are proven captured before it; local option/fleet/station and Nex invasion/responder logic remains byte-for-byte; absent Nex, changed shape or loader mismatch retains the original call without modifying `ExerelinCore.jar` |
@@ -520,30 +523,31 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 
 Required gates:
 
-- clean-wrapper structural matcher and postcondition;
-- raw fallback and resolver-path runtime test;
 - repeat-transform idempotence;
-- bridge schema V10 / required capability mask `0xbff` and optional full mask `0xfff`;
-- exact-current registration matrix: safe profile still returns exactly `0xbff`, enabled optional
-  mutation refresh returns `0xfff`, while spp4-spp9, future identifiers, wrong declared mask and
+- bridge schema V11 / required capability mask `0x5ff` and optional full mask `0x7ff`;
+- exact-current registration matrix: safe profile still returns exactly `0x5ff`, enabled optional
+  mutation refresh returns `0x7ff`, while old forks including 1.0.14-spp13, future identifiers, wrong declared mask and
   missing callbacks return `0` with a reason-specific rejection status;
-- bridge-transform negatives for V9, future V11 and malformed current V10, proving that no legacy
+- bridge-transform negatives for V10, future V12 and malformed current V11, proving that no legacy
   schema or partial current shape is rewritten;
-- exact detached-Cargo/LOOT call-site guards, final vanilla `Economy.tripleStep/getEconomy` contract, exact-vanilla skip, spp13 explicit dispatch, subclass/rejection/error fallback, idempotence and changed-body fail-closed fixtures;
-- exact RC8 `econPostSaveRestore()V` order/tail proof, idempotency, changed-shape negatives and
+- exact detached-Cargo/LOOT call-site guards, final vanilla `Economy.tripleStep/getEconomy` contract, exact-vanilla skip, 2.0.1-spp1 explicit dispatch, subclass/rejection/error fallback, idempotence and changed-body fail-closed fixtures;
+- exact RC9 `econPostSaveRestore()V` order/tail proof, idempotency, changed-shape negatives and
   fail-open listener/linkage behavior with no core market scan;
 - real-fork structural proof that supply/demand preparation retains one ordered industry snapshot
   and does not re-resolve every entry through `Market.getIndustry(id)`;
-- actual-fork XStream 1.4.10 migration of a fixed spp9 XML fixture and spp13 round-trip proving that
-  derived per-industry cache contents/references are omitted while aggregates, gameplay modifiers
-  and persistent reference aliases survive;
+- actual-fork XStream 1.4.10 round-trip of `2.0.1-spp1` `AoTDSupplyDemandData` proving that
+  derived per-industry cache contents/references are omitted while aggregates and persistent
+  gameplay modifiers survive;
 - manual real-campaign save/load smoke with population industry first and a later unavailable
   industry; it must confirm structural-only restore, one coalesced scheduler revision, `NOT_READY`
   generation invariants, visible calculation-script failures, and successful/failed-save recovery;
 - real-fork proof that `AoTDEconomy.nextStep/doubleStep/tripleStep` and `AoTDReachEconomy.nextStep` are always global, `doubleStep`/`tripleStep` retain two/three-step multiplicity, and the single dispatcher is public/final and accepts only classified intents;
 - future fork/version/override negative fixtures proving that an unreviewed implementation cannot receive local dispatch semantics;
 - Local Resources one-call snapshot, read-only AoTD peek and unknown-subclass raw fallback;
-- AoTD deficit semantic fixture;
+- exercise the V11 commodity ABI through the actual agent with an empty base stat. Check zero
+  deliveries across idle frames and audit boundaries, one bind query, one delivery per active
+  frame with exact days, clear during delivery and external clear, base modifier expiry alongside
+  additional work, and fresh state after late registration or rebind;
 - pure-price и global-phase regressions;
 - ASM verification and runtime payload inventory.
 
@@ -552,8 +556,8 @@ Required gates:
 
 Required gates:
 
-- bridge capability masks `0xbff` required (including explicit UI dispatch and restore
-  coordination) and `0xfff` with the optional market-mutation refresh;
+- bridge capability masks `0x5ff` required (including explicit UI dispatch and restore
+  coordination) and `0x7ff` with the optional market-mutation refresh;
 - no static strong `Class`, `Method`, `ClassLoader`, campaign-object or mod-instance dispatch cache;
 - direct `publishRuntimeEpoch(JJ)` transformation;
 - loader-neutral market-state reset on epoch publication;

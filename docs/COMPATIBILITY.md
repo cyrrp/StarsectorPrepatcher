@@ -15,7 +15,7 @@ hyperspace-патчи из `starfarer.api.jar` и `starfarer_obf.jar`, неза�
 
 ## Classloader-архитектура и Faster Rendering
 
-Prepatcher 0.19.0 supports Starsector 0.98.5a-RC9 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
+Prepatcher 0.19.1 supports Starsector 0.98.5a-RC9 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
 
 - `JAVA17_STANDARD` uses normal instrumentation on Java 17–26.
 - `JAVA27_STANDARD` covers vanilla Java 27+, including Java 28. Before patch matching it repairs illegal dotted obfuscator member names in game classes. The replacement preserves UTF-8 length and declaration/reference agreement.
@@ -186,7 +186,7 @@ Compatibility accessors используют `ClassValue`; нет process-lifeti
 `Class`, `Method`, `ClassLoader` или mod object. Economy-group arrays находятся только в transient
 owner-local field `ReachEconomy`; construction wrapper не добавляет instance state, listener или
 cache. Dispatcher lookup is call-local and is not stored in a static `Method`/`Class` cache. Fork
-loader identity is read from the already-negotiated loader-local callbacks; runtime state adds no
+loader identity is recorded weakly from the two loader-local callbacks at registration; runtime state adds no
 strong `ClassLoader` field or loader map.
 Market-open, Cargo and trade guards retain no fork context. The remaining UI mutation context is an
 agent-internal weak one-shot between an exact vanilla setter/industry wrapper and its shared helper;
@@ -209,21 +209,19 @@ the original call. The local path deliberately retains the last committed global
 
 ## UI market-mutation refresh
 
-Prepatcher 0.18.9 and Scheduler Fork `1.0.14-spp13` use bridge schema V10. The required production
-mask `0xbff` includes `UI_ECONOMY_DISPATCH` and `ECONOMY_RESTORE_COORDINATION`; the optional
-`UI_MARKET_MUTATION_REFRESH` bit 10 extends the complete profile to `0xfff`. The explicit dispatcher
+Prepatcher 0.19.1 and Scheduler Fork `2.0.1-spp1` use bridge schema V11. The required production
+mask `0x5ff` includes `UI_ECONOMY_DISPATCH` and `ECONOMY_RESTORE_COORDINATION`; the optional
+`UI_MARKET_MUTATION_REFRESH` bit 9 extends the complete profile to `0x7ff`. The explicit dispatcher
 receives a classified action, detail value and, when needed, an immutable sorted `String[]` of
 affected commodity IDs.
 
-Compatibility is intentionally current-only. The transformer accepts only the exact V10 bridge
-shape; registration then requires the exact `1.0.14-spp13` identifier, the exact declared mask
-`0xfff` and all three required callbacks. Any old, future or partially declared contract is logged and
+Compatibility is intentionally current-only. The transformer accepts only the exact V11 bridge
+shape; registration then requires the exact `2.0.1-spp1` identifier, the exact declared mask
+`0x7ff` and both required callbacks. Any old, future or partially declared contract is logged and
 rejected as a whole with negotiated mask `0`, rather than receiving a reduced legacy profile.
 
-The required dispatcher and economy-restore bits describe the current bridge contract and are
-therefore independent of optional optimization switches. Every shipped profile, including safe,
-negotiates the required mask `0xbff` for an exact current fork. Only
-`patch.uiMarketMutationRefresh` controls optional bit 10, producing `0xfff` when enabled.
+The dispatcher and economy-restore capabilities are required in every profile. After restore proof,
+safe negotiates `0x5ff`. The market-mutation refresh switch enables bit 9 for a full mask of `0x7ff`.
 
 The vanilla path is enabled only when the final stock `CommodityMarketData(String,String)` bytecode
 matches its constructor, market enumeration, max-supply/demand update, market-data publication and
@@ -262,7 +260,7 @@ its own exception unchanged. Preparation, before/after snapshots and context pub
 `Throwable`; failure poisons the setter batch even when the market itself could not be read. It holds
 its market weakly; consume additionally requires the same thread, market identity, campaign epoch and
 economy epoch. The shared helper consumes the context or poison before deciding between the vanilla
-local path, exact spp13 dispatch and the preserved virtual global call; the fork's standard step
+local path, exact 2.0.1-spp1 dispatch and the preserved virtual global call; the fork's standard step
 methods never inspect it.
 
 The following policy scopes are local because they do not require a global commodity rebuild:
@@ -279,7 +277,7 @@ global. Any missing/duplicate call, altered
 branch shape, exception, cross-thread consume, epoch change or unsupported economy preserves the
 original global call.
 
-For AoTD spp13, the shared helper passes packed reason/scope and affected IDs only through
+For AoTD 2.0.1-spp1, the shared helper passes packed reason/scope and affected IDs only through
 `dispatchPrepatcherUiEconomyStep`. The dispatcher validates the action and optional capability,
 converts supported scopes into existing `MarketRegistry` dirty masks and runs the immediate
 single-market refresh. `GLOBAL_TOPOLOGY`, a failed debt barrier, an unsupported action, missing
@@ -302,10 +300,10 @@ one `Industry.doPostSaveRestore()`, one `MarketAPI.reapplyConditions()`, one
 `MarketAPI.reapplyIndustries()`, their original order, the proven final iterator branch and exactly
 one successful `RETURN`. The hook is inserted immediately before that return, after both complete
 game passes. Any changed call count, ordering, exception region, tail or loader relationship leaves
-the method unchanged and keeps capability bit 11 unavailable.
+the method unchanged and keeps capability bit 10 unavailable.
 
 The injected call itself is O(1): `StarsectorPrepatcherAotdContract` invokes one `Runnable`
-registered by the exact V10 fork and never enumerates the economy. A missing callback or
+registered by the exact V11 fork and never enumerates the economy. A missing callback or
 `LinkageError` clears only `ECONOMY_RESTORE_COORDINATION`; all failures are contained so no fork
 exception can escape into Starsector's save/load lifecycle. The bridge stores no market or campaign
 object for this feature.
@@ -335,7 +333,7 @@ behavior. Safe profile disables the feature group; other shipped profiles enable
 ## Read-only UI-only global-step removal
 
 The three switches above are pure inline removals: they retain no market, commodity, game object or
-mod classloader. The real-fork inventory gate proves that the maintained spp13 JAR has no descendant
+mod classloader. The real-fork inventory gate requires the maintained 2.0.1-spp1 JAR to have no descendant
 or override on the vanilla-owned surfaces. The reviewed Nexerelin surface is transformed directly
 without linking its child loader to a runtime helper.
 
@@ -697,13 +695,13 @@ snapshots → location cache → scheduler source; частичное или ч�
 проверяются как одна feature-mask комбинация и не могут остаться в split/partial состоянии.
 
 `patch.commodityTemporalFastPath` применяется только к точным vanilla `Market`,
-`CommodityOnMarket`, `MutableStat` и `MutableStatWithTempMods`. Market-state сохраняет исходный
+`MutableStat` и `MutableStatWithTempMods` с точным vanilla `CommodityOnMarket` или парой commodity/stat зарегистрированного V11 форка. Market-state сохраняет исходный
 identity/order live commodity list; active subset всегда перестраивается в том же порядке.
 Публичные API signatures, callback cadence conditions/industries/submarkets и save graph не
 меняются.
 
 Standard MutableStat mutators немедленно ставят dirty bit через private owner/role binding. Binding
-допускает ровно одного owner: shared stat, повторная роль одного stat внутри commodity, subclass или
+допускает ровно одного owner: shared stat, повторная роль одного stat внутри commodity, неизвестный subclass или
 foreign backing map переводят соответствующий entry на полный vanilla loop. Synthetic fields private
 and transient; reflection-код модов должен игнорировать synthetic members.
 
@@ -743,7 +741,7 @@ Telemetry публикует `pooledRandomApprox` и
 Structural proof показывает однозначность site, linkage, no-escape и verifier postconditions, но
 не доказывает величину ускорения. Runtime и performance evidence создаётся в `.build/reports/`;
 проверенные выводы и остаточные риски фиксируются в отчёте соответствующего выпуска, например
-[отчёте 0.19.0](releases/0.19.0.md).
+[отчёте 0.19.1](releases/0.19.1.md).
 
 Если несколько javaagent меняют одни и те же классы, располагайте Prepatcher после них:
 transformer увидит bytes, возвращённые ранее зарегистрированными агентами. Installer обеспечивает
@@ -802,18 +800,56 @@ inventory. Structural pass проверяет их до анализа и пос
 
 ## AoTD Scheduler Fork
 
-Scheduler Fork `1.0.14-spp13` remains the maintained V10 implementation. Its development launcher
-dependency is aligned to Prepatcher `0.18.5`; no fork runtime or ABI change is required. It requires an active compatible javaagent
-and the original game `starfarer.api.jar`. The fork is required for optimal performance when
-AoTD Theory of Toolbox is installed; it is not a dependency for configurations without AoTD.
+Prepatcher 0.19.1 accepts the following V11 ABI. The fork uses the game-provided RC9 API JAR.
+The bridge transformer reads the contract constants from the bridge's own CodeSource before rewriting
+any method. The runtime validates the identifier, declared mask and loader-local callbacks at registration.
 
-The spp13 contract uses bridge schema V10. Its required production mask is `0xbff`, including the
-explicit UI economy dispatcher and economy-restore coordination; the atomic UI market-mutation
-refresh capability extends the complete negotiation to `0xfff`. Exact market-open, detached
+| Owner in `data.kaysaar.aotd.tot.compat` | Required public static final constants |
+|---|---|
+| `PrepatcherContract` | `String MOD_ID = "aotd_theory_of_toolbox"`, `String FORK_VERSION = "2.0.1-spp1"`, `long PRODUCTION_CAPABILITIES = 0x5ffL`, `long DECLARED_CAPABILITIES = 0x7ffL` |
+| `SchedulerBridge` | `int BRIDGE_SCHEMA = 11`, `String BRIDGE_MARKER = "AOTD_SCHEDULER_BRIDGE_V11"` |
+
+Bits 0 through 10, in order, mean `CONTRACT_HANDSHAKE`, `NATIVE_DELIVERY_EVENTS`,
+`NATIVE_MUTATION_BOUNDARIES`, `MARKET_GENERATIONS`, `AUTHORITATIVE_MARKET_STATE`,
+`PURE_PRICE_OFFLOAD`, `GLOBAL_PHASE_COORDINATION`, `RUNTIME_EPOCH_COORDINATION`,
+`UI_ECONOMY_DISPATCH`, `UI_MARKET_MUTATION_REFRESH` and `ECONOMY_RESTORE_COORDINATION`.
+Only bit 9 is optional at negotiation. The fork always declares all eleven.
+The commodity notification is a required V11 method and uses the existing commodity patch switch.
+
+All methods below on `SchedulerBridge` are public static concrete. The transformer links the
+standalone stubs at definition. The callback factories, activation and queue handoff run fork code.
+
+| Fork method | JVM descriptor |
+|---|---|
+| `initialize` | `()Ldata/kaysaar/aotd/tot/compat/SchedulerBridge$State;` |
+| `activateFromPrepatcher` | `(J)Ldata/kaysaar/aotd/tot/compat/SchedulerBridge$State;` |
+| `deliverySignalConsumer` | `()Ljava/util/function/Consumer;` |
+| `economyRestoreCompleteSignal` | `()Ljava/lang/Runnable;` |
+| `getDeliveredMarketGeneration`, `getLastMarketDeliverySequence`, `getMarketStructuralGeneration` | `(Ljava/lang/Object;)J` |
+| `getLastMarketDeliveredAmount` | `(Ljava/lang/Object;)F` |
+| `beforeMarketMutation` | `(Ljava/lang/Object;I)J` |
+| `afterMarketMutation` | `(JLjava/lang/Object;IJ)V` |
+| `acceptMarketMutation` | `(Ljava/lang/Object;IJJ)V` |
+| `publishRuntimeEpoch`, `afterGlobalBoundary` | `(JJ)V` |
+| `getRuntimeCapabilities` | `()J` |
+| `beforeGlobalBoundary` | `(IZ)J` |
+| `setCommodityTemporalWorkActive` | `(Ljava/lang/Object;Z)V` |
+
+The generated `initialize` passes mod ID, fork version, declared mask, delivery consumer and restore
+runnable in that order to `com.fs.starfarer.api.StarsectorPrepatcherAotdContract.registerAoTDForkContract`
+with descriptor `(Ljava/lang/String;Ljava/lang/String;JLjava/util/function/Consumer;Ljava/lang/Runnable;)J`.
+Both callbacks must be non-null and defined by the same non-bootstrap fork loader.
+The generated notification forwards directly to `com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.setCommodityTemporalWorkActive(Object, boolean)`
+with the same descriptor as the fork stub. The exact `data.kaysaar.aotd.tot.scripts.commoditydata.AoTDAvailableStat`
+implements `java.util.function.BooleanSupplier`, exposing public instance `boolean getAsBoolean()`,
+descriptor `()Z`. Its result and the boolean pushed to the stub have the same meaning.
+See [commodity temporal behavior](PATCHES.md#commodity-temporal-work).
+
+Exact market-open, detached
 Cargo/LOOT and mutation call sites send
 classified intents directly to the dispatcher. Their original virtual call remains the fallback and
 is globally scoped by construction. Market-open/Cargo/trade guards publish no fork context. Fork
-ownership is tied to the exact loader that registered all three Scheduler Bridge callbacks, not to
+ownership is tied to the exact loader that registered both Scheduler Bridge callbacks, not to
 the parent loader that owns `StarsectorPrepatcherRuntimeBridge`. This matches Starsector's
 parent-runtime/child-mod topology and rejects duplicate or future loaders.
 Non-trade mutation reason/scope/IDs live only in the one-shot Prepatcher setter/helper handoff.
@@ -821,7 +857,7 @@ Missing capability, a changed call site, failed barrier, `GLOBAL_TOPOLOGY`, disp
 pre-commit diagnostic failure or replacement economy preserves the original global step. After a
 successful dispatch/local refresh, fork and Prepatcher diagnostics are contained and the committed
 boolean remains `true`; no diagnostic failure can add a duplicate global fallback. Registration
-fixtures reject every exact old identifier from `spp4` through `spp9`, as well as future or partial
+fixtures reject the old 1.0.14 fork identifiers, including `1.0.14-spp13`, as well as future or partial
 contracts. Local Resources tooltip snapshots are call-local and do not retain markets, commodities
 or mod classloaders. A partial required
 production capability profile is intentionally rejected. The legacy AoTD core-JAR replacement is
@@ -832,7 +868,7 @@ body or the diagnostic mods-directory scan. The defining loader must see the run
 its parent chain. Construction, bridge, bridge State and contract resources must resolve from
 the construction class's own CodeSource (JAR or classes directory); mixed upstream/fork JARs,
 parent-resource shadowing and absent provenance cannot authorize the patch. The byte-only check
-requires the existing current fork version/capability constants, bridge V10 marker and bridge
+requires the existing current fork version/capability constants, bridge V11 marker and bridge
 method ABI. It does not load/initialize mod classes, cache loaders or depend on handshake order.
 File locations are compared as normalized filesystem paths. The legacy FR file-URL JAR root
 `file:/.../mod.jar!/` denotes the same archive as its ordinary file URL; only the terminal

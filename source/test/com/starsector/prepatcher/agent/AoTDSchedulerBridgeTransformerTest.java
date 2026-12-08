@@ -18,6 +18,11 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
+import java.security.cert.Certificate;
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.util.HashMap;
@@ -49,43 +54,47 @@ public final class AoTDSchedulerBridgeTransformerTest {
     require(original != null, "bridge class missing");
     require(!asConstants(original).contains("java/lang/reflect"), "original bridge contains reflection reference");
 
-    ClassLoader modLoader = new ClassLoader(ClassLoader.getSystemClassLoader()) {};
-    AoTDSchedulerBridgeTransformer transformer = new AoTDSchedulerBridgeTransformer(ClassLoader.getSystemClassLoader());
-    byte[] patched = transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, null, original);
-    require(patched != null, "bridge did not patch");
-    require(!asConstants(patched).contains("java/lang/reflect"), "patched bridge contains reflection reference");
-    inspectPatched(patched);
-    for (String brokenHelper : new String[]{"acceptMarketMutation", "activateFromPrepatcher"}) {
-      ClassNode broken = new ClassNode();
-      new ClassReader(original).accept(broken, 0);
-      for (MethodNode method : broken.methods) {
-        if (brokenHelper.equals(method.name)) method.access &= ~Opcodes.ACC_STATIC;
+    URL origin = jarPath.toUri().toURL();
+    ProtectionDomain domain = new ProtectionDomain(new CodeSource(origin, (Certificate[]) null), null);
+    byte[] patched;
+    try (URLClassLoader modLoader = new URLClassLoader(new URL[]{origin}, ClassLoader.getSystemClassLoader())) {
+      AoTDSchedulerBridgeTransformer transformer = new AoTDSchedulerBridgeTransformer(ClassLoader.getSystemClassLoader());
+      patched = transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain, original);
+      require(patched != null, "bridge did not patch");
+      require(!asConstants(patched).contains("java/lang/reflect"), "patched bridge contains reflection reference");
+      inspectPatched(patched);
+      for (String brokenHelper : new String[]{"acceptMarketMutation", "activateFromPrepatcher", "setCommodityTemporalWorkActive"}) {
+        ClassNode broken = new ClassNode();
+        new ClassReader(original).accept(broken, 0);
+        for (MethodNode method : broken.methods) {
+          if (brokenHelper.equals(method.name)) method.access &= ~Opcodes.ACC_STATIC;
+        }
+        ClassWriter writer = new ClassWriter(0);
+        broken.accept(writer);
+        require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain,
+            writer.toByteArray()) == null, "non-static bridge helper accepted: " + brokenHelper);
       }
-      ClassWriter writer = new ClassWriter(0);
-      broken.accept(writer);
-      require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, null,
-          writer.toByteArray()) == null, "non-static bridge helper accepted: " + brokenHelper);
+      ClassLoader unrelatedRuntime = new ClassLoader(null) {};
+      require(new AoTDSchedulerBridgeTransformer(unrelatedRuntime).transform(modLoader,
+          AoTDSchedulerBridgeTransformer.TARGET, null, domain, original) == null,
+          "bridge patched across unrelated sibling loaders");
+      require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain, patched) == null,
+          "repeated transformation was not idempotent");
+      require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain,
+          withBridgeContract(original, 10, "AOTD_SCHEDULER_BRIDGE_V10")) == null, "obsolete V10 bridge was transformed");
+      require("UNSUPPORTED_CONTRACT".equals(System.getProperty("starsector.prepatcher.aotdBridgePatch")),
+          "obsolete bridge did not publish unsupported-contract status");
+      require(
+          transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain,
+              withBridgeContract(original, 12, "AOTD_SCHEDULER_BRIDGE_V12")) == null,
+          "future V12 bridge was transformed");
+      require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain,
+          withoutMethod(original, "publishRuntimeEpoch", "(JJ)V")) == null, "partial current bridge was transformed");
+      require(
+          transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain,
+              withoutMethod(original, "economyRestoreCompleteSignal", "()Ljava/lang/Runnable;")) == null,
+          "current bridge without restore callback factory was transformed");
     }
-    ClassLoader unrelatedRuntime = new ClassLoader(null) {};
-    require(new AoTDSchedulerBridgeTransformer(unrelatedRuntime).transform(modLoader,
-        AoTDSchedulerBridgeTransformer.TARGET, null, null, original) == null,
-        "bridge patched across unrelated sibling loaders");
-    require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, null, patched) == null,
-        "repeated transformation was not idempotent");
-    require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, null,
-        withBridgeContract(original, 9, "AOTD_SCHEDULER_BRIDGE_V9")) == null, "obsolete V9 bridge was transformed");
-    require("UNSUPPORTED_CONTRACT".equals(System.getProperty("starsector.prepatcher.aotdBridgePatch")),
-        "obsolete bridge did not publish unsupported-contract status");
-    require(
-        transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, null,
-            withBridgeContract(original, 11, "AOTD_SCHEDULER_BRIDGE_V11")) == null,
-        "future V11 bridge was transformed");
-    require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, null,
-        withoutMethod(original, "publishRuntimeEpoch", "(JJ)V")) == null, "partial current bridge was transformed");
-    require(
-        transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, null,
-            withoutMethod(original, "economyRestoreCompleteSignal", "()Ljava/lang/Runnable;")) == null,
-        "current bridge without restore callback factory was transformed");
 
     Class<?> unpatchedBridge =
         new ByteMapLoader(classes, false).loadClass("data.kaysaar.aotd.tot.compat.SchedulerBridge");
@@ -102,7 +111,7 @@ public final class AoTDSchedulerBridgeTransformerTest {
 
     Path configPath = Files.createTempFile("spp-aotd-bridge-", ".properties");
     Files.writeString(configPath,
-        "patch.aotdCleanDeficitPath=true\n" + "patch.campaignCargoNoGlobalEconomyStep=true\n");
+        "patch.campaignCargoNoGlobalEconomyStep=true\n");
     com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.configure(PrepatcherConfig.load(configPath), Path.of("."));
     com.fs.starfarer.api.StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "bridge-test");
     Map<String, byte[]> patchedClasses = new HashMap<>(classes);
@@ -113,7 +122,7 @@ public final class AoTDSchedulerBridgeTransformerTest {
     Object active = patchedBridge.getMethod("initialize").invoke(null);
     require("ACTIVE".equals(String.valueOf(active)), "patched bridge did not activate: " + active);
     long capabilities = ((Long) patchedBridge.getMethod("getNegotiatedCapabilities").invoke(null)).longValue();
-    require(capabilities == 4095L, "unexpected negotiated capabilities: " + capabilities);
+    require(capabilities == 0x7ffL, "unexpected negotiated capabilities: " + capabilities);
     patchedBridge.getMethod("requireProductionProfile").invoke(null);
     Class<?> runtime = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherAotdContract");
     Class<?> runtimeState = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherAotdRuntimeState");
@@ -372,7 +381,7 @@ public final class AoTDSchedulerBridgeTransformerTest {
       if ("com/fs/starfarer/api/StarsectorPrepatcherAotdContract".equals(call.owner)
           && "registerAoTDForkContract".equals(call.name)
           && ("(Ljava/lang/String;Ljava/lang/String;JLjava/util/function/Consumer;"
-              + "Ljava/util/function/BiFunction;Ljava/lang/Runnable;)J").equals(call.desc))
+              + "Ljava/lang/Runnable;)J").equals(call.desc))
         registrationCall = true;
       if (AoTDSchedulerBridgeTransformer.TARGET.equals(call.owner) && "economyRestoreCompleteSignal".equals(call.name)
           && "()Ljava/lang/Runnable;".equals(call.desc))

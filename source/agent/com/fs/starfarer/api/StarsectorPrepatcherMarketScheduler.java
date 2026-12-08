@@ -27,6 +27,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,11 +41,10 @@ final class StarsectorPrepatcherMarketScheduler {
    * Capability registration, delivery sequence, and diagnostic context have process lifetime.
    */
   static void campaignLifecycleReset() {
-    MARKET_SCHEDULER_STATES = new WeakIdentityMap<>();
+    schedulerCampaign = new SchedulerCampaign();
     CONSTRUCTION_QUEUE_OWNERS = new WeakIdentityMap<>();
     marketSchedulerSimulationTick = 0L;
     marketSchedulerRenderBatch = 0L;
-    MARKET_SCHEDULER_DEBT_SEQUENCE.set(0L);
     MARKET_SCHEDULER_TICK.remove();
     MARKET_SCHEDULER_BATCH.remove();
     MARKET_ADVANCE_BATCH_STACK.remove();
@@ -120,8 +120,7 @@ final class StarsectorPrepatcherMarketScheduler {
       ThreadLocal.withInitial(ConstructionProbe::new);
   private static volatile VarHandle baseIndustryBuildingHandle;
   private static volatile boolean baseIndustryBuildingHandleResolved;
-  private static volatile WeakIdentityMap<MarketAPI, MarketScheduleState> MARKET_SCHEDULER_STATES =
-      new WeakIdentityMap<>();
+  private static volatile SchedulerCampaign schedulerCampaign = new SchedulerCampaign();
   private static volatile WeakIdentityMap<ConstructionQueue, WeakReference<MarketAPI>> CONSTRUCTION_QUEUE_OWNERS =
       new WeakIdentityMap<>();
   // Simulation ticks preserve engine ordering. Render batches, delimited by
@@ -129,7 +128,6 @@ final class StarsectorPrepatcherMarketScheduler {
   // cannot multiply expensive Market.advance callbacks per visual frame.
   private static volatile long marketSchedulerSimulationTick;
   private static volatile long marketSchedulerRenderBatch;
-  private static final AtomicLong MARKET_SCHEDULER_DEBT_SEQUENCE = new AtomicLong();
   private static final AtomicLong MARKET_DELIVERY_SEQUENCE = new AtomicLong();
   /**
    * One-time per-runtime-class eligibility check for the direct dormant
@@ -270,7 +268,7 @@ final class StarsectorPrepatcherMarketScheduler {
     if (c == null || !c.marketScheduler) return;
     MarketScheduleState state;
     try {
-      state = MARKET_SCHEDULER_STATES.get(market);
+      state = schedulerCampaign.states.get(market);
     } catch (Throwable ignored) {
       StarsectorPrepatcherMetrics.MARKET_SCHEDULER_STATE_FAILURES.increment();
       return;
@@ -292,7 +290,7 @@ final class StarsectorPrepatcherMarketScheduler {
     if (c == null || !c.marketScheduler) return;
     MarketScheduleState state;
     try {
-      state = MARKET_SCHEDULER_STATES.get(market);
+      state = schedulerCampaign.states.get(market);
     } catch (Throwable ignored) {
       StarsectorPrepatcherMetrics.MARKET_SCHEDULER_STATE_FAILURES.increment();
       return;
@@ -432,7 +430,7 @@ final class StarsectorPrepatcherMarketScheduler {
     if (market == null) return;
     MarketScheduleState state;
     try {
-      state = MARKET_SCHEDULER_STATES.get(market);
+      state = schedulerCampaign.states.get(market);
     } catch (Throwable ignored) {
       StarsectorPrepatcherMetrics.MARKET_SCHEDULER_STATE_FAILURES.increment();
       return;
@@ -463,7 +461,7 @@ final class StarsectorPrepatcherMarketScheduler {
     boolean reentrant = false;
     boolean hasPending = false;
     try {
-      state = MARKET_SCHEDULER_STATES.get(market);
+      state = schedulerCampaign.states.get(market);
       if (state != null) {
         synchronized (state) {
           reentrant = state.inAdvance;
@@ -516,7 +514,7 @@ final class StarsectorPrepatcherMarketScheduler {
       observedEpoch = state.constructionMutationEpoch;
       long last = state.lastConstructionAuditBatch;
       boolean auditDue = last == Long.MIN_VALUE || auditBatch < last
-          || auditBatch - last >= (c == null ? 60 : c.marketSchedulerConstructionAuditBatches);
+          || auditBatch >= state.nextConstructionAuditBatch;
       dirtyScan = state.constructionAuditedEpoch != observedEpoch;
       safetyAudit = !forceAudit && !dirtyScan && auditDue;
       if (!(forceAudit || dirtyScan || auditDue)) {
@@ -524,6 +522,8 @@ final class StarsectorPrepatcherMarketScheduler {
         return state.constructionFullRate;
       }
       state.lastConstructionAuditBatch = auditBatch;
+      state.nextConstructionAuditBatch = nextStableDueBatch(auditBatch, state.auditPhase,
+          c == null ? 60 : c.marketSchedulerConstructionAuditBatches);
     }
 
     StarsectorPrepatcherMetrics.CONSTRUCTION_SCANS.increment();
@@ -772,6 +772,7 @@ final class StarsectorPrepatcherMarketScheduler {
     }
     state.pendingAmount = total;
     state.pendingSteps++;
+    if (state.pendingSteps == 1) state.debtSequence = state.campaign.addDebt(state);
     updateMaximum(StarsectorPrepatcherMetrics.PENDING_MARKET_STEPS_HIGH_WATER, state.pendingSteps);
     updateMaximum(StarsectorPrepatcherMetrics.PENDING_MARKET_RUNS_HIGH_WATER, state.pendingRuns.size());
     return true;
@@ -788,6 +789,7 @@ final class StarsectorPrepatcherMarketScheduler {
     if (state.pendingSteps <= 0) return null;
     MarketAdvanceBatchStack stack = MARKET_ADVANCE_BATCH_STACK.get();
     MarketAdvanceBatchFrame frame = stack.push(market, state, visible);
+    state.campaign.beginDelivery(state);
     clearPendingLocked(state);
     state.inAdvance = true;
     if (visible) StarsectorPrepatcherMetrics.MARKET_BATCH_CONTEXTS_CREATED.increment();
@@ -831,6 +833,7 @@ final class StarsectorPrepatcherMarketScheduler {
     } finally {
       synchronized (state) {
         state.inAdvance = false;
+        state.campaign.endDelivery();
       }
       MARKET_ADVANCE_BATCH_STACK.get().pop(frame);
       if (!success && saveFlush) StarsectorPrepatcherMetrics.MARKET_SCHEDULER_SAVE_FLUSH_FAILURES.increment();
@@ -875,6 +878,7 @@ final class StarsectorPrepatcherMarketScheduler {
     } finally {
       synchronized (state) {
         state.inAdvance = false;
+        state.campaign.endDelivery();
       }
       MARKET_ADVANCE_BATCH_STACK.get().pop(frame);
       if (!success && saveFlush) StarsectorPrepatcherMetrics.MARKET_SCHEDULER_SAVE_FLUSH_FAILURES.increment();
@@ -931,6 +935,7 @@ final class StarsectorPrepatcherMarketScheduler {
     } finally {
       synchronized (state) {
         state.inAdvance = false;
+        state.campaign.endDelivery();
       }
       MARKET_ADVANCE_BATCH_STACK.get().pop(frame);
     }
@@ -1082,6 +1087,7 @@ final class StarsectorPrepatcherMarketScheduler {
     }
 
     PrepatcherConfig c = StarsectorPrepatcherHooks.config;
+    SchedulerCampaign campaign = schedulerCampaign;
     long generation = StarsectorPrepatcherCampaignCaches.campaignCacheGeneration;
     MarketSchedulerTick tick = MARKET_SCHEDULER_TICK.get();
     MarketSchedulerBatch batch = MARKET_SCHEDULER_BATCH.get();
@@ -1103,10 +1109,10 @@ final class StarsectorPrepatcherMarketScheduler {
 
     MarketScheduleState state;
     try {
-      WeakIdentityMap<MarketAPI, MarketScheduleState> states = MARKET_SCHEDULER_STATES;
+      WeakIdentityMap<MarketAPI, MarketScheduleState> states = campaign.states;
       state = states.get(market);
       if (state == null) {
-        state = new MarketScheduleState();
+        state = new MarketScheduleState(market, campaign);
         MarketScheduleState existing = states.putIfAbsent(market, state);
         if (existing != null) state = existing;
       }
@@ -1124,9 +1130,10 @@ final class StarsectorPrepatcherMarketScheduler {
       disabled = state.disabled;
       reentrant = state.inAdvance;
       auditMemory = !disabled && !reentrant && !c.marketSchedulerPerSimulationTickMemoryKey.isEmpty()
-          && (state.lastPolicyAuditBatch == Long.MIN_VALUE
-              || batch.id - state.lastPolicyAuditBatch >= c.marketSchedulerPolicyAuditBatches);
-      if (auditMemory) state.lastPolicyAuditBatch = batch.id;
+          && batch.id >= state.nextMemoryAuditBatch;
+      if (auditMemory) {
+        state.nextMemoryAuditBatch = nextStableDueBatch(batch.id, state.auditPhase, c.marketSchedulerPolicyAuditBatches);
+      }
       perSimulationTick = state.perSimulationTick;
     }
     if (disabled) {
@@ -1194,12 +1201,8 @@ final class StarsectorPrepatcherMarketScheduler {
       state.lastSourceSimulationTick = tick.simulationTick;
       state.lastSource = source;
 
-      if (state.pendingSteps == 0) {
-        state.debtSequence = MARKET_SCHEDULER_DEBT_SEQUENCE.incrementAndGet();
-      }
       if (!appendPendingStepLocked(state, amount)) {
         invalidTotal = true;
-        if (state.pendingSteps == 0) state.debtSequence = 0L;
       } else {
         int previousSourceMask = state.sourceMask;
         state.sourceMask |= 1 << source;
@@ -1275,10 +1278,13 @@ final class StarsectorPrepatcherMarketScheduler {
       if (conditionOnlySource) {
         boolean audit;
         synchronized (state) {
-          audit = !state.schedulePolicyCached || state.lastSchedulePolicyAuditBatch == Long.MIN_VALUE
-              || batch.id - state.lastSchedulePolicyAuditBatch >= c.marketSchedulerPolicyAuditBatches;
-          if (audit) state.lastSchedulePolicyAuditBatch = batch.id;
-          location = state.cachedScheduleLocation;
+          location = state.cachedScheduleLocation == null ? null : state.cachedScheduleLocation.get();
+          audit = !state.schedulePolicyCached || batch.id >= state.nextSchedulePolicyAuditBatch
+              || (location == null && state.cachedScheduleLocation != null);
+          if (audit) {
+            state.nextSchedulePolicyAuditBatch = nextStableDueBatch(batch.id, state.auditPhase,
+                c.marketSchedulerPolicyAuditBatches);
+          }
           hidden = state.cachedScheduleHidden;
         }
         if (audit) {
@@ -1289,7 +1295,7 @@ final class StarsectorPrepatcherMarketScheduler {
           }
           hidden = market.isHidden();
           synchronized (state) {
-            state.cachedScheduleLocation = location;
+            state.cachedScheduleLocation = location == null ? null : new WeakReference<>(location);
             state.cachedScheduleHidden = hidden;
             state.schedulePolicyCached = true;
           }
@@ -1385,7 +1391,6 @@ final class StarsectorPrepatcherMarketScheduler {
       current = maximum.get();
     }
   }
-  /** Flushes the one shared scheduler debt map before save serialization. */
   /** Hard global boundary requested by the native AoTD fork. */
   public static void flushMarketSchedulerBeforeAoTDGlobalBoundary() {
     flushMarketSchedulerBeforeSave();
@@ -1401,8 +1406,7 @@ final class StarsectorPrepatcherMarketScheduler {
     try {
       List<WeakIdentityEntry<MarketAPI, MarketScheduleState>> entries;
       try {
-        entries = MARKET_SCHEDULER_STATES.entriesSnapshot();
-        entries.sort((left, right) -> Long.compare(debtSequence(left.value), debtSequence(right.value)));
+        entries = schedulerCampaign.pendingSnapshot();
       } catch (Throwable failure) {
         StarsectorPrepatcherMetrics.MARKET_SCHEDULER_SAVE_FLUSH_FAILURES.increment();
         throw new IllegalStateException("Unable to enumerate market scheduler debt before save", failure);
@@ -1411,7 +1415,11 @@ final class StarsectorPrepatcherMarketScheduler {
       for (WeakIdentityEntry<MarketAPI, MarketScheduleState> entry : entries) {
         MarketAPI market = entry.key;
         MarketScheduleState state = entry.value;
-        if (market == null || state == null) continue;
+        if (state.campaign != schedulerCampaign) break;
+        synchronized (state) {
+          // An earlier callback can drain another market through a mutation or direct-call barrier.
+          if (state.pendingSteps == 0) continue;
+        }
         boolean exact = c.marketSchedulerExactReplayBeforeSave;
         if (!exact) exact = updateConstructionMode(market, state, true);
         deliverPendingForSave(market, state, exact);
@@ -1422,16 +1430,10 @@ final class StarsectorPrepatcherMarketScheduler {
       if (elapsed > 0L) StarsectorPrepatcherMetrics.SAVE_FLUSH_DURATION_NANOS.add(elapsed);
     }
   }
-  private static long debtSequence(MarketScheduleState state) {
-    if (state == null) return Long.MAX_VALUE;
-    synchronized (state) {
-      return state.debtSequence == 0L ? Long.MAX_VALUE : state.debtSequence;
-    }
-  }
   static int countPerSimulationTickMarkets() {
     int count = 0;
     try {
-      for (WeakIdentityEntry<MarketAPI, MarketScheduleState> entry : MARKET_SCHEDULER_STATES.entriesSnapshot()) {
+      for (WeakIdentityEntry<MarketAPI, MarketScheduleState> entry : schedulerCampaign.states.entriesSnapshot()) {
         MarketScheduleState state = entry.value;
         if (state == null) continue;
         synchronized (state) {
@@ -1454,7 +1456,7 @@ final class StarsectorPrepatcherMarketScheduler {
   static SchedulerSnapshot schedulerSnapshot() {
     ArrayList<MarketSnapshot> rows = new ArrayList<>();
     try {
-      for (WeakIdentityEntry<MarketAPI, MarketScheduleState> entry : MARKET_SCHEDULER_STATES.entriesSnapshot()) {
+      for (WeakIdentityEntry<MarketAPI, MarketScheduleState> entry : schedulerCampaign.states.entriesSnapshot()) {
         MarketAPI market = entry.key;
         MarketScheduleState state = entry.value;
         if (market == null || state == null) continue;
@@ -1551,7 +1553,7 @@ final class StarsectorPrepatcherMarketScheduler {
     int constructionUncertainMarkets = 0;
     int constructionMultipleReasonMarkets = 0;
     try {
-      for (WeakIdentityEntry<MarketAPI, MarketScheduleState> entry : MARKET_SCHEDULER_STATES.entriesSnapshot()) {
+      for (WeakIdentityEntry<MarketAPI, MarketScheduleState> entry : schedulerCampaign.states.entriesSnapshot()) {
         MarketScheduleState state = entry.value;
         if (state == null) continue;
         synchronized (state) {
@@ -1594,6 +1596,9 @@ final class StarsectorPrepatcherMarketScheduler {
   }
   private static int stableMarketPhase(MarketAPI market, int interval) {
     if (interval <= 1) return 0;
+    return Math.floorMod(stableMarketPhaseHash(market), interval);
+  }
+  private static int stableMarketPhaseHash(MarketAPI market) {
     int hash = System.identityHashCode(market);
     try {
       String id = market.getId();
@@ -1601,8 +1606,7 @@ final class StarsectorPrepatcherMarketScheduler {
     } catch (Throwable ignored) {
       // Identity still provides a stable phase for this process.
     }
-    hash ^= hash >>> 16;
-    return Math.floorMod(hash, interval);
+    return hash ^ (hash >>> 16);
   }
   /** Per-simulation-tick context owned by the unified CampaignEngine scheduler. */
   static final class MarketSchedulerTick {
@@ -1659,7 +1663,57 @@ final class StarsectorPrepatcherMarketScheduler {
       touched.clear();
     }
   }
-  private static final class MarketScheduleState {
+  private static final class SchedulerCampaign {
+    final WeakIdentityMap<MarketAPI, MarketScheduleState> states = new WeakIdentityMap<>();
+    final ReferenceQueue<MarketAPI> collected = new ReferenceQueue<>();
+    final LinkedHashSet<MarketScheduleState> pending = new LinkedHashSet<>();
+    long lastDebtSequence;
+    int activeDeliveries;
+
+    private void removeCollected() {
+      for (var stale = collected.poll(); stale != null; stale = collected.poll()) pending.remove(stale);
+    }
+
+    synchronized long addDebt(MarketScheduleState state) {
+      removeCollected();
+      pending.add(state);
+      return ++lastDebtSequence;
+    }
+
+    synchronized void beginDelivery(MarketScheduleState state) {
+      pending.remove(state);
+      activeDeliveries++;
+    }
+
+    synchronized void endDelivery() {
+      activeDeliveries--;
+    }
+
+    synchronized List<WeakIdentityEntry<MarketAPI, MarketScheduleState>> pendingSnapshot() {
+      if (activeDeliveries != 0) throw new IllegalStateException("Cannot save while a market callback is active");
+      removeCollected();
+      var entries = new ArrayList<WeakIdentityEntry<MarketAPI, MarketScheduleState>>(pending.size());
+      // Insertion and sequence assignment share this monitor. Reacquiring debt appends at the tail.
+      for (var it = pending.iterator(); it.hasNext();) {
+        MarketScheduleState state = it.next();
+        MarketAPI market = state.get();
+        if (market != null) entries.add(new WeakIdentityEntry<>(market, state));
+        else it.remove();
+      }
+      return entries;
+    }
+  }
+
+  private static final class MarketScheduleState extends WeakReference<MarketAPI> {
+    final SchedulerCampaign campaign;
+    final int auditPhase;
+
+    MarketScheduleState(MarketAPI market, SchedulerCampaign campaign) {
+      super(market, campaign.collected);
+      this.campaign = campaign;
+      this.auditPhase = stableMarketPhaseHash(market);
+    }
+
     float pendingAmount;
     int pendingSteps;
     ArrayDeque<PendingStepRun> pendingRuns;
@@ -1671,9 +1725,9 @@ final class StarsectorPrepatcherMarketScheduler {
     boolean dueHidden;
     int dueInterval = 1;
     int duePhase;
-    long lastPolicyAuditBatch = Long.MIN_VALUE;
-    long lastSchedulePolicyAuditBatch = Long.MIN_VALUE;
-    LocationAPI cachedScheduleLocation;
+    long nextMemoryAuditBatch = Long.MIN_VALUE;
+    long nextSchedulePolicyAuditBatch = Long.MIN_VALUE;
+    WeakReference<LocationAPI> cachedScheduleLocation;
     boolean cachedScheduleHidden;
     boolean schedulePolicyCached;
     long lastSourceSimulationTick = Long.MIN_VALUE;
@@ -1691,6 +1745,7 @@ final class StarsectorPrepatcherMarketScheduler {
     long constructionMutationEpoch;
     long constructionAuditedEpoch = Long.MIN_VALUE;
     long lastConstructionAuditBatch = Long.MIN_VALUE;
+    long nextConstructionAuditBatch = Long.MIN_VALUE;
     boolean inAdvance;
     boolean disabled;
   }

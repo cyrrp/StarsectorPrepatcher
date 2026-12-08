@@ -2,6 +2,7 @@ package com.starsector.prepatcher.agent.aotd;
 
 import static com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES;
 import static com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION;
+import static com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.AOTD_REQUIRED_CAPABILITIES;
 
 import java.io.InputStream;
 import java.net.JarURLConnection;
@@ -29,16 +30,10 @@ final class AoTDForkClassOwnership {
     // A same-named upstream class must not borrow a marker/bridge from another JAR,
     // including a disabled fork or a parent loader's resources.
     if (ownedResource(loader, origin, AoTDForkCompatibilityTransformer.TARGET) == null) return false;
-    URL contractResource = ownedResource(loader, origin, CONTRACT);
+    if (!matchesContract(loader, domain)) return false;
     URL bridgeResource = ownedResource(loader, origin, AoTDSchedulerBridge.TARGET);
     URL stateResource = ownedResource(loader, origin, AoTDSchedulerBridge.TARGET + "$State");
-    if (contractResource == null || bridgeResource == null || stateResource == null) return false;
-
-    ClassNode contract = read(contractResource);
-    if (!CONTRACT.equals(contract.name) || !constant(contract, "MOD_ID", "Ljava/lang/String;", "aotd_theory_of_toolbox")
-        || !constant(contract, "FORK_VERSION", "Ljava/lang/String;", AOTD_CURRENT_FORK_VERSION)
-        || !constant(contract, "DECLARED_CAPABILITIES", "J", AOTD_CURRENT_DECLARED_CAPABILITIES))
-      return false;
+    if (bridgeResource == null || stateResource == null) return false;
     ClassNode bridge = read(bridgeResource);
     if (!AoTDSchedulerBridge.TARGET.equals(bridge.name)
         || !constant(bridge, "BRIDGE_SCHEMA", "I", AoTDSchedulerBridgeTransformer.CURRENT_BRIDGE_SCHEMA)
@@ -49,6 +44,20 @@ final class AoTDForkClassOwnership {
     // after-mutation handoff. Registration/activation still belongs to runtime.
     new AoTDSchedulerBridge().match(bridge);
     return true;
+  }
+
+  static boolean matchesContract(ClassLoader loader, ProtectionDomain domain) throws Exception {
+    if (loader == null || domain == null || domain.getCodeSource() == null) return false;
+    URL origin = domain.getCodeSource().getLocation();
+    if (origin == null) return false;
+    URL resource = ownedResource(loader, origin, CONTRACT);
+    if (resource == null) return false;
+    ClassNode contract = read(resource);
+    return CONTRACT.equals(contract.name)
+        && constant(contract, "MOD_ID", "Ljava/lang/String;", "aotd_theory_of_toolbox")
+        && constant(contract, "FORK_VERSION", "Ljava/lang/String;", AOTD_CURRENT_FORK_VERSION)
+        && constant(contract, "PRODUCTION_CAPABILITIES", "J", AOTD_REQUIRED_CAPABILITIES)
+        && constant(contract, "DECLARED_CAPABILITIES", "J", AOTD_CURRENT_DECLARED_CAPABILITIES);
   }
 
   private static URL ownedResource(ClassLoader loader, URL origin, String name) throws Exception {

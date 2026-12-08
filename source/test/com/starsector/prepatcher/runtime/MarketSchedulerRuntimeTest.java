@@ -1,6 +1,8 @@
 package com.starsector.prepatcher.runtime;
 
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.StarsectorPrepatcherAotdContract;
+import com.fs.starfarer.api.StarsectorPrepatcherAotdRuntimeState;
 import com.fs.starfarer.api.StarsectorPrepatcherHooks;
 import com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge;
 import com.fs.starfarer.api.campaign.CampaignClockAPI;
@@ -76,7 +78,9 @@ public final class MarketSchedulerRuntimeTest {
       assertSaveExactReplayMode(sector, remoteLocation);
       assertSchedulerBaselineDump(remoteLocation);
       assertSnapshotIsolationAndLifecycleOwnership(remoteLocation);
-      assertWeakStateDoesNotRetainMarket(sector, remoteLocation);
+      assertWeakStateDoesNotRetainMarket(sector);
+      assertSparseBoundaryDelivery(remoteLocation);
+      assertPeriodicAuditPhases(remoteLocation);
       assertDisabledFallback(sector, remoteLocation);
     } finally {
       Global.setSector(null);
@@ -94,7 +98,8 @@ public final class MarketSchedulerRuntimeTest {
         + " advance-failure/save-abort/direct-sync/finite-overflow-split"
         + " exact-RLE/batch-context/differential-sequences/run-overflow"
         + " construction-full-rate/mutation-boundary/reason-counters/diagnostic-csv/save-exact"
-        + " default/opt-in flush snapshots and manual baseline dump" + " weak-key/disabled metrics");
+        + " default/opt-in flush snapshots and manual baseline dump"
+        + " sparse hard/save first-debt order, active delivery guard, pending GC, phased audits");
   }
 
 
@@ -157,9 +162,7 @@ public final class MarketSchedulerRuntimeTest {
   }
 
   private static void assertIdentityStateMaps() throws Exception {
-    Field field = runtimeClass("MarketScheduler").getDeclaredField("MARKET_SCHEDULER_STATES");
-    field.setAccessible(true);
-    Object map = field.get(null);
+    Object map = field(schedulerCampaign(), "states");
     require(map.getClass().getSimpleName().equals("WeakIdentityMap"),
         "market scheduler state is not weak-identity keyed: " + map.getClass());
   }
@@ -673,7 +676,8 @@ public final class MarketSchedulerRuntimeTest {
     }
     require(threw, "failed save flush did not abort serialization");
     require(metric("MARKET_SCHEDULER_SAVE_FLUSH_FAILURES") == failuresBefore + 1L, "failed save flush was not counted");
-    require(close(pendingAmount(market.proxy), 0f), "failed save flush retained ambiguous detached debt");
+    require(close(pendingAmount(market.proxy), 0f) && pendingIndexSize() == 0,
+        "failed save flush retained ambiguous detached debt");
 
     // The callback may have partially mutated the market before throwing.
     // Automatic retry is forbidden; the market is permanently failed open.
@@ -1255,7 +1259,10 @@ public final class MarketSchedulerRuntimeTest {
     }
     long exactBefore = metric("SAVE_EXACT_REPLAY_MARKETS");
     long stepsBefore = metric("SAVE_EXACT_REPLAY_STEPS");
+    long forcedBefore = metric("CONSTRUCTION_FORCED_SCANS");
     StarsectorPrepatcherHooks.flushMarketSchedulerBeforeSave();
+    require(metric("CONSTRUCTION_FORCED_SCANS") == forcedBefore && pendingIndexSize() == 0,
+        "exact replay required an unnecessary construction scan or retained its debt");
     require(
         market.deliveredAmounts.size() == 3 && rawEquals(market.deliveredAmounts.get(0), 0.016f)
             && rawEquals(market.deliveredAmounts.get(1), 0.016f) && rawEquals(market.deliveredAmounts.get(2), 0.100f),
@@ -1386,9 +1393,12 @@ public final class MarketSchedulerRuntimeTest {
           require(contents.contains("\"pendingSteps\": " + (reason.startsWith("before") ? "1," : "0,")),
               "snapshot taken on wrong side of flush: " + contents);
           Path detail = summary.resolveSibling(summary.getFileName().toString().replace(".json", ".csv"));
-          require(Files.readString(detail).contains("baseline-dump-market"), "missing " + reason + " market row");
+          String csvRows = Files.readString(detail);
+          require(csvRows.contains("baseline-dump-market") && csvRows.contains("default-flush"),
+              "snapshot omitted pending or idle market at " + reason);
         }
       }
+      java.lang.ref.Reference.reachabilityFence(ordinary);
     } finally {
       installConfig(config(true));
       modRootField.set(null, previousRoot);
@@ -1420,7 +1430,8 @@ public final class MarketSchedulerRuntimeTest {
     warmAndDefer(market, 0.125f, 0);
     Object oldState = schedulerState(market.proxy);
     float oldDebt = floatField(oldState, "pendingAmount");
-    Object oldMap = schedulerField("MARKET_SCHEDULER_STATES").get(null);
+    Object oldCampaign = schedulerCampaign();
+    require(pendingIndexSize() == 1, "expected indexed old debt before reset");
     Object oldQueues = schedulerField("CONSTRUCTION_QUEUE_OWNERS").get(null);
     String capability = System.getProperty("starsector.prepatcher.marketSchedulerCapabilityMask");
     long deliveries =
@@ -1436,7 +1447,7 @@ public final class MarketSchedulerRuntimeTest {
     long transition = StarsectorPrepatcherHooks.beginCampaignEngineChange(campaignEngine);
     require(transition >= 0L, "owner reset failed to open a transition");
     require(
-        schedulerField("MARKET_SCHEDULER_STATES").get(null) != oldMap
+        schedulerCampaign() != oldCampaign && pendingIndexSize() == 0
             && schedulerField("CONSTRUCTION_QUEUE_OWNERS").get(null) != oldQueues,
         "scheduler did not detach both roots");
     require(floatField(oldState, "pendingAmount") == oldDebt, "reset mutated an in-flight old state");
@@ -1448,8 +1459,7 @@ public final class MarketSchedulerRuntimeTest {
     }
     require(schedulerField("marketSchedulerSimulationTick").getLong(null) == 0L && schedulerFrame() == 0L,
         "campaign tick/batch counters survived reset");
-    require(((java.util.concurrent.atomic.AtomicLong) schedulerField("MARKET_SCHEDULER_DEBT_SEQUENCE").get(null))
-        .get() == 0L, "campaign debt sequence survived reset");
+    require((long) field(schedulerCampaign(), "lastDebtSequence") == 0L, "campaign debt sequence survived reset");
     require(((java.util.concurrent.atomic.AtomicLong) schedulerField("MARKET_DELIVERY_SEQUENCE").get(null))
         .get() == deliveries, "reset erased process-lifetime delivery sequence");
     require(capability.equals(System.getProperty("starsector.prepatcher.marketSchedulerCapabilityMask")),
@@ -1466,38 +1476,177 @@ public final class MarketSchedulerRuntimeTest {
     require(market.calls == calls, "save replayed debt from the previous campaign");
   }
 
+  private static Object schedulerCampaign() throws Exception {
+    return schedulerField("schedulerCampaign").get(null);
+  }
+
+  private static int pendingIndexSize() throws Exception {
+    return ((java.util.Set<?>) field(schedulerCampaign(), "pending")).size();
+  }
+
   private static Field schedulerField(String name) throws Exception {
     Field field = runtimeClass("MarketScheduler").getDeclaredField(name);
     field.setAccessible(true);
     return field;
   }
-  private static void assertWeakStateDoesNotRetainMarket(SectorContext sector, MutableLocation remote)
+  private static void assertWeakStateDoesNotRetainMarket(SectorContext sector)
       throws Exception {
     resetSchedulerGeneration();
     sector.currentLocation = null;
     sector.interactionMarket = null;
-    WeakReference<MarketAPI> reference = createTemporaryScheduledMarket(remote);
-    require(schedulerStateSize() == 1, "temporary market did not create one scheduler state");
-    for (int i = 0; i < 30 && reference.get() != null; i++) {
+    List<WeakReference<?>> references = createTemporaryPendingMarket();
+    for (int i = 0; i < 50 && references.stream().anyMatch(ref -> !ref.refersTo(null)); i++) {
       System.gc();
       System.runFinalization();
-      byte[] pressure = new byte[256 * 1024];
-      pressure[0] = 1;
       Thread.sleep(10L);
     }
-    require(reference.get() == null, "scheduler or test retained the temporary market strongly");
-    require(schedulerStateSize() == 0, "weak scheduler map did not expunge the collected market");
+    require(references.stream().allMatch(ref -> ref.refersTo(null)), "pending index retained market or location");
+    StarsectorPrepatcherHooks.flushMarketSchedulerBeforeSave();
+    require(pendingIndexSize() == 0 && schedulerStateSize() == 0, "collected debt survived index cleanup");
   }
 
-  private static WeakReference<MarketAPI> createTemporaryScheduledMarket(MutableLocation remote) throws Exception {
-    MutableMarket market = new MutableMarket("temporary", remote.proxy, false, false);
+  private static List<WeakReference<?>> createTemporaryPendingMarket() throws Exception {
+    MutableLocation location = new MutableLocation("temporary-location");
+    MutableMarket market = new MutableMarket("temporary", location.proxy, false, false);
+    warmAndDefer(market, 0.25f, 1);
+    require(schedulerStateSize() == 1 && pendingIndexSize() == 1, "temporary condition market has no indexed debt");
+    return List.of(new WeakReference<>(market.proxy), new WeakReference<>(location.proxy));
+  }
+
+  private static void assertSparseBoundaryDelivery(MutableLocation remote) throws Exception {
+    StarsectorPrepatcherRuntimeBridge.configure(config(true), Files.createTempDirectory("scheduler-boundary"));
+    StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "scheduler-test");
+    require(StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
+        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {}, () -> {}) != 0L,
+        "V11 negotiation failed");
+    resetSchedulerGeneration();
+    List<MutableMarket> markets = new ArrayList<>();
     beginSyntheticSchedulerTick();
     try {
-      StarsectorPrepatcherHooks.advanceMarketScheduled(market.proxy, 0.5f, 0);
+      for (int i = 0; i < 2048; i++) {
+        MutableMarket market = new MutableMarket("sparse-" + i, remote.proxy, false, false);
+        markets.add(market);
+        StarsectorPrepatcherHooks.advanceMarketScheduled(market.proxy, 1f, 0);
+      }
     } finally {
       endSyntheticSchedulerTick();
     }
-    return new WeakReference<>(market.proxy);
+    require(schedulerStateSize() == markets.size() && pendingIndexSize() == 0, "expected 2048 idle states");
+
+    // Permit individual identity lookups for delivery accounting, but fail any full registry snapshot.
+    Object states = field(schedulerCampaign(), "states");
+    Field values = states.getClass().getDeclaredField("values");
+    values.setAccessible(true);
+    var original = (java.util.HashMap) values.get(states);
+    var guarded = new java.util.HashMap(original) {
+      @Override public java.util.Set entrySet() { throw new AssertionError("flush enumerated all tracked states"); }
+    };
+    values.set(states, guarded);
+    try {
+      MutableMarket first = markets.get(9), second = markets.get(2), third = markets.get(8);
+      List<String> delivered = new ArrayList<>();
+      for (MutableMarket market : List.of(first, second, third)) market.onAdvance = () -> delivered.add(market.id);
+      for (boolean hard : List.of(true, false)) {
+        beginSyntheticSchedulerTick();
+        try {
+          for (MutableMarket market : List.of(first, second, third, second)) {
+            StarsectorPrepatcherHooks.advanceMarketScheduled(market.proxy, 0.125f, 0);
+          }
+          StarsectorPrepatcherHooks.flushPendingMarketBeforeMutation(first.proxy);
+          StarsectorPrepatcherHooks.advanceMarketScheduled(first.proxy, 0.25f, 0);
+          require(pendingIndexSize() == 3, "pending membership after drain and reacquisition");
+          delivered.clear();
+          long scans = metric("CONSTRUCTION_FORCED_SCANS");
+          if (hard) {
+            long token = StarsectorPrepatcherAotdRuntimeState.beforeAoTDGlobalBoundary(1, true);
+            StarsectorPrepatcherAotdRuntimeState.afterAoTDGlobalBoundary(token, 1L);
+          } else {
+            StarsectorPrepatcherHooks.flushMarketSchedulerBeforeSave();
+          }
+          require(delivered.equals(List.of(second.id, third.id, first.id)), "wrong first-debt order " + delivered);
+          require(metric("CONSTRUCTION_FORCED_SCANS") == scans + 3 && pendingIndexSize() == 0,
+              "boundary did not visit exactly the three pending states");
+          StarsectorPrepatcherHooks.flushMarketSchedulerBeforeSave();
+          require(metric("CONSTRUCTION_FORCED_SCANS") == scans + 3 && delivered.size() == 3, "empty flush did work");
+        } finally {
+          endSyntheticSchedulerTick();
+        }
+      }
+      first.onAdvance = () -> StarsectorPrepatcherHooks.flushPendingMarketBeforeMutation(second.proxy);
+      beginSyntheticSchedulerTick();
+      try {
+        StarsectorPrepatcherHooks.advanceMarketScheduled(first.proxy, 0.125f, 0);
+        StarsectorPrepatcherHooks.advanceMarketScheduled(second.proxy, 0.125f, 0);
+        long scans = metric("CONSTRUCTION_FORCED_SCANS");
+        int calls = second.calls;
+        StarsectorPrepatcherHooks.flushMarketSchedulerBeforeSave();
+        require(metric("CONSTRUCTION_FORCED_SCANS") == scans + 1 && second.calls == calls + 1
+                && pendingIndexSize() == 0, "flush audited or delivered debt already drained by an earlier callback");
+      } finally {
+        endSyntheticSchedulerTick();
+      }
+      // A detached callback still bars serialization when the pending list is empty.
+      first.onAdvance = () -> {
+        try {
+          StarsectorPrepatcherHooks.flushMarketSchedulerBeforeSave();
+          throw new AssertionError("save succeeded during active delivery");
+        } catch (IllegalStateException expected) {
+          delivered.add("blocked");
+        }
+      };
+      warmAndDefer(first, 0.125f, 0);
+      delivered.clear();
+      StarsectorPrepatcherHooks.flushMarketSchedulerBeforeSave();
+      require(delivered.equals(List.of("blocked")) && pendingIndexSize() == 0, "active callback guard");
+    } finally {
+      values.set(states, original);
+    }
+    java.lang.ref.Reference.reachabilityFence(markets);
+  }
+
+  private static void assertPeriodicAuditPhases(MutableLocation remote) throws Exception {
+    int policyPeriod = 5, constructionPeriod = 7;
+    installConfig(config(true, 32, false, false, 32, policyPeriod, constructionPeriod));
+    resetSchedulerGeneration();
+    // Pick one market in each joint slot so the expected distribution is independent of JVM identity hashes.
+    int slots = policyPeriod * constructionPeriod;
+    MutableMarket[] markets = new MutableMarket[slots];
+    Method phase = runtimeClass("MarketScheduler").getDeclaredMethod("stableMarketPhase", MarketAPI.class, int.class);
+    phase.setAccessible(true);
+    for (int n = 0, filled = 0; filled < slots; n++) {
+      MutableMarket market = new MutableMarket("audit-" + n, remote.proxy, false, false);
+      int slot = (int) phase.invoke(null, market.proxy, slots);
+      if (markets[slot] == null) {
+        markets[slot] = market;
+        filled++;
+      }
+    }
+    for (int batch = 1; batch <= 17; batch++) {
+      beginSyntheticSchedulerTick();
+      try {
+        for (int slot = 0; slot < slots; slot++) {
+          MutableMarket market = markets[slot];
+          int memory = market.memoryReads, hidden = market.hiddenReads, construction = market.industryListReads;
+          StarsectorPrepatcherHooks.advanceMarketScheduled(market.proxy, 0.125f, 1);
+          StarsectorPrepatcherHooks.advanceMarketScheduled(market.proxy, 0.125f, 1);
+          int policyDue = batch == 1 || batch % policyPeriod == slot % policyPeriod ? 1 : 0;
+          int scanDue = batch == 1 || batch % constructionPeriod == slot % constructionPeriod ? 1 : 0;
+          require(market.memoryReads - memory == policyDue && market.hiddenReads - hidden == policyDue,
+              "policy audit cadence at batch " + batch + " slot " + slot);
+          require(market.industryListReads - construction == scanDue,
+              "construction audit cadence at batch " + batch + " slot " + slot);
+        }
+        if (batch == 3) {
+          long scans = metric("CONSTRUCTION_FORCED_SCANS");
+          StarsectorPrepatcherHooks.flushMarketSchedulerBeforeSave();
+          require(metric("CONSTRUCTION_FORCED_SCANS") == scans + slots, "expected simultaneous forced audits");
+        }
+      } finally {
+        endSyntheticSchedulerTick();
+      }
+    }
+    installConfig(config(true));
   }
 
   private static void warmAndDefer(MutableMarket market, float deferred, int source) throws Exception {
@@ -1528,9 +1677,7 @@ public final class MarketSchedulerRuntimeTest {
 
 
   private static Object schedulerState(MarketAPI market) throws Exception {
-    Field field = runtimeClass("MarketScheduler").getDeclaredField("MARKET_SCHEDULER_STATES");
-    field.setAccessible(true);
-    Object map = field.get(null);
+    Object map = field(schedulerCampaign(), "states");
     Method get = map.getClass().getDeclaredMethod("get", Object.class);
     get.setAccessible(true);
     return get.invoke(map, market);
@@ -1549,9 +1696,7 @@ public final class MarketSchedulerRuntimeTest {
     return snapshot == null ? 0f : floatField(snapshot, "pendingAmount");
   }
   private static int schedulerStateSize() throws Exception {
-    Field field = runtimeClass("MarketScheduler").getDeclaredField("MARKET_SCHEDULER_STATES");
-    field.setAccessible(true);
-    Object map = field.get(null);
+    Object map = field(schedulerCampaign(), "states");
     Method size = map.getClass().getDeclaredMethod("size");
     size.setAccessible(true);
     return (Integer) size.invoke(map);
@@ -1611,6 +1756,12 @@ public final class MarketSchedulerRuntimeTest {
 
   private static PrepatcherConfig config(boolean enabled, int maxPendingRuns, boolean exactReplayBeforeSave,
       boolean constructionDiagnostics, int maxSamplesPerReason) throws Exception {
+    return config(enabled, maxPendingRuns, exactReplayBeforeSave, constructionDiagnostics, maxSamplesPerReason, 1, 60);
+  }
+
+  private static PrepatcherConfig config(boolean enabled, int maxPendingRuns, boolean exactReplayBeforeSave,
+      boolean constructionDiagnostics, int maxSamplesPerReason, int policyPeriod, int constructionPeriod)
+      throws Exception {
     Properties properties = new Properties();
     properties.setProperty("patch.marketScheduler", Boolean.toString(enabled));
     properties.setProperty("market.scheduler.batches", "4");
@@ -1618,7 +1769,8 @@ public final class MarketSchedulerRuntimeTest {
     properties.setProperty("market.scheduler.hot.currentLocation", "true");
     properties.setProperty("market.scheduler.hot.playerOwned", "true");
     properties.setProperty("market.scheduler.hot.interaction", "true");
-    properties.setProperty("market.scheduler.policyAuditBatches", "1");
+    properties.setProperty("market.scheduler.policyAuditBatches", Integer.toString(policyPeriod));
+    properties.setProperty("market.remote.constructionAuditBatches", Integer.toString(constructionPeriod));
     properties.setProperty("market.scheduler.perSimulationTickMemoryKey",
         "$starsectorPrepatcher_perSimulationTickMarket");
     properties.setProperty("market.remote.maxPendingRuns", Integer.toString(maxPendingRuns));
@@ -1839,6 +1991,9 @@ public final class MarketSchedulerRuntimeTest {
     boolean throwAfterApplyOnce;
     boolean throwConstructionProbe;
     boolean inHandler;
+    int memoryReads;
+    int hiddenReads;
+    Runnable onAdvance;
     int constructionQueueReads;
     int industryListReads;
 
@@ -1861,9 +2016,9 @@ public final class MarketSchedulerRuntimeTest {
         case "getName" -> id + " name";
         case "getContainingLocation" -> location;
         case "isPlayerOwned" -> playerOwned;
-        case "isHidden" -> hidden;
+        case "isHidden" -> { hiddenReads++; yield hidden; }
         case "isInEconomy" -> inEconomy;
-        case "getMemoryWithoutUpdate" -> memory.proxy;
+        case "getMemoryWithoutUpdate" -> { memoryReads++; yield memory.proxy; }
         case "getConstructionQueue" -> {
           constructionQueueReads++;
           if (throwConstructionProbe) { throw new IllegalStateException("synthetic construction probe failure"); }
@@ -1894,6 +2049,7 @@ public final class MarketSchedulerRuntimeTest {
               batchObservations.add(observation);
             }
             calls++;
+            if (onAdvance != null) onAdvance.run();
             advanceFrames.add(currentSchedulerFrame());
             deliveredAmounts.add(amount);
             if (throwBeforeApplyOnce) {

@@ -67,8 +67,9 @@ fail-open путь.
 MarketAPI identity → MarketScheduleState
 ```
 
-Weak keys не удерживают удалённые рынки. State process-local и сбрасывается при смене campaign
-generation.
+Weak keys не удерживают удалённые рынки. Реестр состояний и упорядоченный список рынков с долгом
+принадлежат одной campaign generation и отсоединяются вместе. Ссылки на рынок и на кэшированную
+локацию в состоянии слабые.
 
 Основные поля:
 
@@ -116,8 +117,8 @@ market.remote.maxPendingRuns=32
 Если следующий отличный шаг превысит лимит, текущая история выполняется coalesced с доступным batch
 context, после чего новый шаг начинает следующую историю. История не усредняется и не отбрасывается.
 
-При detach, flush и generation reset deque очищается; reusable batch frames также очищают market и
-run arrays после `pop`.
+При передаче history на доставку deque очищается. Generation reset отсоединяет старое состояние
+вместе с его history. Reusable batch frames очищают market и run arrays после `pop`.
 
 ## 6. Thread-local batch context
 
@@ -177,6 +178,12 @@ hidden удалённый                               market.scheduler.hiddenB
 
 Stable phase распределяет рынки по slots. После callback хранится абсолютный `nextDueBatch`, поэтому
 редкий source выполняется при первом вызове после срока и не обязан точно попасть в phase.
+
+При первом наблюдении сразу проверяются memory opt-out, construction и применимая policy.
+Для повторной проверки memory opt-out, кэшированной policy condition-only рынка и construction
+используется тот же исходный phase hash. Следующий срок — ближайший будущий batch в слоте рынка
+по модулю соответствующего audit period. Пропущенный срок обслуживается на следующем входе.
+Dirty и forced construction scan заново назначают срок по тому же правилу.
 
 Memory opt-out:
 
@@ -238,7 +245,8 @@ observer.marketConstructionDiagnostics=false
 observer.marketConstructionDiagnosticsMaxSamplesPerReason=32
 ```
 
-Save flush всегда принудительно выполняет свежий audit. При активном construction mode:
+Перед доставкой долга на save или AoTD hard boundary выполняется свежий construction audit,
+если выбор между coalesced и exact replay зависит от результата. При активном construction mode:
 
 1. старая pending history воспроизводится отдельными `Market.advance(step)`;
 2. текущий шаг выполняется отдельным full-rate callback;
@@ -317,8 +325,11 @@ runCacheMaintenance(true);
 flushMarketSchedulerBeforeSave();
 ```
 
-Debt обрабатывается в порядке `debtSequence`. Save прерывается, если рынок уже находится внутри
-callback или доставка завершается исключением.
+При первом pending step рынок добавляется в конец списка с новым `debtSequence`. Любая доставка
+убирает его из списка до начала callback. Save и AoTD hard boundary обходят снимок только этого
+списка в порядке появления долга. Если предыдущий callback уже погасил долг другого рынка, его
+construction audit пропускается. Отдельный счётчик активных доставок сохраняет запрет на save
+внутри callback даже при пустом списке. Исключение при доставке прерывает save.
 
 Режим по умолчанию:
 

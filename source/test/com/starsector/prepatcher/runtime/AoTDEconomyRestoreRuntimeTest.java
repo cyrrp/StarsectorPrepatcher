@@ -16,7 +16,7 @@ public final class AoTDEconomyRestoreRuntimeTest {
   public static void main(String[] args) throws Exception {
     Path configFile = Files.createTempFile("prepatcher-aotd-economy-restore", ".properties");
     try {
-      Files.writeString(configFile, "patch.aotdCleanDeficitPath=true\n" + "patch.aotdEconomyRestoreCoordination=true\n"
+      Files.writeString(configFile, "patch.aotdEconomyRestoreCoordination=true\n"
           + "patch.uiMarketMutationRefresh=false\n", StandardCharsets.UTF_8);
       StarsectorPrepatcherRuntimeBridge.configure(PrepatcherConfig.load(configFile), configFile.getParent());
       StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "runtime-test");
@@ -85,7 +85,7 @@ public final class AoTDEconomyRestoreRuntimeTest {
   private static long register(Runnable restoreListener) {
     return StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
-        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {}, (industry, ids) -> null,
+        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
         restoreListener);
   }
 

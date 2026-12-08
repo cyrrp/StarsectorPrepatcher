@@ -338,8 +338,6 @@ class Verify {
             String output = test(runtime, regression, API + name);
             if (name.equals("VanillaMarketOpenCoalescingRuntimeTest")) report("vanilla-market-open-coalescing-runtime.txt", output);
         }
-        report(regression, test(runtime, "aotd-semantic-baseline.txt", "com.starsector.prepatcher.aotd.AoTDSemanticBaselineTest",
-                root.resolve("baseline/aotd/deficit-scenarios.csv")));
         for (String main : List.of(API + "FastForwardPresentationRuntimeTest", A + "FastForwardPresentationLoadedTargetPolicyTest"))
             test(runtime.with(NONE), "fast-forward-presentation-runtime.txt", main);
         test(runtime, "startup-audit-coverage.txt", A + "StartupAuditCoverageTest");
@@ -393,6 +391,11 @@ class Verify {
         test(hotVm, "economy-hotpath-actual-agent-smoke.txt", R + "EconomyHotpathActualAgentSmokeTest", aotd == null ? null : "aotd");
         test(runtime.with(attach(isolated("commodity-temporal", "commodityTemporalFastPath", "commodity.temporalAuditFrames=7"))),
                 "commodity-temporal-agent-smoke.txt", R + "CommodityTemporalAgentSmokeTest");
+        Path commodityFixture = work.resolve("commodity-fixture");
+        compile(commodityFixture, runtimeCp, "source/test-commodity");
+        var commodityVm = new Jvm(reference, cp(commodityFixture, runtimeCp), attach(isolated("aotd-commodity",
+                "commodityTemporalFastPath", "aotdEconomyRestoreCoordination", "commodity.temporalAuditFrames=7")));
+        test(commodityVm, "aotd-commodity-temporal-smoke.txt", R + "AoTDCommodityTemporalSmokeTest");
         test(runtime.with(attach(isolated("market-noop", "marketNoOpCallbacks", "market.noOpIndustryAuditFrames=2"))),
                 "market-noop-actual-agent-smoke.txt", R + "MarketNoOpActualAgentSmokeTest");
         test(defaults.with(xstream(), origin("temp-mod-xstream")), "temp-mod-xstream-save-smoke.txt", R + "TempModXStreamSaveSmokeTest");

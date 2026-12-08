@@ -10,14 +10,13 @@ public final class StarsectorPrepatcherRuntimeBridge {
   public static final long AOTD_CAPABILITY_NATIVE_DELIVERY_EVENTS = 1L << 1;
   public static final long AOTD_CAPABILITY_NATIVE_MUTATION_BOUNDARIES = 1L << 2;
   public static final long AOTD_CAPABILITY_MARKET_GENERATIONS = 1L << 3;
-  public static final long AOTD_CAPABILITY_CLEAN_DEFICIT_SEMANTICS = 1L << 4;
-  public static final long AOTD_CAPABILITY_AUTHORITATIVE_MARKET_STATE = 1L << 5;
-  public static final long AOTD_CAPABILITY_PURE_PRICE_OFFLOAD = 1L << 6;
-  public static final long AOTD_CAPABILITY_GLOBAL_PHASE_COORDINATION = 1L << 7;
-  public static final long AOTD_CAPABILITY_RUNTIME_EPOCH_COORDINATION = 1L << 8;
-  public static final long AOTD_CAPABILITY_UI_ECONOMY_DISPATCH = 1L << 9;
-  public static final long AOTD_CAPABILITY_UI_MARKET_MUTATION_REFRESH = 1L << 10;
-  public static final long AOTD_CAPABILITY_ECONOMY_RESTORE_COORDINATION = 1L << 11;
+  public static final long AOTD_CAPABILITY_AUTHORITATIVE_MARKET_STATE = 1L << 4;
+  public static final long AOTD_CAPABILITY_PURE_PRICE_OFFLOAD = 1L << 5;
+  public static final long AOTD_CAPABILITY_GLOBAL_PHASE_COORDINATION = 1L << 6;
+  public static final long AOTD_CAPABILITY_RUNTIME_EPOCH_COORDINATION = 1L << 7;
+  public static final long AOTD_CAPABILITY_UI_ECONOMY_DISPATCH = 1L << 8;
+  public static final long AOTD_CAPABILITY_UI_MARKET_MUTATION_REFRESH = 1L << 9;
+  public static final long AOTD_CAPABILITY_ECONOMY_RESTORE_COORDINATION = 1L << 10;
 
   public static final int MUTATION_REASON_IMMIGRATION_POLICY = 1 << 4;
   public static final int MUTATION_REASON_STOCKPILE_POLICY = 1 << 5;
@@ -40,10 +39,10 @@ public final class StarsectorPrepatcherRuntimeBridge {
   public static final int REFRESH_SCOPE_AFFECTED_GLOBAL_COMMODITIES = 1 << 7;
   public static final int REFRESH_SCOPE_GLOBAL_TOPOLOGY = 1 << 8;
 
-  public static final String AOTD_CURRENT_FORK_VERSION = "1.0.14-spp13";
+  public static final String AOTD_CURRENT_FORK_VERSION = "2.0.1-spp1";
   public static final long AOTD_REQUIRED_CAPABILITIES = AOTD_CAPABILITY_CONTRACT_HANDSHAKE
       | AOTD_CAPABILITY_NATIVE_DELIVERY_EVENTS | AOTD_CAPABILITY_NATIVE_MUTATION_BOUNDARIES
-      | AOTD_CAPABILITY_MARKET_GENERATIONS | AOTD_CAPABILITY_CLEAN_DEFICIT_SEMANTICS
+      | AOTD_CAPABILITY_MARKET_GENERATIONS
       | AOTD_CAPABILITY_AUTHORITATIVE_MARKET_STATE | AOTD_CAPABILITY_PURE_PRICE_OFFLOAD
       | AOTD_CAPABILITY_GLOBAL_PHASE_COORDINATION | AOTD_CAPABILITY_RUNTIME_EPOCH_COORDINATION
       | AOTD_CAPABILITY_UI_ECONOMY_DISPATCH | AOTD_CAPABILITY_ECONOMY_RESTORE_COORDINATION;
@@ -63,6 +62,11 @@ public final class StarsectorPrepatcherRuntimeBridge {
     StarsectorPrepatcherCoreWorldsRuntime.configure(config);
     StarsectorPrepatcherHyperspaceHooks.configure(config);
     StarsectorPrepatcherPresentationHooks.configure(config);
+  }
+
+  /** Campaign-thread notification from the exact fork after an additional-work transition. */
+  public static void setCommodityTemporalWorkActive(Object availableStat, boolean active) {
+    StarsectorPrepatcherCommodityTemporal.setCommodityTemporalWorkActive(availableStat, active);
   }
 
   /** Loader-neutral registration endpoint used by the mod call-site transformer. */

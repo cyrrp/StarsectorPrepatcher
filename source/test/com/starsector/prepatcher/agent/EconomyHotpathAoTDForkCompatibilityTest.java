@@ -177,6 +177,9 @@ public final class EconomyHotpathAoTDForkCompatibilityTest {
     require(findMethod(commodityNode, "advance", "(F)V") == null,
         "AoTD commodity now overrides the inherited temporal advance surface");
     ClassNode availableNode = readNode(jar, AVAILABLE);
+    require(availableNode.interfaces.contains("java/util/function/BooleanSupplier"),
+        "AoTDAvailableStat must supply additional work at bind");
+    requireMethod(availableNode, "getAsBoolean", "()Z");
     MethodNode advance = requireMethod(availableNode, "advance", "(F)V");
     require(countCalls(advance, Opcodes.INVOKESPECIAL, "com/fs/starfarer/api/combat/MutableStatWithTempMods", "advance",
         "(F)V") == 1, "AoTDAvailableStat.advance no longer delegates exactly once to base stat");

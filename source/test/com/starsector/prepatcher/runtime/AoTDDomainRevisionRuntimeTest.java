@@ -18,12 +18,11 @@ public final class AoTDDomainRevisionRuntimeTest {
 
   public static void main(String[] args) throws Exception {
     Path configFile = Files.createTempFile("prepatcher-aotd-domain", ".properties");
-    Files.writeString(configFile, "patch.aotdCleanDeficitPath=true\n");
     StarsectorPrepatcherRuntimeBridge.configure(PrepatcherConfig.load(configFile), configFile.getParent());
     StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "runtime-test");
     StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
-        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {}, (industry, ids) -> null,
+        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
         () -> {});
 
     Object market = new Object();

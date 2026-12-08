@@ -39,7 +39,7 @@ public final class AoTDDetachedCargoContextRuntimeTest {
     testVanillaEligibility();
     long negotiated = StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
-        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {}, (industry, ids) -> null,
+        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
         () -> {});
     require((negotiated & StarsectorPrepatcherRuntimeBridge.AOTD_CAPABILITY_UI_ECONOMY_DISPATCH) != 0L,
         "explicit UI dispatch capability was not negotiated");

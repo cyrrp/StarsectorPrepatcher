@@ -16,8 +16,8 @@ import com.starsector.prepatcher.agent.PrepatcherLog;
 /** Rewrites the fork-owned no-op bridge to direct target-loader ABI calls. */
 public final class AoTDSchedulerBridgeTransformer implements ClassFileTransformer {
   public static final String TARGET = AoTDSchedulerBridge.TARGET;
-  static final int CURRENT_BRIDGE_SCHEMA = 10;
-  static final String CURRENT_BRIDGE_MARKER = "AOTD_SCHEDULER_BRIDGE_V10";
+  static final int CURRENT_BRIDGE_SCHEMA = 11;
+  static final String CURRENT_BRIDGE_MARKER = "AOTD_SCHEDULER_BRIDGE_V11";
 
   private final ClassLoader runtimeLoader;
 
@@ -44,16 +44,21 @@ public final class AoTDSchedulerBridgeTransformer implements ClassFileTransforme
       ClassNode node = new ClassNode();
       new ClassReader(classfileBuffer).accept(node, 0);
       if (!TARGET.equals(node.name)) return null;
-      if (fieldValue(node, AoTDSchedulerBridge.PATCH_FIELD) != null) {
-        record("ALREADY_PATCHED");
-        return null;
-      }
       Object schemaValue = fieldValue(node, "BRIDGE_SCHEMA");
       Object markerValue = fieldValue(node, "BRIDGE_MARKER");
       if (!Integer.valueOf(CURRENT_BRIDGE_SCHEMA).equals(schemaValue) || !CURRENT_BRIDGE_MARKER.equals(markerValue)) {
         record("UNSUPPORTED_CONTRACT");
         PrepatcherLog.warn("Unsupported AoTD Scheduler Bridge: expected schema=" + CURRENT_BRIDGE_SCHEMA + ", marker="
             + CURRENT_BRIDGE_MARKER + "; actual schema=" + schemaValue + ", marker=" + markerValue);
+        return null;
+      }
+      if (!AoTDForkClassOwnership.matchesContract(loader, protectionDomain)) {
+        record("UNSUPPORTED_CONTRACT");
+        return null;
+      }
+      Object patchMarker = fieldValue(node, AoTDSchedulerBridge.PATCH_FIELD);
+      if (patchMarker != null) {
+        record(AoTDSchedulerBridge.PATCH_VALUE.equals(patchMarker) ? "ALREADY_PATCHED" : "UNSUPPORTED_CONTRACT");
         return null;
       }
       AoTDSchedulerBridge patch = new AoTDSchedulerBridge();

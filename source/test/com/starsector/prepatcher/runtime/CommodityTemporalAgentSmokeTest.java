@@ -15,7 +15,7 @@ import java.util.Map;
 
 /** Actual-javaagent smoke for the merged Market active set and direct temp-mod hybrid. */
 public final class CommodityTemporalAgentSmokeTest {
-  private static final Unsafe U = unsafe();
+  static final Unsafe U = unsafe();
 
   public static void main(String[] args) throws Exception {
     require(hasField(Market.class, "smo$commodityTemporalState"), "Market commodity active-set field missing");
@@ -97,7 +97,11 @@ public final class CommodityTemporalAgentSmokeTest {
   }
 
   private static CommodityOnMarket commodity(Market market, String id) throws Exception {
-    CommodityOnMarket commodity = (CommodityOnMarket) U.allocateInstance(CommodityOnMarket.class);
+    return commodity(CommodityOnMarket.class, market, id);
+  }
+
+  static <T extends CommodityOnMarket> T commodity(Class<T> type, Market market, String id) throws Exception {
+    T commodity = type.cast(U.allocateInstance(type));
     setVar(CommodityOnMarket.class, commodity, "market", Market.class, market);
     setVar(CommodityOnMarket.class, commodity, "commodityId", String.class, id);
     setVar(CommodityOnMarket.class, commodity, "available", MutableStatWithTempMods.class,
@@ -111,7 +115,7 @@ public final class CommodityTemporalAgentSmokeTest {
     return commodity;
   }
 
-  private static int activeSize(Object state) throws Exception {
+  static int activeSize(Object state) throws Exception {
     return ((List<?>) field(state.getClass(), "active").get(state)).size();
   }
 
@@ -142,13 +146,13 @@ public final class CommodityTemporalAgentSmokeTest {
     return (long) adder.getClass().getMethod("sum").invoke(adder);
   }
 
-  private static void setVar(Class<?> owner, Object target, String name, Class<?> type, Object value) throws Exception {
+  static void setVar(Class<?> owner, Object target, String name, Class<?> type, Object value) throws Exception {
     MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(owner, MethodHandles.lookup());
     VarHandle handle = lookup.findVarHandle(owner, name, type);
     handle.set(target, value);
   }
 
-  private static void set(Object target, String name, Object value) throws Exception {
+  static void set(Object target, String name, Object value) throws Exception {
     field(target.getClass(), name).set(target, value);
   }
 

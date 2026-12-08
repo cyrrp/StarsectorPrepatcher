@@ -162,7 +162,7 @@ public final class AoTDForkCompatibilityTransformerTest {
           assertUnowned(loader, domain(url), original, "missing " + missing);
         }
       }
-      for (String fieldName : List.of("BRIDGE_SCHEMA", "FORK_VERSION", "DECLARED_CAPABILITIES")) {
+      for (String fieldName : List.of("BRIDGE_SCHEMA", "FORK_VERSION", "DECLARED_CAPABILITIES", "PRODUCTION_CAPABILITIES")) {
         String owner = fieldName.equals("BRIDGE_SCHEMA") ? BRIDGE : "data/kaysaar/aotd/tot/compat/PrepatcherContract";
         Map<String, byte[]> future = new HashMap<>(classes);
         ClassNode node = read(future.get(owner.replace('/', '.')));

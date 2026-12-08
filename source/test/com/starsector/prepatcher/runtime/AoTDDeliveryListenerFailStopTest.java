@@ -14,7 +14,6 @@ public final class AoTDDeliveryListenerFailStopTest {
 
   public static void main(String[] args) throws Exception {
     Path configFile = Files.createTempFile("prepatcher-aotd-delivery", ".properties");
-    Files.writeString(configFile, "patch.aotdCleanDeficitPath=true\n");
     StarsectorPrepatcherRuntimeBridge.configure(PrepatcherConfig.load(configFile), configFile.getParent());
     StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "runtime-test");
     AtomicInteger calls = new AtomicInteger();
@@ -25,7 +24,7 @@ public final class AoTDDeliveryListenerFailStopTest {
 
     long negotiated = StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
-        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, broken, (industry, ids) -> null,
+        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, broken,
         () -> {});
     require((negotiated & StarsectorPrepatcherRuntimeBridge.AOTD_CAPABILITY_NATIVE_DELIVERY_EVENTS) != 0L,
         "delivery capability was not initially negotiated");
