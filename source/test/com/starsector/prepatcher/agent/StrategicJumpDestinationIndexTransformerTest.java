@@ -62,7 +62,13 @@ public final class StrategicJumpDestinationIndexTransformerTest {
     byte[] strategicPatched = transform(transformer, PrepatcherTransformer.STRATEGIC_MODULE, strategic);
     assertStrategic(strategicPatched);
     assertIdempotent(transformer, PrepatcherTransformer.STRATEGIC_MODULE, strategicPatched);
-    assertStrategicAtomicFailure(config, strategic, jumpPoint);
+    assertIndexIsolation(config, strategic, jumpPoint);
+    ClassNode partial = read(strategicPatched);
+    singleCall(method(partial, "updateJumpPlanTo", UPDATE_DESC), "strategicJumpDeferExpiredPlan", DEFER_DESC)
+        .name = "changedDeferral";
+    System.clearProperty(INDEX_STATUS);
+    require(transformer.transform(null, PrepatcherTransformer.STRATEGIC_MODULE, null, null, write(partial)) == null
+        && "SKIPPED_STRUCTURAL".equals(System.getProperty(INDEX_STATUS)), "partial index was accepted");
 
     byte[] jumpPointPatched = transform(transformer, PrepatcherTransformer.JUMP_POINT, jumpPoint);
     assertJumpPoint(jumpPointPatched);
@@ -124,7 +130,7 @@ public final class StrategicJumpDestinationIndexTransformerTest {
         "expired-plan deferral has no immediate early return");
   }
 
-  private static void assertStrategicAtomicFailure(PrepatcherConfig config, byte[] strategic, byte[] jumpPoint) {
+  private static void assertIndexIsolation(PrepatcherConfig config, byte[] strategic, byte[] jumpPoint) {
     ClassNode malformed = read(strategic);
     MethodNode update = method(malformed, "updateJumpPlanTo", UPDATE_DESC);
     AbstractInsnNode zero = null;
@@ -146,16 +152,25 @@ public final class StrategicJumpDestinationIndexTransformerTest {
     System.clearProperty(INDEX_STATUS);
     byte[] result = new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.STRATEGIC_MODULE, null,
         null, write(malformed));
-    require(result == null, "a non-matching index member left a half-applied destination plan");
-    require("SKIPPED_STRUCTURAL".equals(System.getProperty(INDEX_STATUS)),
-        "atomic-plan rejection did not report SKIPPED_STRUCTURAL");
+    require(result != null, "changed expiry blocked independent destination-first");
+    ClassNode selected = read(result);
+    require(hasMarker(selected, PLAN_PATCH_ID) && selected.fields.stream()
+        .anyMatch(field -> field.name.equals(PLAN_MASK_FIELD) && Integer.valueOf(1).equals(field.value)),
+        "destination-first mask missing");
+    MethodNode search = method(selected, "findNearestSafeJumpPoint", METHOD_DESC);
+    require(count(search, Opcodes.INVOKEINTERFACE, "com/fs/starfarer/api/campaign/LocationAPI", "getEntities",
+        "(Ljava/lang/Class;)Ljava/util/List;") == 1
+        && count(search, Opcodes.INVOKESTATIC, HOOKS, "strategicJumpPointsForDestination", INDEX_HOOK_DESC) == 0
+        && count(method(selected, "updateJumpPlanTo", UPDATE_DESC), Opcodes.INVOKESTATIC, HOOKS,
+            "strategicJumpDeferExpiredPlan", DEFER_DESC) == 0, "a partial index escaped");
+    verify(result);
+    assertIdempotent(new PrepatcherTransformer(config), PrepatcherTransformer.STRATEGIC_MODULE, result);
+    require("ALREADY_APPLIED".equals(System.getProperty(INDEX_STATUS)), "destination-first revalidation failed");
 
-    // The retained strategicJumpDestinationIndex id on the topology classes is a
-    // genuinely disjoint surface: a StrategicModule plan rejection does not
-    // touch the JumpPoint member patch, which still applies on its own class.
+    // The topology classes are independent of the expiry method.
     byte[] jumpPointPatched =
         new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.JUMP_POINT, null, null, jumpPoint);
-    require(jumpPointPatched != null, "JumpPoint index surface was skipped because the StrategicModule plan failed");
+    require(jumpPointPatched != null, "JumpPoint index surface was skipped after an expiry mismatch");
     assertJumpPoint(jumpPointPatched);
   }
 

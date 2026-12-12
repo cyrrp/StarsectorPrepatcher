@@ -37,9 +37,10 @@ public final class FastForwardPresentationCompatibilityTest {
       "com/fs/starfarer/campaign/CampaignState", Set.of("smo$patched$marketScheduler"),
       "com/fs/starfarer/campaign/CampaignEngine", Set.of("smo$patched$campaignCacheLifecycle",
           "smo$patched$coreWorldsExtentCache", "smo$patched$marketScheduler", "smo$patched$campaignListenerPlan"),
+      PrepatcherTransformer.CAMPAIGN_FLEET, Set.of("smo$patched$fleetSensorSelection"),
       "com/fs/starfarer/campaign/BaseLocation",
       Set.of("smo$patched$campaignSnapshotReuse", "smo$patched$coreWorldsExtentCache",
-          "smo$patched$strategicJumpDestinationIndex"),
+          "smo$patched$strategicJumpDestinationIndex", "smo$patched$fleetEncounterGeometry"),
       "com/fs/starfarer/campaign/BaseCampaignEntity",
       Set.of("smo$patched$entityScriptSnapshotReuse", "smo$patched$marketScheduler"),
       "com/fs/starfarer/campaign/JumpPoint", Set.of("smo$patched$strategicJumpDestinationIndex"),
@@ -74,6 +75,7 @@ public final class FastForwardPresentationCompatibilityTest {
 
     verifyDisabledGroups(originals);
     verifyStructuralMutationTolerance(safe, originals);
+    verifyMissingRoles(aggressive, originals);
     verifyFeatureMasks(originals);
     verifyTransformerChain(originals);
 
@@ -190,6 +192,53 @@ public final class FastForwardPresentationCompatibilityTest {
         "relevant semantic damage did not report SKIPPED_STRUCTURAL: " + System.getProperty(status));
   }
 
+  private static void verifyMissingRoles(PrepatcherConfig config, Map<String, byte[]> originals) throws Exception {
+    String entity = "com/fs/starfarer/campaign/BaseCampaignEntity";
+    String manager = "com/fs/starfarer/campaign/SensorContactIndicatorManager";
+    String fleet = "com/fs/starfarer/campaign/fleet/CampaignFleet";
+    var transformer = new FastForwardPresentationTransformer(config);
+    try {
+      for (String missing : Set.of("selection.advance", "sensor.advance")) {
+        new RoleBindings(java.util.List.of(), Map.of(missing, "NO_MATCH"), null).publish();
+        for (String name : Set.of(entity, manager, fleet)) {
+          byte[] vanilla = originals.get(name);
+          byte[] transformed = transformer.transformBytesForTest(name, vanilla);
+          require(transformed != null, "unrelated component lost " + name + " without " + missing);
+          verifyMethods(transformed);
+          int selected = (Integer) fieldValue(transformed, FastForwardPresentationTransformer.MASK_FIELD);
+          int requested = FastForwardPresentationTransformer.requestedMaskForClass(name, config);
+          String maskKey = "starsector.prepatcher.patchMask." + name.replace('/', '.') + ".fastForwardPresentation.";
+          require(Integer.toString(requested).equals(System.getProperty(maskKey + "requested"))
+              && Integer.toString(selected).equals(System.getProperty(maskKey + "selected")), "mask diagnostics " + name);
+          boolean reduced = name.equals(entity) && missing.equals("selection.advance")
+              || name.equals(fleet) && missing.equals("sensor.advance");
+          require(reduced ? Integer.bitCount(requested ^ selected) == 1 && (selected & requested) == selected
+              : requested == selected, "incorrect selection " + name + " without " + missing);
+          require(transformer.transformBytesForTest(name, transformed) == null, "subset repeat " + name);
+          if (name.equals(entity) || name.equals(fleet))
+            require(PresentationStructuralContract.inspect(name, transformed, config).present(),
+                "structural overlap rejected the selected presentation mask");
+        }
+      }
+      new RoleBindings(java.util.List.of(), Map.of("campaign.state.advance", "NO_MATCH"), null).publish();
+      require(transformer.transform(null, fleet, null, null, originals.get(fleet)) == null,
+          "unavailable frame protocol still installed presentation hooks");
+    } finally {
+      new RoleBindings(java.util.List.of(), Map.of(), null).publish();
+    }
+    // The role was available at discovery, then another transformer changed its call.
+    ClassNode changed = read(originals.get(entity));
+    for (var insn : method(changed, "advance", "(F)V").instructions) {
+      if (insn instanceof MethodInsnNode call && call.owner.equals("com/fs/starfarer/campaign/ui/k")
+          && call.desc.equals("(F)V")) call.name = "changedSelection";
+    }
+    byte[] result = transformer.transformBytesForTest(entity, write(changed));
+    require(result != null && countPresentationCalls(result) == 4, "failed to isolate changed selection call");
+    require(PresentationStructuralContract.inspect(entity, result, config).present(), "changed selection overlap");
+    require(transformer.transformBytesForTest(entity, result) == null, "changed selection revalidation");
+    verifyMethods(result);
+  }
+
   private static void verifyFeatureMasks(Map<String, byte[]> originals) throws Exception {
     verifyMaskMatrix(originals, "com/fs/starfarer/campaign/CampaignEngine",
         new String[]{"patch.fastForwardActionIndicators", "patch.fastForwardGlobalAnimations"});
@@ -229,7 +278,7 @@ public final class FastForwardPresentationCompatibilityTest {
     PrepatcherConfig config = config(chainProperties());
     FastForwardPresentationTransformer presentation = new FastForwardPresentationTransformer(config);
     Set<String> overlaps = new LinkedHashSet<>(presentation.targetClassesForTest());
-    overlaps.retainAll(PrepatcherTransformer.TARGET_CLASSES);
+    overlaps.retainAll(new PrepatcherTransformer(config).targetClasses);
     require(overlaps.equals(CHAIN_MARKERS.keySet()),
         "presentation/structural target intersection changed: " + overlaps);
 
@@ -300,12 +349,12 @@ public final class FastForwardPresentationCompatibilityTest {
   private static Properties chainProperties() {
     Properties properties = profileProperties(false);
 
-    // Exercise one stable existing structural patch on each overlap. The
-    // CampaignEngine lifecycle companion is a required dependency of its
-    // listener throttle and is therefore expected as a second marker.
+    // Exercise the structural postconditions on each shared target, including the selected fleet hooks.
     properties.setProperty("patch.campaignListenerThrottle", "true");
     properties.setProperty("patch.entityLookupIndexRepair", "true");
     properties.setProperty("patch.campaignSnapshotReuse", "true");
+    properties.setProperty("patch.fleetSensorSelection", "true");
+    properties.setProperty("patch.fleetEncounterGeometry", "true");
     properties.setProperty("patch.entityScriptSnapshotReuse", "true");
     properties.setProperty("patch.skipNoOpTerrainLayer", "true");
     properties.setProperty("patch.terrainRandomReuse", "false");

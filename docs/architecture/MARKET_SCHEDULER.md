@@ -417,58 +417,9 @@ observer.marketAdvanceSemanticRisks=false
 
 ## 17. Метрики
 
-### Pending history
-
-- `pendingMarketStepsCurrent`;
-- `pendingMarketRunsCurrent`;
-- `pendingMarketStepsHighWater`;
-- `pendingMarketRunsHighWater`;
-- `pendingRunOverflowFlushes`.
-
-### Coalesced execution и local replay
-
-- `coalescedMarketFlushes`;
-- `coalescedMarketAmount`;
-- `marketBatchContextsCreated`;
-- `militaryBaseReplayedSteps`;
-- `lionsGuardReplayedSteps`;
-- `recentUnrestReplayedSteps`.
-
-### Construction
-
-- `constructionFullRateCalls`;
-- `constructionFullRateMarkets`;
-- `constructionMarketsQueueNonEmpty`;
-- `constructionMarketsIndustryBuilding`;
-- `constructionMarketsIndustryUpgrading`;
-- `constructionMarketsReportedBuildingWithoutRaw`;
-- `constructionMarketsUncertain`;
-- `constructionMarketsMultipleReasons`;
-- `constructionModeEntries`;
-- `constructionModeExits`;
-- `constructionBoundaryExactReplays`;
-- `constructionScans`, `constructionDirtyScans`, `constructionSafetyAuditScans`,
-  `constructionForcedScans`, `constructionCachedDecisions`;
-- `constructionDetectedQueueNonEmpty`, `constructionDetectedIndustryBuilding`,
-  `constructionDetectedIndustryUpgrading`, `constructionDetectedReportedBuildingWithoutRaw`,
-  `constructionDetectedMultipleReasons`, `constructionDetectedProbeFailure`;
-- `constructionQueueNullScans`, `constructionQueueItemsNullScans`,
-  `constructionIndustriesNullScans`, `constructionQueueItemsObserved`,
-  `constructionIndustriesScanned`, `constructionMaxQueueItems`,
-  `constructionMaxIndustriesScanned`;
-- `constructionAuditStateChanges`, `constructionAuditFalseToTrue`,
-  `constructionAuditTrueToFalse`, `constructionReasonChanges`, `constructionMutationRaces`,
-  `constructionDiagnosticSamplesDropped`.
-
-### Save
-
-- `saveCoalescedMarkets`;
-- `saveExactReplayMarkets`;
-- `saveExactReplaySteps`;
-- `saveFlushDurationNanos`.
-
-Сохраняются также существующие tick/batch, source, cadence, opt-out, readiness, synchronization и
-failure counters. Gauges вычисляются только в периодическом stats report.
+Текущий объём отложенных шагов и число рынков в каждом режиме вычисляются при формировании
+периодического отчёта. Названия выводимых счётчиков и их значения можно посмотреть в
+[StarsectorPrepatcherMetrics.java](../../source/agent/com/fs/starfarer/api/StarsectorPrepatcherMetrics.java).
 
 ## 18. Проверяемые инварианты
 

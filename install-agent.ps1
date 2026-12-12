@@ -443,7 +443,7 @@ $plans = foreach ($targetSpec in $selectedTargets) {
     }
     $content = [System.IO.File]::ReadAllText($targetSpec.Path)
     if ($targetSpec.RequiresJavaPrefix -and $content -notmatch '(?i)-noverify') {
-        Write-Warning "$($targetSpec.Path) does not contain -noverify. Vanilla 0.98.5a-RC9 normally has it; keep it enabled because the obfuscated core contains identifiers rejected by full bytecode verification."
+        Write-Warning "$($targetSpec.Path) does not contain -noverify. Vanilla 0.98.5a-RC10 normally has it; keep it enabled because the obfuscated core contains identifiers rejected by full bytecode verification."
     }
     New-InstallationPlan -TargetSpec $targetSpec -Content $content
 }

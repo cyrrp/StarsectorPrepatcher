@@ -1,7 +1,6 @@
 package com.starsector.prepatcher.agent.aotd;
 
 import static com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES;
-import static com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION;
 import static com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.AOTD_REQUIRED_CAPABILITIES;
 
 import java.io.InputStream;
@@ -35,11 +34,7 @@ final class AoTDForkClassOwnership {
     URL stateResource = ownedResource(loader, origin, AoTDSchedulerBridge.TARGET + "$State");
     if (bridgeResource == null || stateResource == null) return false;
     ClassNode bridge = read(bridgeResource);
-    if (!AoTDSchedulerBridge.TARGET.equals(bridge.name)
-        || !constant(bridge, "BRIDGE_SCHEMA", "I", AoTDSchedulerBridgeTransformer.CURRENT_BRIDGE_SCHEMA)
-        || !constant(bridge, "BRIDGE_MARKER", "Ljava/lang/String;",
-            AoTDSchedulerBridgeTransformer.CURRENT_BRIDGE_MARKER))
-      return false;
+    if (!matchesBridge(bridge)) return false;
     // Reuse the transformation's ABI matcher, including callbacks and the local
     // after-mutation handoff. Registration/activation still belongs to runtime.
     new AoTDSchedulerBridge().match(bridge);
@@ -55,7 +50,8 @@ final class AoTDForkClassOwnership {
     ClassNode contract = read(resource);
     return CONTRACT.equals(contract.name)
         && constant(contract, "MOD_ID", "Ljava/lang/String;", "aotd_theory_of_toolbox")
-        && constant(contract, "FORK_VERSION", "Ljava/lang/String;", AOTD_CURRENT_FORK_VERSION)
+        // The injected GETSTATIC needs a linkable field. Its value is for diagnostics.
+        && publicStaticFinalField(contract, "FORK_VERSION", "Ljava/lang/String;") != null
         && constant(contract, "PRODUCTION_CAPABILITIES", "J", AOTD_REQUIRED_CAPABILITIES)
         && constant(contract, "DECLARED_CAPABILITIES", "J", AOTD_CURRENT_DECLARED_CAPABILITIES);
   }
@@ -102,15 +98,25 @@ final class AoTDForkClassOwnership {
     }
   }
 
-  private static boolean constant(ClassNode node, String name, String descriptor, Object value) {
+  static boolean matchesBridge(ClassNode bridge) {
+    return AoTDSchedulerBridge.TARGET.equals(bridge.name)
+        && constant(bridge, "BRIDGE_SCHEMA", "I", AoTDSchedulerBridgeTransformer.CURRENT_BRIDGE_SCHEMA)
+        && constant(bridge, "BRIDGE_MARKER", "Ljava/lang/String;", AoTDSchedulerBridgeTransformer.CURRENT_BRIDGE_MARKER);
+  }
+
+  static boolean constant(ClassNode node, String name, String descriptor, Object value) {
+    FieldNode field = publicStaticFinalField(node, name, descriptor);
+    return field != null && value.equals(field.value);
+  }
+
+  private static FieldNode publicStaticFinalField(ClassNode node, String name, String descriptor) {
     FieldNode found = null;
     for (FieldNode field : node.fields) {
       if (!name.equals(field.name)) continue;
-      if (found != null) return false;
+      if (found != null) return null;
       found = field;
     }
     int required = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL;
-    return found != null && (found.access & required) == required && descriptor.equals(found.desc)
-        && value.equals(found.value);
+    return found != null && (found.access & required) == required && descriptor.equals(found.desc) ? found : null;
   }
 }

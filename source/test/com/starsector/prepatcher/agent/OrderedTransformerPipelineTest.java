@@ -29,9 +29,13 @@ public final class OrderedTransformerPipelineTest {
 
   private static void repeatedRefusal() {
     String target = "fixture/Repeated_Target$Inner";
+    String mask = "starsector.prepatcher.patchMask." + target.replace('/', '.') + ".plan.";
+    System.clearProperty(mask + "requested");
+    System.clearProperty(mask + "selected");
     AtomicInteger commits = new AtomicInteger();
     OrderedTransformerPipeline pipeline = pipeline(stage("first", (name, bytes) -> {
       TransformDiagnostics.status(key(name), "APPLIED");
+      TransformDiagnostics.masks(name, "plan", 3, 1);
       TransformDiagnostics.onCommit(commits::incrementAndGet);
       return PATCHED;
     }), stage("refusal", (name, bytes) -> {
@@ -45,6 +49,8 @@ public final class OrderedTransformerPipelineTest {
       require("SKIPPED_STRUCTURAL".equals(System.getProperty(key(target) + ".refusal")), "refusal was lost");
     }
     require(commits.get() == 0, "discarded candidate published success counters");
+    require(System.getProperty(mask + "requested") == null && System.getProperty(mask + "selected") == null,
+        "discarded candidate published component masks");
   }
 
   private static void nestedRefusal() {

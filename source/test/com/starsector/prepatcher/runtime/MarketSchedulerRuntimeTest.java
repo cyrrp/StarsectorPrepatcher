@@ -1517,7 +1517,7 @@ public final class MarketSchedulerRuntimeTest {
     StarsectorPrepatcherRuntimeBridge.configure(config(true), Files.createTempDirectory("scheduler-boundary"));
     StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "scheduler-test");
     require(StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
-        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+        "runtime-test",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {}, () -> {}) != 0L,
         "V11 negotiation failed");
     resetSchedulerGeneration();

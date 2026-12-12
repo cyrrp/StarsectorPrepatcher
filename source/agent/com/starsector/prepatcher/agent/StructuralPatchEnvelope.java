@@ -64,12 +64,22 @@ final class StructuralPatchEnvelope {
     }
   }
 
-  record AppliedPatch(String patchId, PatchPostcondition postcondition, String detail, boolean newlyApplied) {
+  record AppliedPatch(String patchId, PatchPostcondition postcondition, String detail, boolean newlyApplied,
+      int requested, int selected) {
   }
 
   <P> void apply(TransformState state, String patchId, boolean enabled, StructuredPatch<P> patch) {
-    if (!enabled) return;
+    if (enabled) apply(state, patchId, 0, patch);
+  }
+
+  void applyPlan(TransformState state, String patchId, int requested,
+      java.util.function.IntFunction<StructuredPatch<?>> plan) {
+    if (requested != 0) apply(state, patchId, requested, plan.apply(requested));
+  }
+
+  private <P> void apply(TransformState state, String patchId, int requested, StructuredPatch<P> patch) {
     boolean markerPresent = false;
+    int selected = 0;
     boolean actionCompleted = false;
     PatchPostcondition postcondition = postconditionFor(patch, patchId);
     try {
@@ -77,6 +87,7 @@ final class StructuralPatchEnvelope {
       Set<String> publicApi = publicApi(node);
       markerPresent = hasPatchMarker(node, patchId);
       Match<P> match = patch.match(node);
+      if (requested != 0 && match.alreadyApplied) selected = selectedMask(node, patchId);
       if (match.notNeeded) {
         if (markerPresent) throw mismatch("owned patch cannot become unnecessary without its postcondition");
         PatchPostcondition absentCost = bytes -> {
@@ -86,7 +97,7 @@ final class StructuralPatchEnvelope {
           }
         };
         absentCost.validate(state.bytes);
-        state.applied.add(new AppliedPatch(patchId, absentCost, null, false));
+        state.applied.add(new AppliedPatch(patchId, absentCost, null, false, 0, 0));
         recordStatus(state.className, patchId, "NOT_NEEDED");
         PrepatcherLog.info("NOT_NEEDED " + patchId + " in " + state.className + ": " + match.reason);
         return;
@@ -95,6 +106,7 @@ final class StructuralPatchEnvelope {
       if (match.plan == null) throw mismatch(match.reason);
       PatchReport report = patch.mutate(match.plan);
       patch.verify(match.plan, node);
+      if (requested != 0) selected = selectedMask(node, patchId);
       actionCompleted = true;
       if (report.total == 0) { throw mismatch("patch reported no changed sites"); }
       if (markerPresent) { throw mismatch("optimizer marker is present but the structural postcondition is not"); }
@@ -116,13 +128,13 @@ final class StructuralPatchEnvelope {
       state.changed = true;
       String detail = patchId + "{" + report + "}";
       state.appliedDetails.add(detail);
-      state.applied.add(new AppliedPatch(patchId, postcondition, detail, true));
+      state.applied.add(new AppliedPatch(patchId, postcondition, detail, true, requested, selected));
     } catch (AlreadyPatchedException ex) {
       if (!markerPresent) {
         recordStructuralSkip(state.className, patchId,
             "hook-shaped postcondition exists without this optimizer's structural marker");
       } else {
-        state.applied.add(new AppliedPatch(patchId, postcondition, null, false));
+        state.applied.add(new AppliedPatch(patchId, postcondition, null, false, requested, selected));
         int count = alreadyPatched.incrementAndGet();
         System.setProperty("starsector.prepatcher.alreadyPatched", Integer.toString(count));
         recordStatus(state.className, patchId, "ALREADY_APPLIED");
@@ -221,8 +233,17 @@ final class StructuralPatchEnvelope {
     }
   }
 
+  private static int selectedMask(ClassNode node, String id) {
+    var field = findField(node, "smo$" + id + "Mask");
+    if (field == null || !(field.value instanceof Integer value) || value == 0)
+      throw mismatch("Missing or empty " + id + " component mask");
+    return value;
+  }
+
   void finalizeAppliedPatches(TransformState state) {
     for (AppliedPatch patch : state.applied) {
+      if (patch.requested != 0)
+        TransformDiagnostics.masks(state.className, patch.patchId, patch.requested, patch.selected);
       if (!patch.newlyApplied) continue;
       TransformDiagnostics.onCommit(() -> {
         int count = appliedPatches.incrementAndGet();

@@ -2,7 +2,6 @@ package com.starsector.prepatcher.runtime;
 
 import com.fs.starfarer.api.StarsectorPrepatcherHooks;
 import com.fs.starfarer.api.StarsectorPrepatcherHyperspaceHooks;
-import com.fs.starfarer.api.campaign.SectorEntityToken;
 import com.starsector.prepatcher.agent.PrepatcherConfig;
 
 import java.lang.ref.Reference;
@@ -40,8 +39,6 @@ public final class CacheMaintenanceRuntimeTest {
     try {
       testOwnerIdleBoundaries(config);
       testLruLimitUsesLastAccess(config);
-      testHoverCellPruning(config);
-      testHoverTtlBoundary(config);
       testScratchClearedPeak(config);
       testScratchDepthTrimming(config);
       testScratchGaugeAggregationAndReset(config);
@@ -65,24 +62,19 @@ public final class CacheMaintenanceRuntimeTest {
     CLOCK.set(10_000L * MS);
     IdentityHashMap<Object, Object> labels = ownerMap(runtimeClass("IntelRuntime"), "LABEL_INDEXES");
     IdentityHashMap<Object, Object> intel = ownerMap(runtimeClass("IntelRuntime"), "INTEL_ENTITY_INDEXES");
-    IdentityHashMap<Object, Object> hits = ownerMap(runtimeClass("MapRuntime"), "HIT_CACHES");
 
     BoundaryCase label = populateBoundary(labels, "label", config.labelOwnerIdleTtlMs);
     BoundaryCase entity = populateBoundary(intel, "intel", config.intelEntityIndexOwnerIdleTtlMs);
-    BoundaryCase hit = populateBoundary(hits, "hit", config.hoverOwnerIdleTtlMs);
 
     long labelIdleBefore = metric("LABEL_OWNER_IDLE_EVICTIONS");
     long intelIdleBefore = metric("INTEL_ENTITY_OWNER_IDLE_EVICTIONS");
-    long hitIdleBefore = metric("HIT_OWNER_IDLE_EVICTIONS");
     StarsectorPrepatcherHooks.runCacheMaintenance(true);
 
     assertBoundary(labels, label, "label");
     assertBoundary(intel, entity, "intel");
-    assertBoundary(hits, hit, "hit");
     require(metric("LABEL_OWNER_IDLE_EVICTIONS") - labelIdleBefore == 2L, "label idle eviction counter mismatch");
     require(metric("INTEL_ENTITY_OWNER_IDLE_EVICTIONS") - intelIdleBefore == 2L,
         "intel idle eviction counter mismatch");
-    require(metric("HIT_OWNER_IDLE_EVICTIONS") - hitIdleBefore == 2L, "hit idle eviction counter mismatch");
 
     // Removal only detaches the outer root. A current call holding the value
     // remains valid and a later call can install a rebuilt value.
@@ -123,7 +115,6 @@ public final class CacheMaintenanceRuntimeTest {
   private static void testLruLimitUsesLastAccess(PrepatcherConfig config) throws Exception {
     verifyLru("label", config.labelOwnerIdleTtlMs);
     verifyLru("intel", config.intelEntityIndexOwnerIdleTtlMs);
-    verifyLru("hit", config.hoverOwnerIdleTtlMs);
   }
 
   private static void verifyLru(String kind, int idleTtlMs) throws Exception {
@@ -175,47 +166,6 @@ public final class CacheMaintenanceRuntimeTest {
     require(!accepted && map.size() == 3 && !map.containsKey(blocked),
         kind + " LRU exceeded the hard limit when every retained owner was active");
     for (Object value : map.values()) writeInt(value, "activeUsers", 0);
-  }
-
-  @SuppressWarnings("unchecked")
-  private static void testHoverCellPruning(PrepatcherConfig config) throws Exception {
-    CLOCK.set(30_000L * MS);
-    IdentityHashMap<Object, Object> hits = ownerMap(runtimeClass("MapRuntime"), "HIT_CACHES");
-    hits.clear();
-    Object owner = new Object();
-    Object cache = newOwnerValue("hit", CLOCK.get());
-    Map<Long, Object> cells = (Map<Long, Object>) read(cache, "cells");
-    long oldAt = CLOCK.get() - config.hoverCellTtlMs * MS;
-    long freshAt = CLOCK.get() + (config.hoverCellPruneIntervalMs - 5L) * MS;
-    cells.put(1L, newCell(oldAt));
-    cells.put(2L, newCell(freshAt));
-    writeLong(cache, "lastCellPruneNanos", CLOCK.get());
-    writeBoolean(cache, "hasLast", true);
-    writeLong(cache, "lastAtNanos", CLOCK.get());
-    hits.put(owner, cache);
-
-    long before = metric("HIT_EXPIRED_CELL_EVICTIONS");
-    CLOCK.addAndGet((config.hoverCellPruneIntervalMs - 1L) * MS);
-    StarsectorPrepatcherHooks.runCacheMaintenance(true);
-    require(cells.size() == 2, "hover cells were scanned before prune interval");
-
-    CLOCK.addAndGet(MS);
-    StarsectorPrepatcherHooks.runCacheMaintenance(true);
-    require(!cells.containsKey(1L) && cells.containsKey(2L), "hover pruning did not remove only expired cells");
-    require(readBoolean(cache, "hasLast"), "hover pruning cleared independently valid lastResult state");
-    require(metric("HIT_EXPIRED_CELL_EVICTIONS") - before == 1L, "expired hover-cell metric mismatch");
-  }
-
-  private static void testHoverTtlBoundary(PrepatcherConfig config) throws Exception {
-    Method fresh = findMethod(runtimeClass("CampaignCaches"), "hoverCellFresh", 3);
-    long now = 35_000L * MS;
-    long ttl = config.hoverCellTtlMs * MS;
-    require((boolean) fresh.invoke(null, now, now - ttl + 1L, config.hoverCellTtlMs),
-        "hover cell with age < TTL was rejected");
-    require(!(boolean) fresh.invoke(null, now, now - ttl, config.hoverCellTtlMs),
-        "hover cell with age = TTL remained valid");
-    require(!(boolean) fresh.invoke(null, now, now - ttl - 1L, config.hoverCellTtlMs),
-        "hover cell with age > TTL remained valid");
   }
 
   @SuppressWarnings({"rawtypes", "unchecked"})
@@ -462,12 +412,8 @@ public final class CacheMaintenanceRuntimeTest {
     p.setProperty("patch.campaignSnapshotReuse", "true");
     p.setProperty("patch.starfieldCleanupBuffers", "true");
     p.setProperty("cache.maintenanceIntervalMs", "30");
-    p.setProperty("hover.ownerIdleTtlMs", "50");
     p.setProperty("label.ownerIdleTtlMs", "100");
     p.setProperty("intel.entityIndexOwnerIdleTtlMs", "200");
-    p.setProperty("hover.cellTtlMs", "10");
-    p.setProperty("hover.cellPruneIntervalMs", "30");
-    p.setProperty("hover.maxCells", "64");
     p.setProperty("scratch.trim.enabled", "true");
     p.setProperty("scratch.trimGraceMs", "100");
     p.setProperty("scratch.trim.maxListCapacity", "16");
@@ -537,7 +483,7 @@ public final class CacheMaintenanceRuntimeTest {
     return switch (kind) {
       case "label" -> new LinkedHashMap<>(Map.of("id", id));
       case "intel" -> new ArrayList<>(List.of(id));
-      default -> new Owner(id);
+      default -> throw new IllegalArgumentException(kind);
     };
   }
 
@@ -545,7 +491,6 @@ public final class CacheMaintenanceRuntimeTest {
     Class<?> type = Class.forName(switch (kind) {
       case "label" -> "com.fs.starfarer.api.StarsectorPrepatcherIntelRuntime$LabelIndex";
       case "intel" -> "com.fs.starfarer.api.StarsectorPrepatcherIntelRuntime$IntelEntityIndex";
-      case "hit" -> "com.fs.starfarer.api.StarsectorPrepatcherMapRuntime$HitCache";
       default -> throw new IllegalArgumentException(kind);
     });
     Object value;
@@ -553,25 +498,14 @@ public final class CacheMaintenanceRuntimeTest {
       Constructor<?> c = type.getDeclaredConstructor(int.class, long.class, Map.class, List.class, boolean.class);
       c.setAccessible(true);
       value = c.newInstance(1, access, new java.util.HashMap<>(), new ArrayList<>(), false);
-    } else if (kind.equals("intel")) {
+    } else {
       Constructor<?> c = type.getDeclaredConstructor(int.class, Object.class, Object.class, long.class,
           IdentityHashMap.class, boolean.class);
       c.setAccessible(true);
       value = c.newInstance(1, null, null, access, new IdentityHashMap<>(), false);
-    } else {
-      Constructor<?> c = type.getDeclaredConstructor(int.class, long.class);
-      c.setAccessible(true);
-      value = c.newInstance(64, access);
     }
     writeLong(value, "lastAccessNanos", access);
     return value;
-  }
-
-  private static Object newCell(long atNanos) throws Exception {
-    Class<?> type = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherMapRuntime$CellHit");
-    Constructor<?> c = type.getDeclaredConstructor(SectorEntityToken.class, long.class);
-    c.setAccessible(true);
-    return c.newInstance(null, atNanos);
   }
 
   private static Method findMethod(Class<?> owner, String name, int parameterCount) {
@@ -616,20 +550,10 @@ public final class CacheMaintenanceRuntimeTest {
     return ((Number) read(owner, name)).longValue();
   }
 
-  private static boolean readBoolean(Object owner, String name) throws Exception {
-    return (boolean) read(owner, name);
-  }
-
   private static void writeLong(Object owner, String name, long value) throws Exception {
     Field field = owner.getClass().getDeclaredField(name);
     field.setAccessible(true);
     field.setLong(owner, value);
-  }
-
-  private static void writeBoolean(Object owner, String name, boolean value) throws Exception {
-    Field field = owner.getClass().getDeclaredField(name);
-    field.setAccessible(true);
-    field.setBoolean(owner, value);
   }
 
   private static void writeInt(Object owner, String name, int value) throws Exception {
@@ -655,8 +579,6 @@ public final class CacheMaintenanceRuntimeTest {
   }
 
   private record BoundaryCase(Object youngOwner, Object exactOwner, Object oldOwner, Object exactValue) {
-  }
-  private record Owner(int id) {
   }
   private static final class TestException extends RuntimeException {}
 }

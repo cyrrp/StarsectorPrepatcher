@@ -74,9 +74,9 @@ final class StrategicJumpDestinationIndex implements StructuredPatch<StrategicJu
       }
       return Match.alreadyApplied("strategic jump source and expired-plan deferral are already installed");
     }
-    if (indexed != null || deferred) {
-      return Match.alreadyApplied("strategic destination-index bytecode is present without this marker");
-    }
+    if (indexed != null && original == null && deferred)
+      return Match.alreadyApplied("strategic destination-index source and deferral are present");
+    if (indexed != null || deferred) return Match.incompatible("partial strategic destination-index state");
     if (original == null) { return Match.incompatible("vanilla StrategicModule jump-point source was not found"); }
     return Match.plan(new Plan(node.name, method, update, expiry, original));
   }

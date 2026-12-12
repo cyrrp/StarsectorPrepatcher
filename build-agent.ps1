@@ -33,37 +33,29 @@ foreach ($buildDirectory in @($agentRawClasses, $asmRawClasses, $agentClasses, $
 New-Item -ItemType Directory -Force $agentRawClasses, $asmRawClasses, $agentClasses, $buildClasses, $bootstrapClasses, (Join-Path $modRoot 'agent'), (Join-Path $modRoot 'jars') | Out-Null
 $agentSources = Get-ChildItem -Recurse -Filter *.java (Join-Path $modRoot 'source\agent') | ForEach-Object FullName
 $buildSources = Get-ChildItem -Recurse -Filter *.java (Join-Path $modRoot 'source\build') | ForEach-Object FullName
-$sharedSources = Get-ChildItem -Recurse -Filter *.java (Join-Path $modRoot 'source\shared') | ForEach-Object FullName
-$agentSources += $sharedSources
-$buildSources += $sharedSources
 $bootstrapSources = Get-ChildItem -Recurse -Filter *.java (Join-Path $modRoot 'source\bootstrap') | ForEach-Object FullName
 $asmCore = Join-Path $modRoot 'lib\asm-9.10.1.jar'
 $asmTree = Join-Path $modRoot 'lib\asm-tree-9.10.1.jar'
 $asmAnalysis = Join-Path $modRoot 'lib\asm-analysis-9.10.1.jar'
 $asmCommons = Join-Path $modRoot 'lib\asm-commons-9.10.1.jar'
-$agentCp = @((Join-Path $core 'starfarer.api.jar'),(Join-Path $core 'starfarer_obf.jar'),(Join-Path $core 'fs.common_obf.jar'),(Join-Path $core 'fs.sound_obf.jar'),(Join-Path $core 'lwjgl.jar'),(Join-Path $core 'lwjgl_util.jar'),$asmCore,$asmTree,$asmAnalysis,$asmCommons) -join ';'
-$buildCp = @($asmCore,$asmCommons,$asmTree) -join ';'
-& javac -encoding UTF-8 --release 17 -cp $buildCp -d $buildClasses $buildSources
+$buildCp = @($asmCore,$asmCommons,$asmTree,$asmAnalysis) -join ';'
+$agentSource = Join-Path $modRoot 'source/agent'
+$bindingsSource = Join-Path $agentSource 'com/starsector/prepatcher/agent/RoleBindings.java'
+& javac -encoding UTF-8 --release 17 -cp $buildCp -sourcepath $agentSource -d $buildClasses $buildSources $bindingsSource
 if ($LASTEXITCODE -ne 0) { throw 'Build tools compilation failed.' }
-$namespaceTables = Join-Path $modRoot 'source/resources/com/starsector/prepatcher/agent'
-$namespace = & java -cp "$buildClasses;$buildCp" com.starsector.prepatcher.build.NamespaceJarTool --detect (Join-Path $core 'starfarer_obf.jar') $namespaceTables
-if ($LASTEXITCODE -ne 0) { throw 'Game namespace detection failed.' }
-$compileCore = $core
-if ($namespace -ne 'windows-0.98.5a-RC9') {
-    $compileCore = Join-Path $build 'canonical-core'
-    New-Item -ItemType Directory -Force $compileCore | Out-Null
-    Get-ChildItem -LiteralPath $core -Filter '*.jar' -File | Where-Object { $_.Name -notin @('starfarer_obf.jar','fs.common_obf.jar','fs.sound_obf.jar','starfarer.api.jar') } | Copy-Item -Destination $compileCore -Force
-    foreach ($gameJar in @('starfarer_obf.jar','fs.common_obf.jar','fs.sound_obf.jar','starfarer.api.jar')) {
-        & java -cp "$buildClasses;$buildCp" com.starsector.prepatcher.build.NamespaceJarTool (Join-Path $namespaceTables "$namespace.tsv") (Join-Path $core $gameJar) (Join-Path $compileCore $gameJar)
-        if ($LASTEXITCODE -ne 0) { throw "Canonical build view failed: $gameJar" }
-    }
-    $agentCp = @((Join-Path $compileCore 'starfarer.api.jar'),(Join-Path $compileCore 'starfarer_obf.jar'),(Join-Path $compileCore 'fs.common_obf.jar'),(Join-Path $compileCore 'fs.sound_obf.jar'),(Join-Path $core 'lwjgl.jar'),(Join-Path $core 'lwjgl_util.jar'),$asmCore,$asmTree,$asmAnalysis,$asmCommons) -join ';'
+$bindings = Join-Path $build 'game-bindings.tsv'
+$compileCore = Join-Path $build 'compile-core'
+New-Item -ItemType Directory -Force $compileCore | Out-Null
+& java -cp "$buildClasses;$buildCp" com.starsector.prepatcher.agent.RoleBindings $core $bindings
+if ($LASTEXITCODE -ne 0) { throw 'Game binding discovery failed.' }
+foreach ($gameJar in @('starfarer_obf.jar','fs.common_obf.jar','fs.sound_obf.jar','starfarer.api.jar')) {
+    & java -cp "$buildClasses;$buildCp" com.starsector.prepatcher.build.NamespaceJarTool $bindings (Join-Path $core $gameJar) (Join-Path $compileCore $gameJar)
+    if ($LASTEXITCODE -ne 0) { throw "Cannot prepare compile-time game classes: $gameJar" }
 }
-$namespace | Set-Content -Encoding Ascii -LiteralPath (Join-Path $build 'game-namespace.txt')
+$agentCp = @((Join-Path $compileCore 'starfarer.api.jar'),(Join-Path $compileCore 'starfarer_obf.jar'),(Join-Path $compileCore 'fs.common_obf.jar'),(Join-Path $compileCore 'fs.sound_obf.jar'),(Join-Path $core 'lwjgl.jar'),(Join-Path $core 'lwjgl_util.jar'),$buildCp) -join ';'
 $bootstrapCp = @((Join-Path $core 'starfarer.api.jar'),(Join-Path $core 'starfarer_obf.jar'),(Join-Path $core 'log4j-1.2.9.jar')) -join ';'
 & javac -encoding UTF-8 --release 17 -cp $agentCp -d $agentRawClasses $agentSources
 if ($LASTEXITCODE -ne 0) { throw 'Agent compilation failed.' }
-Copy-Item -Path (Join-Path $modRoot 'source/resources/*') -Destination $agentRawClasses -Recurse -Force
 & javac -encoding UTF-8 --release 17 -cp $bootstrapCp -d $bootstrapClasses $bootstrapSources
 if ($LASTEXITCODE -ne 0) { throw 'Bootstrap compilation failed.' }
 
@@ -84,7 +76,6 @@ foreach ($asmJarName in @('asm-9.10.1.jar','asm-tree-9.10.1.jar','asm-analysis-9
 }
 & java -cp "$buildClasses;$buildCp" com.starsector.prepatcher.build.AsmRelocator $agentClasses $agentRawClasses $asmRawClasses
 if ($LASTEXITCODE -ne 0) { throw 'ASM relocation failed.' }
-Copy-Item -Path (Join-Path $modRoot 'source/resources/*') -Destination $agentClasses -Recurse -Force
 $asmLicenseTarget = Join-Path $agentClasses 'META-INF\LICENSES\ASM.txt'
 New-Item -ItemType Directory -Force (Split-Path -Parent $asmLicenseTarget) | Out-Null
 Copy-Item -LiteralPath (Join-Path $modRoot 'lib\ASM-LICENSE.txt') -Destination $asmLicenseTarget -Force
@@ -99,8 +90,8 @@ foreach ($classFile in Get-ChildItem -LiteralPath $agentClasses -Filter *.class 
 $utf8 = New-Object Text.UTF8Encoding($false)
 $agentManifest = Join-Path $build 'agent.mf'
 $bootstrapManifest = Join-Path $build 'bootstrap.mf'
-[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.19.1`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
-[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.19.1`n`n", $utf8)
+[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.20.0`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
+[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.20.0`n`n", $utf8)
 $agentJar = Join-Path $modRoot 'agent\StarsectorPrepatcherAgent.jar'
 & jar --create --file $agentJar --manifest $agentManifest --date=2026-01-01T00:00:00Z -C $agentClasses .
 if ($LASTEXITCODE -ne 0) { throw 'Agent JAR creation failed.' }
@@ -128,7 +119,7 @@ foreach ($entry in $requiredRuntimePayload) {
         throw "Required target-loader runtime payload is missing from the agent JAR: $entry"
     }
 }
-$expectedRuntimePayloadCount = 139
+$expectedRuntimePayloadCount = 130
 $runtimePayloadEntries = @($agentEntries | Where-Object {
     $_ -cmatch '^com/fs/starfarer/api/StarsectorPrepatcher[^/]*\.class$'
 })

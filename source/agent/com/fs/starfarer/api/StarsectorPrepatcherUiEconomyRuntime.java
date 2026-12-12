@@ -253,9 +253,11 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
       if (!isVanillaMarketOpenLocalizationContractOperational()) return false;
       Economy exactEconomy = exactStockVanillaEconomy(economy);
       Market exactMarket = exactVanillaMarket(market, exactEconomy);
-      if (exactEconomy == null || exactMarket == null) return false;
-      long fingerprint = vanillaMarketUiFingerprint(exactMarket);
-      if (consumeVanillaMarketOpenRefresh(exactEconomy, exactMarket, fingerprint)) {
+      if (exactEconomy == null || exactMarket == null) {
+        clearVanillaMarketOpenCoalescingToken();
+        return false;
+      }
+      if (consumeVanillaMarketOpenRefresh(exactEconomy, exactMarket)) {
         incrementBestEffort(VANILLA_MARKET_OPEN_CARGO_STEPS_COALESCED);
         return true;
       }
@@ -460,13 +462,25 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
   /** Exact vanilla IndustryConfigDialog remove/shut-down branch wrapper. */
   public static void applyVanillaIndustryRemoval(MarketAPI market, String industryId,
       MarketAPI.MarketInteractionMode mode, boolean notify) {
-    if (!isIndustryMarketMutationPatchOperational()) {
+    // Removing a producer can leave the published maxima unchanged until the global
+    // step. Discard both stale and reentrant UI state around the original mutation.
+    invalidateRemovalUiState();
+    if (isIndustryMarketMutationPatchOperational()) prepareUiMarketMutation(market);
+    try {
       market.removeIndustry(industryId, mode, notify);
-      return;
+    } finally {
+      invalidateRemovalUiState();
     }
-    Object[] preparation = prepareIndustryMutation(market);
-    market.removeIndustry(industryId, mode, notify);
-    recordVanillaIndustryMutation(market, preparation, MUTATION_REASON_INDUSTRY_STRUCTURE);
+  }
+
+  private static void invalidateRemovalUiState() {
+    clearUiMarketMutationContextBestEffort();
+    clearPreparedTradeMutationBestEffort();
+    try {
+      clearVanillaMarketOpenCoalescingToken();
+    } catch (Throwable ignored) {
+      // Token cleanup cannot replace a game exception.
+    }
   }
 
   private static boolean isIndustryMarketMutationPatchOperational() {
@@ -982,8 +996,9 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
       }
 
       refreshVanillaUiMarket(exactEconomy, exactMarket);
-      long fingerprint = vanillaMarketUiFingerprint(exactMarket);
-      recordVanillaMarketOpenRefresh(exactEconomy, exactMarket, fingerprint);
+      Long fingerprint = vanillaMarketUiFingerprint(exactMarket);
+      if (fingerprint == null) clearVanillaMarketOpenCoalescingToken();
+      else recordVanillaMarketOpenRefresh(exactEconomy, exactMarket, fingerprint);
       incrementBestEffort(VANILLA_MARKET_OPENS_LOCALIZED);
       return true;
     } catch (Throwable failure) {
@@ -1073,7 +1088,9 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
       if (commodity != null) commodity.updateMaxSupplyAndDemand();
     }
     for (CommodityOnMarket primary : commodities) {
-      if (primary == null || primary.getCommodity() == null || !primary.getCommodity().isPrimary()) continue;
+      // The concrete getCommodity() return type is obfuscated. Keep both reads on the public API.
+      CommodityOnMarketAPI view = primary;
+      if (view == null || view.getCommodity() == null || !view.getCommodity().isPrimary()) continue;
       for (CommodityOnMarket sibling : market.getCommoditiesWithClass(primary.getDemandClass())) {
         if (sibling == null || sibling == primary) continue;
         sibling.setMaxDemand(primary.getMaxDemand());
@@ -1105,7 +1122,9 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
     while (!task.isDone()) task.doNextBatch();
   }
 
-  private static long vanillaMarketUiFingerprint(Market market) {
+  static Long vanillaMarketUiFingerprint(Market market) {
+    var data = StarsectorPrepatcherEconomyRuntime.commodityMarketDataHandle();
+    if (data == null) return null;
     long hash = 0xcbf29ce484222325L;
     hash = mixFingerprint(hash, System.identityHashCode(market));
     hash = mixFingerprint(hash, market.getSize());
@@ -1118,6 +1137,7 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
         hash = mixFingerprint(hash, 0);
         continue;
       }
+      if (commodity.getClass() != CommodityOnMarket.class) return null;
       hash = mixFingerprint(hash, System.identityHashCode(commodity));
       String id = commodity.getId();
       hash = mixFingerprint(hash, id == null ? 0 : id.hashCode());
@@ -1127,7 +1147,8 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
       hash = mixFingerprint(hash, Float.floatToIntBits(commodity.getStockpile()));
       hash = mixFingerprint(hash, commodity.isDemandLegal() ? 1 : 0);
       hash = mixFingerprint(hash, commodity.isSupplyLegal() ? 1 : 0);
-      hash = mixFingerprint(hash, System.identityHashCode(commodity.getCommodityMarketData()));
+      // The virtual getter constructs global market data on a cold commodity.
+      hash = mixFingerprint(hash, System.identityHashCode(data.get(commodity)));
     }
     return hash;
   }
@@ -1199,17 +1220,20 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
     }
   }
 
-  static boolean consumeVanillaMarketOpenRefresh(Object economy, Object market, long fingerprint) {
+  static boolean consumeVanillaMarketOpenRefresh(Object economy, Market market) {
+    long expected;
     synchronized (VANILLA_MARKET_OPEN_LOCK) {
+      if (vanillaMarketOpenThreadId == 0L) return false;
       boolean identityMatch = vanillaMarketOpenEconomy.get() == economy && vanillaMarketOpenMarket.get() == market
           && vanillaMarketOpenThreadId == Thread.currentThread().getId();
-      boolean fingerprintMatch = identityMatch && vanillaMarketOpenFingerprint == fingerprint;
-      if (identityMatch && !fingerprintMatch) {
-        VANILLA_MARKET_OPEN_CARGO_FINGERPRINT_MISMATCHES.increment();
-      }
+      expected = vanillaMarketOpenFingerprint;
       clearVanillaMarketOpenCoalescingTokenLocked();
-      return fingerprintMatch;
+      if (!identityMatch) return false;
     }
+    Long current = vanillaMarketUiFingerprint(market);
+    if (current != null && current == expected) return true;
+    incrementBestEffort(VANILLA_MARKET_OPEN_CARGO_FINGERPRINT_MISMATCHES);
+    return false;
   }
 
   static void clearVanillaMarketOpenCoalescingToken() {
@@ -1221,8 +1245,6 @@ public final class StarsectorPrepatcherUiEconomyRuntime {
   private static void clearVanillaMarketOpenCoalescingTokenLocked() {
     vanillaMarketOpenEconomy.clear();
     vanillaMarketOpenMarket.clear();
-    vanillaMarketOpenEconomy = new WeakReference<>(null);
-    vanillaMarketOpenMarket = new WeakReference<>(null);
     vanillaMarketOpenFingerprint = 0L;
     vanillaMarketOpenThreadId = 0L;
   }

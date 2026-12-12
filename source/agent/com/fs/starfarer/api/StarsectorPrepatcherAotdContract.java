@@ -77,14 +77,12 @@ public final class StarsectorPrepatcherAotdContract {
     return supported;
   }
 
-  /** Registers the fork contract and its loader-neutral callbacks. */
+  /** Registers the V11 contract and callbacks. The fork version is diagnostic metadata only. */
   public static long registerAoTDForkContract(String modId, String forkVersion, long declaredCapabilities,
       Consumer<Object> deliveryListener, Runnable economyRestoreListener) {
     String rejection = null;
     if (!AOTD_MOD_ID.equals(modId)) rejection = "mod-id-mismatch";
-    else if (!AOTD_CURRENT_FORK_VERSION.equals(forkVersion)) {
-      rejection = "fork-version-mismatch";
-    } else if (declaredCapabilities != AOTD_CURRENT_DECLARED_CAPABILITIES) {
+    else if (declaredCapabilities != AOTD_CURRENT_DECLARED_CAPABILITIES) {
       rejection = "declared-capabilities-mismatch";
     } else if (deliveryListener == null) rejection = "delivery-listener-missing";
     else if (economyRestoreListener == null) {
@@ -102,8 +100,7 @@ public final class StarsectorPrepatcherAotdContract {
           declaredCapabilities);
     }
     synchronized (AOTD_CONTRACT_LOCK) {
-      if (aotdContractRegistered
-          && (!aotdForkVersion.equals(forkVersion) || aotdDeclaredCapabilities != declaredCapabilities)) {
+      if (aotdContractRegistered && aotdDeclaredCapabilities != declaredCapabilities) {
         System.setProperty("starsector.prepatcher.aotdContract", "conflicting-registration");
         PrepatcherLog.warn("Conflicting AoTD fork contract registration: existing=" + aotdForkVersion + "/0x"
             + Long.toHexString(aotdDeclaredCapabilities) + ", incoming=" + forkVersion + "/0x"
@@ -117,7 +114,7 @@ public final class StarsectorPrepatcherAotdContract {
             + describeLoader(deliveryListener.getClass().getClassLoader()));
         return 0L;
       }
-      aotdForkVersion = forkVersion;
+      aotdForkVersion = String.valueOf(forkVersion);
       aotdDeclaredCapabilities = declaredCapabilities;
       aotdNegotiatedCapabilities = negotiated;
       aotdDeliveryListener = deliveryListener;
@@ -128,7 +125,7 @@ public final class StarsectorPrepatcherAotdContract {
       aotdContractRegistered = true;
     }
     System.setProperty("starsector.prepatcher.aotdContract", "active");
-    System.setProperty("starsector.prepatcher.aotdForkVersion", forkVersion);
+    System.setProperty("starsector.prepatcher.aotdForkVersion", String.valueOf(forkVersion));
     System.setProperty("starsector.prepatcher.aotdDeclaredCapabilities", "0x" + Long.toHexString(declaredCapabilities));
     System.setProperty("starsector.prepatcher.aotdNegotiatedCapabilities", "0x" + Long.toHexString(negotiated));
     PrepatcherLog.info("AoTD fork contract active: fork=" + forkVersion + ", declared=0x"
@@ -137,7 +134,7 @@ public final class StarsectorPrepatcherAotdContract {
   }
 
   /**
-   * Resolves the only ordering race in the required 2.0.1-spp1 handshake. Loading without
+   * Resolves the only ordering race in the required V11 handshake. Loading without
    * initialization is enough to run the already-installed exact transformer; it neither
    * executes CoreLifecycle code nor retains a fork loader. The structural transformer publishes
    * the operational gate synchronously before Class.forName returns.
@@ -157,10 +154,10 @@ public final class StarsectorPrepatcherAotdContract {
   private static long rejectAoTDForkContract(String reason, String modId, String forkVersion,
       long declaredCapabilities) {
     System.setProperty("starsector.prepatcher.aotdContract", "rejected-" + reason);
-    System.setProperty("starsector.prepatcher.aotdForkVersion", forkVersion == null ? "null" : forkVersion);
+    System.setProperty("starsector.prepatcher.aotdForkVersion", String.valueOf(forkVersion));
     System.setProperty("starsector.prepatcher.aotdDeclaredCapabilities", "0x" + Long.toHexString(declaredCapabilities));
     PrepatcherLog.warn("Rejected AoTD Scheduler Fork contract: reason=" + reason + "; expectedModId=" + AOTD_MOD_ID
-        + "; expectedFork=" + AOTD_CURRENT_FORK_VERSION + "; expectedDeclared=0x"
+        + "; expectedDeclared=0x"
         + Long.toHexString(AOTD_CURRENT_DECLARED_CAPABILITIES) + "; actualModId=" + modId + "; actualFork="
         + forkVersion + "; actualDeclared=0x" + Long.toHexString(declaredCapabilities));
     return 0L;

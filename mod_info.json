@@ -2,9 +2,9 @@
   "id": "starsector_prepatcher",
   "name": "StarsectorPrepatcher",
   "author": "kirpoly",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "description": "Compatibility-first pre-load patches for Starsector internals, with a future API for capabilities not exposed by the game.",
-  "gameVersion": "0.98.5a-RC9",
+  "gameVersion": "0.98.5a-RC10",
   "jars": [
     "jars/StarsectorPrepatcherBootstrap.jar"
   ],

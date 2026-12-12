@@ -11,7 +11,7 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-import java.util.ArrayList;
+import java.util.function.Supplier;
 import java.util.List;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 import com.starsector.prepatcher.agent.patch.Match;
@@ -29,93 +29,88 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
   static final String PATCH_FIELD = "smo$patched$aotdSchedulerBridge";
   static final String PATCH_VALUE = "StarsectorPrepatcher:aotd-bridge-v11";
 
-  record Rewritten(MethodNode method, String runtimeOwner, String runtimeName) {
-  }
+  record Rewritten(MethodNode method, Supplier<InsnList> body) {}
 
-  record Plan(List<FieldNode> classFields, List<Rewritten> rewritten) {
-  }
+  record Plan(List<FieldNode> classFields, List<Rewritten> rewritten) {}
 
   @Override
   public Match<Plan> match(ClassNode node) {
-    MethodNode initialize = require(node, "initialize", INITIALIZE_DESC);
     requireStatic(node, "activateFromPrepatcher", ACTIVATE_DESC);
     requireStatic(node, "deliverySignalConsumer", "()Ljava/util/function/Consumer;");
     requireStatic(node, "economyRestoreCompleteSignal", "()Ljava/lang/Runnable;");
     requireStatic(node, "acceptMarketMutation", "(Ljava/lang/Object;IJJ)V");
-    List<Rewritten> rewritten = new ArrayList<>();
-    rewritten.add(new Rewritten(requireStatic(initialize), RUNTIME_CONTRACT, "registerAoTDForkContract"));
-    rewritten.add(new Rewritten(requireStatic(node, "getDeliveredMarketGeneration", "(Ljava/lang/Object;)J"),
-        RUNTIME_STATE, "getAoTDMarketDeliveredGeneration"));
-    rewritten.add(new Rewritten(requireStatic(node, "getLastMarketDeliverySequence", "(Ljava/lang/Object;)J"),
-        RUNTIME_STATE, "getAoTDMarketLastDeliverySequence"));
-    rewritten.add(new Rewritten(requireStatic(node, "getLastMarketDeliveredAmount", "(Ljava/lang/Object;)F"),
-        RUNTIME_STATE, "getAoTDMarketLastDeliveredAmount"));
-    rewritten.add(new Rewritten(requireStatic(node, "getMarketStructuralGeneration", "(Ljava/lang/Object;)J"),
-        RUNTIME_STATE, "getAoTDMarketStructuralGeneration"));
-    rewritten.add(new Rewritten(requireStatic(node, "beforeMarketMutation", "(Ljava/lang/Object;I)J"), RUNTIME_STATE,
-        "beforeAoTDMarketMutation"));
-    rewritten.add(new Rewritten(requireStatic(node, "afterMarketMutation", "(JLjava/lang/Object;IJ)V"), RUNTIME_STATE,
-        "afterAoTDMarketMutation"));
-    rewritten.add(
-        new Rewritten(requireStatic(node, "publishRuntimeEpoch", "(JJ)V"), RUNTIME_STATE, "publishAoTDRuntimeEpoch"));
-    rewritten.add(new Rewritten(requireStatic(node, "getRuntimeCapabilities", "()J"), RUNTIME_CONTRACT,
-        "getAoTDNegotiatedCapabilities"));
-    rewritten.add(
-        new Rewritten(requireStatic(node, "beforeGlobalBoundary", "(IZ)J"), RUNTIME_STATE, "beforeAoTDGlobalBoundary"));
-    rewritten.add(
-        new Rewritten(requireStatic(node, "afterGlobalBoundary", "(JJ)V"), RUNTIME_STATE, "afterAoTDGlobalBoundary"));
-    rewritten.add(new Rewritten(requireStatic(node, "setCommodityTemporalWorkActive", "(Ljava/lang/Object;Z)V"),
-        RUNTIME_BRIDGE, "setCommodityTemporalWorkActive"));
-    return Match.plan(new Plan(node.fields, rewritten));
+    return Match.plan(new Plan(node.fields, List.of(
+        new Rewritten(requireStatic(node, "initialize", INITIALIZE_DESC), AoTDSchedulerBridge::buildInitializeBody),
+        new Rewritten(requireStatic(node, "getDeliveredMarketGeneration", "(Ljava/lang/Object;)J"),
+            () -> directObjectLong(RUNTIME_STATE, "getAoTDMarketDeliveredGeneration")),
+        new Rewritten(requireStatic(node, "getLastMarketDeliverySequence", "(Ljava/lang/Object;)J"),
+            () -> directObjectLong(RUNTIME_STATE, "getAoTDMarketLastDeliverySequence")),
+        new Rewritten(requireStatic(node, "getLastMarketDeliveredAmount", "(Ljava/lang/Object;)F"),
+            () -> directObjectFloat(RUNTIME_STATE, "getAoTDMarketLastDeliveredAmount")),
+        new Rewritten(requireStatic(node, "getMarketStructuralGeneration", "(Ljava/lang/Object;)J"),
+            () -> directObjectLong(RUNTIME_STATE, "getAoTDMarketStructuralGeneration")),
+        new Rewritten(requireStatic(node, "beforeMarketMutation", "(Ljava/lang/Object;I)J"),
+            AoTDSchedulerBridge::directBeforeMutation),
+        new Rewritten(requireStatic(node, "afterMarketMutation", "(JLjava/lang/Object;IJ)V"),
+            AoTDSchedulerBridge::directAfterMutation),
+        new Rewritten(requireStatic(node, "publishRuntimeEpoch", "(JJ)V"), AoTDSchedulerBridge::directPublishRuntimeEpoch),
+        new Rewritten(requireStatic(node, "getRuntimeCapabilities", "()J"),
+            () -> directNoArgLong(RUNTIME_CONTRACT, "getAoTDNegotiatedCapabilities")),
+        new Rewritten(requireStatic(node, "beforeGlobalBoundary", "(IZ)J"), AoTDSchedulerBridge::directBeforeGlobalBoundary),
+        new Rewritten(requireStatic(node, "afterGlobalBoundary", "(JJ)V"), AoTDSchedulerBridge::directAfterGlobalBoundary),
+        new Rewritten(requireStatic(node, "setCommodityTemporalWorkActive", "(Ljava/lang/Object;Z)V"),
+            AoTDSchedulerBridge::directTemporalWork))));
   }
 
   @Override
   public PatchReport mutate(Plan plan) {
-    List<Rewritten> rewritten = plan.rewritten();
-    rewrite(rewritten.get(0).method(), buildInitializeBody(), 7, 0);
-    rewrite(rewritten.get(1).method(), directObjectLong(RUNTIME_STATE, "getAoTDMarketDeliveredGeneration"), 1, 1);
-    rewrite(rewritten.get(2).method(), directObjectLong(RUNTIME_STATE, "getAoTDMarketLastDeliverySequence"), 1, 1);
-    rewrite(rewritten.get(3).method(), directObjectFloat(RUNTIME_STATE, "getAoTDMarketLastDeliveredAmount"), 1, 1);
-    rewrite(rewritten.get(4).method(), directObjectLong(RUNTIME_STATE, "getAoTDMarketStructuralGeneration"), 1, 1);
-    rewrite(rewritten.get(5).method(), directBeforeMutation(), 2, 2);
-    rewrite(rewritten.get(6).method(), directAfterMutation(), 6, 6);
-    rewrite(rewritten.get(7).method(), directPublishRuntimeEpoch(), 4, 4);
-    rewrite(rewritten.get(8).method(), directNoArgLong(RUNTIME_CONTRACT, "getAoTDNegotiatedCapabilities"), 2, 0);
-    rewrite(rewritten.get(9).method(), directBeforeGlobalBoundary(), 2, 2);
-    rewrite(rewritten.get(10).method(), directAfterGlobalBoundary(), 4, 4);
-
-    InsnList notifyWork = new InsnList();
-    notifyWork.add(new VarInsnNode(Opcodes.ALOAD, 0));
-    notifyWork.add(new VarInsnNode(Opcodes.ILOAD, 1));
-    notifyWork.add(new MethodInsnNode(Opcodes.INVOKESTATIC, RUNTIME_BRIDGE, "setCommodityTemporalWorkActive",
-        "(Ljava/lang/Object;Z)V", false));
-    notifyWork.add(new InsnNode(Opcodes.RETURN));
-    rewrite(rewritten.get(11).method(), notifyWork, 2, 2);
-
+    for (Rewritten entry : plan.rewritten()) rewrite(entry.method(), entry.body().get());
     plan.classFields()
         .add(new FieldNode(Opcodes.ASM8,
             Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC, PATCH_FIELD,
             "Ljava/lang/String;", null, PATCH_VALUE));
     PatchReport report = new PatchReport();
-    report.add("scheduler bridge ABI rewrites", rewritten.size());
+    report.add("scheduler bridge ABI rewrites", plan.rewritten().size());
     return report;
   }
 
   @Override
   public void verify(Plan plan, ClassNode node) {
-    Object marker = fieldValue(node, PATCH_FIELD);
-    if (!PATCH_VALUE.equals(marker)) { throw new IllegalStateException("bridge patch marker missing after rewrite"); }
+    if (!AoTDForkClassOwnership.constant(node, PATCH_FIELD, "Ljava/lang/String;", PATCH_VALUE))
+      throw new IllegalStateException("bridge patch marker missing after rewrite");
     for (Rewritten entry : plan.rewritten()) {
-      boolean found = false;
-      for (AbstractInsnNode instruction : entry.method().instructions) {
-        if (instruction instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC
-            && entry.runtimeOwner().equals(call.owner) && entry.runtimeName().equals(call.name)) {
-          found = true;
-          break;
-        }
+      MethodNode method = entry.method();
+      AbstractInsnNode expected = entry.body().get().getFirst();
+      for (AbstractInsnNode actual : method.instructions) {
+        if (actual.getOpcode() < 0) continue;
+        if (expected == null || !sameInstruction(expected, actual))
+          throw new IllegalStateException("bridge ABI body changed: " + method.name);
+        expected = expected.getNext();
       }
-      if (!found) { throw new IllegalStateException("bridge ABI method lost runtime call: " + entry.method().name); }
+      if (expected != null || !method.tryCatchBlocks.isEmpty())
+        throw new IllegalStateException("incomplete or guarded bridge ABI body: " + method.name);
     }
+  }
+
+  private static boolean sameInstruction(AbstractInsnNode expected, AbstractInsnNode actual) {
+    if (expected.getOpcode() != actual.getOpcode()) return false;
+    if (expected instanceof VarInsnNode var && actual instanceof VarInsnNode other) return var.var == other.var;
+    if (expected instanceof FieldInsnNode field && actual instanceof FieldInsnNode other)
+      return field.owner.equals(other.owner) && field.name.equals(other.name) && field.desc.equals(other.desc);
+    if (expected instanceof MethodInsnNode call && actual instanceof MethodInsnNode other)
+      return call.owner.equals(other.owner) && call.name.equals(other.name) && call.desc.equals(other.desc)
+          && call.itf == other.itf;
+    return expected instanceof InsnNode && actual instanceof InsnNode;
+  }
+
+  private static InsnList directTemporalWork() {
+    InsnList body = new InsnList();
+    body.add(new VarInsnNode(Opcodes.ALOAD, 0));
+    body.add(new VarInsnNode(Opcodes.ILOAD, 1));
+    body.add(new MethodInsnNode(Opcodes.INVOKESTATIC, RUNTIME_BRIDGE, "setCommodityTemporalWorkActive",
+        "(Ljava/lang/Object;Z)V", false));
+    body.add(new InsnNode(Opcodes.RETURN));
+    return body;
   }
 
   private static InsnList buildInitializeBody() {
@@ -220,7 +215,7 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
     return code;
   }
 
-  private static void rewrite(MethodNode method, InsnList body, int maxStack, int maxLocals) {
+  private static void rewrite(MethodNode method, InsnList body) {
     if ((method.access & Opcodes.ACC_STATIC) == 0)
       throw new IllegalStateException("Bridge ABI method is not static: " + method.name);
     method.instructions = body;
@@ -228,8 +223,6 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
     if (method.localVariables != null) method.localVariables.clear();
     method.visibleLocalVariableAnnotations = null;
     method.invisibleLocalVariableAnnotations = null;
-    method.maxStack = maxStack;
-    method.maxLocals = maxLocals;
   }
 
   private static MethodNode find(ClassNode node, String name, String desc) {
@@ -253,10 +246,5 @@ final class AoTDSchedulerBridge implements StructuredPatch<AoTDSchedulerBridge.P
       throw new IllegalStateException("Bridge ABI method is not public static concrete: " + method.name);
     }
     return method;
-  }
-
-  private static Object fieldValue(ClassNode node, String name) {
-    for (FieldNode field : node.fields) if (name.equals(field.name)) return field.value;
-    return null;
   }
 }

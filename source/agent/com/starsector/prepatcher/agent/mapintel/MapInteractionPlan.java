@@ -13,37 +13,25 @@ import static com.starsector.prepatcher.agent.PrepatcherTransformer.*;
 import static com.starsector.prepatcher.agent.bytecode.Queries.*;
 import com.starsector.prepatcher.agent.patch.AlreadyPatchedException;
 import com.starsector.prepatcher.agent.patch.Match;
-import com.starsector.prepatcher.agent.patch.PatchAction;
+import com.starsector.prepatcher.agent.patch.ComponentSelection;
 import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 
 /**
- * Owns the A map-panel interaction surface: the IntelInfoPlugin.getMapLocation
- * callback cache scans every method of the class, and the hit-test member
- * mutates that same method inventory by renaming the hit-test method and adding its
- * wrapper. The two independently configurable members are inspected against
- * the same incoming class, applied to an isolated candidate in one explicit
- * order, and validated by one combined postcondition. No member marker is
- * emitted.
- *
- * <p>The explicit order keeps the member contract the old dispatch order
- * enforced by convention: the call-site member runs against the intact method
- * inventory, then the hit-test member renames the original body and installs
- * the wrapper. Both member matchers accept the other's post-state, so the
- * order is an implementation detail of one transaction; nothing outside it
- * can observe or depend on it.
+ * Select independently valid Intel callback and hit-test scratch sites on the incoming map panel.
+ * Apply the callback first, then the scratch changes in place, and revalidate the selected mask.
  */
 public final class MapInteractionPlan implements StructuredPatch<MapInteractionPlan.Plan> {
   private static final String MASK_FIELD = "smo$mapInteractionPlanMask";
 
   private final int requestedMask;
-  private final PatchAction intelCallbackCache;
-  private final PatchAction hitTest;
+  private final StructuredPatch<?> intelCallbackCache;
+  private final StructuredPatch<?> hitTest;
 
   public MapInteractionPlan(int requestedMask) {
     this.requestedMask = requestedMask;
-    this.intelCallbackCache = structured(new IntelMapLocationCache(1));
-    this.hitTest = structured(new MapHitTest());
+    this.intelCallbackCache = new IntelMapLocationCache(1);
+    this.hitTest = new MapHitTest();
   }
 
   record Plan(ClassNode node, int featureMask, byte[] plannedBytes, PatchReport report) {
@@ -55,24 +43,21 @@ public final class MapInteractionPlan implements StructuredPatch<MapInteractionP
     rejectLegacyMapInteractionMarkers(node);
 
     boolean owned = hasPatchMarker(node, MAP_INTERACTION_PLAN_PATCH_ID);
+    FieldNode field = findField(node, MASK_FIELD);
+    if (!owned && field != null) return Match.incompatible("map-interaction mask exists without ownership");
+    int previous = owned && field != null && field.value instanceof Integer value ? value : 0;
+    if (owned && previous == 0) return Match.incompatible("Missing or empty map-interaction mask");
+    rejectUnownedState(node, previous);
+    ComponentSelection components = new ComponentSelection(node, requestedMask, previous);
+    components.consider(MAP_INTERACTION_FEATURE_INTEL_CALLBACK_CACHE, intelCallbackCache, "map.input", "map.input.location");
+    components.consider(MAP_INTERACTION_FEATURE_HIT_TEST, hitTest, "map.input", "map.input.hit", "map.render");
+    int selected = components.finish(MAP_INTERACTION_PLAN_PATCH_ID);
     if (owned) {
-      requireMapInteractionPlanMask(node, requestedMask);
-      requireMapInteractionPlanPostcondition(node, requestedMask);
-      return Match.alreadyApplied("A unified map-interaction plan postcondition matches mask=" + requestedMask);
+      requireMapInteractionPlanMask(node, selected);
+      requireMapInteractionPlanPostcondition(node, selected);
+      return Match.alreadyApplied("map-interaction postcondition matches mask=" + selected);
     }
-    if (findField(node, MASK_FIELD) != null) {
-      return Match.incompatible("A map-interaction plan mask exists without the ownership marker");
-    }
-
-    // Build the plan from independent copies of the same incoming state. A
-    // member that is already hook-shaped, partial, or structurally
-    // incompatible aborts the whole plan before the candidate ClassNode is
-    // modified.
-    Plan plan = inspectMapInteractionPlan(node, requestedMask);
-    if (plan.featureMask() != requestedMask) {
-      return Match.incompatible("A map-interaction plan feature mask changed during inspection");
-    }
-    return Match.plan(plan);
+    return Match.plan(inspectMapInteractionPlan(node, selected));
   }
 
   @Override
@@ -80,9 +65,7 @@ public final class MapInteractionPlan implements StructuredPatch<MapInteractionP
     ClassNode node = plan.node();
     ClassNode planned = readClass(plan.plannedBytes());
     if (!node.name.equals(planned.name)) { throw mismatch("A map-interaction plan candidate owner changed"); }
-    // Members in this plan add methods and modify method bodies only. Commit
-    // fields and methods together; all other class metadata remains exactly as
-    // supplied by the JVM.
+    // Commit the candidate without replacing unrelated class metadata.
     node.fields.clear();
     node.fields.addAll(planned.fields);
     node.methods.clear();
@@ -101,55 +84,40 @@ public final class MapInteractionPlan implements StructuredPatch<MapInteractionP
   }
 
   private Plan inspectMapInteractionPlan(ClassNode incoming, int requestedMask) {
-    // Every member surface must be in its vanilla state, including disabled
-    // members. This prevents the unified owner from adopting legacy, foreign,
-    // or mixed split-patch state.
-    requireMapInteractionComponentVanilla(incoming, intelCallbackCache, "Intel callback cache");
-    requireMapInteractionComponentVanilla(incoming, hitTest, "hit test");
-
-    // Build the complete candidate on an isolated ClassNode. The call-site
-    // member runs first so it rewrites the preserved original body before the
-    // hit-test member renames it and installs the wrapper. The resulting
-    // fields/methods are committed together only after every requested member
-    // has succeeded.
     ClassNode planned = readClass(writeClass(incoming));
     PatchReport combined = new PatchReport();
     if ((requestedMask & MAP_INTERACTION_FEATURE_INTEL_CALLBACK_CACHE) != 0) {
-      PatchReport component = intelCallbackCache.apply(planned);
+      PatchReport component = structured(intelCallbackCache).apply(planned);
       combined.add("Intel map-location callback cache", component.total);
     }
     if ((requestedMask & MAP_INTERACTION_FEATURE_HIT_TEST) != 0) {
-      PatchReport component = hitTest.apply(planned);
+      PatchReport component = structured(hitTest).apply(planned);
       combined.add("map hit test", component.total);
     }
     return new Plan(incoming, requestedMask, writeClass(planned), combined);
   }
 
   private void requireMapInteractionPlanPostcondition(ClassNode node, int mask) {
-    requireMapInteractionComponentState(node, (mask & MAP_INTERACTION_FEATURE_INTEL_CALLBACK_CACHE) != 0,
-        intelCallbackCache, "Intel callback cache");
-    requireMapInteractionComponentState(node, (mask & MAP_INTERACTION_FEATURE_HIT_TEST) != 0, hitTest, "hit test");
+    rejectUnownedState(node, mask);
+    if ((mask & MAP_INTERACTION_FEATURE_INTEL_CALLBACK_CACHE) != 0) requirePatched(node, intelCallbackCache);
+    if ((mask & MAP_INTERACTION_FEATURE_HIT_TEST) != 0) requirePatched(node, hitTest);
   }
 
-  private static void requireMapInteractionComponentVanilla(ClassNode incoming, PatchAction component, String label) {
-    ClassNode probe = readClass(writeClass(incoming));
-    try {
-      PatchReport report = component.apply(probe);
-      if (report.total <= 0) { throw mismatch("A " + label + " probe reported no sites"); }
-    } catch (AlreadyPatchedException ex) {
-      throw mismatch("A " + label + " is already hook-shaped without unified ownership");
-    }
+  private static void rejectUnownedState(ClassNode node, int mask) {
+    if ((mask & MAP_INTERACTION_FEATURE_INTEL_CALLBACK_CACHE) == 0)
+      ComponentSelection.rejectHooks(node, "getMapLocationCached");
+    if (node.methods.stream().anyMatch(m -> m.name.equals("smo$originalHitTest")))
+      throw mismatch("legacy hit-test wrapper body");
+    ComponentSelection.rejectHooks(node, "hitTestCached");
+    if ((mask & MAP_INTERACTION_FEATURE_HIT_TEST) == 0)
+      ComponentSelection.rejectHooks(node, "borrowHitList", "borrowHitPoint", "beginScratchScope", "endScratchScope");
   }
 
-  private static void requireMapInteractionComponentState(ClassNode node, boolean enabled, PatchAction component,
-      String label) {
-    ClassNode probe = readClass(writeClass(node));
+  private static void requirePatched(ClassNode node, StructuredPatch<?> patch) {
     try {
-      PatchReport report = component.apply(probe);
-      if (enabled) { throw mismatch("enabled A " + label + " remains patchable after unified commit: " + report); }
-      if (report.total <= 0) { throw mismatch("disabled A " + label + " vanilla probe reported no sites"); }
-    } catch (AlreadyPatchedException ex) {
-      if (!enabled) { throw mismatch("disabled A " + label + " is present in the unified post-state"); }
+      if (!patch.match(node).alreadyApplied) throw mismatch("Incomplete " + patch.getClass().getSimpleName());
+    } catch (AlreadyPatchedException complete) {
+      // Legacy matchers signal a verified post-state directly.
     }
   }
 

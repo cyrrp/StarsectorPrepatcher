@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.agent.uieconomy;
 
 import com.starsector.prepatcher.agent.TransformDiagnostics;
+import com.starsector.prepatcher.agent.RoleBindings;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -32,14 +33,16 @@ public final class ReadOnlyUiEconomyStepTransformer implements ClassFileTransfor
       Set.of(COMMAND_TAB, COMMODITY_DETAIL_V2, COMMODITY_DETAIL_LEGACY, MARKET_CMD, NEX_MARKET_CMD);
 
   private final boolean commandTabEnabled;
-  private final boolean commodityDetailEnabled;
+  private final boolean commodityLegacyEnabled;
+  private final boolean commodityV2Enabled;
   private final boolean marketDefensesEnabled;
   private final ClassLoader runtimeLoader;
 
   public ReadOnlyUiEconomyStepTransformer(boolean commandTabEnabled, boolean commodityDetailEnabled,
       boolean marketDefensesEnabled, ClassLoader runtimeLoader) {
-    this.commandTabEnabled = commandTabEnabled;
-    this.commodityDetailEnabled = commodityDetailEnabled;
+    this.commandTabEnabled = commandTabEnabled && RoleBindings.available("ui.command");
+    this.commodityLegacyEnabled = commodityDetailEnabled && RoleBindings.available("ui.commodity.legacy");
+    this.commodityV2Enabled = commodityDetailEnabled && RoleBindings.available("ui.commodity.v2");
     this.marketDefensesEnabled = marketDefensesEnabled;
     this.runtimeLoader = runtimeLoader;
   }
@@ -47,7 +50,8 @@ public final class ReadOnlyUiEconomyStepTransformer implements ClassFileTransfor
   public boolean isTargetEnabled(String className) {
     return switch (className) {
       case COMMAND_TAB -> commandTabEnabled;
-      case COMMODITY_DETAIL_V2, COMMODITY_DETAIL_LEGACY -> commodityDetailEnabled;
+      case COMMODITY_DETAIL_V2 -> commodityV2Enabled;
+      case COMMODITY_DETAIL_LEGACY -> commodityLegacyEnabled;
       case MARKET_CMD, NEX_MARKET_CMD -> marketDefensesEnabled;
       default -> false;
     };

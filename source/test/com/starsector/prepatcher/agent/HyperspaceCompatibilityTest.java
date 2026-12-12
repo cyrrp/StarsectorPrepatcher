@@ -37,7 +37,10 @@ public final class HyperspaceCompatibilityTest {
       failed++;
       lines.add("REGRESSION_FAIL telemetry " + x);
     }
-    for (String target : HyperspacePatches.TARGET_CLASSES) {
+    if (tr.starfieldTarget == null) throw new AssertionError("missing starfield binding");
+    var targets = List.of(HyperspacePatches.BASE_TILED, HyperspacePatches.HYPER_TERRAIN,
+        HyperspacePatches.AUTOMATON, tr.starfieldTarget);
+    for (String target : targets) {
       byte[] in = read(core, target + ".class");
       if (in == null) in = read(api, target + ".class");
       if (in == null) {
@@ -93,8 +96,8 @@ public final class HyperspaceCompatibilityTest {
       failed++;
       lines.add("REGRESSION_FAIL hyperspace-postcondition " + x);
     }
-    boolean complete = failed == 0 && unchanged == 0 && patched == HyperspacePatches.TARGET_CLASSES.size();
-    lines.add(0, "SUMMARY targets=" + HyperspacePatches.TARGET_CLASSES.size() + " patched=" + patched + " unchanged="
+    boolean complete = failed == 0 && unchanged == 0 && patched == targets.size();
+    lines.add(0, "SUMMARY targets=" + targets.size() + " patched=" + patched + " unchanged="
         + unchanged + " verifiedMethods=" + verified + " failed=" + failed + " complete=" + complete);
     Files.write(report, lines);
     for (String s : lines) System.out.println(s);

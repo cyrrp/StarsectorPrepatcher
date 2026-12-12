@@ -35,6 +35,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import com.starsector.prepatcher.agent.PrepatcherConfig;
 import com.starsector.prepatcher.agent.PrepatcherLog;
+import com.starsector.prepatcher.agent.RoleBindings;
 
 /**
  * Structurally matched fast-forward presentation coalescing. Compatibility is decided from the
@@ -289,6 +290,12 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
   public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain, byte[] classfileBuffer) {
     if (className == null || !PLANS.containsKey(className) || !isTargetEnabled(className)) { return null; }
+    if (availableMask(className, requestedMaskForClass(className, config), RoleBindings::available) == 0) {
+      // Discovery removed this stage before mutation. Other stages can still own disjoint sites.
+      recordStatus(className, "SKIPPED_STRUCTURAL");
+      logOnce(className + ":roles", "No bound presentation components in " + className);
+      return null;
+    }
     if (runtimeLoader != null && loader != runtimeLoader) {
       recordStatusRejected(className, "SKIPPED_LOADER");
       logOnce(className + ":loader", "Fast-forward presentation patch skipped " + className + ": target loader="
@@ -417,52 +424,86 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
     return requestedMaskForClass(className, config) != 0;
   }
 
+  // An indicator belongs to its own caller. A missing selection method does not
+  // remove the sensor-contact manager, which shares the same configuration bit.
+  static int availableMask(String name, int mask, java.util.function.Predicate<String> available) {
+    if (!available.test("campaign.state.advance") || !available.test("campaign.advance")) return 0;
+    if (name.equals("com/fs/starfarer/campaign/BaseCampaignEntity") && !available.test("selection.advance"))
+      mask &= ~SENSOR_INDICATORS;
+    if (name.equals("com/fs/starfarer/campaign/fleet/CampaignFleet") && !available.test("sensor.advance"))
+      mask &= ~FLEET_PRESENTATION;
+    return mask;
+  }
+
+  static int selectedMask(ClassNode node, int requested) {
+    if (requested == 0) return 0;
+    int available = availableMask(node.name, requested, RoleBindings::available);
+    if (available == 0 || ownership(node).mask == available) return available;
+    return inspect(PLANS.get(node.name), node, requested, true).requestedMask;
+  }
+
   private byte[] transformStructural(String className, byte[] original) {
     PresentationClassPlan plan = PLANS.get(className);
-    int requestedMask = requestedMaskForClass(className, config);
-    if (plan == null || requestedMask == 0) return null;
+    int requested = requestedMaskForClass(className, config);
+    if (plan == null || requested == 0) return null;
 
     ClassNode input = read(original);
-    PresentationInspection inspection = inspect(plan, input, requestedMask);
-    if (inspection.state == State.COMPLETE_PATCHED) return null;
+    PresentationInspection inspection = inspect(plan, input, requested, true);
+    int selected = inspection.requestedMask;
+    if (inspection.state == State.COMPLETE_PATCHED) {
+      TransformDiagnostics.masks(className, "fastForwardPresentation", requested, selected);
+      return null;
+    }
 
     ClassNode candidate = cloneNode(input);
     apply(plan, candidate, inspection);
-    addOwnership(candidate, requestedMask);
-    inspect(plan, candidate, requestedMask); // combined postcondition
+    addOwnership(candidate, selected);
+    inspect(plan, candidate, selected, false);
 
     ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
     candidate.accept(writer);
     byte[] transformed = writer.toByteArray();
-    inspect(plan, read(transformed), requestedMask);
+    inspect(plan, read(transformed), selected, false);
+    TransformDiagnostics.masks(className, "fastForwardPresentation", requested, selected);
     return transformed;
   }
 
-  private static PresentationInspection inspect(PresentationClassPlan plan, ClassNode node, int requestedMask) {
+  private static PresentationInspection inspect(PresentationClassPlan plan, ClassNode node, int requestedMask,
+      boolean select) {
     Ownership ownership = ownership(node);
+    int requested = requestedMask;
+    if (select) {
+      requestedMask = availableMask(node.name, requested, RoleBindings::available);
+      if (requestedMask != requested)
+        logOnce(node.name + ":roles", "Presentation " + node.name + " requested=" + requested
+            + " available=" + requestedMask + " missing bindings in role discovery");
+    }
     Map<CallSiteSpec, List<SiteRef>> sites = new LinkedHashMap<>();
+    Map<MethodNode, Frame<SourceValue>[]> frames = new java.util.IdentityHashMap<>();
+    FleetPulseSite fleetPulse = null;
     for (Component component : plan.components) {
-      boolean requested = (requestedMask & component.bit) != 0;
-      for (CallSiteSpec spec : component.sites) {
-        SiteClassification classification = classifyCallSite(node, spec);
-        if (ownership.present) {
-          if (requested) classification.requirePatched(node.name, spec);
+      if ((requestedMask & component.bit) == 0) continue;
+      boolean patched = (ownership.mask & component.bit) != 0;
+      try {
+        for (CallSiteSpec spec : component.sites) {
+          SiteClassification classification = classifyCallSite(node, spec, frames);
+          if (patched) classification.requirePatched(node.name, spec);
           else classification.requireOriginal(node.name, spec);
-        } else {
-          classification.requireOriginal(node.name, spec);
+          if (!ownership.present) sites.put(spec, classification.originalSites);
         }
-        if (requested && !ownership.present) sites.put(spec, classification.originalSites);
+        if (component.bit == FLEET_PRESENTATION) fleetPulse = inspectFleetPulse(node, patched);
+      } catch (StructuralMismatch failure) {
+        // Only fresh input can lose a component. An owned or post-mutation mismatch is fatal.
+        if (!select || patched || plan.components.size() == 1) throw failure;
+        requestedMask &= ~component.bit;
+        component.sites.forEach(sites::remove);
+        logOnce(node.name + ":omit:" + component.bit, "Presentation " + node.name + " requested=" + requested
+            + " omitted=" + component.bit + " reason=" + failure.getMessage());
       }
     }
-
-    CampaignStateProtocol campaignState = null;
-    FleetPulseSite fleetPulse = null;
-    if (plan.kind == PlanKind.CAMPAIGN_STATE) {
-      campaignState = inspectCampaignState(node, ownership.present);
-    } else if (plan.kind == PlanKind.CAMPAIGN_FLEET) {
-      boolean requested = (requestedMask & FLEET_PRESENTATION) != 0;
-      fleetPulse = inspectFleetPulse(node, ownership.present && requested, ownership.present && !requested);
-    }
+    if (requestedMask == 0) throw mismatch(node.name + ": no available presentation components");
+    CampaignStateProtocol campaignState =
+        plan.kind == PlanKind.CAMPAIGN_STATE ? inspectCampaignState(node, ownership.present) : null;
 
     Map<HookKey, Integer> actualHooks = presentationHooks(node);
     Map<HookKey, Integer> expectedHooks = expectedHooks(plan, requestedMask);
@@ -626,7 +667,7 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
     method.instructions.insert(last, new MethodInsnNode(Opcodes.INVOKESTATIC, RUNTIME, "endOuterFrame", "()V", false));
   }
 
-  private static FleetPulseSite inspectFleetPulse(ClassNode node, boolean patched, boolean disabledInOwnedClass) {
+  private static FleetPulseSite inspectFleetPulse(ClassNode node, boolean patched) {
     MethodNode method = requireMethod(node, "advance", "(F)V");
     List<MethodInsnNode> originals =
         calls(method, Opcodes.INVOKEVIRTUAL, "com/fs/graphics/util/Fader", "advance", "(F)V");
@@ -642,12 +683,6 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
       MethodInsnNode wrapper = wrappers.get(0);
       requireSameStraightLineRegion(method, wrapper, speedAnchor, "fleet pulse fader wrapper");
       return new FleetPulseSite(ref(method, wrapper));
-    }
-    if (disabledInOwnedClass) {
-      if (originals.size() != 2 || !wrappers.isEmpty()) {
-        throw mismatch(node.name + ".advance: disabled fleet-presentation component is not vanilla");
-      }
-      return null;
     }
     if (originals.size() != 2 || !wrappers.isEmpty()) {
       throw mismatch(node.name + ".advance: expected two vanilla fleet Fader.advance calls");
@@ -700,9 +735,10 @@ public final class FastForwardPresentationTransformer implements ClassFileTransf
     }
   }
 
-  private static SiteClassification classifyCallSite(ClassNode node, CallSiteSpec spec) {
+  private static SiteClassification classifyCallSite(ClassNode node, CallSiteSpec spec,
+      Map<MethodNode, Frame<SourceValue>[]> analyzed) {
     MethodNode method = requireMethod(node, spec.methodName, spec.methodDesc);
-    Frame<SourceValue>[] frames = sourceFrames(node.name, method);
+    Frame<SourceValue>[] frames = analyzed.computeIfAbsent(method, m -> sourceFrames(node.name, m));
     List<SiteRef> originals = new ArrayList<>();
     int wrappers = 0;
     for (AbstractInsnNode insn : method.instructions.toArray()) {

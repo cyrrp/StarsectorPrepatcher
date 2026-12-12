@@ -591,8 +591,7 @@ public final class RenameFixtureHarness {
   }
 
   private static String classifyMapHitTest(String reason, ClassNode node) {
-    if (reason.contains("for") && (reason.contains("wrapper collision/mixed state")
-        || reason.contains("invalid partial wrapper") || reason.contains("expected one method"))) {
+    if (reason.contains("for") && reason.contains("expected one method")) {
       // Evidence in the renamed class: does the member name still resolve,
       // and does the original descriptor?
       boolean namePresent = node.methods.stream().anyMatch(m -> m.name.equals("for"));
@@ -634,8 +633,8 @@ public final class RenameFixtureHarness {
     if (reason.contains("hit-test H.getIcons")) {
       return "INVOKEVIRTUAL H.getIcons()Ljava/util/LinkedHashMap;|CLASS_NAME";
     }
-    if (reason.contains("mixed wrapper/scope/allocation state") || reason.contains("wrapper exists without")) {
-      return "wrapper/scope/allocation consistency|STRUCTURAL";
+    if (reason.contains("mixed scope/allocation state")) {
+      return "scope/allocation consistency|STRUCTURAL";
     }
     return null;
   }

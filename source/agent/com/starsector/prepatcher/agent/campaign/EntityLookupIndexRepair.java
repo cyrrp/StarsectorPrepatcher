@@ -42,7 +42,7 @@ import com.starsector.prepatcher.agent.patch.PatchReport;
  * throttled call shape.
  */
 final class EntityLookupIndexRepair implements StructuredPatch<EntityLookupIndexRepair.Plan> {
-  private static final String ENTITY_LOOKUP_INDEX_REPAIR_FIELD = "spp$entityLookupIndexReady";
+  static final String ENTITY_LOOKUP_INDEX_REPAIR_FIELD = "spp$entityLookupIndexReady";
 
   record Plan(String owner, List<FieldNode> fields, EntityLookupIndexSurface surface) {
   }

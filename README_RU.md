@@ -2,7 +2,9 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Текущая версия: **0.19.1** для **Starsector 0.98.5a-RC9** (Windows/Linux).
+Текущая версия: **0.20.0** для **Starsector 0.98.5a-RC10** (Windows/Linux).
+
+Если играете с **AoTD — Theory of Toolbox** на RC10, до запуска установите и включите [Scheduler Fork `2.0.2-spp1`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork). В Prepatcher 0.20.0 этот форк нужен для оптимизации рынков AoTD.
 
 Если используете Faster Rendering, установите v1.0.8 с объединённым `fr.jar`. После обновления заново создайте конфигурацию Mikohime.
 
@@ -21,15 +23,14 @@
    Запустите входящий в поставку `StarsectorPrepatcher.bat`, выберите **Install javaagent** и укажите используемые пути запуска. Он автоматически правит ваниллу, отдельный лаунчер [Faster Rendering](https://github.com/Halke1986/starsector-render) (`fr.vmparams`) и оригинальный Mikohime, создавая резервные копии с меткой времени. Оригинальный Mikohime перед установкой агента нужно один раз настроить.
 
    В [модульном конфигураторе Mikohime v0.8.3 от Gaius](https://github.com/GaiusCassiusL/Starsector_Mikohime-Unofficial-Java28-Configurator) поддержка Prepatcher уже встроена: включите там **StarsectorPrepatcher**, создайте конфигурацию и запускайте игру через `Miko_Rouge.bat` или `Miko_Silent.bat`, если он доступен. Наш установщик распознаёт эту интеграцию и показывает инструкцию без правки её файлов. Если Faster Rendering запускается через Mikohime, достаточно выбрать **Mikohime**; отдельная цель **FasterRendering** для этого пути не нужна.
-4. Включите **StarsectorPrepatcher** в launcher (рекомендуется — отображает статус патчей в логе игры) и запустите игру.
-5. Если вы используете **AoTD — Theory of Toolbox**, дополнительно установите поддерживаемый мод [Scheduler Fork](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork) (выпуск `2.0.1-spp1`) и включите его. Без него исправления производительности рынков не применяются при установленном AoTD.
+4. Включите **StarsectorPrepatcher** в лаунчере (рекомендуется для вывода статуса патчей в журнал игры) и запустите игру.
 
 Для удаления: в Mikohime от Gaius со встроенной интеграцией отключите **StarsectorPrepatcher** через `Configure_Me.cmd` и пересоздайте конфигурацию перед удалением папки мода. Для остальных путей запуска используйте `StarsectorPrepatcher.bat` → **Remove javaagent** (он создаёт резервную копию каждого изменяемого файла с меткой времени), либо удалите запись `-javaagent` вручную.
 
 ## Установка в Linux
 
 1. Закройте Starsector.
-2. Распакуйте релизный ZIP как `<Starsector>/mods/StarsectorPrepatcher`. Если вы используете **AoTD — Theory of Toolbox**, сразу установите и поддерживаемый мод [Scheduler Fork](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork) (выпуск `2.0.1-spp1`) — без него исправления производительности рынков не применяются при установленном AoTD.
+2. Распакуйте релизный ZIP как `<Starsector>/mods/StarsectorPrepatcher`.
 3. Выберите способ запуска по тому скрипту, которым вы запускаете игру (требуется Java 17+):
 
    - **Ванилла (`starsector.sh`) или отдельный shell-лаунчер Faster Rendering:** сделайте резервную копию этого скрипта, откройте его в текстовом редакторе и добавьте эту строку внутрь существующей команды `java`, после остальных `-javaagent` и перед `-classpath` (сохраните завершающий `\`):

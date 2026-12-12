@@ -8,10 +8,8 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
-import org.objectweb.asm.tree.TypeInsnNode;
 
 import java.io.InputStream;
-import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -39,8 +37,17 @@ public final class StartupAuditCoverageTest {
   private StartupAuditCoverageTest() {}
 
   public static void main(String[] args) throws Exception {
-    PremainInventory premainInventory = inspectPremain();
-    Set<Class<?>> transformerTypes = premainInventory.transformerTypes();
+    int registrations = registrationCount();
+    PrepatcherConfig config = PrepatcherConfig.load(null);
+    var structural = new PrepatcherTransformer(config);
+    var pipeline = PrepatcherAgent.createOrderedPipeline(config, structural,
+        StartupAuditCoverageTest.class.getClassLoader(), null, false, true, true, true, true, false);
+    Field stages = OrderedTransformerPipeline.class.getDeclaredField("stages");
+    stages.setAccessible(true);
+    Set<Class<?>> transformerTypes = new LinkedHashSet<>();
+    for (Object value : (Iterable<?>) stages.get(pipeline)) {
+      transformerTypes.add(((OrderedTransformerPipeline.Stage) value).transformer().getClass());
+    }
     require(transformerTypes.containsAll(SPECIAL_LOAD_POLICIES.keySet()),
         "stale startup-load policy exemption: " + difference(SPECIAL_LOAD_POLICIES.keySet(), transformerTypes));
 
@@ -49,14 +56,14 @@ public final class StartupAuditCoverageTest {
     for (Class<?> transformerType : transformerTypes) {
       if (SPECIAL_LOAD_POLICIES.containsKey(transformerType)) continue;
       Set<String> targets = declaredExactTargets(transformerType);
+      if (transformerType == PrepatcherTransformer.class) targets.addAll(structural.targetClasses);
       require(!targets.isEmpty(), "non-retransformable transformer " + transformerType.getName()
           + " has neither TARGET nor TARGET_CLASSES metadata and no explicit" + " special startup-load policy");
       targetsByTransformer.put(transformerType.getSimpleName(), targets);
       registeredExactTargets.addAll(targets);
     }
 
-    PrepatcherConfig config = PrepatcherConfig.load(null);
-    Set<String> auditedUniverse = PrepatcherAgent.collectStartupAuditTargets(new PrepatcherTransformer(config),
+    Set<String> auditedUniverse = PrepatcherAgent.collectStartupAuditTargets(structural,
         new ReadOnlyUiEconomyStepTransformer(false, false, false, null),
         new MarketOverviewMutationTransformer(false, null), new TradeMarketMutationTransformer(false, null),
         new IndustryMarketMutationTransformer(false, null), false, false, false, false, false, false, false, true);
@@ -96,11 +103,11 @@ public final class StartupAuditCoverageTest {
         "startup audit accepted an unrelated class-loader copy");
 
     System.out.println("OK startup audit coverage transformers=" + transformerTypes.size() + " registrations="
-        + premainInventory.registrationCount() + " exactTargets=" + auditedUniverse.size() + " specialPolicies="
+        + registrations + " exactTargets=" + auditedUniverse.size() + " specialPolicies="
         + SPECIAL_LOAD_POLICIES.size());
   }
 
-  private static PremainInventory inspectPremain() throws Exception {
+  private static int registrationCount() throws Exception {
     String resourceName = "/" + PrepatcherAgent.class.getName().replace('.', '/') + ".class";
     ClassNode node = new ClassNode();
     try (InputStream input = PrepatcherAgent.class.getResourceAsStream(resourceName)) {
@@ -108,32 +115,14 @@ public final class StartupAuditCoverageTest {
       new ClassReader(input).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
     }
     MethodNode premain = null;
-    MethodNode pipelineFactory = null;
     for (MethodNode method : node.methods) {
       if (method.name.equals("premain")
           && method.desc.equals("(Ljava/lang/String;Ljava/lang/instrument/Instrumentation;)V")) {
         premain = method;
       }
-      if (method.name.equals("createOrderedPipeline")) {
-        require(pipelineFactory == null, "duplicate createOrderedPipeline method");
-        pipelineFactory = method;
-      }
     }
     require(premain != null, "PrepatcherAgent.premain descriptor changed");
-    require(pipelineFactory != null, "ordered pipeline factory is missing");
-
-    Set<Class<?>> result = new LinkedHashSet<>();
     int registrationCount = 0;
-    ClassLoader loader = StartupAuditCoverageTest.class.getClassLoader();
-    for (AbstractInsnNode instruction : pipelineFactory.instructions) {
-      if (instruction instanceof TypeInsnNode typeInsn && instruction.getOpcode() == Opcodes.NEW) {
-        Class<?> type = Class.forName(typeInsn.desc.replace('/', '.'), false, loader);
-        if (ClassFileTransformer.class.isAssignableFrom(type) && type != OrderedTransformerPipeline.class
-            && !type.getName().endsWith("PrepatcherAgent$NoOpTransformer")) {
-          result.add(type);
-        }
-      }
-    }
     for (AbstractInsnNode instruction : premain.instructions) {
       if (instruction instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKEINTERFACE
           && call.owner.equals("java/lang/instrument/Instrumentation") && call.name.equals("addTransformer")
@@ -144,10 +133,9 @@ public final class StartupAuditCoverageTest {
             "premain registered a transformer without literal canRetransform=false");
       }
     }
-    require(!result.isEmpty(), "ordered pipeline discovery returned an empty inventory");
     require(registrationCount == 1, "premain must register exactly one ordered pipeline; registrations="
-        + registrationCount + ", stages=" + result);
-    return new PremainInventory(Set.copyOf(result), registrationCount);
+        + registrationCount);
+    return registrationCount;
   }
 
   private static AbstractInsnNode previousOpcode(AbstractInsnNode instruction) {
@@ -249,6 +237,4 @@ public final class StartupAuditCoverageTest {
     }
   }
 
-  private record PremainInventory(Set<Class<?>> transformerTypes, int registrationCount) {
-  }
 }

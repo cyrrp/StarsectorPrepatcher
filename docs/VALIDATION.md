@@ -3,115 +3,79 @@
 
 ---
 
-# Проверка optimization-патчей
-
-Это единый pre-merge playbook для патчей, которые кэшируют данные игры, переиспользуют
-mutable-буферы или меняют bytecode. Его цель — ловить повторяющиеся ошибки до графического прогона
-и не принимать «патч загрузился» за доказательство корректности.
+# Проверка патчей
 
 ## Player archive gate
 
-`release.sh --dry-run` packages only the two runtime JARs, metadata/configuration,
-profiles, license, player README files, log-directory guidance, and installation/launch
-scripts with their runtime helper. Source, tests, build/verification/release tools,
-development dependencies, internal documentation and demonstration media stay in the repository.
-The Windows launcher exposes installation, removal and help; developers invoke the builder and
-verification runner directly from a source checkout.
-
-The source `SHA256SUMS.txt` must pass before packaging. Root-level generated
-`StarsectorPrepatcher-*.zip` and `.zip.sha256` outputs are excluded from source inputs in both
-builders and the documentation gate: keeping an old release beside a checkout must not make
-that external artifact a required source dependency. All actual source inputs remain checked.
-The archive has a separate manifest
-covering exactly its payload, excluding the manifest itself. Run `bash scripts/test-release.sh`
-to check a valid package, absence of developer files, extracted payload checksums, and rejection
-of files modified after hashing. `scripts/test-shell.sh` also invokes this gate.
-When investigating antivirus reports, retain the original archive, record exact sample hashes,
-compare individual-file and archive verdicts, and scan the final player archive. Record engine
-coverage, analysis dates and any missing Defender evidence in the release report; a structural
-archive test or an old zero-detection report alone does not establish antivirus acceptance.
+- `release.sh --dry-run` проверяет `SHA256SUMS.txt` и собирает ZIP локально. Оба сборщика и тест
+  документации исключают из исходных данных архивы `StarsectorPrepatcher-*.zip` в корне репозитория
+  и их файлы `.zip.sha256`.
+- В ZIP входят два JAR, метаданные, настройки, профили, лицензия, оба README, инструкция в logs,
+  скрипты установки и запуска с общей библиотекой. Манифест архива покрывает все файлы, кроме себя.
+  Меню Windows предлагает установку, удаление и справку. Исходники, тесты, инструменты разработки,
+  их зависимости, внутренние документы и демонстрационные материалы остаются в репозитории.
+- `bash scripts/test-release.sh` проверяет состав, контрольные суммы распакованных файлов и отказ
+  при изменении файла после хеширования. Его также запускает `bash scripts/test-shell.sh`.
+- При жалобе на антивирус сохраните оригинал и хеши, сравните результаты для ZIP и отдельных
+  файлов, проверьте итоговый архив. В отчёте выпуска укажите даты, набор движков и пробелы
+  в данных Defender.
 
 ## Windows installer gate
 
-Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-installers.ps1`.
-The isolated fixtures must cover original Mikohime install/reinstall/uninstall, persistent
-generator output and agent order, backups, foreign agents, all three supported quoting forms,
-and rejection of missing or unknown original layouts before any selected file is written.
-For modular Gaius v0.8.3, cover the upstream generator, absent generated files,
-enabled/disabled agents, another selected mod folder, and a stale `DefaultVM`. Installation
-and removal must return guidance without modifying or backing up any Mikohime files.
-Combined targets and `All` must still process Vanilla/FasterRendering, preserving other agents.
-Use the `GaiusConfigurator` string-array parameter when invoking the script from PowerShell
-to include locally downloaded upstream `Configure_Me.cmd` files in the same preservation matrix.
-No fixture executes Java, the installed game's generator, or a downloaded upstream script.
-Original fixtures cover the merged FR agent/runtime JAR. Regeneration must retain exactly one `fr.jar` agent before
-Prepatcher, preserve foreign agents/memory, and leave FR disabled when the user selected that.
+Запустите `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-installers.ps1`.
+Параметр `GaiusConfigurator` принимает массив путей к скачанным `Configure_Me.cmd`.
+Тесты работают на копиях, без запуска Java и внешних генераторов.
+
+| Конфигурация | Что проверить |
+|---|---|
+| Оригинальный Mikohime | Установка, повтор, удаление, резервные копии, три варианта кавычек. После генерации сохраняются память, чужие агенты и выбор FR. Если FR включён, единственный объединённый `fr.jar` предшествует Prepatcher. Неизвестная или неполная раскладка прерывает операцию до первой записи. |
+| Gaius v0.8.3 | Установка и удаление дают инструкцию, файлы Mikohime и резервные копии остаются нетронутыми. Проверить оригинальный генератор, отсутствие вывода, оба состояния агентов, чужую папку мода и устаревший `DefaultVM`. |
+| Несколько целей и `All` | Vanilla и FasterRendering обрабатываются независимо, чужие агенты сохраняются. |
 
 ## Linux native gate
 
-Release coverage includes clean Windows and Linux 0.98.5a-RC9 JARs.
-For each supported Windows/Linux JAR check the exact namespace ID in the builder and running agent.
-Require the sole Linux RC9 table. Reject both superseded RC8 builds, wrong or missing declarations of either probe, unknown return types and ambiguous pairs. Exercise the no-game JVM path.
-Both builders detect the native namespace and create a private canonical compilation view.
-The verifier runs the complete canonical suite, then
-`NativeNamespaceCompatibilityTest` on the original JARs and an actual-agent
-`NativeRuntimeLinkageSmokeTest` with a classpath containing only native game JARs.
-`COMPATIBILITY_JAVA` can select an installed Java 27+ executable independently of the game directory.
-Linux uses the same native tests after its canonical suite. Require complete target inventory,
-textual ASM roundtrip equality, native output identity, idempotence, atomic rollback, mandatory
-name-repair preservation, and resolution of every payload/target descriptor and reflection bridge.
-On Java 17, transport earlier-agent-repaired native targets through the real pipeline and
-require preservation of their member spellings. In particular, `Ship.initSlotCovers` must
-retain every native call after `shipAdvanceScratch` commits; resolving target descriptors
-alone does not prove linkage of method bodies. Keep the plain Java 17 case with dotted names.
+После сборки обоих JAR выполните `java tools/Verify.java` из репозитория. Повторите на чистых
+Windows и Linux JAR игры. `STARSECTOR_ROOT` указывает на корень установки Windows или плоский каталог
+Linux, `REFERENCE_JAVA` выбирает Java 17, `COMPATIBILITY_JAVA` — Java 27+. Другие параметры доступны
+через `java tools/Verify.java --help`. Результаты находятся в `.build/reports`.
 
-`GameUpdateBehaviorTest`, invoked by the structural gate on RC9, executes real isolated
-`Memory.advance` bodies for empty, data-only, expiry, requirement and paused cases and compares raw
-and transformed results. It also executes `BaseTiledTerrain.render/isTileVisible` with square,
-wide and tall arrays and short/oversized viewports; both the viewport-height calculation and the
-comparison/assignment clamp must agree. Only the graphics call is stubbed; no GL context is opened.
-Loading/save tests cover leading, repeated and interior BOMs, CR normalization, stream closure and
-read errors, including the native removal of one leading BOM. Rules parsing must retain all nine sites.
-`ParticleArrayCleanupCompatibilityTest` checks byte/counter preservation, repeat handling,
-changed increments, static field drift, foreign ownership and changed calls, plus revalidation
-of the absence contract after a later mutation. Supplying the real current FR JAR exercises its
-actual override body; the native agent gate must report `NOT_NEEDED` without pipeline rollback.
+1. Сверьте результаты поиска сборщика и агента, проверьте отсутствующие и неоднозначные
+   привязки и запуск JVM без игры. В поставляемом агенте не должно быть готовых таблиц.
+   [Требования к привязкам](COMPATIBILITY.md#native-game-namespaces).
+2. Выполните полный комплект тестов, включая отрицательные мутации. На оригинальных JAR запустите `NativeNamespaceCompatibilityTest`
+   и `NativeRuntimeLinkageSmokeTest` с настоящим агентом. Исключите из classpath копии игры
+   с заменёнными именами и тестовые классы AoTD.
+3. Проверьте все цели, порядок преобразований, равенство ASM-текста после обратного перевода,
+   нативные имена, ASM-верификацию, идемпотентность, атомарный откат и обязательное исправление
+   имён. На Java 17 сохраните и исходные имена с точками, и исправления предыдущего агента.
+   Сравните все вызовы в `Ship.initSlotCovers` после `shipAdvanceScratch`.
+4. Разрешите дескрипторы всех целей и внедрённых классов, включая рефлексию. Повторите с Java 28
+   и FR. Проверьте DOM, SAX, XML transformer, импорт, экспорт и flush Preferences без ошибок
+   конвейера. Классы bootstrap, platform и самого агента исключаются до разбора и диагностики,
+   даже с повреждёнными байтами. Для агента учитываются одновременно загрузчик и CodeSource.
+   Чужой или неизвестный источник в том же загрузчике проходит дальше.
+5. С реальным форком AoTD проверьте структуру, поведение, регистрацию из дочернего загрузчика
+   (`0x7ff`) и единственную доставку события восстановления. Для строительства проверьте
+   кодированные URL и старые корневые URL FR с пробелами, плюсами и Unicode. Исключите чужие
+   архивы и URL записей JAR. Отсутствующий форк отметьте как непроверенный.
+6. Проверьте shell-скрипты на обеих раскладках, пути с пробелами, LF, очистку сборки, перенос
+   ASM Commons, отсутствие таблиц привязок в архиве, разбор аргументов Java, порядок агентов и неизменность
+   настроек Mikohime. На Linux используйте установленный файл аргументов Mikohime/FR и Java 27+.
+7. В тестовой кампании с активным AoTD проверьте новую игру, загрузку, ход экономики, рынки,
+   торговлю, строительство, сохранение, повторную загрузку и возврат через меню.
 
-Release validation uses clean official Windows/Linux game JARs. On Windows,
-`STARSECTOR_ROOT` selects an isolated game directory for both build and verification;
-on Linux it selects the flat game directory. Installed modpack-modified core JARs are
-outside this release's validation scope. Synthetic mutation/negative fixtures remain required.
+### Регрессии при обновлении игры
 
-Run `java tools/Verify.java` from the checkout with a JDK and built agent/bootstrap JARs.
-The runner detects the game namespace, regenerates the Linux compile view under
-`.build/canonical-core` and writes reports to `.build/reports`. `REFERENCE_JAVA` selects
-Java 17 for reference tests. The Linux native launcher checks use the installed Mikohime/FR
-argument file with Java 27+. Run `java tools/Verify.java --help` for artifact overrides.
-
-Required checks are native/canonical roundtrip, the complete ordered patch pipeline,
-native identity, ASM verification, idempotence, rollback and mandatory name-repair preservation;
-runtime payload/target linkage on Java 28 + FR; and DOM/SAX/XML transformer plus Preferences
-import/export/flush with no pipeline failures. Platform isolation must also reject unparseable
-input before any patch stage, using bootstrap/platform ownership instead of package names.
-Control-plane isolation must reject the agent's own loader/CodeSource pair before parsing or
-transaction initialization. Foreign and unknown code
-sources in that same parent loader must still reach the pipeline.
-
-When the real AoTD fork is supplied, run its existing structural/behavior contract tests and
-the actual-agent child-loader handshake (`0x7ff`) with exactly-once restore callback delivery.
-The native smoke parent classpath must exclude test-only AoTD stub classes. A missing fork
-must be reported as untested, never as supported by the core-only gate.
-The construction ownership regression includes encoded file URLs and legacy FR JAR-root URLs
-with literal spaces, plus signs and Unicode paths, with foreign-archive and JAR-entry negatives.
-
-Shell checks cover flat Linux and split Windows layouts, spaces in paths, LF scripts, Java
-argument parsing, agent order, unchanged Mikohime settings and safe build cleanup. Build and
-package checks include ASM Commons relocation, the Linux mapping resource, source checksums,
-and `release.sh --dry-run`; no release is published by validation.
-
-GUI acceptance additionally requires a disposable campaign with AoTD actually enabled:
-load/new game, economy advance, market/trade/building UI, save/reload, and menu/campaign transitions.
-Automated linkage/contract tests do not establish those gameplay or performance claims.
+- `GameUpdateBehaviorTest` сравнивает оригинал и патч `Memory.advance` на пустом состоянии,
+  данных без таймеров, истечении, зависимостях и паузе. В `BaseTiledTerrain.render/isTileVisible`
+  проверьте высоту и обе границы на квадратных, широких и высоких массивах, малом и чрезмерном
+  окне. Подменяется только графический вызов.
+- Загрузка и сохранение покрывают одиночный, повторный и внутренний BOM, штатное удаление
+  одного начального BOM, нормализацию CR, закрытие потока и ошибки чтения. В Rules нужны все
+  девять мест разбора.
+- `ParticleArrayCleanupCompatibilityTest` проверяет байты и счётчики, повтор, изменения инкремента,
+  статического поля, вызовов и владельца, повторную проверку отсутствия после следующей правки.
+  С настоящим переопределением FR агент должен сообщить `NOT_NEEDED` без отката.
 
 ## Optional-mod linkage regression gate
 
@@ -248,10 +212,8 @@ Miko install/reinstall/uninstall тестируется без FR и с объе
 | Weak-key/value cycle | `WeakHashMap<K,V>`, но `V → ... → K` или значение держит тот же campaign graph | тест хранит только map, отпускает key и требует его GC без дополнительного cache access |
 | Reentrant reset | reset удаляет `ThreadLocal`, пока старый patched frame ещё исполняется и может создать новый frame | reset вызывается внутри вложенного scope; normal и exceptional unwind оставляют scratch пустым и detached |
 | UI owner idle/LRU maintenance | synthetic monotonic clock, `< TTL`, `= TTL`, `> TTL`, owner touch перед limit insertion | удаляются только idle/LRU owners; identity iterator order не влияет; текущая локальная value остаётся usable; generation reset изолирует старые maps |
-| Hover physical pruning | fresh/expired `CellHit`, sweep до и после prune interval | до interval scan отсутствует; после interval удаляются только expired cells; `lastResult` не очищается |
 | Scratch/starfield high-water trimming | retained list/set растёт выше threshold и очищается caller-ом до scope exit; 64-level reentrancy; nested/exceptional scopes; synthetic grace/clock counter; campaign reset с free oversized list и in-flight old-generation lease | mutation-site hooks сохраняют peak при последующем `clear()`; concrete `ArrayList`/`HashSet` types не меняются; до grace capacity сохраняется; active frame не заменяется; после grace oversized storage заменяется, trailing inactive frames сокращаются до 4; starfield делает 0 clock reads на `add` и 1 на release; pool limit сохраняется; reset обнуляет gauges/очищает old pool, stale lease не возвращается в новое поколение; synthetic engine удерживается сильной test fixture до `reachabilityFence` |
 | Scratch retained-capacity gauges | одновременно увеличить `entityList`, `hitList`, `labelCandidates`, pooled lists и retained sets; затем reset generation | list/set gauges равны сумме per-collection high-water, а не одному максимуму; `clearCampaignCaches()` немедленно публикует `ScratchGaugeSnapshot.EMPTY` |
-| Hover TTL boundary | synthetic cell ages `TTL-1`, `TTL`, `TTL+1` до и после maintenance | hot path и sweep используют один контракт: `age < TTL` valid, `age >= TTL` expired |
 | Forced pre-save maintenance | молодой и idle owner, незакрытый maintenance throttle | forced sweep обходит throttle, но не удаляет owner моложе TTL и не нарушает scratch grace; выполняется до market debt flush |
 | Public alias semantics | pool/double buffer повторно мутирует массив, коллекцию или vector, ранее возвращённые vanilla-кодом | consumer удерживает старый return/argument; последующие frames не меняют его, если vanilla не меняла |
 | Неполная idempotency | первый найденный hook даёт `ALREADY_APPLIED`, поздние sites уже не проверяются | mutation test повреждает **последний** site при сохранённом marker и требует `SKIPPED_STRUCTURAL` |
@@ -297,7 +259,7 @@ Review не считается завершённым без следующих 
 - positive structural transform и `BasicVerifier` для каждого target class;
 - для presentation targets: positive transform по локальной semantic surface, owner/mask и точному
   hook inventory; unrelated class mutations продолжают применяться, relevant call/receiver/control-
-  flow damage даёт `SKIPPED_STRUCTURAL`;
+  flow damage исключает повреждённую правку согласно [правилам выбора](COMPATIBILITY.md#выбор-компонентов-rc10);
 - для structural patches: повторный transform с точным `ALREADY_APPLIED` без изменений bytes и без
   structural skip; для presentation plans повторный transform проверяет owner/mask/combined
   postcondition, не добавляет hooks и возвращает `null` как `ALREADY_APPLIED`;
@@ -383,11 +345,11 @@ SHA-256 класса и содержащего JAR не участвуют в co
 фиксируются method descriptors, original/wrapper semantic sites, receiver/argument dataflow,
 ожидаемые counts после validator, общий owner, global feature mask и combined postcondition.
 
-Class-level pipeline обязан принимать только `VANILLA` или
-`COMPLETE_PATCHED_WITH_EXPECTED_MASK`. Нерелевантные private field/method/debug/attribute изменения
-не блокируют plan. Missing, duplicated или moved site, неверный receiver/argument, mixed
-original+wrapper state, foreign hooks без owner либо mask mismatch дают `SKIPPED_STRUCTURAL` без
-частичного commit.
+Допустим исходный класс или полный результат ожидаемой маски. Посторонние изменения
+private-методов, полей или отладочных атрибутов не мешают применению. При потере вызова,
+дубликате, перемещении или неверном источнике аргумента проверить отказ затронутого
+компонента. Для RC10 дополнительно проверить [сохранение независимых компонентов](#проверка-состава-планов-rc10).
+Смешанное состояние, чужие хуки и ошибочная маска отклоняются целиком.
 
 `CampaignState.advance(...)` доказывает протокол `false → advance/true loop → false` через CFG и
 `SourceValue`; номера JVM locals не являются контрактом. `CampaignFleet` выбирает pulse fader по
@@ -423,7 +385,7 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 |---|---|---|---|
 | `patch.mapRenderStuff` | global/system map с тысячами entities/icons и длительный render | `retainCalls`, `avoidedContainsUpperBound`, `retainKeysScanned/Removed`, `retainEqualityFallbacks`; allocation profile/GC | тот же набор и порядок иконок; custom keys сохраняют `equals/hashCode`; один scope очищает обе reusable collections на normal/exceptional exit; missing/ambiguous reconciliation или allocation site отменяет всю группу |
 | `patch.labelSpatialCandidates` | global map на нескольких zoom и плотных кластерах | `labelCandidates=candidates/total` | те же решения о размещении/скрытии подписей на границах bucket и после TTL rebuild |
-| `patch.mapHitTest` | длительное движение/остановка мыши над объектами и пустым hyperspace | allocation profile/GC; `hoverHits`, `hoverMisses` | hit-list/vector scratch не утекают между reentrant/exceptional exits; cache miss выполняет preserved original; hover меняется не позднее TTL/cell boundary; любой missing/mixed allocation, scope или wrapper отменяет всю группу |
+| `patch.mapHitTest` | Быстрые переходы между двумя целями и пустой точкой внутри квадрата 3×3 пикселя, дальний переход, перемещение цели под неподвижный курсор, изменение третьего аргумента, вложенный вызов и исключение. Проверить отдельно и вместе с `patch.intelCallbackCache`. | `MapHitTestParityTest` сравнивает исходный и изменённый байткод на модели карты. В игре проверить карту системы и гиперпространства, профиль аллокаций и GC. | На каждый вызов приходится один поиск с тем же результатом по identity, `null` или исключением, что и у игры. Список и точка изолированы по глубине и освобождаются при любом выходе. Повреждение scope или одной из замен нарушает постусловие плана. |
 | `patch.intelCallbackCache` | Intel map locations и plugins разных модов | `mapLocationHits/Misses` | callback return/`null`/exception fallback; допустима только заявленная TTL-видимость изменений |
 | `patch.intelEntityIndex` | многократное обновление Intel icons | `intelIndexHits`, `intelIndexBuilds` | identity, а не `equals`; удаление/замена plugin становится видимой после rebuild |
 | `patch.intelReconciliation` | добавление, обновление и удаление Intel rows/icons при большом missing-list | dedicated counters или CPU profile EventsPanel | direct candidate lookup совпадает с vanilla scan; custom equality/duplicates сохраняют тот же missing set; повреждение любого site/scope отменяет всю группу |
@@ -434,6 +396,11 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 | internal `campaignCacheLifecycle` | load → map/Intel/route → reload/reset, несколько поколений | `campaignCacheResets`; GC harness/heap roots | после reset caches пусты, старые engine собираются; до lifecycle-ready используется vanilla fallback |
 | `patch.campaignListenerThrottle` | закрытая карта, создание/удаление системы и custom list mutation | `campaignListenerRuns`, `campaignListenerSkips` | repositories получают listener сразу при обычном изменении и не позже audit при прямой мутации |
 | `patch.entityLookupIndexRepair` | load where a mod calls `getEntityById()` before XStream attaches star systems; repeated campaign advances; second loaded engine | patch status; exact ASM control-flow and field postconditions; idempotency and partial-state rejection | the first post-load listener restoration is followed by exactly one vanilla map rebuild; later ticks do not rebuild; the transient bit re-arms on the next load; listener-throttle enabled/disabled compositions both verify |
+| `patch.fleetSensorSelection` | одинаковые и смешанные сенсоры, ±0, NaN, граничные ранги, маски presentation | время двух выборок и биты сумм | совпадают обе суммы, повторная трансформация сохраняет оба вызова |
+| `patch.fleetEncounterGeometry` | пары без цели, цель в обе стороны, бой, станция, переопределённый геттер, обычный и быстрый ход | вызовы геометрии, события у границы дистанции | совпадают порядок и результат событий, сохраняются снимки и presentation |
+| `patch.fractureJumpAvailability` | пустая область, раннее и позднее совпадение, подвижные колодцы, порог, NaN, подкласс | результат `isUsable()`, чтения геттеров, время полного промаха и плотного случая | тот же признак доступности, нет чтений после первого совпадения у штатной способности, сохранён виртуальный вызов у подкласса |
+| `patch.tacticalJumpCandidates` | прямое изменение направлений, равные расстояния, NaN, запрет прыжка, корона | порядок флагов, выбранные объекты и команды ИИ | идентичный выбор в текущем вызове, без ожидания индекса |
+| `patch.marketShareAdjustment` | равные остатки, NaN и меняющиеся геттеры, базовая экономика и наследник AoTD | трасса чтений, порядок обоих списков, биты долей | совпадают значения и исключения, повреждённые компараторы отклоняются |
 | `patch.campaignSnapshotReuse` | campaign advance в hyperspace/системах, paused/reentrant/throwing callbacks | JFR allocation stacks; counts пяти snapshot hooks | тот же point-in-time набор и порядок; no escape; все exits обнуляют campaign refs |
 | `patch.entityScriptSnapshotReuse` | scripts добавляют/удаляют scripts и бросают exception | JFR allocation stacks; отсутствие scratch hooks на empty path | guard читает ровно `this.scripts` и входит перед исходным snapshot без обхода стороннего пролога; non-empty snapshot/order/call count остаются vanilla |
 | `patch.coreWorldsExtentCache` | 2500+ systems, few core systems; create/remove, API/direct tag edits, mutable coordinates, 1×/fast-forward, memory mutation/expiry, campaign reload | `coreWorldsSystemScans/SystemsVisited/CoreSystemChecks/MembershipAuditChecks/Sweeps/MembershipChanges/SystemAddEvents/SystemRemoveEvents/TagEvents/RebuildRequests/CapabilityFallbacks/FastForwardSkips/UnchangedSkips/Publishes/IntegrityRepairs/EventFailures/Fallbacks`; JFR path + weak-reachability | после первого/recovery snapshot нет повторного `getStarSystems()` в steady state; работа ≤ O(C+B), bounds/order совпадают с vanilla; API events immediate, direct addition bounded by audit, direct removal/location immediate on validation; incomplete hooks fail closed; static state не удерживает campaign objects |
@@ -442,13 +409,13 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 | `patch.strategicJumpDestinationFirst` | system→hyperspace, hyperspace→system, system A→B, null target; 0/1/multiple accepted destinations | hostile-market call location/count and campaign frame tails | выбранный candidate и early-return совпадают; 0 scans для rejected jump points и ровно 1 для accepted jump point |
 | `patch.strategicJumpDestinationIndex` | cold lookup в arbitrary small/large location; exact target+fallback union; negative miss; point add/clear/remove, retarget, source add/remove, direct mutable edit, malformed getter, generation reset, capacity pressure и missing capability surface | `strategicJumpIndex*` admissions/deferred/deferred-plan/build/work/audit/retry-heap/queue/phase/oldest-age/full-maintenance/overrun/failure/eviction counters; ASM source+expiry+four topology surfaces; JFR post-load frame tails | lookup не читает destinations и не строит index; один maintenance ≤ `indexMaxWorkUnits`, полный lock+selection+queue+LRU+cleanup time вычитается из wall-clock bucket, overrun ограничен одной неделимой unit; retry/audit selection не сканирует LRU; `BUILDING`/`REFRESHING` не вытесняются capacity pressure; нет location type/size admission branch; non-READY не возвращает full list и сохраняет expired plan; READY subset сохраняет outer identity order/dedup; miss пустой; point delta не запускает full build; failures имеют один heap entry и cooldown; destination-first postcondition остаётся валидной |
 | `patch.economyLocationCache` | ускорение времени в секторе с большим числом markets | `economyLocationChecks/Dirty/Skips` + JFR | explicit dirty rebuild same-frame; add/remove/reorder/move/id сразу меняет fingerprint; reset очищает state |
-| `patch.marketScheduler` | ×1/×4/×10/×100 constant-step batches; mixed raw-float RLE runs; run-limit overflow; nested market context; all 12 capability bits and missing-registration negatives; MilitaryBase/LionsGuardHQ/RecentUnrest wrappers; JAR-wide construction-mutator inventory; exact real-fork `AoTDConstructionSite.setAssignedWonder` wrapper plus future changed fixture; dirty/safety/forced construction scans; queue/building/upgrading/multiple/probe-failure reasons; bounded per-reason diagnostic CSV; coalesced/exact save and callback-failure policy; two periodic + six core event sources; observer-only class containing direct Market.advance | tick/batch/source counters; pending steps/runs gauges and high-water; capability mask; coalesced/context/replay counters; construction reason gauges, scan/transition/cost counters, `logs/market-construction-diagnostics/session-*/samples.csv`; CSV risk report; ASM/actual-agent | scheduler remains synchronous if any semantic wrapper/barrier is absent; exact step order is available inside local wrappers; no averaging at run limit; steady state does not scan all industries per input; reasons distinguish queue/building/upgrading/uncertain states; diagnostic cap applies independently per category and retains no game objects; time does not cross mutation boundary; begun failing save callbacks are not replayed; observer-only mode returns original bytes; global intercomponent/RNG equivalence remains explicitly unproven |
+| `patch.marketScheduler` | ×1/×4/×10/×100 constant-step batches; mixed raw-float RLE runs; run-limit overflow; nested market context; all [scheduler registration bits](PATCHES.md#единый-market-scheduler) and missing-registration negatives; MilitaryBase/LionsGuardHQ/RecentUnrest wrappers; JAR-wide construction-mutator inventory; exact real-fork `AoTDConstructionSite.setAssignedWonder` wrapper plus future changed fixture; dirty/safety/forced construction scans; queue/building/upgrading/multiple/probe-failure reasons; bounded per-reason diagnostic CSV; coalesced/exact save and callback-failure policy; two periodic + six core event sources; observer-only class containing direct Market.advance | tick/batch/source counters; pending steps/runs gauges and high-water; capability mask; coalesced/context/replay counters; construction reason gauges, scan/transition/cost counters, `logs/market-construction-diagnostics/session-*/samples.csv`; CSV risk report; ASM/actual-agent | scheduler remains synchronous if any semantic wrapper/barrier is absent; exact step order is available inside local wrappers; no averaging at run limit; steady state does not scan all industries per input; reasons distinguish queue/building/upgrading/uncertain states; diagnostic cap applies independently per category and retains no game objects; time does not cross mutation boundary; begun failing save callbacks are not replayed; observer-only mode returns original bytes; global intercomponent/RNG equivalence remains explicitly unproven |
 | `patch.aotdEconomyRestoreCoordination` | real RC9 `CoreLifecyclePluginImpl.econPostSaveRestore()V`; altered call count/order/tail/exception-region fixtures; repeated transform; disabled switch; missing, throwing and linkage-failing V11 listener | patch status; unique hook immediately before sole `RETURN`; restore signal/completion/failure counters; negotiated bit 10; ASM/actual-agent | hook occurs after all restore/reapply calls, performs no market scan, and never lets callback failure escape; structural or linkage failure removes only restore coordination |
-| `patch.campaignCargoNoGlobalEconomyStep` | detached Cargo in hyperspace/system under exact vanilla, economy subclasses and exact 2.0.1-spp1 AoTD; real station/planet Cargo; unrelated `tripleStep`; changed cargo/Economy bytecode; dispatcher accept/reject/throw and missing capability | cargo transformer status; final `Economy.tripleStep/getEconomy` contract; vanilla skip, AoTD explicit-dispatch and original-call fallback counters; JFR absence of global work only on accepted paths | only the proven `fake_market` CARGO branch is eligible; exact vanilla skips all three steps and exact 2.0.1-spp1 dispatches a synthetic intent; no wrapper context exists; rejection/error/subclass/replacement retains the original virtual global call |
-| `patch.lootTransferNoGlobalEconomyStep` | vanilla/AoTD ruins and generic salvage `showLoot`; exact `LOOT` mode with generated `CargoData`; altered mode/cargo-type fixtures; dispatcher accept/reject/throw; unknown synthetic modes and replacement economies | `lootTransferVanillaStepsSkipped`, AoTD explicit-dispatch and global-fallback counters; original virtual call inventory; JFR absence of all-market work only after accepted dispatch | only the proven `fake_market + LOOT + CargoData` branch is eligible and loot is generated first; exact vanilla skips, exact 2.0.1-spp1 dispatches, and every rejected/unknown path executes the original global call without a ThreadLocal handoff |
-| `patch.planetConditionMarketOpenNoGlobalEconomyStep` | open/reopen an uninhabited condition-only planet in exact vanilla and 2.0.1-spp1 AoTD; live colony/station; accidental economy member; economy subclasses; dispatcher failure; survey and real colonization | market-open transformer status; vanilla/AoTD accepted/fallback counters; original `nextStep` inventory; JFR absence of global work only on accepted paths | only the initial step for a non-economy `planetConditionMarketOnly` market is skipped; ability/listener callbacks and `currentlyOpenMarket` publication remain; live/unknown/rejected paths fall back; `addMarket + tripleStep` during colonization is untouched |
-| `patch.vanillaMarketOpenLocalization` | open/reopen a live colony/station under exact vanilla and 2.0.1-spp1 AoTD; immediately enter Cargo; dirty local scheduler debt; intervening mutation; class/loader drift; dispatcher false/error | vanilla Economy/Reach contract properties; call-site guard and original-call inventory; vanilla token plus AoTD dispatcher/localized/fallback counters; ASM/actual-agent smoke; JFR | exact vanilla uses the proven local path and coalesces only an unchanged immediate Cargo call; exact 2.0.1-spp1 receives classified market-open/Cargo intents; every barrier/capability/identity/dispatch failure executes the original virtual global step |
-| `patch.uiMarketMutationRefresh` | exact policy setter/helper, trade, free-port and five industry branches; partial dialog/panel application; changed/missing/duplicate fixtures; commodity-constructor drift; same/different market/thread/epochs; 2.0.1-spp1 dispatch accept/reject/throw; `GLOBAL_TOPOLOGY` and missing barrier/capability; throwing transaction `getMarket/getBought/getSold`, Cargo `getStacksCopy`, stack getters, pre/post snapshots and pre/post-commit diagnostic faults | per-surface inventory; trade guard plus preserved original `doubleStep`; Throwable-region coverage of all proof reads; internal one-shot reason/scope/affected-ID context and sticky batch poison; sorted/deduplicated IDs; original mutation/step call counts and exception identity; industry atomic readiness; vanilla filtered rebuild counters; 2.0.1-spp1 dispatcher/global-fallback paths; committed-boolean probes; real-fork/future-override gates | only proven mutations localize and only changed IDs rebuild; the guard never owns fallback; every pre-commit read/diagnostic/dispatcher failure returns `false` and executes the original virtual global call exactly once, while fork or Prepatcher diagnostic failure after semantic commit is contained and leaves the boolean `true` with zero original calls; original setters/mutators execute once outside instrumentation catches; a failed pre/post read cannot be erased by a later successful mutation in the batch; exact 2.0.1-spp1 consumes/clears context once and subclass fallback cannot retain it; global topology, failed preparation, partial group, admin/queue/custom callers, old/future fork and structural drift preserve the original path |
+| `patch.campaignCargoNoGlobalEconomyStep` | detached Cargo in hyperspace/system under exact vanilla, economy subclasses and registered AoTD; real station/planet Cargo; unrelated `tripleStep`; changed cargo/Economy bytecode; dispatcher accept/reject/throw and missing capability | cargo transformer status; final `Economy.tripleStep/getEconomy` contract; vanilla skip, AoTD explicit-dispatch and original-call fallback counters; JFR absence of global work only on accepted paths | only the proven `fake_market` CARGO branch is eligible; exact vanilla skips all three steps and the registered fork dispatches a synthetic intent; no wrapper context exists; rejection/error/subclass/replacement retains the original virtual global call |
+| `patch.lootTransferNoGlobalEconomyStep` | vanilla/AoTD ruins and generic salvage `showLoot`; exact `LOOT` mode with generated `CargoData`; altered mode/cargo-type fixtures; dispatcher accept/reject/throw; unknown synthetic modes and replacement economies | `lootTransferVanillaStepsSkipped`, AoTD explicit-dispatch and global-fallback counters; original virtual call inventory; JFR absence of all-market work only after accepted dispatch | only the proven `fake_market + LOOT + CargoData` branch is eligible and loot is generated first; exact vanilla skips, the registered fork dispatches, and every rejected/unknown path executes the original global call without a ThreadLocal handoff |
+| `patch.planetConditionMarketOpenNoGlobalEconomyStep` | open/reopen an uninhabited condition-only planet in exact vanilla and registered AoTD; live colony/station; accidental economy member; economy subclasses; dispatcher failure; survey and real colonization | market-open transformer status; vanilla/AoTD accepted/fallback counters; original `nextStep` inventory; JFR absence of global work only on accepted paths | only the initial step for a non-economy `planetConditionMarketOnly` market is skipped; ability/listener callbacks and `currentlyOpenMarket` publication remain; live/unknown/rejected paths fall back; `addMarket + tripleStep` during colonization is untouched |
+| `patch.vanillaMarketOpenLocalization` | open/reopen a live colony/station under exact vanilla and registered AoTD; immediately enter Cargo with no token, a mismatched token, cold data or replaced warm data; dirty local scheduler debt; intervening mutation; class/loader drift; dispatcher false/error | vanilla Economy/Reach contract properties; call-site guard and original-call inventory; vanilla token plus AoTD dispatcher/localized/fallback counters; ASM/actual-agent smoke; JFR | exact vanilla uses the proven local path and coalesces only an unchanged immediate Cargo call, reads no commodities on token miss and leaves cold market data uninitialized; the registered fork receives classified market-open/Cargo intents; every barrier/capability/identity/dispatch failure executes the original virtual global step |
+| `patch.uiMarketMutationRefresh` | exact policy setter/helper, trade, free-port and five industry branches including shutdown with stale and reentrant state; retarget a verifiable trade guard past the price update; partial dialog/panel application; changed/missing/duplicate fixtures; commodity-constructor drift; same/different market/thread/epochs; AoTD dispatch accept/reject/throw; `GLOBAL_TOPOLOGY` and missing barrier/capability; throwing transaction `getMarket/getBought/getSold`, Cargo `getStacksCopy`, stack getters, pre/post snapshots and pre/post-commit diagnostic faults | per-surface inventory; trade guard plus preserved original `doubleStep`; Throwable-region coverage of all proof reads; internal one-shot reason/scope/affected-ID context and sticky batch poison; sorted/deduplicated IDs; original mutation/step call counts and exception identity; industry atomic readiness; vanilla filtered rebuild counters; AoTD dispatcher/global-fallback paths; committed-boolean probes; real-fork/future-override gates | both shutdown paths keep one global tripleStep without local dispatch, even with unchanged maxima; trade and composed Cargo reject continuation drift; only proven mutations localize and only changed IDs rebuild; the guard never owns fallback; every pre-commit read/diagnostic/dispatcher failure returns `false` and executes the original virtual global call exactly once, while fork or Prepatcher diagnostic failure after semantic commit is contained and leaves the boolean `true` with zero original calls; original setters/mutators execute once outside instrumentation catches; a failed pre/post read cannot be erased by a later successful mutation in the batch; the registered fork consumes/clears context once and subclass fallback cannot retain it; global topology, failed preparation, partial group, admin/queue/custom callers, incompatible bridge and structural drift preserve the original path |
 | `patch.commandTabNoGlobalEconomyStep` | load exact Command/Colonies constructor; open the tab repeatedly; mutate terminal call/descriptor/return anchor fixtures; process already-patched bytes | per-class status property, raw/patched `tripleStep` count, ownership marker, ASM verifier and actual-javaagent class-load smoke | exact constructor loses only its unique terminal global chain; all other instructions remain ordered; disabled/mismatched/already-owned cases are isolated and deterministic |
 | `patch.commodityDetailNoGlobalEconomyStep` | open current commodity detail for legal/illegal commodities; structurally test V2 and legacy independently; mutate first post-step local/load anchor; repeated transform | separate V2/legacy status properties, raw/patched call inventory, marker/idempotency and ASM verifier | both exact constructors retain market/faction initialization and lose only the global chain; a changed/dormant legacy class cannot suppress the current V2 patch, and vice versa |
 | `patch.marketDefensesNoGlobalEconomyStep` | vanilla market plus real Nexerelin 0.12.1d `ExerelinCore.jar`; market with/without station, interaction fleet and disrupted defenses; child mod loader plus bootstrap/unrelated-loader rejection; mutate market-null branch/join, captured-state ordering and future Nex superclass; repeated transform | separate vanilla/Nex status properties, call-order indices for interaction/station/state versus `tripleStep`, raw/patched call inventory, marker/idempotency, ASM verifier and actual-javaagent child-loader load | each owner-local global call is removed only when all defense inputs are proven captured before it; local option/fleet/station and Nex invasion/responder logic remains byte-for-byte; absent Nex, changed shape or loader mismatch retains the original call without modifying `ExerelinCore.jar` |
@@ -524,25 +491,26 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 Required gates:
 
 - repeat-transform idempotence;
-- bridge schema V11 / required capability mask `0x5ff` and optional full mask `0x7ff`;
-- exact-current registration matrix: safe profile still returns exactly `0x5ff`, enabled optional
-  mutation refresh returns `0x7ff`, while old forks including 1.0.14-spp13, future identifiers, wrong declared mask and
-  missing callbacks return `0` with a reason-specific rejection status;
-- bridge-transform negatives for V10, future V12 and malformed current V11, proving that no legacy
-  schema or partial current shape is rewritten;
-- exact detached-Cargo/LOOT call-site guards, final vanilla `Economy.tripleStep/getEconomy` contract, exact-vanilla skip, 2.0.1-spp1 explicit dispatch, subclass/rejection/error fallback, idempotence and changed-body fail-closed fixtures;
+- vary only the fork version label on a valid [V11 bridge](COMPATIBILITY.md#aotd-scheduler-fork).
+  Registration and repeat registration must still return `0x5ff` in safe and `0x7ff` with mutation
+  refresh enabled. Verify the reported label;
+- verify zero capabilities and a specific reason for wrong mod ID or declared mask, missing
+  callbacks, incompatible loaders or an unavailable required capability;
+- reject V10, V12 and malformed V11 bridges before rewriting, including missing or incorrectly
+  typed `FORK_VERSION` fields. A familiar version label must never bypass structural checks;
+- exact detached-Cargo/LOOT call-site guards, final vanilla `Economy.tripleStep/getEconomy` contract, exact-vanilla skip, explicit dispatch to the registered fork, subclass/rejection/error fallback, idempotence and changed-body fail-closed fixtures;
 - exact RC9 `econPostSaveRestore()V` order/tail proof, idempotency, changed-shape negatives and
   fail-open listener/linkage behavior with no core market scan;
 - real-fork structural proof that supply/demand preparation retains one ordered industry snapshot
   and does not re-resolve every entry through `Market.getIndustry(id)`;
-- actual-fork XStream 1.4.10 round-trip of `2.0.1-spp1` `AoTDSupplyDemandData` proving that
+- actual-fork XStream 1.4.10 round-trip of `AoTDSupplyDemandData` proving that
   derived per-industry cache contents/references are omitted while aggregates and persistent
   gameplay modifiers survive;
 - manual real-campaign save/load smoke with population industry first and a later unavailable
   industry; it must confirm structural-only restore, one coalesced scheduler revision, `NOT_READY`
   generation invariants, visible calculation-script failures, and successful/failed-save recovery;
 - real-fork proof that `AoTDEconomy.nextStep/doubleStep/tripleStep` and `AoTDReachEconomy.nextStep` are always global, `doubleStep`/`tripleStep` retain two/three-step multiplicity, and the single dispatcher is public/final and accepts only classified intents;
-- future fork/version/override negative fixtures proving that an unreviewed implementation cannot receive local dispatch semantics;
+- negative fixtures for incompatible bridge methods and unreviewed overrides that must retain the global step;
 - Local Resources one-call snapshot, read-only AoTD peek and unknown-subclass raw fallback;
 - exercise the V11 commodity ABI through the actual agent with an empty base stat. Check zero
   deliveries across idle frames and audit boundaries, one bind query, one delivery per active
@@ -556,8 +524,7 @@ Required gates:
 
 Required gates:
 
-- bridge capability masks `0x5ff` required (including explicit UI dispatch and restore
-  coordination) and `0x7ff` with the optional market-mutation refresh;
+- verify the [production profile](#aotd-production-profile) before exercising live capability changes;
 - no static strong `Class`, `Method`, `ClassLoader`, campaign-object or mod-instance dispatch cache;
 - direct `publishRuntimeEpoch(JJ)` transformation;
 - loader-neutral market-state reset on epoch publication;
@@ -568,3 +535,29 @@ Required gates:
 - stale price/trade ticket rejection with identical market identity;
 - pre-epoch serialized task safe drop;
 - save-failure barrier release.
+
+## Проверка состава планов RC10
+
+Для [подготавливаемого выбора](COMPATIBILITY.md#выбор-компонентов-rc10) повторить проверки
+с холодным и прогретым кэшем, включая смену профиля и изменение байткода до входа в агент.
+На неизменённых совместимых JAR сохранить полное покрытие профиля. Уменьшение маски на
+таком входе считается дефектом. Отдельно воспроизвести на изменённых входах следующие случаи.
+
+| Вход | Ожидаемый результат |
+|---|---|
+| Карта, запрос 3. По очереди отсутствуют или неоднозначны вызов Intel, проверка попадания, общий класс | Маски 2, 1, 0 соответственно. Во всех случаях отдельно проверяется `EventsPanel`. |
+| Слушатели, запрос 3. Повреждён метод перестроения индекса либо общая граница восстановления | В первом случае 2, во втором 0. Независимые правки `CampaignEngine` сохраняются. |
+| Прыжки, запрос 3. Изменена только ветвь истечения плана либо утрачен отбор назначения | Маски 1 и 0. При потере отдельного уведомления топологии индекс не становится готовым. Запрос 2 не включает отбор автоматически. |
+| `Economy`, запрос 7. По одному недоступны снимки, кэш расположения или источник шагов | При независимом доказательстве остальных участков получаются 6, 5, 3. При 6 проверить обычный вариант кэша. |
+| `Market`, запрос 15. По одному недоступны снимки, цикл товаров, наблюдение или граница планировщика | При сохранных остальных контрактах получаются 14, 13, 11, 7. Отдельно прогнать все запросы 1–15 для `Market` и 1–7 для `Economy`. |
+| Сохранение, запрос 3. Недоступно только обслуживание, только регистрация погашения долга либо весь метод | Маски 2, 1, 0. В первом случае погашение выполняется первым. Отдельно испортить только выделение выходного буфера и получить оба барьера. |
+| Presentation, недоступен один вызов индикатора выбора при сохранных остальных компонентах класса | Исключён компонент индикатора. Последующий structural-проход принимает точные оставшиеся хуки. Без общего протокола кадра объединение вызовов не работает. |
+
+Для каждой недостающей [регистрации планировщика](COMPATIBILITY.md#контракт-единого-market-scheduler)
+проверить синхронное выполнение без накопления долга. При полной регистрации проверить доставку
+до сериализации. Отдельно подтвердить, что потеря наблюдения сама по себе не отключает планировщик.
+
+Сверить запрос, причины исключений, фактическую маску, точные вызовы и постусловия после
+сериализации. Повторный проход не меняет байты. При пустом составе нет нового маркера.
+Повредить маску, оставить чужой хук, нарушить итоговое постусловие и воспроизвести конфликт
+порядка. Ни один случай не должен превращаться в успех с уменьшенной маской.

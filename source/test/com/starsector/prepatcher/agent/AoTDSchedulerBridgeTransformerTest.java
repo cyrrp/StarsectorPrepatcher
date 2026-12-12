@@ -80,6 +80,30 @@ public final class AoTDSchedulerBridgeTransformerTest {
           "bridge patched across unrelated sibling loaders");
       require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain, patched) == null,
           "repeated transformation was not idempotent");
+      require("ALREADY_PATCHED".equals(System.getProperty("starsector.prepatcher.aotdBridgePatch")),
+          "intact repeated bridge did not verify");
+      ClassNode privateSchema = new ClassNode();
+      new ClassReader(original).accept(privateSchema, 0);
+      privateSchema.fields.stream().filter(f -> f.name.equals("BRIDGE_SCHEMA")).findFirst().orElseThrow().access =
+          Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL;
+      ClassWriter schemaWriter = new ClassWriter(0);
+      privateSchema.accept(schemaWriter);
+      require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain,
+          schemaWriter.toByteArray()) == null
+          && "UNSUPPORTED_CONTRACT".equals(System.getProperty("starsector.prepatcher.aotdBridgePatch")),
+          "private V11 schema field accepted");
+      ClassNode brokenCallback = new ClassNode();
+      new ClassReader(patched).accept(brokenCallback, 0);
+      MethodNode callback = brokenCallback.methods.stream().filter(m -> m.name.equals("setCommodityTemporalWorkActive"))
+          .findFirst().orElseThrow();
+      callback.instructions.clear();
+      callback.instructions.add(new InsnNode(Opcodes.RETURN));
+      ClassWriter bodyWriter = new ClassWriter(0);
+      brokenCallback.accept(bodyWriter);
+      require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain,
+          bodyWriter.toByteArray()) == null
+          && "SKIPPED_ERROR".equals(System.getProperty("starsector.prepatcher.aotdBridgePatch")),
+          "damaged marked V11 bridge accepted");
       require(transformer.transform(modLoader, AoTDSchedulerBridgeTransformer.TARGET, null, domain,
           withBridgeContract(original, 10, "AOTD_SCHEDULER_BRIDGE_V10")) == null, "obsolete V10 bridge was transformed");
       require("UNSUPPORTED_CONTRACT".equals(System.getProperty("starsector.prepatcher.aotdBridgePatch")),

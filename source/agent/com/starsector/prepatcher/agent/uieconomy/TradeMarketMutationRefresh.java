@@ -11,12 +11,18 @@ import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
+import org.objectweb.asm.tree.analysis.Frame;
+import org.objectweb.asm.tree.analysis.SourceValue;
 
-import java.util.ArrayList;
 import java.util.List;
 
+import static com.starsector.prepatcher.agent.bytecode.Allocations.allocationPair;
 import static com.starsector.prepatcher.agent.bytecode.Contract.*;
+import static com.starsector.prepatcher.agent.bytecode.Flow.*;
+import static com.starsector.prepatcher.agent.bytecode.Queries.calls;
 import static com.starsector.prepatcher.agent.bytecode.Queries.instructionIndex;
+import static com.starsector.prepatcher.agent.bytecode.Queries.nextMeaningful;
+import static com.starsector.prepatcher.agent.bytecode.Queries.previousMeaningful;
 import com.starsector.prepatcher.agent.patch.Match;
 import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
@@ -28,7 +34,6 @@ import com.starsector.prepatcher.agent.patch.StructuredPatch;
  * inspection or the targeted refresh cannot be proven safe.
  */
 final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMutationRefresh.Plan> {
-  private static final String TARGET = "com/fs/starfarer/campaign/ui/o0OO";
   private static final String METHOD = "confirmTransaction";
   private static final String METHOD_DESC = "()V";
   private static final String MARKET = "com/fs/starfarer/campaign/econ/Market";
@@ -36,34 +41,29 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
   private static final String ECONOMY_API = "com/fs/starfarer/api/campaign/econ/EconomyAPI";
   private static final String TRANSACTION = "com/fs/starfarer/api/campaign/PlayerMarketTransaction";
   private static final String RUNTIME = "com/fs/starfarer/api/StarsectorPrepatcherUiEconomyRuntime";
-  private static final String MARKET_FIELD = "öõõ000";
+  private static final String TRANSACTION_CTOR = "(L" + MARKET_API + ";Lcom/fs/starfarer/api/campaign/econ/SubmarketAPI;"
+      + "Lcom/fs/starfarer/api/campaign/CampaignUIAPI$CoreUITradeMode;)V";
   private static final String MARKET_DESC = "L" + MARKET + ";";
   private static final String GUARD = "shouldHandleTradeMarketMutationEconomyStep";
   private static final String GUARD_DESC = "(L" + ECONOMY_API + ";L" + MARKET_API + ";L" + TRANSACTION + ";)Z";
-  private static final String MARKER = "spp$patched$tradeMarketMutationRefresh";
+  static final String MARKER = "spp$patched$tradeMarketMutationRefresh";
   private static final String MARKER_VALUE = "StarsectorPrepatcher:trade-market-mutation-refresh-v2";
   private static final String PREPARE = "prepareTradeMarketMutation";
   private static final String PREPARE_DESC = "(L" + MARKET_API + ";)V";
-  private static final String TRADE_UI = "com/fs/starfarer/campaign/ui/o0OO";
   private static final String TW_CONFIRM = "twConfirm";
 
   record Plan(MethodNode method, MethodInsnNode twConfirm, MethodInsnNode doubleStep, String marketField,
-      List<FieldNode> classFields) {
+      VarInsnNode transactionStore, List<FieldNode> classFields) {
   }
 
   @Override
   public Match<Plan> match(ClassNode node) {
-    String marketField = requireMarketFieldName(node);
-    FieldNode marker = field(node, MARKER);
-    if (marker != null) {
-      requireMarker(marker);
-      requirePatchedShape(node, marketField);
+    boolean patched = field(node, MARKER) != null;
+    Plan plan = requireShape(node, patched);
+    if (patched) {
       return Match.alreadyApplied("trade market-mutation refresh postcondition matches");
     }
-    requireOriginalShape(node, marketField);
-    MethodNode method = requireMethod(node, METHOD, METHOD_DESC);
-    return Match.plan(new Plan(method, uniqueCall(method, TRADE_UI, TW_CONFIRM, "()V"),
-        uniqueCall(method, ECONOMY_API, "doubleStep", "()V"), marketField, node.fields));
+    return Match.plan(plan);
   }
 
   @Override
@@ -73,7 +73,7 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
 
     InsnList prepare = new InsnList();
     prepare.add(new VarInsnNode(Opcodes.ALOAD, 0));
-    prepare.add(new FieldInsnNode(Opcodes.GETFIELD, TARGET, marketField, MARKET_DESC));
+    prepare.add(new FieldInsnNode(Opcodes.GETFIELD, plan.twConfirm().owner, marketField, MARKET_DESC));
     prepare.add(new MethodInsnNode(Opcodes.INVOKESTATIC, RUNTIME, PREPARE, PREPARE_DESC, false));
     method.instructions.insertBefore(plan.twConfirm(), prepare);
 
@@ -84,8 +84,8 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
     guard.add(new VarInsnNode(Opcodes.ASTORE, economyLocal));
     guard.add(new VarInsnNode(Opcodes.ALOAD, economyLocal));
     guard.add(new VarInsnNode(Opcodes.ALOAD, 0));
-    guard.add(new FieldInsnNode(Opcodes.GETFIELD, TARGET, marketField, MARKET_DESC));
-    guard.add(new VarInsnNode(Opcodes.ALOAD, 1));
+    guard.add(new FieldInsnNode(Opcodes.GETFIELD, plan.twConfirm().owner, marketField, MARKET_DESC));
+    guard.add(new VarInsnNode(Opcodes.ALOAD, plan.transactionStore().var));
     guard.add(new MethodInsnNode(Opcodes.INVOKESTATIC, RUNTIME, GUARD, GUARD_DESC, false));
     guard.add(new JumpInsnNode(Opcodes.IFNE, afterStep));
     guard.add(new VarInsnNode(Opcodes.ALOAD, economyLocal));
@@ -104,12 +104,14 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
 
   @Override
   public void verify(Plan plan, ClassNode node) {
-    requirePatchedShape(node, plan.marketField());
+    Plan current = requireShape(node, true);
+    if (!plan.twConfirm().owner.equals(node.name) || !plan.marketField().equals(current.marketField())
+        || plan.transactionStore().var != current.transactionStore().var) {
+      throw mismatch("trade market identity changed during transformation");
+    }
   }
 
-  private static void requireOriginalShape(ClassNode node, String marketField) {
-    if (field(node, MARKER) != null) { throw mismatch("unexpected patch marker"); }
-    requireResolvedMarketField(node, marketField);
+  private static Plan requireShape(ClassNode node, boolean patched) {
     MethodNode method = requireMethod(node, METHOD, METHOD_DESC);
     if ((method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
       throw mismatch("confirmTransaction is not concrete instance method");
@@ -117,21 +119,10 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
     if (method.tryCatchBlocks != null && !method.tryCatchBlocks.isEmpty()) {
       throw mismatch("confirmTransaction gained exception regions");
     }
-    requireCount("EconomyAPI.doubleStep", calls(method, ECONOMY_API, "doubleStep", "()V").size(), 1);
-    requireCount("twConfirm", calls(method, TRADE_UI, TW_CONFIRM, "()V").size(), 1);
-    requireCount("transaction construction",
-        calls(method, TRANSACTION, "<init>",
-            "(L" + MARKET_API + ";" + "Lcom/fs/starfarer/api/campaign/econ/SubmarketAPI;"
-                + "Lcom/fs/starfarer/api/campaign/CampaignUIAPI$CoreUITradeMode;)V")
-            .size(),
-        1);
-    requireCount("transaction report", calls(method, "com/fs/starfarer/campaign/CampaignEngine",
-        "reportPlayerMarketTransaction", "(L" + TRANSACTION + ";)V").size(), 1);
-    requireCount("Market.updatePriceMult", calls(method, MARKET, "updatePriceMult", "()V").size(), 1);
-    if (!hasAloadImmediatelyBeforeTransactionReport(method, 1)) {
-      throw mismatch("PlayerMarketTransaction local slot changed");
-    }
-    MethodInsnNode twConfirm = uniqueCall(method, TRADE_UI, TW_CONFIRM, "()V");
+    requireCount("trade preparation hooks", calls(method, -1, RUNTIME, PREPARE, null).size(), patched ? 1 : 0);
+    requireCount("trade guard hooks", calls(method, -1, RUNTIME, GUARD, null).size(), patched ? 1 : 0);
+    MethodInsnNode constructor = uniqueCall(method, TRANSACTION, "<init>", TRANSACTION_CTOR);
+    MethodInsnNode twConfirm = uniqueCall(method, node.name, TW_CONFIRM, "()V");
     MethodInsnNode report = uniqueCall(method, "com/fs/starfarer/campaign/CampaignEngine",
         "reportPlayerMarketTransaction", "(L" + TRANSACTION + ";)V");
     MethodInsnNode doubleStep = uniqueCall(method, ECONOMY_API, "doubleStep", "()V");
@@ -144,52 +135,89 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
         && instructionIndex(method, doubleStep) < instructionIndex(method, price))) {
       throw mismatch("twConfirm/report/doubleStep/updatePriceMult order changed");
     }
-  }
-
-  private static boolean hasAloadImmediatelyBeforeTransactionReport(MethodNode method, int expectedLocal) {
-    for (AbstractInsnNode instruction : method.instructions) {
-      if (!(instruction instanceof MethodInsnNode call)
-          || !"com/fs/starfarer/campaign/CampaignEngine".equals(call.owner)
-          || !"reportPlayerMarketTransaction".equals(call.name)) {
-        continue;
-      }
-      AbstractInsnNode previous = previousMeaningful(instruction);
-      return previous instanceof VarInsnNode load && load.getOpcode() == Opcodes.ALOAD && load.var == expectedLocal;
+    // Resolve both vanilla uses from the incoming bytes, including any earlier member name repair.
+    Frame<SourceValue>[] frames = sourceFrames(node.name, method);
+    String market = requireThisMarket(node, method, frames, argumentSource(method, constructor, frames, 0));
+    if (!market.equals(requireThisMarket(node, method, frames, receiverSource(method, price, frames)))) {
+      throw mismatch("trade transaction and price update use different market fields");
     }
-    return false;
+    requireMarketField(node, market);
+    VarInsnNode store = requireTransactionStore(method, frames, constructor);
+    requireTransactionArgument(method, frames, report, 0, store);
+    if (!soleSource(frameBefore(method, doubleStep, frames).getLocal(store.var), store)) {
+      throw mismatch("reported trade transaction changed before doubleStep");
+    }
+    Plan plan = new Plan(method, twConfirm, doubleStep, market, store, node.fields);
+    if (patched) requirePatchedShape(node, plan, frames);
+    return plan;
   }
 
-  private static void requirePatchedShape(ClassNode node, String marketField) {
-    requireResolvedMarketField(node, marketField);
-    FieldNode marker = field(node, MARKER);
-    requireMarker(marker);
-    MethodNode method = requireMethod(node, METHOD, METHOD_DESC);
-    requireCount("preserved EconomyAPI.doubleStep", calls(method, ECONOMY_API, "doubleStep", "()V").size(), 1);
-    requireCount("runtime trade guard", calls(method, RUNTIME, GUARD, GUARD_DESC).size(), 1);
-    requireCount("runtime trade pre-mutation barrier", calls(method, RUNTIME, PREPARE, PREPARE_DESC).size(), 1);
-    requireCount("twConfirm", calls(method, TRADE_UI, TW_CONFIRM, "()V").size(), 1);
-    requireCount("Market.updatePriceMult", calls(method, MARKET, "updatePriceMult", "()V").size(), 1);
+  private static String requireThisMarket(ClassNode node, MethodNode method, Frame<SourceValue>[] frames,
+      SourceValue value) {
+    FieldInsnNode read = requireSourceField(value, Opcodes.GETFIELD, node.name, MARKET_DESC, "trade market");
+    Frame<SourceValue> frame = frameBefore(method, read, frames);
+    if (!sourceIsLocal(frame.getStack(frame.getStackSize() - 1), Opcodes.ALOAD, 0)) {
+      throw mismatch("trade market receiver is not this");
+    }
+    return read.name;
+  }
 
+  private static VarInsnNode requireTransactionStore(MethodNode method, Frame<SourceValue>[] frames,
+      MethodInsnNode constructor) {
+    if (constructor.getOpcode() != Opcodes.INVOKESPECIAL
+        || !(nextMeaningful(constructor) instanceof VarInsnNode store) || store.getOpcode() != Opcodes.ASTORE) {
+      throw mismatch("trade transaction is not stored immediately after construction");
+    }
+    var allocation = allocationPair(method, constructor, frames, TRANSACTION, "trade transaction");
+    // SourceInterpreter attributes both stack copies to DUP. Prove what DUP consumed as well.
+    Frame<SourceValue> beforeDup = frameBefore(method, allocation.duplicate(), frames);
+    Frame<SourceValue> beforeStore = frameBefore(method, store, frames);
+    if (!soleSource(beforeDup.getStack(beforeDup.getStackSize() - 1), allocation.allocation())
+        || !soleSource(receiverSource(method, constructor, frames), allocation.duplicate())
+        || !soleSource(beforeStore.getStack(beforeStore.getStackSize() - 1), allocation.duplicate())) {
+      throw mismatch("trade transaction store does not own the constructed instance");
+    }
+    return store;
+  }
+
+  private static void requireTransactionArgument(MethodNode method, Frame<SourceValue>[] frames,
+      MethodInsnNode call, int index, VarInsnNode store) {
+    if (!(previousMeaningful(call) instanceof VarInsnNode load) || load.getOpcode() != Opcodes.ALOAD
+        || load.var != store.var || !soleSource(argumentSource(method, call, frames, index), load)
+        || !soleSource(frameBefore(method, load, frames).getLocal(load.var), store)) {
+      throw mismatch(call.name + " does not receive the constructed trade transaction");
+    }
+  }
+
+  private static boolean soleSource(SourceValue value, AbstractInsnNode instruction) {
+    return value.insns.size() == 1 && value.insns.contains(instruction);
+  }
+
+  private static void requirePatchedShape(ClassNode node, Plan plan, Frame<SourceValue>[] frames) {
+    requireMarker(field(node, MARKER));
+    MethodNode method = plan.method();
+    String marketField = plan.marketField();
     MethodInsnNode prepare = uniqueCall(method, RUNTIME, PREPARE, PREPARE_DESC);
-    MethodInsnNode twConfirm = uniqueCall(method, TRADE_UI, TW_CONFIRM, "()V");
-    if (nextMeaningful(prepare) != twConfirm) { throw mismatch("trade barrier is not immediately before twConfirm"); }
+    if (nextMeaningful(prepare) != plan.twConfirm()) {
+      throw mismatch("trade barrier is not immediately before twConfirm");
+    }
     AbstractInsnNode marketReadInsn = previousMeaningful(prepare);
     AbstractInsnNode thisLoadInsn = previousMeaningful(marketReadInsn);
     if (!(marketReadInsn instanceof FieldInsnNode marketRead) || marketRead.getOpcode() != Opcodes.GETFIELD
-        || !TARGET.equals(marketRead.owner) || !marketField.equals(marketRead.name)
+        || !node.name.equals(marketRead.owner) || !marketField.equals(marketRead.name)
         || !MARKET_DESC.equals(marketRead.desc) || !(thisLoadInsn instanceof VarInsnNode thisLoad)
         || thisLoad.getOpcode() != Opcodes.ALOAD || thisLoad.var != 0) {
       throw mismatch("trade barrier market identity arguments changed");
     }
 
     MethodInsnNode guard = uniqueCall(method, RUNTIME, GUARD, GUARD_DESC);
+    requireTransactionArgument(method, frames, guard, 2, plan.transactionStore());
     AbstractInsnNode transactionLoadInsn = previousMeaningful(guard);
     marketReadInsn = previousMeaningful(transactionLoadInsn);
     thisLoadInsn = previousMeaningful(marketReadInsn);
     AbstractInsnNode economyLoadInsn = previousMeaningful(thisLoadInsn);
-    if (!(transactionLoadInsn instanceof VarInsnNode transactionLoad) || transactionLoad.getOpcode() != Opcodes.ALOAD
-        || transactionLoad.var != 1 || !(marketReadInsn instanceof FieldInsnNode guardMarketRead)
-        || guardMarketRead.getOpcode() != Opcodes.GETFIELD || !TARGET.equals(guardMarketRead.owner)
+    if (!(marketReadInsn instanceof FieldInsnNode guardMarketRead)
+        || guardMarketRead.getOpcode() != Opcodes.GETFIELD || !node.name.equals(guardMarketRead.owner)
         || !marketField.equals(guardMarketRead.name) || !MARKET_DESC.equals(guardMarketRead.desc)
         || !(thisLoadInsn instanceof VarInsnNode guardThisLoad) || guardThisLoad.getOpcode() != Opcodes.ALOAD
         || guardThisLoad.var != 0 || !(economyLoadInsn instanceof VarInsnNode economyLoad)
@@ -200,55 +228,20 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
     if (!(branchInsn instanceof JumpInsnNode branch) || branch.getOpcode() != Opcodes.IFNE) {
       throw mismatch("trade guard branch changed");
     }
-    MethodInsnNode fallback = uniqueCall(method, ECONOMY_API, "doubleStep", "()V");
+    MethodInsnNode fallback = plan.doubleStep();
     AbstractInsnNode fallbackReceiverInsn = previousMeaningful(fallback);
     if (!(fallbackReceiverInsn instanceof VarInsnNode fallbackReceiver) || fallbackReceiver.getOpcode() != Opcodes.ALOAD
         || fallbackReceiver.var != economyLoad.var
-        || instructionIndex(method, branchInsn) >= instructionIndex(method, fallback)
-        || instructionIndex(method, fallback) >= instructionIndex(method, branch.label)) {
+        || nextMeaningful(branch) != fallbackReceiver
+        || nextMeaningful(fallback) == null || nextMeaningful(branch.label) != nextMeaningful(fallback)) {
       throw mismatch("trade global fallback receiver/branch changed");
     }
   }
 
-  private static AbstractInsnNode previousMeaningful(AbstractInsnNode node) {
-    AbstractInsnNode current = node.getPrevious();
-    while (current != null && current.getOpcode() < 0) current = current.getPrevious();
-    return current;
-  }
-
-  private static AbstractInsnNode nextMeaningful(AbstractInsnNode node) {
-    AbstractInsnNode current = node.getNext();
-    while (current != null && current.getOpcode() < 0) current = current.getNext();
-    return current;
-  }
-
-
-  private static List<MethodInsnNode> calls(MethodNode method, String owner, String name, String desc) {
-    ArrayList<MethodInsnNode> result = new ArrayList<>();
-    for (AbstractInsnNode instruction : method.instructions) {
-      if (instruction instanceof MethodInsnNode call && owner.equals(call.owner) && name.equals(call.name)
-          && desc.equals(call.desc)) {
-        result.add(call);
-      }
-    }
-    return result;
-  }
-
   private static MethodInsnNode uniqueCall(MethodNode method, String owner, String name, String desc) {
-    List<MethodInsnNode> result = calls(method, owner, name, desc);
+    List<MethodInsnNode> result = calls(method, -1, owner, name, desc);
     requireCount(owner + "." + name, result.size(), 1);
     return result.get(0);
-  }
-
-  private static MethodNode requireMethod(ClassNode node, String name, String desc) {
-    MethodNode result = null;
-    for (MethodNode method : node.methods) {
-      if (!name.equals(method.name) || !desc.equals(method.desc)) continue;
-      if (result != null) throw mismatch("duplicate method " + name + desc);
-      result = method;
-    }
-    if (result == null) throw mismatch("missing method " + name + desc);
-    return result;
   }
 
   private static FieldNode field(ClassNode node, String name) {
@@ -256,10 +249,10 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
     return null;
   }
 
-  private static String requireMarketFieldName(ClassNode node) {
+  private static void requireMarketField(ClassNode node, String name) {
     FieldNode match = null;
     for (FieldNode candidate : node.fields) {
-      if (!MARKET_FIELD.equals(candidate.name)) {
+      if (!name.equals(candidate.name)) {
         continue;
       }
       if (match != null) { throw mismatch("duplicate market field"); }
@@ -269,12 +262,6 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
     if (!MARKET_DESC.equals(match.desc) || (match.access & Opcodes.ACC_STATIC) != 0) {
       throw mismatch("exact market field changed");
     }
-    return match.name;
-  }
-
-  private static void requireResolvedMarketField(ClassNode node, String name) {
-    String resolved = requireMarketFieldName(node);
-    if (!resolved.equals(name)) { throw mismatch("market field changed during transformation"); }
   }
 
   private static void requireMarker(FieldNode marker) {
@@ -283,9 +270,5 @@ final class TradeMarketMutationRefresh implements StructuredPatch<TradeMarketMut
             | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC)) {
       throw mismatch("patch marker changed");
     }
-  }
-
-  private static void requireCount(String label, int actual, int expected) {
-    if (actual != expected) { throw mismatch(label + " count changed: expected " + expected + ", found " + actual); }
   }
 }

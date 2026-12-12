@@ -9,7 +9,7 @@ import java.lang.reflect.Field;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Actual-fork/XStream 1.4.10 round-trip gate for AoTD 2.0.1-spp1 derived state. */
+/** Actual-fork/XStream 1.4.10 round-trip gate for AoTD V11 derived state. */
 public final class AoTDSupplyDemandXStreamMigrationTest {
   private static final String DATA_CLASS = "data.kaysaar.aotd.tot.scripts.commoditydata.AoTDSupplyDemandData";
 
@@ -56,10 +56,10 @@ public final class AoTDSupplyDemandXStreamMigrationTest {
     require(intField(dataType, roundTripped, "supply") == 17 && intField(dataType, roundTripped, "demand") == 9
         && intField(dataType, roundTripped, "available") == 6, "new-save round trip changed persistent aggregates");
     assertTemporaryModifier((MutableStatWithTempMods) field(dataType, "additionalProduction").get(roundTripped),
-        "persistent-temp", 8f, "2.0.1-spp1 round trip");
+        "persistent-temp", 8f, "V11 round trip");
 
     System.out.println("OK actual-fork AoTDSupplyDemandData XStream " + xstreamVersion
-        + " 2.0.1-spp1-round-trip xmlBytes=" + newXml.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        + " V11-round-trip xmlBytes=" + newXml.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
   }
 
   private static XStream xstream(ClassLoader loader) {

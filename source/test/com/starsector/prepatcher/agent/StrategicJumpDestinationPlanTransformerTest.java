@@ -125,8 +125,7 @@ public final class StrategicJumpDestinationPlanTransformerTest {
     require("SKIPPED_STRUCTURAL".equals(System.getProperty(STATUS_KEY)),
         "changed multiplier did not report SKIPPED_STRUCTURAL");
 
-    // A broken index-member surface rejects the whole plan symmetrically: the
-    // first member must not survive without the index member.
+    // The expiry branch belongs only to the index. The first member remains independent.
     ClassNode malformed = read(original);
     MethodNode update = method(malformed, "updateJumpPlanTo", UPDATE_DESC);
     AbstractInsnNode zero = null;
@@ -145,10 +144,12 @@ public final class StrategicJumpDestinationPlanTransformerTest {
     require(zero != null, "JumpPlan expiry fixture missing");
     update.instructions.set(zero, new InsnNode(Opcodes.FCONST_1));
 
-    require(transform(config, write(malformed)) == null,
-        "broken index-member surface left the destination-first member applied");
-    require("SKIPPED_STRUCTURAL".equals(System.getProperty(STATUS_KEY)),
-        "broken index-member surface did not report SKIPPED_STRUCTURAL");
+    byte[] result = transform(config, write(malformed));
+    require(result != null, "changed expiry blocked the independently valid destination-first member");
+    assertPatchedState(result, 1);
+    verifyBytecode(result);
+    require(transform(config, result) == null && "ALREADY_APPLIED".equals(System.getProperty(STATUS_KEY)),
+        "destination-first did not revalidate when expiry was unavailable");
   }
 
   private static void assertForeignAndTamperedStates(PrepatcherConfig config, byte[] patched) {

@@ -72,21 +72,6 @@ public final class StarsectorPrepatcherHooks {
     }
     throw new NoSuchMethodException(type.getName() + "." + name);
   }
-  static Field findUniqueFieldByTypeName(Class<?> type, String fieldTypeName, String label)
-      throws NoSuchFieldException {
-    Field result = null;
-    Class<?> current = type;
-    while (current != null) {
-      for (Field field : current.getDeclaredFields()) {
-        if (!field.getType().getName().equals(fieldTypeName)) continue;
-        if (result != null) { throw new NoSuchFieldException("Ambiguous " + label + " in " + type.getName()); }
-        result = field;
-      }
-      current = current.getSuperclass();
-    }
-    if (result == null) throw new NoSuchFieldException(label + " in " + type.getName());
-    return result;
-  }
   static Field findField(Class<?> type, String name) throws NoSuchFieldException {
     Class<?> current = type;
     while (current != null) {
@@ -331,9 +316,6 @@ public final class StarsectorPrepatcherHooks {
 
   // StarsectorPrepatcherMapRuntime
 
-  public static SectorEntityToken hitTestCached(Object handler, float x, float y, float radius) {
-    return StarsectorPrepatcherMapRuntime.hitTestCached(handler, x, y, radius);
-  }
   public static void updateSystemNebulasCached(Object owner, List systemNebulas, List constellationLabels,
       List nebulaStars) {
     StarsectorPrepatcherMapRuntime.updateSystemNebulasCached(owner, systemNebulas, constellationLabels, nebulaStars);

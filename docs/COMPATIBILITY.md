@@ -15,7 +15,7 @@ hyperspace-патчи из `starfarer.api.jar` и `starfarer_obf.jar`, неза�
 
 ## Classloader-архитектура и Faster Rendering
 
-Prepatcher 0.19.1 supports Starsector 0.98.5a-RC9 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
+Prepatcher 0.20.0 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
 
 - `JAVA17_STANDARD` uses normal instrumentation on Java 17–26.
 - `JAVA27_STANDARD` covers vanilla Java 27+, including Java 28. Before patch matching it repairs illegal dotted obfuscator member names in game classes. The replacement preserves UTF-8 length and declaration/reference agreement.
@@ -69,18 +69,31 @@ target, который вызывает typed runtime, loader должен бы�
 
 В `sound.Sound` патч `patch.startupLogAggregation` удаляет сопоставленный pure-INFO блок inline. Для этого участка достаточно structural marker и точного числа sites. В поставляемых профилях патч отключён.
 
+## Кэш привязок RC10
+
+Кэш создаётся при первом запуске и хранится в одном локальном файле. Архив мода поставляется
+без него. При обновлении поверх старой установки агент проверяет оставшийся файл по обычным
+правилам при старте в `premain`. В ключ входят
+содержимое каждого источника, из которого поиск получает байткод, его роль и порядок разрешения,
+реализация правил поиска и формат записи. Для проверки содержимого используется SHA-256.
+Это ключ повторного использования результата. Новая контрольная сумма запускает обычный поиск
+по установленным файлам Windows или Linux.
+
+Сохраняются имена, дескрипторы и определённые по байткоду причины отсутствия привязок.
+Текущий профиль выбирает компоненты заново при каждом запуске. Ошибка чтения игрового источника
+требует диагностики и исключает повторное использование результата для этого источника.
+Отсутствующий, повреждённый или устаревший кэш пересчитывается автоматически. Новый снимок
+публикуется атомарно из временного файла в том же каталоге. При невозможности записи текущий
+процесс использует найденные в памяти привязки. Загрузка класса по-прежнему проверяет точки
+патча в байтах, полученных после предыдущего агента.
+
 ## Native game namespaces
 
-Windows 0.98.5a-RC9 is canonical and uses identity translation. The sole shipped table, `linux-0.98.5a-RC9.tsv`, maps 2,943 of 2,962 classes. The other 19 native classes have reversible private aliases.
-
-Builder and agent read `CombatEngine.class` once without loading it. Each of `getResults()` and `getCombatMap()` must have one zero-argument declaration returning an object. Both return types must identify the same unique namespace. This rejects both superseded RC8 builds. A missing, unknown or ambiguous pair prevents payload definition when the game API is present. A standalone JVM without the game can start without caching a selection.
-Readable anonymous-class suffixes and Java keywords are not stable mapping evidence.
-Concatenated obfuscator tokens such as `Objectnew` and `Stringsuper` are not readable-name
-seeds either; they require the same structural correspondence evidence as other obfuscated classes.
-Unpaired native members that collide with mapped canonical names receive reversible private
-namespace aliases in the table. They are not guessed correspondences. A native→canonical→native
-roundtrip must preserve all target instructions, declarations and metadata, and mandatory member
-name repair must survive output translation as well as rollback, including forced-route fixtures.
+Builder and agent derive bindings from the installed game. The build uses a private JAR view for
+typed Java payloads and tests. At runtime the bindings connect the names used in matchers and
+payloads to the corresponding native classes and members. Collisions receive reversible aliases.
+A round trip must preserve instructions, declarations and metadata. The player archive contains
+neither the build view nor a mapping table.
 
 The transaction consumes canonical bytes, converts a successful result back to native
 names before committing diagnostics, and rolls back to its original native input on
@@ -198,69 +211,65 @@ revisions, identity hash и market ID.
 ## Vanilla live-market localization
 
 `patch.vanillaMarketOpenLocalization` is limited to the exact stock `Economy`, `ReachEconomy`,
-`Market` and Cargo-panel bytecode shipped with Starsector 0.98.5a-RC9. It does not activate for
+`Market` and Cargo-panel bytecode in the supported game builds. It does not activate for
 subclasses or replacement economies. The initial market-open step is replaced only after both
 final-class semantic contracts are READY and the market is an identity member of that economy.
-The immediate Cargo `tripleStep()` is skipped only when a same-thread weak identity token and a
-post-refresh local fingerprint still match; any intervening mutation consumes the token and keeps
-the original call. The local path deliberately retains the last committed global
-`CommodityMarketData` and updates only the opened market.
+The immediate Cargo guard consumes the weak token under lock and compares the thread, economy and
+market identities before reading commodities. Only a matching token permits a second fingerprint,
+computed outside the lock. Both fingerprints read the raw `CommodityOnMarket.commodityMarketData`
+field through the shared VarHandle. A cold field stays null. An unavailable handle, a non-stock
+commodity or a changed fingerprint keeps Cargo's original `tripleStep()`.
 
 
 ## UI market-mutation refresh
 
-Prepatcher 0.19.1 and Scheduler Fork `2.0.1-spp1` use bridge schema V11. The required production
-mask `0x5ff` includes `UI_ECONOMY_DISPATCH` and `ECONOMY_RESTORE_COORDINATION`; the optional
-`UI_MARKET_MUTATION_REFRESH` bit 9 extends the complete profile to `0x7ff`. The explicit dispatcher
-receives a classified action, detail value and, when needed, an immutable sorted `String[]` of
-affected commodity IDs.
-
-Compatibility is intentionally current-only. The transformer accepts only the exact V11 bridge
-shape; registration then requires the exact `2.0.1-spp1` identifier, the exact declared mask
-`0x7ff` and both required callbacks. Any old, future or partially declared contract is logged and
-rejected as a whole with negotiated mask `0`, rather than receiving a reduced legacy profile.
-
-The dispatcher and economy-restore capabilities are required in every profile. After restore proof,
-safe negotiates `0x5ff`. The market-mutation refresh switch enables bit 9 for a full mask of `0x7ff`.
+The [V11 bridge](#aotd-scheduler-fork) requires UI dispatch and economy restore in every profile.
+After restore proof, safe negotiates `0x5ff`. Enabling market-mutation refresh adds bit 9 (`0x7ff`).
+The dispatcher receives an action, detail value and, when needed, an immutable sorted `String[]`
+of affected commodity IDs.
 
 The vanilla path is enabled only when the final stock `CommodityMarketData(String,String)` bytecode
 matches its constructor, market enumeration, max-supply/demand update, market-data publication and
 market-share adjustment contract. A targeted commit still scans all markets for each affected ID; it
 does not claim that global market-share data can be rebuilt from one market alone.
 
-Active exact mutation paths are trade confirmation, free-port changes and five vanilla industry-dialog
-branches: start upgrading, downgrade, two remove/shut-down calls and cancel upgrade. Trade IDs come
-only from immutable bought/sold cargo in `PlayerMarketTransaction`; free port and industry mutations
-use a before/after local commodity vector. Industry branches with no commodity diff use the local
-industry/state refresh and do not rebuild global commodity records. Administrator assignment,
+Trade IDs come only from immutable bought/sold cargo in `PlayerMarketTransaction`. Free-port changes
+and three industry actions (start upgrading, downgrade, cancel upgrade) compare the local commodity
+vector before and after the mutation. Those industry actions use the local industry/state refresh
+when the vector is unchanged. The dialog matcher also requires both `removeIndustry` sites. Each
+invalidates pending UI state and leaves the shared panel's global step active for vanilla and AoTD.
+Administrator assignment,
 construction queue, custom industry providers and unknown shared-helper callers retain their original
-global steps. An older/unreviewed fork, missing optional capability, structural drift, replacement
+global steps. An unregistered fork, missing optional capability, structural drift, replacement
 economy, stale epoch or exceptional path also retains the original step.
 
-The trade transformation surface is the ordered `campaign.ui.o0OO.confirmTransaction()V` region
-from `TradeWrapper.reportPlayerMarketTransaction(...)` through the following
-`EconomyAPI.doubleStep()V` and price-multiplier update. The transformer inserts one boolean guard and
-preserves that exact original virtual invocation as the only fallback owner. The guard itself never
-calls `doubleStep()`: it returns `true` only after a completed exact-vanilla refresh or accepted owned-
-AoTD dispatch, and returns `false` after any failed transaction/cargo/stack/proof read. The same class
-also contains the independent detached-Cargo constructor surface. Explicit application order is
-`TradeMarketMutationTransformer → AoTDDetachedCargoContextTransformer`; the later transformer reads
-the current trade-transformed bytes, and combined/idempotent postconditions are verified.
-The trade market-field read accepts only the exact raw/repaired alias pair selected from the current
-class bytes; a later Cargo rejection rolls the class-level pipeline back before the trade marker.
+In `campaign.ui.o0OO.confirmTransaction()V`, preparation runs immediately before `twConfirm()V`.
+The matcher checks that `CampaignEngine.reportPlayerMarketTransaction(PlayerMarketTransaction)`,
+`EconomyAPI.doubleStep()V` and `Market.updatePriceMult()V` follow in that order. The guard skips
+the original `doubleStep` only after a completed vanilla refresh or accepted AoTD dispatch.
+The false edge must reload the same receiver and invoke that single call. The true edge must
+land on the first executable instruction after it. Trade and Cargo both reject a changed
+continuation, including a branch past `updatePriceMult`.
+Any failed transaction, cargo, stack or proof read leaves that single call in place.
 
-`patch.uiMarketMutationRefresh` owns this complete behavior rather than exposing separate development
-stages. The exact stock `marketinfo.s.actionPerformed(Object,Object)` bytecode is
-required to contain the proven setter inventory and one shared `recreateWithEconUpdate()` call.
-Its shared helper uses the same exact raw/repaired market-field alias rule as the trade surface.
+`AoTDDetachedCargoContextTransformer` reads the output of `TradeMarketMutationTransformer`
+and patches the independent Cargo constructor. Verify both postconditions on first and repeated
+application. A Cargo rejection rolls back the class, including the trade marker.
+
+`patch.uiMarketMutationRefresh` also covers `marketinfo.s.actionPerformed(Object,Object)V`.
+It requires the expected setters and five calls to the same `recreateWithEconUpdate()V` helper.
+The helper uses the raw or repaired market field selected from the current class bytes.
+Trade confirmation uses the instance field of `this` that supplies both the market argument of
+`PlayerMarketTransaction` and the receiver of `updatePriceMult()`. Both reads must agree in the
+incoming bytes, including after member-name repair.
 Wrappers attempt to deliver pending scheduler debt before invoking the original setter or industry
-mutator and publish a one-shot agent-internal context only after that call returns normally. The
+mutator. Only eligible actions publish a one-shot context after that call returns normally. The
 original mutation is outside instrumentation `catch` regions, executes exactly once, and propagates
 its own exception unchanged. Preparation, before/after snapshots and context publication catch
 `Throwable`; failure poisons the setter batch even when the market itself could not be read. It holds
 its market weakly; consume additionally requires the same thread, market identity, campaign epoch and
 economy epoch. The shared helper consumes the context or poison before deciding between the vanilla
-local path, exact 2.0.1-spp1 dispatch and the preserved virtual global call; the fork's standard step
+local path, dispatch to the registered fork and the preserved virtual global call; the fork's standard step
 methods never inspect it.
 
 The following policy scopes are local because they do not require a global commodity rebuild:
@@ -277,7 +286,7 @@ global. Any missing/duplicate call, altered
 branch shape, exception, cross-thread consume, epoch change or unsupported economy preserves the
 original global call.
 
-For AoTD 2.0.1-spp1, the shared helper passes packed reason/scope and affected IDs only through
+For the registered AoTD fork, the shared helper passes packed reason/scope and affected IDs only through
 `dispatchPrepatcherUiEconomyStep`. The dispatcher validates the action and optional capability,
 converts supported scopes into existing `MarketRegistry` dirty masks and runs the immediate
 single-market refresh. `GLOBAL_TOPOLOGY`, a failed debt barrier, an unsupported action, missing
@@ -333,7 +342,7 @@ behavior. Safe profile disables the feature group; other shipped profiles enable
 ## Read-only UI-only global-step removal
 
 The three switches above are pure inline removals: they retain no market, commodity, game object or
-mod classloader. The real-fork inventory gate requires the maintained 2.0.1-spp1 JAR to have no descendant
+mod classloader. The real-fork inventory gate requires the maintained fork JAR to have no descendant
 or override on the vanilla-owned surfaces. The reviewed Nexerelin surface is transformed directly
 without linking its child loader to a runtime helper.
 
@@ -397,39 +406,28 @@ ULP fixtures входят в actual-agent regression suite.
   `2000f * mapScale` step после starscape guard. Radar constant не меняется.
 - `EventsPanel.addMissingIconsAndRows`: entity local берётся из результата
   `H.getIntelIconEntity`; missing-list должен быть свежим локальным `ArrayList`.
-- `patch.intelCallbackCache` and `patch.mapHitTest` on class `A` apply only through the unified
-  `mapInteractionPlan` owner. The two member surfaces are genuinely disjoint — the Intel callback
-  site sits in `o00000(Lcom/fs/starfarer/util/oOOO/new;)V` while the hit test owns `for(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;` —
-  but they share the class's method inventory: the hit-test member renames `for` and adds the
-  dispatch wrapper, so call-site members must see the preserved original body rather than the
-  wrapper. The two keys form a feature mask; either member may run alone. Both member surfaces are
-  proven on the same incoming bytes, then applied to an isolated candidate in the explicit order
-  callback → hit-test; the combined postcondition covers whichever mask was requested. One
-  ownership marker and a private static final mask commit in a single transaction; a member that
-  cannot match rejects the whole plan, and legacy split markers or unowned partial state are
-  refused rather than adopted. The `intelCallbackCache` patch on `EventsPanel` is a genuinely
-  disjoint surface on a different class and keeps its own id — the regression proving neither can
-  be silently skipped by the other is the class-A plan-rejection check that still transforms
-  `EventsPanel`.
+- На классе `A` план `mapInteractionPlan` сначала применяет `patch.intelCallbackCache` в
+  `o00000(Lcom/fs/starfarer/util/oOOO/new;)V`, затем `patch.mapHitTest` внутри
+  `for(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;`. Для второго компонента нужны
+  единственное поле типа `H`, вызовы `getLocation`, `getFactor`, `getIcons` и доказательство,
+  что временные список и точка остаются внутри метода. Имя и сигнатура метода сохраняются.
+  Область scratch закрывается на каждом возврате и при исключении. Если один компонент не
+  совпал при выборе, план сохраняет другой и проверяет итоговую маску целиком. Старый wrapper
+  или частично установленные hooks нарушают владение и отменяют план. У `intelCallbackCache`
+  в `EventsPanel` отдельная область и проверка.
 - `CampaignEngine.advance`: receiver — `this`; backing systems/hyperspace fields выводятся из
   реализации `readdChangeListeners` и передаются hook напрямую.
 - `patch.entityLookupIndexRepair` and `patch.campaignListenerThrottle` share the
   `CampaignEngine.advance(FLcom/fs/starfarer/util/oOOO/new;)V` listener-restoration boundary and apply
-  only through the unified `campaignListenerPlan` owner. The two keys form a feature mask; either
-  member may run alone. Both member surfaces are proven on the same incoming bytes, then applied to
-  an isolated candidate in the explicit order repair → throttle: the repair anchors its guarded
-  rebuild after the raw `readdChangeListeners()V` call and the throttle rewrites that call in place.
-  The repair matcher recognizes both the raw virtual boundary and its throttled static post-state,
-  so the combined postcondition holds under either member order. One ownership marker and a private
-  static final mask commit in a single transaction; a member that cannot match rejects the whole
-  plan, and legacy split markers or unowned partial state are refused rather than adopted. The
+  only through `campaignListenerPlan`. Repair inserts a guarded rebuild after
+  `readdChangeListeners()V`. Throttle then rewrites that invocation in place. The repair matcher
+  recognizes both the raw virtual boundary and its throttled static form. The
   repair also structurally reads the private `rebuildIDToEntityMap()V`, its `getEntityById(String)`
   call/data flow and the map allocation/write region; it inserts only a private transient synthetic
   readiness bit and a guarded rebuild directly after the listener boundary. The other
   `CampaignEngine` patch ids (`coreWorldsExtentCache`, `campaignCacheLifecycle`, `marketScheduler`)
   stay separate because their surfaces are genuinely disjoint from the listener-restoration
-  boundary; the regression proving neither the plan nor they can be silently skipped by the other
-  is the member-rejection check that still applies them on the rejected plan's class.
+  boundary.
 - `BaseLocation.advance` и `advanceEvenIfPaused`: matcher требует соответственно ровно три и два
   `new ArrayList(Collection)`, каждый результат должен сразу записываться в отдельный local.
   Data-flow разрешает только ожидаемые вызовы `List.iterator()` от этого local (один на snapshot,
@@ -551,9 +549,9 @@ markets, а file/telemetry error не подавляет original call.
 vanilla-компоненты `MilitaryBase`, `LionsGuardHQ` и `RecentUnrest` воспроизводят исходные шаги
 локально. Их наличие не делает рынок full-rate.
 
-Активная construction queue, building или upgrading требуют full-rate всего рынка, поскольку
-порядок completion/queue-start распределён по `Market.advance()`. Режим действует только пока
-состояние активно. Mutation barriers exact-replay’ят старую history до изменений `Market`,
+Условия, при которых строительство требует обновления всего рынка на каждом шаге, перечислены
+в [каталоге планировщика](PATCHES.md#единый-market-scheduler). Порядок завершения строительства
+и запуска очереди распределён по `Market.advance()`. Mutation barriers exact-replay’ят старую history до изменений `Market`,
 `BaseIndustry` и `ConstructionQueue`. Mutation epoch запускает следующий полный detector scan;
 без мутаций используется редкий safety audit, а не обход industries на каждом simulation tick.
 
@@ -594,17 +592,9 @@ relationship snapshot — раз в `route.indexTtlMs`. Это сохраняе�
 видимость прямой мутации сторонним модом. Значение TTL `0` отключает runtime index; в
 `profiles/safe.properties` route patch отключён полностью.
 
-Компоненты `StrategicModule` — lazy hostile-market score и budgeted destination index —
-применяются только через единый `strategicJumpDestinationPlan` с одним ownership marker и feature
-mask. Публичные ключи `patch.strategicJumpDestinationFirst` и `patch.strategicJumpDestinationIndex`
-выбирают компоненты mask; index-only конфигурация нормализуется в disabled, потому что
-index-компонент определён над post-state destination-first. Оба компонента проверяются на
-одинаковых входных bytes и применяются к изолированному candidate в явном порядке
-destination-first → index: matcher второго компонента видит фактическое преобразованное состояние
-candidate, поэтому результат не зависит от dispatch order. Несовместимость любого запрошенного
-компонента отклоняет весь plan: класс остаётся полностью vanilla со `SKIPPED_STRUCTURAL`, а не
-получает частичное преобразование. Legacy split markers `strategicJumpDestinationFirst`/
-`strategicJumpDestinationIndex` и unowned hook-shaped state не принимаются и не мигрируются.
+В [плане стратегических прыжков](PATCHES.md#unified-strategic-jump-destination-plan)
+индекс проверяет фактический результат `destination-first` на рабочей копии. Старые
+раздельные маркеры и посторонние вызовы хуков не принимаются.
 
 `patch.strategicJumpDestinationFirst` не использует route index, TTL или runtime helper. Это
 inline-компонент `StrategicModule.findNearestSafeJumpPoint`: accepted destination
@@ -613,17 +603,17 @@ predicate остаётся vanilla, а `getNumHostileMarkets` лениво вы�
 transformation surface. Несовпадение radius/multiplier/control-flow либо foreign lazy-state оставляет
 весь класс без изменений со `SKIPPED_STRUCTURAL`.
 
-Index-компонент также требует owned lifecycle-maintenance hook,
+Если изменена только ветвь истечения плана в `updateJumpPlanTo`, сохраняется
+`destination-first` с маской 1. Индекс требует обеих своих правок и привязки
+`CampaignEngine.advance`. Для его активации также нужны owned lifecycle-maintenance hook,
 `JumpPoint` destination mutators, `JumpDestination.setDestination` и membership hooks `BaseLocation`.
 До загрузки всех поверхностей capability остаётся `PENDING`, partial index не публикуется.
 
 `strategicJumpDestinationIndex` остаётся отдельным patch id на `JumpPoint`,
 `JumpPointAPI$JumpDestination` и `BaseLocation`: эти topology surfaces genuinely disjoint от
 `StrategicModule` destination plan — они находятся в других классах и ни один из них не читает и
-не изменяет `findNearestSafeJumpPoint`/`updateJumpPlanTo`. Регрессия, доказывающая, что ни один
-из них не может быть молча пропущен из-за другого, — проверка в
-`StrategicJumpDestinationIndexTransformerTest`, где отклонённый `StrategicModule` plan не блокирует
-независимое применение `JumpPoint` topology patch.
+не изменяет `findNearestSafeJumpPoint`/`updateJumpPlanTo`. Исключение индекса из плана
+`StrategicModule` не блокирует проверку этих участков.
 
 Runtime не использует route-widget cache и не определяет тип current location. Каждый запрошенный
 `LocationAPI` принимается одинаково, с bounded admission rate и bounded LRU. Первый lookup только
@@ -685,14 +675,8 @@ reflection, counter или allocation. State не входит в save. Safe pro
 
 ### Commodity temporal active set
 
-Компоненты, изменяющие `Economy.advance(F)V` и его owner-local support state, применяются только
-через единый `economyAdvancePlan`: persistent market snapshots, location-cache sequence и central
-market-scheduler source проверяются как одна feature-mask комбинация. Candidate строится в порядке
-snapshots → location cache → scheduler source; частичное или чужое split-состояние не принимается.
-
-Компоненты, изменяющие `Market.advance(F)V`, применяются только через единый
-`marketAdvancePlan`: persistent snapshots, commodity temporal loop и direct entry probe сначала
-проверяются как одна feature-mask комбинация и не могут остаться в split/partial состоянии.
+Порядок правок `Economy.advance(F)V` и `Market.advance(F)V` и зависимость от границ
+планировщика указаны в [таблице планов](#выбор-компонентов-rc10).
 
 `patch.commodityTemporalFastPath` применяется только к точным vanilla `Market`,
 `MutableStat` и `MutableStatWithTempMods` с точным vanilla `CommodityOnMarket` или парой commodity/stat зарегистрированного V11 форка. Market-state сохраняет исходный
@@ -793,20 +777,40 @@ Prepatcher снова стал последним `-javaagent`.
 Общие классы не полагаются на случайный порядок двух независимых transformer-ов. Поддерживаемая
 runtime-последовательность остаётся `presentation → structural`. Все presentation
 target-классы проверяются по локальной структуре методов; SHA-256 класса и JAR не участвуют в
-compatibility decision. Presentation pass публикует owner, global feature mask и точный hook
-inventory. Structural pass проверяет их до анализа и после каждого commit. При локальном
-`SKIPPED_STRUCTURAL` presentation-класс остаётся входным, а независимые structural patches могут
-продолжить работу на своих surfaces.
+compatibility decision. Presentation pass публикует владельца и маску выбранных компонентов
+класса. Structural pass проверяет их и точный набор хуков до анализа и после каждого commit.
+Если до мутации не нашлось нужных привязок presentation, независимые structural patches
+могут продолжить работу на своих участках.
+
+Для [расчётов кампании](PATCHES.md#расчёты-в-больших-секторах) на `CampaignFleet` после
+presentation проверяются выбранная маска и все вызовы представления в `advance(F)V`.
+Только затем меняются оба места выбора порога в `updateCounts()V` вместе с закрытым
+синтетическим методом. На `BaseLocation` проверка пар требует привязку `campaign.advance`.
+Она идёт после тегов, снимков коллекций и уведомлений об изменении состава локации.
+Участки независимы. Итоговая проверка повторно подтверждает предыдущие преобразования.
+Для `TacticalModule` проверяются границы обоих циклов, переходы по идентичности, флаги и
+узел сравнения расстояний. Каждый компаратор долей проверяется при загрузке своего класса
+по владельцу, мосту, геттерам и арифметике. Преобразования самого `CommodityMarketData`
+не затрагиваются. Каждая сторона сравнения эквивалентна штатной и может работать отдельно.
+
+Для Transverse Jump сверяется реализация публичного поиска и единственный вызов в
+`isUsable()Z`, который получает `NASCENT_JUMP_DIST` и возвращает `true` при ненулевом
+результате. Замена вызова и добавление закрытого метода атомарны. Повторно проверяются
+границы раннего выхода, исходный алгоритм и вызов `getNearestWell` для подклассов.
 
 ## AoTD Scheduler Fork
 
-Prepatcher 0.19.1 accepts the following V11 ABI. The fork uses the game-provided RC9 API JAR.
-The bridge transformer reads the contract constants from the bridge's own CodeSource before rewriting
-any method. The runtime validates the identifier, declared mask and loader-local callbacks at registration.
+The bridge transformer verifies the V11 fields and methods from the bridge's own CodeSource
+before rewriting any method. The bridge and construction patches require the same public static
+final schema and marker fields. On repeat, the bridge verifies the direct calls, their arguments
+and return instructions in each rewritten method. The generated code reads `FORK_VERSION` with `GETSTATIC`.
+Its value is diagnostic only. Changing it alone neither blocks registration nor makes an
+incompatible bridge eligible. For the game and fork builds under test, see the
+[0.20.0 preparation report](releases/0.20.0.md).
 
-| Owner in `data.kaysaar.aotd.tot.compat` | Required public static final constants |
+| Owner in `data.kaysaar.aotd.tot.compat` | Required public static final fields |
 |---|---|
-| `PrepatcherContract` | `String MOD_ID = "aotd_theory_of_toolbox"`, `String FORK_VERSION = "2.0.1-spp1"`, `long PRODUCTION_CAPABILITIES = 0x5ffL`, `long DECLARED_CAPABILITIES = 0x7ffL` |
+| `PrepatcherContract` | `String MOD_ID = "aotd_theory_of_toolbox"`, `String FORK_VERSION`, `long PRODUCTION_CAPABILITIES = 0x5ffL`, `long DECLARED_CAPABILITIES = 0x7ffL` |
 | `SchedulerBridge` | `int BRIDGE_SCHEMA = 11`, `String BRIDGE_MARKER = "AOTD_SCHEDULER_BRIDGE_V11"` |
 
 Bits 0 through 10, in order, mean `CONTRACT_HANDSHAKE`, `NATIVE_DELIVERY_EVENTS`,
@@ -838,38 +842,26 @@ standalone stubs at definition. The callback factories, activation and queue han
 The generated `initialize` passes mod ID, fork version, declared mask, delivery consumer and restore
 runnable in that order to `com.fs.starfarer.api.StarsectorPrepatcherAotdContract.registerAoTDForkContract`
 with descriptor `(Ljava/lang/String;Ljava/lang/String;JLjava/util/function/Consumer;Ljava/lang/Runnable;)J`.
-Both callbacks must be non-null and defined by the same non-bootstrap fork loader.
+Registration checks the mod ID, declared mask and availability of every required capability.
+Both callbacks must be non-null and defined by the same non-bootstrap fork loader. A second
+registration from another loader is rejected. Failed registration logs the reason and returns zero.
 The generated notification forwards directly to `com.fs.starfarer.api.StarsectorPrepatcherRuntimeBridge.setCommodityTemporalWorkActive(Object, boolean)`
 with the same descriptor as the fork stub. The exact `data.kaysaar.aotd.tot.scripts.commoditydata.AoTDAvailableStat`
 implements `java.util.function.BooleanSupplier`, exposing public instance `boolean getAsBoolean()`,
 descriptor `()Z`. Its result and the boolean pushed to the stub have the same meaning.
 See [commodity temporal behavior](PATCHES.md#commodity-temporal-work).
 
-Exact market-open, detached
-Cargo/LOOT and mutation call sites send
-classified intents directly to the dispatcher. Their original virtual call remains the fallback and
-is globally scoped by construction. Market-open/Cargo/trade guards publish no fork context. Fork
-ownership is tied to the exact loader that registered both Scheduler Bridge callbacks, not to
-the parent loader that owns `StarsectorPrepatcherRuntimeBridge`. This matches Starsector's
-parent-runtime/child-mod topology and rejects duplicate or future loaders.
-Non-trade mutation reason/scope/IDs live only in the one-shot Prepatcher setter/helper handoff.
-Missing capability, a changed call site, failed barrier, `GLOBAL_TOPOLOGY`, dispatcher rejection,
-pre-commit diagnostic failure or replacement economy preserves the original global step. After a
-successful dispatch/local refresh, fork and Prepatcher diagnostics are contained and the committed
-boolean remains `true`; no diagnostic failure can add a duplicate global fallback. Registration
-fixtures reject the old 1.0.14 fork identifiers, including `1.0.14-spp13`, as well as future or partial
-contracts. Local Resources tooltip snapshots are call-local and do not retain markets, commodities
-or mod classloaders. A partial required
-production capability profile is intentionally rejected. The legacy AoTD core-JAR replacement is
-not compatible with this profile.
+[UI dispatch](PATCHES.md#explicit-aotd-ui-economy-dispatch) belongs to the child mod loader that
+registered both callbacks. A parent runtime loader or a second loader with identically named
+classes cannot claim ownership. See [market mutation guards](#ui-market-mutation-refresh)
+for the commit and fallback rules. The legacy AoTD core-JAR replacement remains incompatible.
 
 Construction-boundary ownership is proved before mutation, not inferred from a matching method
 body or the diagnostic mods-directory scan. The defining loader must see the runtime loader in
 its parent chain. Construction, bridge, bridge State and contract resources must resolve from
 the construction class's own CodeSource (JAR or classes directory); mixed upstream/fork JARs,
 parent-resource shadowing and absent provenance cannot authorize the patch. The byte-only check
-requires the existing current fork version/capability constants, bridge V11 marker and bridge
-method ABI. It does not load/initialize mod classes, cache loaders or depend on handshake order.
+requires the V11 fields and methods listed above. It does not load/initialize mod classes, cache loaders or depend on handshake order.
 File locations are compared as normalized filesystem paths. The legacy FR file-URL JAR root
 `file:/.../mod.jar!/` denotes the same archive as its ordinary file URL; only the terminal
 archive-root separator is removed for a JAR comparison. Literal URL spaces are percent-encoded
@@ -929,3 +921,53 @@ ownership marker and no bridge call, static loader field or registry, so no pare
 required and no mod loader is retained. The real `ExerelinCore.jar` is tested directly. A bootstrap
 or unrelated-loader copy, changed superclass, changed control flow or future method shape is rejected
 locally; the JAR on disk is never rewritten.
+
+## Выбор компонентов RC10
+
+На RC10 профиль запрашивает компоненты. Агент проверяет их зависимости до начала общей
+транзакции и применяет выбранные компоненты в установленном порядке.
+
+1. Из запроса профиля исключить компоненты без однозначной привязки или без доказанной
+   локальной структуры на текущем входе. Исключить их обязательных потребителей до устойчивого
+   состава. Учитывать все независимые компоненты, даже если они используют тот же класс.
+   Например, при потере метода проверки попадания сохраняется отдельно найденный вызов Intel.
+   При потере самого класса недоступны обе правки.
+2. Для оставшейся маски доказать общие условия и отсутствие чужих или частично установленных
+   правок. От исключённого участка требуется доказательство невмешательства. Не требуется,
+   чтобы его можно было пропатчить. Пустая маска сохраняет вход без добавления маркера.
+3. Собрать выбранный план на изолированной копии текущего входа в указанном порядке.
+   Каждый следующий компонент проверяет результат предыдущего. Зафиксировать общий маркер,
+   фактическую маску в поле `private static final` и все правки вместе после проверки общих
+   постусловий и прежних правок. Старые раздельные маркеры не дают права на объединённый план.
+   При повторе `ALREADY_APPLIED` требует ту же доказанную маску и полный результат.
+4. Указать в журнале причину каждого исключения. При фиксации плана публиковать маски
+   `starsector.prepatcher.patchMask.<класс>.<план>.requested` и `.selected`.
+   Откат не публикует маски отменённых изменений. Изменение
+   порядка, повредившее применимый компонент, остаётся ошибкой композиции. Неоднозначное
+   владение, повреждённая маска, ошибка мутации или итоговой проверки откатывают транзакцию
+   в её прежних границах. Перебор меньших масок после такой ошибки не допускается.
+
+В таблице числа обозначают биты локальной маски. Последовательность слева направо задаёт
+порядок применения. При наличии всех зависимостей любая комбинация запрошенных битов
+допустима, кроме явно указанных ограничений.
+
+| План | Компоненты по порядку | Граница независимости |
+|---|---|---|
+| `mapInteractionPlan` | 1 Intel, 2 проверка попадания | Каждый метод допускает отдельную правку при сохранном составе методов и доказанном владении обёрткой. |
+| `campaignListenerPlan` | 1 восстановление индекса, 2 ограничение обхода | Обоим нужен вызов восстановления слушателей. Ошибка в частном методе перестроения индекса снимает только 1. |
+| `strategicJumpDestinationPlan` | 1 отбор назначения, 2 индекс | Для 2 требуется 1. Обе части индекса, обслуживание и все уведомления топологии обязательны для его работы. |
+| `economyAdvancePlan` | 1 снимки, 2 кэш расположения, 4 источник шагов | Без 1 кэш использует обычный путь. Для 4 обязателен доказанный источник вызова с исходными получателем и временем. |
+| `marketAdvancePlan` | 1 снимки, 2 временные изменения товаров, 4 наблюдение входа, 8 граница планировщика | Потеря наблюдения сама по себе не отменяет 8. Для 2 сохраняются требования к привязке характеристик и доставке времени. |
+| `saveMethodPlan` | 1 обслуживание кэша, 2 погашение долга | Нужен однозначный метод сохранения. Для 2 обязательны регистрация и вызов перед сериализацией, первым либо сразу после 1. Оптимизация выходного буфера идёт отдельно. |
+| Presentation | Маска конкретного класса | Всем нужен протокол внешнего кадра. Каждый выбранный компонент требует всех своих вызовов. Следующий structural-проход проверяет фактическую маску и точный набор хуков. |
+
+Выбор действует в пределах существующих компонентов. Например, три участка `mapRenderStuff`
+с общей областью временных коллекций и пара проверок границ `BaseTiledTerrain` неделимы.
+Независимые потребители одной настройки проверяются на своих участках.
+
+Готовность функции на нескольких классах проверяется отдельно. Отложенная обработка рынков
+требует [всех регистраций планировщика](#контракт-единого-market-scheduler), включая 4 у
+`Economy`, 8 у `Market` и 2 у сохранения. Без любой из них шаги остаются синхронными.
+Уже загруженные классы не переписываются задним числом. Отсутствие общей привязки метода
+сохранения затрагивает и оптимизацию его буфера, а отказ только этой оптимизации не влияет
+на погашение долга.

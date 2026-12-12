@@ -1,5 +1,10 @@
 package com.starsector.prepatcher.agent;
 
+import com.starsector.prepatcher.agent.presentation.FastForwardPresentationTransformer;
+import com.starsector.prepatcher.agent.uieconomy.IndustryMarketMutationTransformer;
+import com.starsector.prepatcher.agent.uieconomy.MarketOverviewMutationTransformer;
+import com.starsector.prepatcher.agent.uieconomy.ReadOnlyUiEconomyStepTransformer;
+import com.starsector.prepatcher.agent.uieconomy.TradeMarketMutationTransformer;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
@@ -41,8 +46,11 @@ final class OrderedTransformerPipeline implements ClassFileTransformer {
         // these loadable bytes instead of restoring an invalid obfuscated class.
         pipelineInput = current;
         GameNamespace namespace = GameNamespace.current();
-        current = namespace.toCanonical(current);
         String canonicalName = namespace.canonicalName(className);
+        // Only the matchers using bound game symbols need a translated view. The complete stage
+        // chain, including external market observation, still sees every eligible incoming class.
+        boolean bind = !canonicalName.equals(className) || usesGameBindings(canonicalName);
+        if (bind) current = namespace.toCanonical(current);
         boolean stageChanged = false;
         // The complete chain is an atomic class-level group. Its input is retained
         // until every ordered member has had a chance to validate its post-state.
@@ -62,8 +70,9 @@ final class OrderedTransformerPipeline implements ClassFileTransformer {
         }
         // Translation is inside the same transaction: conversion failure must not
         // publish successful patch diagnostics or return a half-translated class.
-        byte[] output = stageChanged ? namespace.toNativeRuntime(current, repairIllegalNamesInAgentPipeline, pipelineInput)
-            : (pipelineInput == original ? null : pipelineInput);
+        if (stageChanged && bind)
+          current = namespace.toNativeRuntime(current, repairIllegalNamesInAgentPipeline, pipelineInput);
+        byte[] output = stageChanged ? current : (pipelineInput == original ? null : pipelineInput);
         diagnostics.commit();
         return output;
       } catch (Throwable failure) {
@@ -76,6 +85,14 @@ final class OrderedTransformerPipeline implements ClassFileTransformer {
         return pipelineInput;
       }
     }
+  }
+
+  private static boolean usesGameBindings(String name) {
+    return PrepatcherTransformer.FIXED_TARGET_CLASSES.contains(name)
+        || FastForwardPresentationTransformer.TARGET_CLASSES.contains(name)
+        || ReadOnlyUiEconomyStepTransformer.TARGET_CLASSES.contains(name)
+        || IndustryMarketMutationTransformer.TARGET_CLASSES.contains(name)
+        || TradeMarketMutationTransformer.TARGET.equals(name) || MarketOverviewMutationTransformer.TARGET.equals(name);
   }
 
   record Stage(String name, ClassFileTransformer transformer) {

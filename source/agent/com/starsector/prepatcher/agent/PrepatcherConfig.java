@@ -37,6 +37,11 @@ public final class PrepatcherConfig {
   public final int strategicJumpIndexIdleTtlMs;
   public final int strategicJumpIndexFailureRetryMs;
   public final boolean campaignSnapshotReuse;
+  public final boolean fleetSensorSelection;
+  public final boolean tacticalJumpCandidates;
+  public final boolean fractureJumpAvailability;
+  public final boolean marketShareAdjustment;
+  public final boolean fleetEncounterGeometry;
   public final boolean entityScriptSnapshotReuse;
   public final boolean emptyMemoryAdvanceFastPath;
   public final boolean coreWorldsExtentCache;
@@ -107,12 +112,6 @@ public final class PrepatcherConfig {
   public final int intelEntityIndexTtlMs;
   public final int cacheMaintenanceIntervalMs;
   public final int intelEntityIndexOwnerIdleTtlMs;
-  public final int hoverMaxHz;
-  public final float hoverCellPixels;
-  public final int hoverCellTtlMs;
-  public final int hoverOwnerIdleTtlMs;
-  public final int hoverCellPruneIntervalMs;
-  public final int hoverMaxCells;
   public final int labelIndexTtlMs;
   public final int labelOwnerIdleTtlMs;
   public final int systemNebulaMaxAgeMs;
@@ -189,6 +188,11 @@ public final class PrepatcherConfig {
     strategicJumpIndexIdleTtlMs = integer("strategicJump.indexIdleTtlMs", 120_000, 1_000, 86_400_000);
     strategicJumpIndexFailureRetryMs = integer("strategicJump.indexFailureRetryMs", 5_000, 100, 300_000);
     campaignSnapshotReuse = bool("patch.campaignSnapshotReuse", true);
+    fleetSensorSelection = bool("patch.fleetSensorSelection", false);
+    tacticalJumpCandidates = bool("patch.tacticalJumpCandidates", false);
+    fractureJumpAvailability = bool("patch.fractureJumpAvailability", false);
+    marketShareAdjustment = bool("patch.marketShareAdjustment", false);
+    fleetEncounterGeometry = bool("patch.fleetEncounterGeometry", false);
     entityScriptSnapshotReuse = bool("patch.entityScriptSnapshotReuse", true);
     emptyMemoryAdvanceFastPath = bool("patch.emptyMemoryAdvanceFastPath", true);
     coreWorldsExtentCache = bool("patch.coreWorldsExtentCache", true);
@@ -266,12 +270,6 @@ public final class PrepatcherConfig {
     intelEntityIndexTtlMs = integer("intel.entityIndexTtlMs", 500, 0, 60_000);
     cacheMaintenanceIntervalMs = integer("cache.maintenanceIntervalMs", 30_000, 0, 3_600_000);
     intelEntityIndexOwnerIdleTtlMs = integer("intel.entityIndexOwnerIdleTtlMs", 600_000, 0, 86_400_000);
-    hoverMaxHz = integer("hover.maxHz", 60, 0, 1000);
-    hoverCellPixels = decimal("hover.cellPixels", 3f, 0f, 100f);
-    hoverCellTtlMs = integer("hover.cellTtlMs", 140, 0, 10_000);
-    hoverOwnerIdleTtlMs = integer("hover.ownerIdleTtlMs", 300_000, 0, 86_400_000);
-    hoverCellPruneIntervalMs = integer("hover.cellPruneIntervalMs", 30_000, 0, 3_600_000);
-    hoverMaxCells = integer("hover.maxCells", 768, 0, 100_000);
     labelIndexTtlMs = integer("label.indexTtlMs", 750, 0, 60_000);
     labelOwnerIdleTtlMs = integer("label.ownerIdleTtlMs", 600_000, 0, 86_400_000);
     systemNebulaMaxAgeMs = integer("systemNebula.maxAgeMs", 600_000, 0, 86_400_000);
@@ -318,6 +316,20 @@ public final class PrepatcherConfig {
     scratchTrimMaxPooledCollections = integer("scratch.trim.maxPooledCollections", 32, 1, 4096);
     starfieldPoolMaxRetainedCapacity = integer("starfield.pool.maxRetainedCapacity", 32_768, 16, 10_000_000);
     starfieldPoolOversizedGraceMs = integer("starfield.pool.oversizedGraceMs", 300_000, 0, 86_400_000);
+  }
+
+  PrepatcherConfig withSchedulerBindings() {
+    if (!marketScheduler) return this;
+    for (String role : java.util.List.of("campaign.state.advance", "campaign.advance", "save.serialize", "market.survey")) {
+      if (!RoleBindings.available(role)) {
+        PrepatcherLog.warn("Market scheduler disabled: missing required delivery barrier " + role);
+        Properties effective = new Properties();
+        effective.putAll(properties);
+        effective.setProperty("patch.marketScheduler", "false");
+        return new PrepatcherConfig(effective);
+      }
+    }
+    return this;
   }
 
   public static PrepatcherConfig load(Path file) {

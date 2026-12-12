@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.agent.uieconomy;
 
 import com.starsector.prepatcher.agent.TransformDiagnostics;
+import com.starsector.prepatcher.agent.RoleBindings;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -27,7 +28,7 @@ public final class MarketOverviewMutationTransformer implements ClassFileTransfo
   private final ClassLoader runtimeLoader;
 
   public MarketOverviewMutationTransformer(boolean enabled, ClassLoader runtimeLoader) {
-    this.enabled = enabled;
+    this.enabled = enabled && RoleBindings.available("ui.overview");
     this.runtimeLoader = runtimeLoader;
   }
 
@@ -47,7 +48,7 @@ public final class MarketOverviewMutationTransformer implements ClassFileTransfo
     }
     try {
       ClassNode node = read(classfileBuffer);
-      if (!TARGET.equals(node.name)) return null;
+      if (!TARGET.equals(node.name)) throw mismatch("unexpected owner " + node.name);
       MarketOverviewMutationRefresh patch = new MarketOverviewMutationRefresh();
       Match<MarketOverviewMutationRefresh.Plan> match = patch.match(node);
       if (match.alreadyApplied) {

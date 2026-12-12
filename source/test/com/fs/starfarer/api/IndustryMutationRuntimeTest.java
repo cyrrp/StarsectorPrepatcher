@@ -3,17 +3,22 @@ package com.fs.starfarer.api;
 import com.fs.starfarer.api.campaign.econ.Industry;
 import com.fs.starfarer.api.campaign.econ.EconomyAPI;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
+import com.fs.starfarer.campaign.econ.Market;
 import com.starsector.prepatcher.agent.PrepatcherConfig;
+import data.kaysaar.aotd.tot.scripts.economy.AoTDEconomy;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Exact industry wrappers preserve calls and publish one-shot local contexts atomically. */
+import static com.fs.starfarer.api.UiEconomyFixtures.defaultValue;
+
+/** Only upgrade, downgrade and cancel publish a local industry context. */
 public final class IndustryMutationRuntimeTest {
   private IndustryMutationRuntimeTest() {}
 
@@ -24,13 +29,13 @@ public final class IndustryMutationRuntimeTest {
       StarsectorPrepatcherRuntimeBridge.configure(PrepatcherConfig.load(configFile), configFile.getParent());
       StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "runtime-test");
       long negotiated = StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
-          StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+          "runtime-test",
           StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
           () -> {});
       require((negotiated & StarsectorPrepatcherRuntimeBridge.AOTD_CAPABILITY_UI_MARKET_MUTATION_REFRESH) != 0L,
           "UI market-mutation capability missing");
 
-      installSettingsStub();
+      UiEconomyFixtures.installSettingsStub();
       AtomicInteger removes = new AtomicInteger();
       MarketAPI market = (MarketAPI) Proxy.newProxyInstance(IndustryMutationRuntimeTest.class.getClassLoader(),
           new Class<?>[]{MarketAPI.class}, (proxy, method, methodArgs) -> {
@@ -92,9 +97,11 @@ public final class IndustryMutationRuntimeTest {
       require(cancels.get() == 1, "cancelUpgrade was not invoked exactly once");
       requirePayload(market, StarsectorPrepatcherRuntimeBridge.MUTATION_REASON_INDUSTRY_QUEUE);
 
+      StarsectorPrepatcherUiEconomyRuntime.applyVanillaIndustryDowngrade(industry);
       StarsectorPrepatcherUiEconomyRuntime.applyVanillaIndustryRemoval(market, "industry", null, false);
       require(removes.get() == 1, "removeIndustry was not invoked exactly once");
-      requirePayload(market, StarsectorPrepatcherRuntimeBridge.MUTATION_REASON_INDUSTRY_STRUCTURE);
+      require(takeContext(market) == null, "removal retained a local industry context");
+      verifyStockRemoval();
 
       AtomicInteger tripleSteps = new AtomicInteger();
       EconomyAPI fallbackEconomy = economyProxy(tripleSteps);
@@ -149,24 +156,44 @@ public final class IndustryMutationRuntimeTest {
         + "fail-open, sticky tripleStep, original exception semantics");
   }
 
-  /**
-   * The Industry API exposes MarketCMD.RaidDangerLevel in its method surface.
-   * JDK dynamic-proxy generation resolves that type and initializes Misc, which
-   * expects Global settings even though this fixture never calls a raid method.
-   */
-  private static void installSettingsStub() {
-    SettingsAPI settings = (SettingsAPI) Proxy.newProxyInstance(IndustryMutationRuntimeTest.class.getClassLoader(),
-        new Class<?>[]{SettingsAPI.class}, (proxy, method, methodArgs) -> {
-          return switch (method.getName()) {
-            case "getFloat" -> 1f;
-            case "getInt" -> 1;
-            case "toString" -> "industry-test-settings";
-            case "hashCode" -> System.identityHashCode(proxy);
-            case "equals" -> proxy == methodArgs[0];
-            default -> defaultValue(method.getReturnType());
-          };
-        });
-    Global.setSettings(settings);
+  private static void verifyStockRemoval() throws Exception {
+    Market market = UiEconomyFixtures.instance(Market.class);
+    ArrayList<Industry> industries = new ArrayList<>();
+    UiEconomyFixtures.set(market, "industries", industries);
+    AoTDEconomy dispatcher = new AoTDEconomy();
+    StarsectorPrepatcherUiEconomyRuntime.applyVanillaStockpilePolicyMutation(market, true);
+    require(StarsectorPrepatcherUiEconomyRuntime.shouldHandleVanillaUiMutationEconomyStep(dispatcher, market)
+        && dispatcher.calls == 1, "positive control did not reach the registered dispatcher");
+    AtomicInteger triples = new AtomicInteger();
+    EconomyAPI global = economyProxy(triples);
+    RuntimeException failure = new RuntimeException("removal callback");
+    for (boolean throwing : new boolean[]{false, true}) {
+      industries.add((Industry) Proxy.newProxyInstance(Industry.class.getClassLoader(), new Class<?>[]{Industry.class},
+          (proxy, method, args) -> {
+            if ("getId".equals(method.getName())) return "farming";
+            if ("notifyBeingRemoved".equals(method.getName())) {
+              require(takeContext(market) == null, "stale context reached the removal callback");
+              StarsectorPrepatcherUiEconomyRuntime.applyVanillaStockpilePolicyMutation(market, true);
+              StarsectorPrepatcherUiEconomyRuntime.recordVanillaMarketOpenRefresh(dispatcher, market, 1L);
+              if (throwing) throw failure;
+            }
+            return defaultValue(method.getReturnType());
+          }));
+      StarsectorPrepatcherUiEconomyRuntime.applyVanillaStockpilePolicyMutation(market, true);
+      try {
+        StarsectorPrepatcherUiEconomyRuntime.applyVanillaIndustryRemoval(market, "farming", null, false);
+        require(!throwing && industries.isEmpty(), "stock removal did not finish normally");
+        if (!StarsectorPrepatcherUiEconomyRuntime.shouldHandleVanillaUiMutationEconomyStep(dispatcher, market)) {
+          global.tripleStep();
+        }
+        require(triples.get() == 1 && dispatcher.calls == 1, "shutdown localized or lost its global step");
+      } catch (RuntimeException actual) {
+        require(throwing && actual == failure, "stock removal exception changed");
+      }
+      require(takeContext(market) == null, "callback mutation survived removal");
+      require(!StarsectorPrepatcherUiEconomyRuntime.consumeVanillaMarketOpenRefresh(dispatcher, market),
+          "callback Cargo token survived removal");
+    }
   }
 
   private static void requirePayload(MarketAPI market, int expectedReason) {
@@ -268,19 +295,6 @@ public final class IndustryMutationRuntimeTest {
     } catch (ReflectiveOperationException failure) {
       throw new AssertionError("context consume failed", failure);
     }
-  }
-
-  private static Object defaultValue(Class<?> type) {
-    if (!type.isPrimitive()) return null;
-    if (type == boolean.class) return false;
-    if (type == byte.class) return (byte) 0;
-    if (type == short.class) return (short) 0;
-    if (type == int.class) return 0;
-    if (type == long.class) return 0L;
-    if (type == float.class) return 0f;
-    if (type == double.class) return 0d;
-    if (type == char.class) return '\0';
-    return null;
   }
 
   private static void require(boolean condition, String message) {

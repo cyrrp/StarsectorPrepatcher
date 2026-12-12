@@ -10,301 +10,30 @@ import com.fs.starfarer.api.util.Misc;
 import com.starsector.prepatcher.agent.PrepatcherConfig;
 import com.starsector.prepatcher.agent.PrepatcherLog;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
 import java.util.WeakHashMap;
 
-/** Map hit-test caches, nebula preprocessing caches, and sample-cache throttling. */
+/** Nebula preprocessing caches and sample-cache throttling. */
 final class StarsectorPrepatcherMapRuntime {
-
-  static HitGaugeSnapshot gaugeSnapshot() {
-    int hitCurrent = 0;
-    long hitCells = 0L;
-    int hitMax = 0;
-    IdentityHashMap<Object, HitCache> hits = HIT_CACHES;
-    synchronized (hits) {
-      if (hits == HIT_CACHES) {
-        hitCurrent = hits.size();
-        for (HitCache cache : hits.values()) {
-          synchronized (cache) {
-            int cells = cache.cells.size();
-            hitCells += cells;
-            if (cells > hitMax) hitMax = cells;
-          }
-        }
-      }
-    }
-    return new HitGaugeSnapshot(hitCurrent, hitCells, hitMax);
-  }
-  record HitGaugeSnapshot(int owners, long cells, int maxCells) {
-  }
-
 
   /** Detach campaign roots without taking cache/state monitors or clearing in-flight objects. */
   static void campaignLifecycleReset() {
-    HIT_CACHES = new IdentityHashMap<>();
     SAMPLE_CLEAR_TIMES = new WeakHashMap<>();
     nebulaCacheSlot = new NebulaCacheSlot();
   }
 
 
-  private static volatile IdentityHashMap<Object, HitCache> HIT_CACHES = new IdentityHashMap<>();
   private static volatile WeakHashMap<Object, Long> SAMPLE_CLEAR_TIMES = new WeakHashMap<>();
   private static volatile NebulaCacheSlot nebulaCacheSlot = new NebulaCacheSlot();
   static volatile float cachedGridSpacing = -1f;
   static volatile float cachedGridWidth = Float.NaN;
   static volatile float cachedGridHeight = Float.NaN;
-  static void maintainHitCaches(PrepatcherConfig c, long generation, long now) {
-    IdentityHashMap<Object, HitCache> caches = HIT_CACHES;
-    synchronized (caches) {
-      if (caches != HIT_CACHES || !StarsectorPrepatcherCampaignCaches.campaignCachesReady(generation)) return;
-      Iterator<Map.Entry<Object, HitCache>> iterator = caches.entrySet().iterator();
-      while (iterator.hasNext()) {
-        HitCache cache = iterator.next().getValue();
-        if (cache.activeUsers == 0
-            && StarsectorPrepatcherCampaignCaches.idleExpired(now, cache.lastAccessNanos, c.hoverOwnerIdleTtlMs)) {
-          iterator.remove();
-          StarsectorPrepatcherMetrics.HIT_OWNER_IDLE_EVICTIONS.increment();
-          continue;
-        }
-        synchronized (cache) {
-          if (c.hoverCellPruneIntervalMs > 0 && now - cache.lastCellPruneNanos >= StarsectorPrepatcherCampaignCaches
-              .millisToNanos(c.hoverCellPruneIntervalMs)) {
-            cache.lastCellPruneNanos = now;
-            long cellTtl = StarsectorPrepatcherCampaignCaches.millisToNanos(c.hoverCellTtlMs);
-            if (cellTtl > 0L && !cache.cells.isEmpty()) {
-              Iterator<CellHit> cells = cache.cells.values().iterator();
-              while (cells.hasNext()) {
-                if (!StarsectorPrepatcherCampaignCaches.hoverCellFresh(now, cells.next().atNanos, c.hoverCellTtlMs)) {
-                  cells.remove();
-                  StarsectorPrepatcherMetrics.HIT_EXPIRED_CELL_EVICTIONS.increment();
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-  // Hover / hit-test cache. The exact vanilla hit-test remains the source
-  // of truth on misses; results are reused for a short time/cell.
 
-  public static SectorEntityToken hitTestCached(Object handler, float x, float y, float radius) {
-    PrepatcherConfig c = StarsectorPrepatcherHooks.config;
-    long generation = StarsectorPrepatcherCampaignCaches.campaignCacheGeneration;
-    if (c == null || !c.mapHitTest || !StarsectorPrepatcherCampaignCaches.campaignCachesReady(generation)) {
-      return invokeOriginalHitTest(handler, x, y, radius);
-    }
-
-    HitCache cache = null;
-    HitCache leasedCache = null;
-    long now = 0L;
-    long cellKey = 0L;
-    boolean cacheCell = false;
-    try {
-      try {
-        HitAccess access = HitAccess.ACCESS.get(handler.getClass());
-        Object map = access.mapField.get(handler);
-        float factor = ((Number) access.getFactor.invoke(map)).floatValue();
-        Object icons = access.getIcons.invoke(map);
-        int iconCount = icons instanceof Map ? ((Map<?, ?>) icons).size() : -1;
-        Object location = access.getLocation.invoke(map);
-        now = StarsectorPrepatcherCampaignCaches.nanoTime();
-        IdentityHashMap<Object, HitCache> hitCaches = HIT_CACHES;
-        synchronized (hitCaches) {
-          if (StarsectorPrepatcherCampaignCaches.campaignCachesReady(generation)) {
-            cache = hitCaches.get(handler);
-            if (cache == null) {
-              boolean retain = StarsectorPrepatcherCampaignCaches.evictIdleAndLruForInsert(hitCaches, handler, now,
-                  c.hoverOwnerIdleTtlMs, 64, StarsectorPrepatcherMetrics.HIT_OWNER_IDLE_EVICTIONS,
-                  StarsectorPrepatcherMetrics.HIT_OWNER_LIMIT_EVICTIONS);
-              cache = new HitCache(c.hoverMaxCells, now);
-              if (retain) hitCaches.put(handler, cache);
-            }
-            cache.lastAccessNanos = now;
-          }
-          if (!StarsectorPrepatcherCampaignCaches.campaignCachesReady(generation)) {
-            hitCaches.clear();
-            cache = null;
-          } else if (cache != null) {
-            cache.activeUsers++;
-            leasedCache = cache;
-          }
-        }
-        if (cache != null) {
-          synchronized (cache) {
-            if (cache.location != location || cache.iconCount != iconCount
-                || Float.floatToIntBits(cache.factor) != Float.floatToIntBits(factor)) {
-              cache.reset(location, iconCount, factor);
-            }
-            long minInterval = c.hoverMaxHz <= 0 ? 0L : 1_000_000_000L / c.hoverMaxHz;
-            if (cache.hasLast && minInterval > 0L && now - cache.lastAtNanos < minInterval) {
-              StarsectorPrepatcherMetrics.HOVER_HITS.increment();
-              return cache.lastResult;
-            }
-            if (c.hoverCellPixels > 0f && c.hoverCellTtlMs > 0 && c.hoverMaxCells > 0 && Float.isFinite(factor)
-                && factor > 0f) {
-              int cellX = StarsectorPrepatcherHooks.safeFloorToInt((x * factor) / c.hoverCellPixels);
-              int cellY = StarsectorPrepatcherHooks.safeFloorToInt((y * factor) / c.hoverCellPixels);
-              cellKey = StarsectorPrepatcherHooks.cellKey(cellX, cellY)
-                  ^ ((long) Float.floatToIntBits(radius) * 0x9E3779B97F4A7C15L);
-              CellHit hit = cache.cells.get(cellKey);
-              if (hit != null
-                  && StarsectorPrepatcherCampaignCaches.hoverCellFresh(now, hit.atNanos, c.hoverCellTtlMs)) {
-                cache.setLast(hit.value, now);
-                StarsectorPrepatcherMetrics.HOVER_HITS.increment();
-                return hit.value;
-              }
-              cacheCell = true;
-            }
-          }
-        }
-      } catch (Throwable ignored) {
-        // Cache setup is optional. Invoke the original once, below, outside
-        // the catch boundary so its exception/side effects stay exact.
-        cache = null;
-        cacheCell = false;
-      }
-
-      SectorEntityToken value = invokeOriginalHitTest(handler, x, y, radius);
-      if (cache != null) {
-        try {
-          synchronized (cache) {
-            if (cacheCell) cache.cells.put(cellKey, new CellHit(value, now));
-            cache.setLast(value, now);
-          }
-          StarsectorPrepatcherMetrics.HOVER_MISSES.increment();
-        } catch (Throwable ignored) {
-          // Returning the already-computed original result is always safe.
-        }
-      }
-      return value;
-    } finally {
-      if (leasedCache != null) leasedCache.activeUsers--;
-    }
-  }
-  static SectorEntityToken invokeOriginalHitTest(Object handler, float x, float y, float radius) {
-    try {
-      Method original = HitOriginalAccess.ORIGINAL.get(handler.getClass());
-      return (SectorEntityToken) original.invoke(handler, x, y, radius);
-    } catch (InvocationTargetException ex) {
-      Throwable cause = ex.getCause();
-      if (cause instanceof RuntimeException) throw (RuntimeException) cause;
-      if (cause instanceof Error) throw (Error) cause;
-      throw new RuntimeException(cause);
-    } catch (ReflectiveOperationException ex) {
-      throw new RuntimeException("Unable to invoke original Starsector map hit-test", ex);
-    }
-  }
-  static final class HitOriginalAccess {
-    static final ClassValue<Method> ORIGINAL = new ClassValue<>() {
-      @Override
-      protected Method computeValue(Class<?> type) {
-        try {
-          Method original = StarsectorPrepatcherHooks.findDeclaredMethod(type, "smo$originalHitTest", float.class,
-              float.class, float.class);
-          original.setAccessible(true);
-          return original;
-        } catch (ReflectiveOperationException ex) {
-          throw new IllegalStateException(ex);
-        }
-      }
-    };
-  }
-  static final class HitAccess {
-    static final ClassValue<HitAccess> ACCESS = new ClassValue<>() {
-      @Override
-      protected HitAccess computeValue(Class<?> type) {
-        try {
-          Field mapField =
-              StarsectorPrepatcherHooks.findUniqueFieldByTypeName(type, "com.fs.starfarer.coreui.oOOO.H", "H map field");
-          mapField.setAccessible(true);
-          Class<?> mapType = mapField.getType();
-          Method getFactor = mapType.getMethod("getFactor");
-          Method getIcons = mapType.getMethod("getIcons");
-          Method getLocation = mapType.getMethod("getLocation");
-          return new HitAccess(mapField, getFactor, getIcons, getLocation);
-        } catch (ReflectiveOperationException ex) {
-          throw new IllegalStateException(ex);
-        }
-      }
-    };
-
-    final Field mapField;
-    final Method getFactor;
-    final Method getIcons;
-    final Method getLocation;
-
-    HitAccess(Field mapField, Method getFactor, Method getIcons, Method getLocation) {
-      this.mapField = mapField;
-      this.getFactor = getFactor;
-      this.getIcons = getIcons;
-      this.getLocation = getLocation;
-    }
-  }
-  static final class HitCache implements StarsectorPrepatcherCampaignCaches.CacheOwner {
-    public long lastAccessNanos() {
-      return lastAccessNanos;
-    }
-    public int activeUsers() {
-      return activeUsers;
-    }
-    Object location;
-    int iconCount = Integer.MIN_VALUE;
-    float factor = Float.NaN;
-    boolean hasLast;
-    SectorEntityToken lastResult;
-    long lastAtNanos;
-    volatile long lastAccessNanos;
-    volatile int activeUsers;
-    long lastCellPruneNanos;
-    final LinkedHashMap<Long, CellHit> cells;
-
-    HitCache(int maxEntries, long now) {
-      lastAccessNanos = now;
-      lastCellPruneNanos = now;
-      final int limit = Math.max(1, maxEntries);
-      cells = new LinkedHashMap<>(64, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Long, CellHit> eldest) {
-          return size() > limit;
-        }
-      };
-    }
-
-    void reset(Object newLocation, int newIconCount, float newFactor) {
-      location = newLocation;
-      iconCount = newIconCount;
-      factor = newFactor;
-      hasLast = false;
-      lastResult = null;
-      lastAtNanos = 0L;
-      cells.clear();
-    }
-
-    void setLast(SectorEntityToken result, long now) {
-      hasLast = true;
-      lastResult = result;
-      lastAtNanos = now;
-    }
-  }
-  static final class CellHit {
-    final SectorEntityToken value;
-    final long atNanos;
-    CellHit(SectorEntityToken value, long atNanos) {
-      this.value = value;
-      this.atNanos = atNanos;
-    }
-  }
   // Map-open preprocessing caches
 
   @SuppressWarnings({"rawtypes", "unchecked"})

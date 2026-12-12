@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.agent.uieconomy;
 
 import com.starsector.prepatcher.agent.TransformDiagnostics;
+import com.starsector.prepatcher.agent.RoleBindings;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -28,7 +29,7 @@ public final class VanillaDetachedCargoEconomyContractTransformer implements Cla
   private final ClassLoader runtimeLoader;
 
   public VanillaDetachedCargoEconomyContractTransformer(boolean enabled, ClassLoader runtimeLoader) {
-    this.enabled = enabled;
+    this.enabled = enabled && RoleBindings.available("ui.cargo");
     this.runtimeLoader = runtimeLoader;
   }
 

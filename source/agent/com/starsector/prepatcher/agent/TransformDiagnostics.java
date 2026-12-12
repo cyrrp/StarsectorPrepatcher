@@ -34,6 +34,14 @@ public final class TransformDiagnostics {
     else transaction.publications.add(publication);
   }
 
+  public static void masks(String className, String patchId, int requested, int selected) {
+    String key = "starsector.prepatcher.patchMask." + className.replace('/', '.') + "." + patchId;
+    onCommit(() -> {
+      System.setProperty(key + ".requested", Integer.toString(requested));
+      System.setProperty(key + ".selected", Integer.toString(selected));
+    });
+  }
+
   static Transaction begin(String className) {
     return new Transaction(className);
   }

@@ -3,6 +3,7 @@
 *.class
 
 # Runtime output (keep the directory placeholder)
+/cache/
 /logs/*
 !/logs/README.txt
 hs_err_pid*.log

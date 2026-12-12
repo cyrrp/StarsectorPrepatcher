@@ -14,8 +14,6 @@ final class StarsectorPrepatcherMetrics {
   static final LongAdder RETAIN_KEYS = new LongAdder();
   static final LongAdder RETAIN_REMOVED = new LongAdder();
   static final LongAdder RETAIN_EQUALITY_FALLBACKS = new LongAdder();
-  static final LongAdder HOVER_HITS = new LongAdder();
-  static final LongAdder HOVER_MISSES = new LongAdder();
   static final LongAdder MAP_LOCATION_HITS = new LongAdder();
   static final LongAdder MAP_LOCATION_MISSES = new LongAdder();
   static final LongAdder ARROW_HITS = new LongAdder();
@@ -40,9 +38,6 @@ final class StarsectorPrepatcherMetrics {
   static final LongAdder LABEL_OWNER_LIMIT_EVICTIONS = new LongAdder();
   static final LongAdder INTEL_ENTITY_OWNER_IDLE_EVICTIONS = new LongAdder();
   static final LongAdder INTEL_ENTITY_OWNER_LIMIT_EVICTIONS = new LongAdder();
-  static final LongAdder HIT_OWNER_IDLE_EVICTIONS = new LongAdder();
-  static final LongAdder HIT_OWNER_LIMIT_EVICTIONS = new LongAdder();
-  static final LongAdder HIT_EXPIRED_CELL_EVICTIONS = new LongAdder();
   static final LongAdder SCRATCH_LIST_TRIMS = new LongAdder();
   static final LongAdder SCRATCH_SET_TRIMS = new LongAdder();
   static final LongAdder SCRATCH_IDENTITY_TRIMS = new LongAdder();
@@ -214,16 +209,6 @@ final class StarsectorPrepatcherMetrics {
   static final LongAdder STARTUP_LOG_TEXTURE = new LongAdder();
   static final LongAdder STARTUP_LOG_SOUND = new LongAdder();
   static final LongAdder STARTUP_LOG_OTHER = new LongAdder();
-  static CacheGaugeSnapshot cacheGaugeSnapshot() {
-    var intel = StarsectorPrepatcherIntelRuntime.gaugeSnapshot();
-    var hits = StarsectorPrepatcherMapRuntime.gaugeSnapshot();
-    return new CacheGaugeSnapshot(intel.labels(), intel.icons(), intel.buckets(), intel.indexes(), intel.entries(),
-        hits.owners(), hits.cells(), hits.maxCells());
-  }
-  record CacheGaugeSnapshot(int labelIndexesCurrent, long labelIndexesTotalIcons, long labelIndexesTotalBuckets,
-      int intelEntityIndexesCurrent, long intelEntityIndexesTotalEntries, int hitCachesCurrent,
-      long hitCachesTotalCells, int hitCachesMaxCellsPerOwner) {
-  }
   static void statsLoop() {
     PrepatcherConfig c = StarsectorPrepatcherHooks.config;
     int seconds = c == null ? 0 : c.statsLogIntervalSeconds;
@@ -231,25 +216,21 @@ final class StarsectorPrepatcherMetrics {
     while (true) {
       try {
         Thread.sleep(seconds * 1000L);
-        CacheGaugeSnapshot gauges = cacheGaugeSnapshot();
+        var gauges = StarsectorPrepatcherIntelRuntime.gaugeSnapshot();
         StarsectorPrepatcherScratch.ScratchGaugeSnapshot scratchGauges = StarsectorPrepatcherScratch.gaugeSnapshot();
         StarsectorPrepatcherMarketScheduler.MarketSchedulerGaugeSnapshot marketGauges =
             StarsectorPrepatcherMarketScheduler.marketSchedulerGaugeSnapshot();
         PrepatcherLog.info("stats: retainCalls=" + RETAIN_CALLS.sumThenReset() + ", avoidedContainsUpperBound="
             + RETAIN_UPPER_BOUND.sumThenReset() + ", retainKeysScanned=" + RETAIN_KEYS.sumThenReset()
             + ", retainKeysRemoved=" + RETAIN_REMOVED.sumThenReset() + ", retainEqualityFallbacks="
-            + RETAIN_EQUALITY_FALLBACKS.sumThenReset() + ", hoverHits=" + HOVER_HITS.sumThenReset() + ", hoverMisses="
-            + HOVER_MISSES.sumThenReset() + ", labelIndexesCurrent=" + gauges.labelIndexesCurrent()
-            + ", labelIndexesTotalIcons=" + gauges.labelIndexesTotalIcons() + ", labelIndexesTotalBuckets="
-            + gauges.labelIndexesTotalBuckets() + ", intelEntityIndexesCurrent=" + gauges.intelEntityIndexesCurrent()
-            + ", intelEntityIndexesTotalEntries=" + gauges.intelEntityIndexesTotalEntries() + ", hitCachesCurrent="
-            + gauges.hitCachesCurrent() + ", hitCachesTotalCells=" + gauges.hitCachesTotalCells()
-            + ", hitCachesMaxCellsPerOwner=" + gauges.hitCachesMaxCellsPerOwner() + ", labelOwnerIdleEvictions="
+            + RETAIN_EQUALITY_FALLBACKS.sumThenReset() + ", labelIndexesCurrent=" + gauges.labels()
+            + ", labelIndexesTotalIcons=" + gauges.icons() + ", labelIndexesTotalBuckets="
+            + gauges.buckets() + ", intelEntityIndexesCurrent=" + gauges.indexes()
+            + ", intelEntityIndexesTotalEntries=" + gauges.entries()
+            + ", labelOwnerIdleEvictions="
             + LABEL_OWNER_IDLE_EVICTIONS.sum() + ", labelOwnerLimitEvictions=" + LABEL_OWNER_LIMIT_EVICTIONS.sum()
             + ", intelEntityOwnerIdleEvictions=" + INTEL_ENTITY_OWNER_IDLE_EVICTIONS.sum()
             + ", intelEntityOwnerLimitEvictions=" + INTEL_ENTITY_OWNER_LIMIT_EVICTIONS.sum()
-            + ", hitOwnerIdleEvictions=" + HIT_OWNER_IDLE_EVICTIONS.sum() + ", hitOwnerLimitEvictions="
-            + HIT_OWNER_LIMIT_EVICTIONS.sum() + ", hitExpiredCellEvictions=" + HIT_EXPIRED_CELL_EVICTIONS.sum()
             + ", scratchFrameCount=" + scratchGauges.frameCount() + ", scratchPooledListCount="
             + scratchGauges.pooledListCount() + ", scratchPooledSetCount=" + scratchGauges.pooledSetCount()
             + ", scratchRetainedListCapacity=" + scratchGauges.retainedListCapacity() + ", scratchRetainedSetCapacity="

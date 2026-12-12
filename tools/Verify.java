@@ -53,12 +53,14 @@ class Verify {
     final Path config = build.resolve("structural-all-enabled.properties");
     final Path tests, raw, probe;
     Path core, obf, api;
-    String namespace, runtimeCp, nativeJars;
+    String runtimeCp, nativeJars;
+    final Path bindings;
     Jvm structural, runtime, nativeTests;
     final Set<String> started = new HashSet<>();
 
     Verify(Path work) throws Exception {
         this.work = work;
+        bindings = work.resolve("game-bindings.tsv");
         tests = work.resolve("tests"); raw = work.resolve("agent"); probe = work.resolve("probe.jar");
         Path selected = env("STARSECTOR_ROOT");
         Path dir = selected == null ? root : selected;
@@ -187,28 +189,23 @@ class Verify {
                 "Run build-agent.ps1 or build-agent.sh first.");
         String libs = cp(children(root.resolve("lib")).stream().filter(p -> p.toString().endsWith(".jar")).toList());
         Path tools = work.resolve("build-tools");
-        compile(tools, libs, "source/shared", "source/build");
+        compile(tools, libs, "source/build");
+        String resolver = A + "RoleBindings";
+        run(root, null, args(jdk.resolve(executable("javac")), "-encoding", "UTF-8", "--release", "17",
+                "-cp", libs, "-sourcepath", root.resolve("source/agent"), "-d", tools,
+                root.resolve("source/agent/" + resolver.replace('.', '/') + ".java")));
         var mapper = new Jvm(reference, cp(tools, libs));
-        String tool = "com.starsector.prepatcher.build.NamespaceJarTool";
-        Path tables = root.resolve("source/resources/com/starsector/prepatcher/agent");
-        namespace = stdout(root, mapper.command(tool, "--detect", nativeCore.resolve(coreJars.get(0)), tables), "namespace-detect").strip();
-        core = nativeCore;
-        if (linux()) {
-            core = Files.createDirectories(build.resolve("canonical-core"));
-            require(core.toRealPath().equals(build.toRealPath().resolve("canonical-core")) && !Files.isSameFile(core, nativeCore),
-                    "Canonical output must be a private build directory");
-            for (String jar : coreJars) {
-                Path output = work.resolve(jar);
-                test(mapper, null, tool, tables.resolve(namespace + ".tsv"), nativeCore.resolve(jar), output);
-                Files.move(output, core.resolve(jar), StandardCopyOption.REPLACE_EXISTING);
-            }
-        } else require(namespace.equals("windows-0.98.5a-RC9"), "Unknown namespace " + namespace);
+        test(mapper, "binding-discovery.txt", resolver, nativeCore, bindings);
+        core = Files.createDirectory(work.resolve("compile-core"));
+        for (String jar : coreJars) {
+            test(mapper, null, "com.starsector.prepatcher.build.NamespaceJarTool", bindings, nativeCore.resolve(jar), core.resolve(jar));
+        }
         obf = core.resolve(coreJars.get(0)); api = core.resolve(coreJars.get(3));
         List<Path> deps = Stream.of("lwjgl.jar", "lwjgl_util.jar", "xstream-1.4.10.jar", "jaxb-api-2.4.0-b180830.0359.jar", "json.jar")
                 .map(nativeCore::resolve).toList();
         String gameCp = cp(coreJars.stream().map(core::resolve).toList(), deps);
-        compile(raw, cp(libs, gameCp), "source/shared", "source/agent");
-        String rawCp = cp(raw, root.resolve("source/resources"), libs, gameCp);
+        compile(raw, cp(libs, gameCp), "source/agent");
+        String rawCp = cp(raw, libs, gameCp);
         compile(tests, rawCp, "source/test");
         Path mutations = work.resolve("probe-classes");
         compile(mutations, rawCp, "source/test-agent");
@@ -221,7 +218,7 @@ class Verify {
         // A vanilla launch must not pick up an installed merged FR agent through a core/* wildcard.
         nativeJars = cp(children(nativeCore).stream().filter(p -> p.toString().endsWith(".jar"))
                 .filter(p -> !p.getFileName().toString().equalsIgnoreCase("fr.jar") && !p.equals(fr)).toList());
-        nativeTests = new Jvm(reference, cp(tests, raw, root.resolve("source/resources"), libs, nativeJars));
+        nativeTests = new Jvm(reference, cp(tests, raw, libs, nativeJars));
         String settings = Files.readString(aggressive);
         for (String key : List.of("patch.loadingTextReader", "patch.startupLogAggregation")) {
             Matcher m = Pattern.compile("(?m)^" + Pattern.quote(key) + "[ \\t]*=[ \\t]*false[ \\t]*$").matcher(settings);
@@ -230,13 +227,13 @@ class Verify {
         }
         Files.writeString(config, settings + "\npatch.directMarketObservation=true\nlogging.statsIntervalSeconds=1\n");
     }
-    boolean linux() { return namespace.equals("linux-0.98.5a-RC9"); }
+    boolean linux() { return !windows && Files.isRegularFile(game.resolve("starsector.sh")); }
 
     void verify(List<String> overrides) throws Exception {
         syntax();
         prepare();
-        System.out.printf("namespace=%s native=%s compile=%s Java17=%s Java27+=%s FR=%s AoTD=%s Nex=%s%n",
-                namespace, nativeCore, core, reference, modern, fr, aotd, nex);
+        System.out.printf("native=%s compile=%s Java17=%s Java27+=%s FR=%s AoTD=%s Nex=%s%n",
+                nativeCore, core, reference, modern, fr, aotd, nex);
         String prefix = linux() ? "linux-" : "";
         Jvm platformVm = linux() && modern != null ? new Jvm(modern, nativeTests.cp) : nativeTests;
         String docs = test(new Jvm(platformVm.java, tests.toString()), "documentation-consistency.txt",
@@ -244,7 +241,21 @@ class Verify {
         if (linux()) report("linux-documentation-consistency.txt", docs);
         test(platformVm, prefix + "control-plane-isolation.txt", A + "ControlPlaneIsolationTest");
         test(platformVm, prefix + "platform-isolation.txt", A + "PlatformNamespaceIsolationTest");
-        test(platformVm, prefix + "namespace-selection.txt", A + "GameNamespaceSelectionTest", namespace, agent);
+        test(platformVm, prefix + "namespace-selection.txt", A + "GameNamespaceSelectionTest", agent, bindings);
+        Path nativeGameJar = nativeCore.resolve(coreJars.get(0));
+        test(nativeTests, "map-survey-bindings.txt", A + "OtherBindingsTest");
+        Jvm campaign = nativeTests.with(ALL,
+                "-Djava.library.path=" + nativeCore.resolve(windows ? "native/windows" : "native/linux"));
+        test(campaign, "fleet-sensor-selection.txt", A + "FleetSensorSelectionTest", nativeGameJar);
+        test(campaign, "fracture-jump-availability.txt", A + "FractureJumpAvailabilityTest");
+        test(campaign, "market-share-adjustment.txt", A + "MarketShareAdjustmentTest", nativeGameJar, aotd);
+        test(campaign, "tactical-jump-candidates.txt", A + "VerifiedGameLoader", A + "TacticalJumpCandidatesTest");
+        test(campaign, "fleet-encounter-geometry.txt", A + "VerifiedGameLoader", A + "FleetEncounterGeometryTest");
+        test(nativeTests, "binding-cache.txt", A + "BindingCacheTest", nativeGameJar, agent, aggressive);
+        test(nativeTests, "starfield-binding.txt", A + "StarfieldBindingTest", nativeGameJar);
+        test(nativeTests, "native-loading-text-reader.txt", A + "LoadingTextReaderTest", nativeGameJar);
+        test(nativeTests, "native-trade-mutation.txt", A + "TradeMarketMutationTransformerTest", "--trade-only", nativeGameJar);
+        test(nativeTests, "ui-role-bindings.txt", A + "UiRoleBindingsTest", config, nex);
         Jvm canonical = linux() ? structural.with(NONE) : structural;
         test(canonical, prefix + "optional-mod-probes.txt", API + "OptionalModProbeLinkageTest");
         test(structural, "faster-rendering-configuration.txt", A + "FasterRenderingConfigurationTest", fr);
@@ -268,11 +279,11 @@ class Verify {
         Path targets = build.resolve("native-targets.txt");
         var nativeVm = new Jvm(modern == null ? reference : modern, cp(tests, nativeJars),
                 modern == null ? NONE : ALL, attach(null));
-        noRollback(test(nativeVm, "native-runtime-linkage.txt", R + "NativeRuntimeLinkageSmokeTest", agent, targets));
+        noRollback(test(nativeVm, "native-runtime-linkage.txt", R + "NativeRuntimeLinkageSmokeTest", agent, targets, bindings));
         if (fr != null) test(canonical, "particle-array-cleanup-fr.txt", A + "ParticleArrayCleanupCompatibilityTest", fr);
         if (linux()) linuxLauncher(targets);
         String suffix = skipped.isEmpty() ? "" : " (skipped " + skipped.size() + ": " + String.join(", ", skipped) + ")";
-        System.out.println("Verification passed: " + namespace + suffix + ". Reports: " + reports);
+        System.out.println("Verification passed: " + nativeCore + suffix + ". Reports: " + reports);
     }
 
     void optionalFork(Jvm vm) throws Exception {
@@ -479,7 +490,7 @@ class Verify {
             String name = "linux-" + main.substring(main.lastIndexOf('.') + 1);
             Path file = work.resolve(name + ".args");
             Files.write(file, lines);
-            String output = run(nativeCore, name + ".txt", args(modern, "@" + file, fork ? args(aotd) : args(agent, targets)));
+            String output = run(nativeCore, name + ".txt", args(modern, "@" + file, fork ? args(aotd) : args(agent, targets, bindings)));
             noRollback(output);
             if (main.equals(A + "JavaCompatibilityRouteSmokeMain")) contains(output, "profile=FR_AGENT_CHAIN", "status=transformer-installed");
         }

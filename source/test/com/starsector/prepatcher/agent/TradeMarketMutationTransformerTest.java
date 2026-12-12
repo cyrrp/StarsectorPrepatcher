@@ -7,7 +7,10 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.FrameNode;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -23,13 +26,19 @@ import java.util.jar.JarFile;
 import com.starsector.prepatcher.agent.aotd.AoTDDetachedCargoContextTransformer;
 import com.starsector.prepatcher.agent.uieconomy.TradeMarketMutationTransformer;
 
+import static com.starsector.prepatcher.agent.bytecode.Queries.nextMeaningful;
+import static com.starsector.prepatcher.agent.bytecode.Queries.previousMeaningful;
+
 /** Exact trade guard/fallback and same-class Cargo composition contract. */
 public final class TradeMarketMutationTransformerTest {
   private static final String TARGET = TradeMarketMutationTransformer.TARGET;
   private static final String RUNTIME = "com/fs/starfarer/api/StarsectorPrepatcherUiEconomyRuntime";
   private static final String ECONOMY_API = "com/fs/starfarer/api/campaign/econ/EconomyAPI";
   private static final String MARKET_DESC = "Lcom/fs/starfarer/campaign/econ/Market;";
-  private static final String MARKET_FIELD = "öõõ000";
+  private static final String MARKER = "spp$patched$tradeMarketMutationRefresh";
+  private static final String PREPARE = "prepareTradeMarketMutation";
+  private static final String PREPARE_DESC = "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;)V";
+  private static final String GUARD = "shouldHandleTradeMarketMutationEconomyStep";
   private static final String GUARD_DESC = "(L" + ECONOMY_API + ";" + "Lcom/fs/starfarer/api/campaign/econ/MarketAPI;"
       + "Lcom/fs/starfarer/api/campaign/PlayerMarketTransaction;)Z";
   private static final String CARGO_GUARD_DESC =
@@ -38,44 +47,147 @@ public final class TradeMarketMutationTransformerTest {
   private TradeMarketMutationTransformerTest() {}
 
   public static void main(String[] args) throws Exception {
-    require(args.length == 1, "Usage: TradeMarketMutationTransformerTest <starfarer_obf.jar>");
+    if (args.length > 1 && "--trade-only".equals(args[0])) {
+      for (int i = 1; i < args.length; i++) exerciseNativeTrade(Path.of(args[i]));
+      return;
+    }
+    require(args.length == 1 && !"--trade-only".equals(args[0]),
+        "Usage: TradeMarketMutationTransformerTest <canonical jar> | --trade-only <native jar>...");
     inspectRuntimeFailOpenBoundaries();
     byte[] original = readClass(Path.of(args[0]), TARGET);
-    exerciseVariant(original, MARKET_FIELD);
+    String marketField = priceReceiver(read(original)).name;
+    exerciseVariant(original, marketField);
     byte[] repaired = IllegalObfuscatedMemberNameRepair.repair(TARGET, original);
     require(repaired != original, "fixture did not exercise name repair");
-    exerciseVariant(repaired, MARKET_FIELD);
-    assertFieldRejections(original);
+    exerciseVariant(repaired, priceReceiver(read(repaired)).name);
+    exerciseVariant(renameMarketField(original, marketField, "future_market_identity"), "future_market_identity");
+    exerciseTrade(new TradeMarketMutationTransformer(true, null), TARGET, shiftLocals(original), marketField);
+    assertFieldRejections(original, marketField);
 
     System.out.println("OK trade guard market fields preserve virtual doubleStep; "
         + "exact CFG, idempotence, rollback, BasicVerifier, and trade->Cargo composition");
   }
 
-  private static void exerciseVariant(byte[] original, String expectedMarketField) throws Exception {
-    TradeMarketMutationTransformer trade = new TradeMarketMutationTransformer(true, null);
-    byte[] tradePatched = trade.transform(null, TARGET, null, null, original);
-    require(tradePatched != null,
+  // Probe the native trade surface independently of the canonical Cargo constructor contract.
+  private static void exerciseNativeTrade(Path path) throws Exception {
+    RoleBindings bindings = RoleBindings.discover(java.nio.file.Files.readAllBytes(path));
+    require(!bindings.issues.containsKey("ui.trade"), "unresolved native trade UI in " + path);
+    String owner = bindings.nativeName(TARGET);
+    byte[] raw = readClass(path, owner);
+    byte[] repaired = IllegalObfuscatedMemberNameRepair.repair(owner, raw);
+    require(raw != repaired, "native trade UI fixture did not exercise name repair");
+    var trade = new TradeMarketMutationTransformer(true, null, owner);
+    require(trade.isTargetEnabled(owner) && !trade.isTargetEnabled(owner + "$Other"), "trade routing changed");
+    for (byte[] bytes : new byte[][] {raw, repaired}) {
+      String market = priceReceiver(read(bytes)).name;
+      exerciseTrade(trade, owner, bytes, market);
+      System.out.println("OK " + path + " trade " + owner + "." + market + " repaired=" + (bytes == repaired));
+    }
+    exerciseTrade(trade, owner, shiftLocals(raw), priceReceiver(read(raw)).name);
+  }
+
+  private static byte[] shiftLocals(byte[] original) {
+    ClassNode node = new ClassNode();
+    new ClassReader(original).accept(node, ClassReader.EXPAND_FRAMES);
+    MethodNode method = method(node, "confirmTransaction", "()V");
+    for (AbstractInsnNode instruction : method.instructions) {
+      if (instruction instanceof VarInsnNode local && local.var > 0) local.var++;
+      if (instruction instanceof FrameNode frame && frame.local.size() > 1) frame.local.add(1, Opcodes.TOP);
+    }
+    method.maxLocals++;
+    return write(node);
+  }
+
+  private static byte[] exerciseTrade(TradeMarketMutationTransformer trade, String owner, byte[] original,
+      String expectedMarketField) throws Exception {
+    System.clearProperty(TradeMarketMutationTransformer.statusProperty());
+    byte[] tradePatched = trade.transform(null, owner, null, null, original);
+    require(tradePatched != null && "APPLIED".equals(System.getProperty(TradeMarketMutationTransformer.statusProperty())),
         "exact trade target was not patched: " + System.getProperty(TradeMarketMutationTransformer.statusProperty()));
     inspectTrade(tradePatched, expectedMarketField);
     verify(tradePatched);
-    require(trade.transform(null, TARGET, null, null, tradePatched) == null,
+    require(trade.transform(null, owner, null, null, tradePatched) == null,
         "trade idempotent reprocessing changed bytes");
     require("ALREADY_APPLIED".equals(System.getProperty(TradeMarketMutationTransformer.statusProperty())),
         "trade idempotence status changed");
+    assertOrphanHooksRejected(tradePatched);
+    assertRejected(skipPriceUpdate(tradePatched), "trade guard jumped past updatePriceMult");
+    assertOverwrittenTransactionRejected(original, true);
+    assertOverwrittenTransactionRejected(original, false);
+    assertOverwrittenTransactionRejected(tradePatched, false);
 
     byte[] future = changeCallName(original, ECONOMY_API, "doubleStep", "()V", "futureDoubleStep");
-    byte[] futureBefore = future.clone();
-    require(trade.transform(null, TARGET, null, null, future) == null,
-        "changed trade step contract did not fail closed");
-    require(Arrays.equals(future, futureBefore), "failed trade transformation mutated its input bytes");
-    require("SKIPPED_STRUCTURAL".equals(System.getProperty(TradeMarketMutationTransformer.statusProperty())),
-        "future trade fixture status is not SKIPPED_STRUCTURAL");
+    assertRejected(future, "changed trade step contract did not fail closed");
+    for (byte[] bytes : new byte[][] {original, tradePatched}) {
+      ClassNode split = read(bytes);
+      split.fields.add(new FieldNode(0, "decoyMarket", MARKET_DESC, null, null));
+      priceReceiver(split).name = "decoyMarket";
+      assertRejected(write(split), "price update on a different market was accepted");
+    }
+    return tradePatched;
+  }
 
+  private static byte[] skipPriceUpdate(byte[] patched) throws Exception {
+    ClassNode node = read(patched);
+    MethodNode method = method(node, "confirmTransaction", "()V");
+    MethodInsnNode price = uniqueCall(method, "com/fs/starfarer/campaign/econ/Market", "updatePriceMult", "()V");
+    LabelNode afterPrice = new LabelNode();
+    method.instructions.insert(price, afterPrice);
+    method.instructions.insert(afterPrice, new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+    MethodInsnNode guard = uniqueCall(method, RUNTIME, GUARD, GUARD_DESC);
+    ((JumpInsnNode) nextMeaningful(guard)).label = afterPrice;
+    byte[] drift = write(node);
+    verify(drift);
+    return drift;
+  }
+
+  private static void assertOrphanHooksRejected(byte[] patched) throws Exception {
+    ClassNode unmarked = read(patched);
+    unmarked.fields.remove(field(unmarked, MARKER));
+    byte[] both = write(unmarked);
+    assertRejected(both, "both trade hooks without ownership marker were accepted");
+    for (boolean prepareOnly : new boolean[] {true, false}) {
+      ClassNode half = read(both);
+      MethodNode method = method(half, "confirmTransaction", "()V");
+      MethodInsnNode remove = prepareOnly ? uniqueCall(method, RUNTIME, GUARD, GUARD_DESC)
+          : uniqueCall(method, RUNTIME, PREPARE, PREPARE_DESC);
+      // Preserve the removed call's stack effect so either partial class remains verifiable.
+      method.instructions.insertBefore(remove, new InsnNode(Opcodes.POP));
+      if (prepareOnly) {
+        method.instructions.insertBefore(remove, new InsnNode(Opcodes.POP2));
+        method.instructions.insertBefore(remove, new InsnNode(Opcodes.ICONST_0));
+      }
+      method.instructions.remove(remove);
+      byte[] orphan = write(half);
+      verify(orphan);
+      assertRejected(orphan, "orphan trade " + (prepareOnly ? "preparation" : "guard") + " was accepted");
+    }
+  }
+
+  private static void assertOverwrittenTransactionRejected(byte[] bytes, boolean beforeReport) {
+    ClassNode node = read(bytes);
+    MethodNode method = method(node, "confirmTransaction", "()V");
+    MethodInsnNode report = uniqueCall(method, "com/fs/starfarer/campaign/CampaignEngine",
+        "reportPlayerMarketTransaction", "(Lcom/fs/starfarer/api/campaign/PlayerMarketTransaction;)V");
+    VarInsnNode load = (VarInsnNode) previousMeaningful(report);
+    AbstractInsnNode anchor = beforeReport ? load : report.getNext();
+    method.instructions.insertBefore(anchor, new InsnNode(Opcodes.ACONST_NULL));
+    method.instructions.insertBefore(anchor, new VarInsnNode(Opcodes.ASTORE, load.var));
+    assertRejected(write(node), "transaction overwritten " + (beforeReport ? "before" : "after") + " report");
+  }
+
+  private static FieldInsnNode priceReceiver(ClassNode node) {
+    MethodInsnNode price = uniqueCall(method(node, "confirmTransaction", "()V"),
+        "com/fs/starfarer/campaign/econ/Market", "updatePriceMult", "()V");
+    return (FieldInsnNode) previousMeaningful(price);
+  }
+
+  private static void exerciseVariant(byte[] original, String expectedMarketField) throws Exception {
     // Actual registration order for the shared class: trade first, then
     // detached Cargo. Their method surfaces are independent, but the later
     // transformer must consume and preserve the earlier post-state.
     TradeMarketMutationTransformer orderedTrade = new TradeMarketMutationTransformer(true, null);
-    byte[] orderedTradeBytes = orderedTrade.transform(null, TARGET, null, null, original);
+    byte[] orderedTradeBytes = exerciseTrade(orderedTrade, TARGET, original, expectedMarketField);
     AoTDDetachedCargoContextTransformer cargo = new AoTDDetachedCargoContextTransformer(true, null);
     byte[] fullyPatched = cargo.transform(null, TARGET, null, null, orderedTradeBytes);
     require(fullyPatched != null, "Cargo transformer silently skipped the trade post-state");
@@ -86,6 +198,16 @@ public final class TradeMarketMutationTransformerTest {
         "trade reprocessing changed the fully composed class");
     require(cargo.transform(null, TARGET, null, null, fullyPatched) == null,
         "Cargo reprocessing changed the fully composed class");
+    for (byte[] state : new byte[][] {orderedTradeBytes, fullyPatched}) {
+      String status = "starsector.prepatcher.campaignCargoNoGlobalEconomyStepPatch";
+      for (byte[] corruptTrade : new byte[][] {
+          changeCallName(state, RUNTIME, GUARD, GUARD_DESC, "foreignTradeGuard"), skipPriceUpdate(state)}) {
+        System.clearProperty(status);
+        require(cargo.transform(null, TARGET, null, null, corruptTrade) == null
+            && "SKIPPED_STRUCTURAL".equals(System.getProperty(status)),
+            "Cargo trusted a trade marker after guard or continuation drift");
+      }
+    }
 
     byte[] cargoFuture = changeFakeMarketLiteral(orderedTradeBytes);
     byte[] cargoFutureBefore = cargoFuture.clone();
@@ -98,12 +220,12 @@ public final class TradeMarketMutationTransformerTest {
 
   private static void inspectTrade(byte[] bytes, String expectedMarketField) {
     ClassNode node = read(bytes);
-    FieldNode marker = field(node, "spp$patched$tradeMarketMutationRefresh");
+    FieldNode marker = field(node, MARKER);
     require(marker != null && "StarsectorPrepatcher:trade-market-mutation-refresh-v2".equals(marker.value),
         "trade marker missing or stale");
     MethodNode method = method(node, "confirmTransaction", "()V");
     require(method.tryCatchBlocks.isEmpty(), "trade guard added an exception region");
-    require(calls(method, RUNTIME, "shouldHandleTradeMarketMutationEconomyStep", GUARD_DESC) == 1,
+    require(calls(method, RUNTIME, GUARD, GUARD_DESC) == 1,
         "trade boolean guard count mismatch");
     require(
         calls(method, RUNTIME, "applyTradeMarketMutationEconomyStep",
@@ -112,11 +234,10 @@ public final class TradeMarketMutationTransformerTest {
         "obsolete void trade wrapper remains");
     require(calls(method, ECONOMY_API, "doubleStep", "()V") == 1,
         "original doubleStep fallback was removed or duplicated");
-    require(
-        calls(method, RUNTIME, "prepareTradeMarketMutation", "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;)V") == 1,
+    require(calls(method, RUNTIME, PREPARE, PREPARE_DESC) == 1,
         "trade preparation barrier count mismatch");
 
-    MethodInsnNode guard = uniqueCall(method, RUNTIME, "shouldHandleTradeMarketMutationEconomyStep", GUARD_DESC);
+    MethodInsnNode guard = uniqueCall(method, RUNTIME, GUARD, GUARD_DESC);
     AbstractInsnNode branchInsn = nextMeaningful(guard);
     require(branchInsn instanceof JumpInsnNode branch && branch.getOpcode() == Opcodes.IFNE,
         "trade guard does not branch around fallback");
@@ -127,32 +248,33 @@ public final class TradeMarketMutationTransformerTest {
     AbstractInsnNode owner = previousMeaningful(market);
     AbstractInsnNode guardEconomy = previousMeaningful(owner);
     require(
-        market instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD && TARGET.equals(field.owner)
+        market instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD && node.name.equals(field.owner)
             && expectedMarketField.equals(field.name) && MARKET_DESC.equals(field.desc),
         "trade guard does not use the selected market-field alias");
     require(fallbackReceiver instanceof VarInsnNode fallbackLoad && fallbackLoad.getOpcode() == Opcodes.ALOAD
         && guardEconomy instanceof VarInsnNode guardLoad && guardLoad.getOpcode() == Opcodes.ALOAD
         && fallbackLoad.var == guardLoad.var, "guard and fallback do not share the exact economy receiver");
-    require(
-        indexOf(method, branchInsn) < indexOf(method, fallback)
-            && indexOf(method, fallback) < indexOf(method, ((JumpInsnNode) branchInsn).label),
-        "trade guard target does not follow the virtual fallback");
+    require(nextMeaningful(branchInsn) == fallbackReceiver
+        && nextMeaningful(fallback) == nextMeaningful(((JumpInsnNode) branchInsn).label),
+        "trade guard did not skip exactly the virtual fallback");
 
-    MethodInsnNode twConfirm = uniqueCall(method, TARGET, "twConfirm", "()V");
+    MethodInsnNode twConfirm = uniqueCall(method, node.name, "twConfirm", "()V");
     MethodInsnNode report = uniqueCall(method, "com/fs/starfarer/campaign/CampaignEngine",
         "reportPlayerMarketTransaction", "(Lcom/fs/starfarer/api/campaign/PlayerMarketTransaction;)V");
+    require(transaction instanceof VarInsnNode guardLoad && guardLoad.getOpcode() == Opcodes.ALOAD
+        && previousMeaningful(report) instanceof VarInsnNode reportLoad && guardLoad.var == reportLoad.var,
+        "trade guard does not receive the reported transaction local");
     MethodInsnNode price = uniqueCall(method, "com/fs/starfarer/campaign/econ/Market", "updatePriceMult", "()V");
     require(
         indexOf(method, twConfirm) < indexOf(method, report) && indexOf(method, report) < indexOf(method, guard)
             && indexOf(method, guard) < indexOf(method, fallback) && indexOf(method, fallback) < indexOf(method, price),
         "trade semantic call order changed");
 
-    MethodInsnNode prepare =
-        uniqueCall(method, RUNTIME, "prepareTradeMarketMutation", "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;)V");
+    MethodInsnNode prepare = uniqueCall(method, RUNTIME, PREPARE, PREPARE_DESC);
     AbstractInsnNode prepareMarket = previousMeaningful(prepare);
     require(
         prepareMarket instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD
-            && TARGET.equals(field.owner) && expectedMarketField.equals(field.name) && MARKET_DESC.equals(field.desc),
+            && node.name.equals(field.owner) && expectedMarketField.equals(field.name) && MARKET_DESC.equals(field.desc),
         "trade preparation does not use the selected market-field alias");
   }
 
@@ -230,25 +352,28 @@ public final class TradeMarketMutationTransformerTest {
     require(found > 0, "missing proof call " + owner + "." + name + " in " + method.name);
   }
 
-  private static void assertFieldRejections(byte[] original) {
-    assertRejected(renameMarketField(original, MARKET_FIELD, "future_market_identity"),
-        "unknown trade market-field alias was accepted");
+  private static void assertFieldRejections(byte[] original, String marketField) {
+    ClassNode missing = read(original);
+    missing.fields.remove(field(missing, marketField));
+    assertRejected(write(missing), "missing trade market field was accepted");
 
     ClassNode wrongType = read(original);
-    field(wrongType, MARKET_FIELD).desc = "Ljava/lang/Object;";
+    field(wrongType, marketField).desc = "Ljava/lang/Object;";
     assertRejected(write(wrongType), "wrong trade market-field descriptor was accepted");
 
     ClassNode ambiguous = read(original);
-    FieldNode market = field(ambiguous, MARKET_FIELD);
+    FieldNode market = field(ambiguous, marketField);
     ambiguous.fields
-        .add(new FieldNode(Opcodes.ASM9, market.access, MARKET_FIELD, market.desc, market.signature, null));
+        .add(new FieldNode(Opcodes.ASM9, market.access, marketField, market.desc, market.signature, null));
     assertRejected(write(ambiguous), "ambiguous trade market-field aliases were accepted");
   }
 
   private static void assertRejected(byte[] bytes, String message) {
     byte[] before = bytes.clone();
-    TradeMarketMutationTransformer transformer = new TradeMarketMutationTransformer(true, null);
-    require(transformer.transform(null, TARGET, null, null, bytes) == null, message);
+    String owner = new ClassReader(bytes).getClassName();
+    TradeMarketMutationTransformer transformer = new TradeMarketMutationTransformer(true, null, owner);
+    System.clearProperty(TradeMarketMutationTransformer.statusProperty());
+    require(transformer.transform(null, owner, null, null, bytes) == null, message);
     require(Arrays.equals(bytes, before), "rejected trade bytes were mutated");
     require("SKIPPED_STRUCTURAL".equals(System.getProperty(TradeMarketMutationTransformer.statusProperty())),
         "trade market-field rejection status is not SKIPPED_STRUCTURAL");
@@ -349,18 +474,6 @@ public final class TradeMarketMutationTransformerTest {
       }
     }
     return count;
-  }
-
-  private static AbstractInsnNode previousMeaningful(AbstractInsnNode node) {
-    AbstractInsnNode current = node.getPrevious();
-    while (current != null && current.getOpcode() < 0) current = current.getPrevious();
-    return current;
-  }
-
-  private static AbstractInsnNode nextMeaningful(AbstractInsnNode node) {
-    AbstractInsnNode current = node.getNext();
-    while (current != null && current.getOpcode() < 0) current = current.getNext();
-    return current;
   }
 
   private static int indexOf(MethodNode method, AbstractInsnNode target) {

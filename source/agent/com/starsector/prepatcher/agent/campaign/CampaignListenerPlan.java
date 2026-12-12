@@ -14,7 +14,7 @@ import static com.starsector.prepatcher.agent.bytecode.Queries.*;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 import com.starsector.prepatcher.agent.patch.Match;
 import com.starsector.prepatcher.agent.patch.PatchReport;
-import com.starsector.prepatcher.agent.patch.PatchAction;
+import com.starsector.prepatcher.agent.patch.ComponentSelection;
 import com.starsector.prepatcher.agent.patch.AlreadyPatchedException;
 
 /**
@@ -35,13 +35,13 @@ public final class CampaignListenerPlan implements StructuredPatch<CampaignListe
   private static final String MASK_FIELD = "smo$campaignListenerPlanMask";
 
   private final int requestedMask;
-  private final PatchAction entityIndexRepair;
-  private final PatchAction listenerThrottle;
+  private final StructuredPatch<?> entityIndexRepair;
+  private final StructuredPatch<?> listenerThrottle;
 
   public CampaignListenerPlan(int requestedMask) {
     this.requestedMask = requestedMask;
-    this.entityIndexRepair = structured(new EntityLookupIndexRepair());
-    this.listenerThrottle = structured(new CampaignListenerThrottle());
+    this.entityIndexRepair = new EntityLookupIndexRepair();
+    this.listenerThrottle = new CampaignListenerThrottle();
   }
 
   record Plan(ClassNode node, int featureMask, byte[] plannedBytes, PatchReport report) {
@@ -53,24 +53,21 @@ public final class CampaignListenerPlan implements StructuredPatch<CampaignListe
     rejectLegacyCampaignListenerMarkers(node);
 
     boolean owned = hasPatchMarker(node, CAMPAIGN_LISTENER_PLAN_PATCH_ID);
+    FieldNode field = findField(node, MASK_FIELD);
+    if (!owned && field != null) return Match.incompatible("listener mask exists without ownership");
+    int previous = owned && field != null && field.value instanceof Integer value ? value : 0;
+    if (owned && previous == 0) return Match.incompatible("Missing or empty listener mask");
+    rejectUnownedState(node, previous);
+    ComponentSelection components = new ComponentSelection(node, requestedMask, previous);
+    components.consider(CAMPAIGN_LISTENER_FEATURE_ENTITY_INDEX_REPAIR, entityIndexRepair, "campaign.advance");
+    components.consider(CAMPAIGN_LISTENER_FEATURE_THROTTLE, listenerThrottle, "campaign.advance");
+    int selected = components.finish(CAMPAIGN_LISTENER_PLAN_PATCH_ID);
     if (owned) {
-      requireCampaignListenerPlanMask(node, requestedMask);
-      requireCampaignListenerPlanPostcondition(node, requestedMask);
-      return Match.alreadyApplied("CampaignEngine unified listener plan postcondition matches mask=" + requestedMask);
+      requireCampaignListenerPlanMask(node, selected);
+      requireCampaignListenerPlanPostcondition(node, selected);
+      return Match.alreadyApplied("listener postcondition matches mask=" + selected);
     }
-    if (findField(node, MASK_FIELD) != null) {
-      return Match.incompatible("CampaignEngine listener plan mask exists without the ownership marker");
-    }
-
-    // Build the plan from independent copies of the same incoming state. A
-    // member that is already hook-shaped, partial, or structurally
-    // incompatible aborts the whole plan before the candidate ClassNode is
-    // modified.
-    Plan plan = inspectCampaignListenerPlan(node, requestedMask);
-    if (plan.featureMask() != requestedMask) {
-      return Match.incompatible("CampaignEngine listener plan feature mask changed during inspection");
-    }
-    return Match.plan(plan);
+    return Match.plan(inspectCampaignListenerPlan(node, selected));
   }
 
   @Override
@@ -99,12 +96,6 @@ public final class CampaignListenerPlan implements StructuredPatch<CampaignListe
   }
 
   private Plan inspectCampaignListenerPlan(ClassNode incoming, int requestedMask) {
-    // Every member surface must be in its vanilla state, including disabled
-    // members. This prevents the unified owner from adopting legacy, foreign,
-    // or mixed split-patch state.
-    requireCampaignListenerComponentVanilla(incoming, entityIndexRepair, "entity-index repair");
-    requireCampaignListenerComponentVanilla(incoming, listenerThrottle, "listener throttle");
-
     // Build the complete candidate on an isolated ClassNode. The live
     // candidate supplied to apply() remains read-only throughout planning.
     // The resulting fields/methods are committed together only after every
@@ -112,46 +103,40 @@ public final class CampaignListenerPlan implements StructuredPatch<CampaignListe
     ClassNode planned = readClass(writeClass(incoming));
     PatchReport combined = new PatchReport();
     if ((requestedMask & CAMPAIGN_LISTENER_FEATURE_ENTITY_INDEX_REPAIR) != 0) {
-      PatchReport component = entityIndexRepair.apply(planned);
+      PatchReport component = structured(entityIndexRepair).apply(planned);
       combined.add("entity-index repair", component.total);
     }
     if ((requestedMask & CAMPAIGN_LISTENER_FEATURE_THROTTLE) != 0) {
-      PatchReport component = listenerThrottle.apply(planned);
+      PatchReport component = structured(listenerThrottle).apply(planned);
       combined.add("listener throttle", component.total);
     }
     return new Plan(incoming, requestedMask, writeClass(planned), combined);
   }
 
   private void requireCampaignListenerPlanPostcondition(ClassNode node, int mask) {
-    requireCampaignListenerComponentState(node, (mask & CAMPAIGN_LISTENER_FEATURE_ENTITY_INDEX_REPAIR) != 0,
-        entityIndexRepair, "entity-index repair");
-    requireCampaignListenerComponentState(node, (mask & CAMPAIGN_LISTENER_FEATURE_THROTTLE) != 0, listenerThrottle,
-        "listener throttle");
+    rejectUnownedState(node, mask);
+    if ((mask & CAMPAIGN_LISTENER_FEATURE_ENTITY_INDEX_REPAIR) != 0) requirePatched(node, entityIndexRepair);
+    if ((mask & CAMPAIGN_LISTENER_FEATURE_THROTTLE) != 0) requirePatched(node, listenerThrottle);
   }
 
-  private static void requireCampaignListenerComponentVanilla(ClassNode incoming, PatchAction component, String label) {
-    ClassNode probe = readClass(writeClass(incoming));
-    try {
-      PatchReport report = component.apply(probe);
-      if (report.total <= 0) { throw mismatch("CampaignEngine " + label + " probe reported no sites"); }
-    } catch (AlreadyPatchedException ex) {
-      throw mismatch("CampaignEngine " + label + " is already hook-shaped without unified ownership");
+  private static void rejectUnownedState(ClassNode node, int mask) {
+    if ((mask & CAMPAIGN_LISTENER_FEATURE_ENTITY_INDEX_REPAIR) == 0) {
+      String field = EntityLookupIndexRepair.ENTITY_LOOKUP_INDEX_REPAIR_FIELD;
+      if (findField(node, field) != null) throw mismatch("Unowned entity index readiness field");
+      for (var method : node.methods) for (var insn : method.instructions) {
+        if (insn instanceof org.objectweb.asm.tree.FieldInsnNode f && f.owner.equals(node.name) && f.name.equals(field))
+          throw mismatch("Unowned entity index readiness access");
+      }
     }
+    if ((mask & CAMPAIGN_LISTENER_FEATURE_THROTTLE) == 0)
+      ComponentSelection.rejectHooks(node, "readdChangeListenersIfNeeded");
   }
 
-  private static void requireCampaignListenerComponentState(ClassNode node, boolean enabled, PatchAction component,
-      String label) {
-    ClassNode probe = readClass(writeClass(node));
+  private static void requirePatched(ClassNode node, StructuredPatch<?> patch) {
     try {
-      PatchReport report = component.apply(probe);
-      if (enabled) {
-        throw mismatch("enabled CampaignEngine " + label + " remains patchable after unified commit: " + report);
-      }
-      if (report.total <= 0) {
-        throw mismatch("disabled CampaignEngine " + label + " vanilla probe reported no sites");
-      }
-    } catch (AlreadyPatchedException ex) {
-      if (!enabled) { throw mismatch("disabled CampaignEngine " + label + " is present in the unified post-state"); }
+      if (!patch.match(node).alreadyApplied) throw mismatch("Incomplete " + patch.getClass().getSimpleName());
+    } catch (AlreadyPatchedException complete) {
+      // Legacy matchers signal a verified post-state directly.
     }
   }
 

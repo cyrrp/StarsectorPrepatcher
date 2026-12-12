@@ -15,7 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
-/** Runtime contract coverage for the same-loader 2.0.1-spp1 explicit UI dispatcher. */
+/** Runtime contract coverage for the same-loader V11 explicit UI dispatcher. */
 public final class AoTDExplicitUiEconomyDispatchRuntimeTest {
   private enum Mode {
     CARGO
@@ -35,11 +35,11 @@ public final class AoTDExplicitUiEconomyDispatchRuntimeTest {
       StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "runtime-test");
 
       long negotiated = StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
-          StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+          "runtime-test",
           StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
           () -> {});
       require(negotiated == StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES,
-          "2.0.1-spp1 explicit dispatcher capabilities were not negotiated");
+          "V11 explicit dispatcher capabilities were not negotiated");
 
       MarketAPI market = marketFixture();
       AoTDEconomy economy = new AoTDEconomy();
@@ -100,7 +100,7 @@ public final class AoTDExplicitUiEconomyDispatchRuntimeTest {
       require(take.invoke(null, market) == null, "future AoTD subclass retained a stale mutation payload");
 
       System.out.println(
-          "OK AoTD 2.0.1-spp1 explicit market/cargo/mutation dispatch + " + "global/reject/exception/subclass fallback");
+          "OK AoTD V11 explicit market/cargo/mutation dispatch + " + "global/reject/exception/subclass fallback");
     } finally {
       Files.deleteIfExists(configFile);
     }

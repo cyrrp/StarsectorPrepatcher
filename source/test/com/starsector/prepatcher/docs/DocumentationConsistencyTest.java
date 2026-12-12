@@ -71,7 +71,7 @@ public final class DocumentationConsistencyTest {
     Path changelog = requiredFile(root.resolve("CHANGELOG.md"));
     checkChangelog(changelog, currentVersion);
     checkVersionConsumers(root, currentVersion);
-    checkKnownDisabledStartupPatches(root);
+    checkPatchProfiles(root);
     checkAuditCadenceProfiles(root);
     checkDiagnosticProfileIsolation(root);
     checkReportLayout(root);
@@ -343,12 +343,17 @@ public final class DocumentationConsistencyTest {
     }
   }
 
-  private static void checkKnownDisabledStartupPatches(Path root) throws IOException {
+  private static void checkPatchProfiles(Path root) throws IOException {
     for (String relative : List.of("prepatcher.properties", "profiles/safe.properties",
         "profiles/aggressive.properties", "profiles/debug.properties")) {
       String properties = readUtf8(requiredFile(root.resolve(relative)));
       requirePropertyValue(relative, properties, "patch.loadingTextReader", "false");
       requirePropertyValue(relative, properties, "patch.startupLogAggregation", "false");
+      String enabled = Boolean.toString(!relative.equals("profiles/safe.properties"));
+      for (String key : List.of("patch.fleetSensorSelection", "patch.tacticalJumpCandidates",
+          "patch.marketShareAdjustment", "patch.fleetEncounterGeometry", "patch.fractureJumpAvailability")) {
+        requirePropertyValue(relative, properties, key, enabled);
+      }
     }
   }
 

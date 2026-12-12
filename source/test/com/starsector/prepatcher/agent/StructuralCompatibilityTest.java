@@ -1,5 +1,9 @@
 package com.starsector.prepatcher.agent;
 
+import com.starsector.prepatcher.agent.campaign.FractureJumpAvailability;
+import com.starsector.prepatcher.agent.campaign.TacticalJumpCandidates;
+import com.starsector.prepatcher.agent.economy.MarketShareAdjustment;
+
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -65,6 +69,9 @@ public final class StructuralCompatibilityTest {
     Files.createDirectories(testLog.getParent());
     PrepatcherLog.initialize(testLog);
     PrepatcherConfig defaults = PrepatcherConfig.load(null);
+    require(!defaults.fleetSensorSelection && !defaults.tacticalJumpCandidates && !defaults.marketShareAdjustment
+        && !defaults.fleetEncounterGeometry && !defaults.fractureJumpAvailability,
+        "new campaign optimizations require explicit configuration");
     require(!defaults.loadingTextReader, "patch.loadingTextReader must remain disabled when configuration is missing");
     require(!defaults.startupLogAggregation,
         "patch.startupLogAggregation must remain disabled when configuration is missing");
@@ -92,6 +99,8 @@ public final class StructuralCompatibilityTest {
     require(!defaults.fastForwardParticleEmitters,
         "fast-forward particle emitters must remain disabled when configuration is missing");
     PrepatcherConfig config = PrepatcherConfig.load(configPath);
+    PrepatcherTransformer transformer = new PrepatcherTransformer(config);
+    require(transformer.starfieldTarget != null, "starfield binding missing from reference installation");
 
     int jars = 0;
     int classes = 0;
@@ -100,22 +109,22 @@ public final class StructuralCompatibilityTest {
     for (int i = 1; i < args.length; i++) {
       Path jar = Path.of(args[i]).toAbsolutePath().normalize();
       if (!Files.isRegularFile(jar)) throw new IllegalArgumentException("JAR not found: " + jar);
-      Result result = verifyJar(config, jar, foundTargets);
+      Result result = verifyJar(transformer, jar, foundTargets);
       jars++;
       classes += result.classes;
       methods += result.methods;
       System.out
           .println("OK structural jar=" + jar + " classes=" + result.classes + " verifiedMethods=" + result.methods);
     }
-    Set<String> missingTargets = new LinkedHashSet<>(PrepatcherTransformer.TARGET_CLASSES);
+    Set<String> missingTargets = new LinkedHashSet<>(transformer.targetClasses);
     missingTargets.removeAll(foundTargets);
     require(missingTargets.isEmpty(), "target classes missing from supplied JARs: " + missingTargets);
-    require(foundTargets.size() == PrepatcherTransformer.TARGET_CLASSES.size(),
+    require(foundTargets.size() == transformer.targetClasses.size(),
         "duplicate or unexpected target-class accounting");
 
-    require(classes == PrepatcherTransformer.TARGET_CLASSES.size(),
+    require(classes == transformer.targetClasses.size(),
         "not all optimizer target classes were found across supplied JARs: expected "
-            + PrepatcherTransformer.TARGET_CLASSES.size() + ", found " + classes);
+            + transformer.targetClasses.size() + ", found " + classes);
     List<Path> suppliedJars =
         Arrays.stream(args).skip(1).map(value -> Path.of(value).toAbsolutePath().normalize()).toList();
     runLoaderGuardTests(config, suppliedJars);
@@ -155,7 +164,7 @@ public final class StructuralCompatibilityTest {
             + " market-scheduler-planet-source/predicate-branch/receiver" + " market-scheduler-operands"
             + " construction-mutator-coverage semantic-capability-registration-tamper"
             + " map-renderStuff-config-isolation hit-test-group-atomicity"
-            + " hit-test-marker-ownership hit-test-scope-tamper hit-test-wrapper-tamper"
+            + " hit-test-marker-ownership hit-test-scope-tamper hit-test-per-call-parity"
             + " intel-arrow-rendering-atomicity intel-arrow-marker-ownership"
             + " intel-arrow-scope-tamper intel-arrow-callback/vector-tamper"
             + " events-panel-reconciliation-atomicity events-panel-marker-ownership"
@@ -988,16 +997,15 @@ public final class StructuralCompatibilityTest {
     require(System.getProperty(property) == null, "matching loader unexpectedly published loader skip status");
   }
 
-  private static Result verifyJar(PrepatcherConfig config, Path jarPath, Set<String> foundTargets) throws Exception {
+  private static Result verifyJar(PrepatcherTransformer transformer, Path jarPath, Set<String> foundTargets) throws Exception {
     int classes = 0;
     int methods = 0;
     try (JarFile jar = new JarFile(jarPath.toFile())) {
-      for (String className : PrepatcherTransformer.TARGET_CLASSES) {
+      for (String className : transformer.targetClasses) {
         var entry = jar.getJarEntry(className + ".class");
         if (entry == null) continue;
         require(foundTargets.add(className), "target class occurs in more than one supplied JAR: " + className);
         byte[] original = jar.getInputStream(entry).readAllBytes();
-        PrepatcherTransformer transformer = new PrepatcherTransformer(config);
         byte[] transformed = transformer.transform(null, className, null, null, original);
         require(transformed != null, "no patch applied to " + className + " from " + jarPath);
         if (className.equals(PrepatcherTransformer.MEMORY)) {
@@ -1010,7 +1018,7 @@ public final class StructuralCompatibilityTest {
         String compositionStatus = "starsector.prepatcher.patchStatus." + className.replace('/', '.') + ".composition";
         require("PASSED".equals(System.getProperty(compositionStatus)),
             "final composition validation did not pass for " + className);
-        assertExpectedHooks(className, transformed);
+        assertExpectedHooks(className, transformed, transformer.starfieldTarget);
         assertHookTargetsExist(transformed);
         OptionalModLinkageAudit.verify(original, transformed);
         methods += verifyBytecode(transformed);
@@ -1105,7 +1113,7 @@ public final class StructuralCompatibilityTest {
         "patch.mapHitTest unexpectedly selected H.renderStuff");
     byte[] patchedA = new PrepatcherTransformer(hitOnly).transform(null, PrepatcherTransformer.A, null, null, a);
     require(patchedA != null && countHook(patchedA, "borrowHitList") == 1 && countHook(patchedA, "borrowHitPoint") == 1
-        && countHook(patchedA, "hitTestCached") == 1, "patch.mapHitTest did not own the complete A hit-test group");
+        && countHook(patchedA, "hitTestCached") == 0, "patch.mapHitTest did not own the complete A hit-test group");
 
     Properties renderOnlyProperties = new Properties();
     renderOnlyProperties.setProperty("patch.mapRenderStuff", "true");
@@ -1124,6 +1132,25 @@ public final class StructuralCompatibilityTest {
         "patch.mapRenderStuff did not own its complete H.renderStuff group");
     require(new PrepatcherTransformer(renderOnly).transform(null, PrepatcherTransformer.A, null, null, a) == null,
         "patch.mapRenderStuff unexpectedly selected A hit-test group");
+  }
+
+  private static void requireMapSubset(PrepatcherConfig config, byte[] input, int mask, String status) throws Exception {
+    PrepatcherTransformer transformer = new PrepatcherTransformer(config);
+    byte[] result = transformer.transform(null, PrepatcherTransformer.A, null, null, input);
+    require(result != null && hasOwnershipMarker(read(result), "mapInteractionPlan"), "missing map subset " + mask);
+    require(Integer.valueOf(mask).equals(requireField(read(result), "smo$mapInteractionPlanMask", "I").value),
+        "wrong map subset " + mask);
+    String key = status.replace(".patchStatus.", ".patchMask.");
+    require("3".equals(System.getProperty(key + ".requested"))
+        && Integer.toString(mask).equals(System.getProperty(key + ".selected")), "map diagnostics mismatch");
+    require(countHook(result, "getMapLocationCached") == (mask & 1)
+        && countHook(result, "hitTestCached") == 0
+        && countHook(result, "borrowHitList") == (mask >> 1)
+        && countHook(result, "borrowHitPoint") == (mask >> 1), "partial map subset " + mask);
+    verifyBytecode(result);
+    System.clearProperty(status);
+    require(transformer.transform(null, PrepatcherTransformer.A, null, null, result) == null
+        && "ALREADY_APPLIED".equals(System.getProperty(status)), "map subset failed revalidation " + mask);
   }
 
   private static void runNegativeHitTestGroupTests(PrepatcherConfig config, Path jarPath) throws Exception {
@@ -1164,7 +1191,8 @@ public final class StructuralCompatibilityTest {
       require(
           countHook(patched, "borrowHitList") == (hitTest ? 1 : 0)
               && countHook(patched, "borrowHitPoint") == (hitTest ? 1 : 0)
-              && countHook(patched, "hitTestCached") == (hitTest ? 1 : 0),
+              && countHook(patched, "hitTestCached") == 0
+              && patchedNode.methods.stream().noneMatch(m -> m.name.equals("smo$originalHitTest")),
           "map-interaction plan hit-test postcondition is incomplete mask=" + mask);
       int skippedBefore = integerProperty("starsector.prepatcher.skippedPatches");
       require(new PrepatcherTransformer(isolated).transform(null, PrepatcherTransformer.A, null, null, patched) == null,
@@ -1172,6 +1200,7 @@ public final class StructuralCompatibilityTest {
       require(integerProperty("starsector.prepatcher.skippedPatches") == skippedBefore,
           "idempotent map-interaction plan was reported as incompatible mask=" + mask);
       verifyBytecode(patched);
+      if (hitTest) MapHitTestParityTest.verify(original, patched, isolated);
     }
 
     Properties hitOnlyProperties = new Properties();
@@ -1196,7 +1225,7 @@ public final class StructuralCompatibilityTest {
 
     ClassNode unscoped = read(hitOnlyPatched);
     removeScratchScope(
-        method(unscoped, "smo$originalHitTest", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;"));
+        method(unscoped, "for", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;"));
     System.clearProperty(statusKey);
     require(new PrepatcherTransformer(hitOnly).transform(null, PrepatcherTransformer.A, null, null,
         write(unscoped)) == null, "owned hit-test hooks without scope were modified");
@@ -1213,33 +1242,35 @@ public final class StructuralCompatibilityTest {
     require("SKIPPED_STRUCTURAL".equals(System.getProperty(statusKey)),
         "partial hit-test allocation group was accepted");
 
-    ClassNode tamperedWrapper = read(hitOnlyPatched);
-    method(tamperedWrapper, "for", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;").instructions
-        .insert(new InsnNode(Opcodes.NOP));
+    ClassNode legacyBody = read(hitOnlyPatched);
+    method(legacyBody, "for", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;").name = "smo$originalHitTest";
     System.clearProperty(statusKey);
     require(new PrepatcherTransformer(hitOnly).transform(null, PrepatcherTransformer.A, null, null,
-        write(tamperedWrapper)) == null, "tampered hit-test wrapper was modified");
-    require("SKIPPED_STRUCTURAL".equals(System.getProperty(statusKey)), "tampered hit-test wrapper was accepted");
+        write(legacyBody)) == null, "legacy hit-test body was modified");
+    require("SKIPPED_STRUCTURAL".equals(System.getProperty(statusKey)), "legacy hit-test body was accepted");
 
-    // A broken hit-test member surface rejects the whole plan: the Intel
-    // callback member must not survive alone even though its own surface is
-    // intact. Class A has no other patches, so a rejected plan leaves the
-    // class fully untransformed.
+    // Losing one site leaves the other component independently verifiable.
     Properties bothProperties = new Properties();
     bothProperties.setProperty("patch.mapHitTest", "true");
     bothProperties.setProperty("patch.intelCallbackCache", "true");
     PrepatcherConfig both = constructor.newInstance(bothProperties);
+    try {
+      for (String role : List.of("map.input.hit", "map.render", "map.input.location")) {
+        new RoleBindings(List.of(), Map.of(role, "NO_MATCH"), null).publish();
+        requireMapSubset(both, original, role.equals("map.input.location") ? 2 : 1, statusKey);
+      }
+      new RoleBindings(List.of(), Map.of("map.input", "AMBIGUOUS"), null).publish();
+      require(new PrepatcherTransformer(both).transform(null, PrepatcherTransformer.A, null, null, original) == null,
+          "missing shared class must not produce either component");
+    } finally {
+      new RoleBindings(List.of(), Map.of(), null).publish();
+    }
     for (HitMutation mutation : new HitMutation[]{HitMutation.MISSING_HIT_LIST, HitMutation.MISSING_FACTOR_CALL}) {
       byte[] broken = mutateAHitTest(original, mutation);
       System.clearProperty(statusKey);
-      require(new PrepatcherTransformer(both).transform(null, PrepatcherTransformer.A, null, null, broken) == null,
-          "broken hit-test member left the Intel callback member applied: " + mutation);
-      require("SKIPPED_STRUCTURAL".equals(System.getProperty(statusKey)),
-          "broken hit-test member did not report SKIPPED_STRUCTURAL: " + mutation);
+      requireMapSubset(both, broken, 1, statusKey);
     }
 
-    // Symmetrically, a broken Intel member surface rejects the whole plan:
-    // the hit-test member must not be committed without it.
     ClassNode brokenIntel = read(original);
     int renamed = 0;
     for (MethodNode m : brokenIntel.methods) {
@@ -1254,10 +1285,7 @@ public final class StructuralCompatibilityTest {
     }
     require(renamed == 1, "Intel getMapLocation call missing in test input");
     System.clearProperty(statusKey);
-    require(new PrepatcherTransformer(both).transform(null, PrepatcherTransformer.A, null, null,
-        write(brokenIntel)) == null, "broken Intel member left the hit-test member applied alone");
-    require("SKIPPED_STRUCTURAL".equals(System.getProperty(statusKey)),
-        "broken Intel member did not report SKIPPED_STRUCTURAL");
+    requireMapSubset(both, write(brokenIntel), 2, statusKey);
 
     // The retained intelCallbackCache id on EventsPanel is a genuinely
     // disjoint surface: a class-A plan rejection does not touch it.
@@ -1703,8 +1731,7 @@ public final class StructuralCompatibilityTest {
       verifyBytecode(composed);
     }
 
-    // A broken repair-member surface rejects the whole plan; the throttle
-    // member must not survive alone and the class emits no plan state.
+    // The throttle uses the shared listener call independently of the rebuild method.
     ClassNode changedRebuild = read(original);
     MethodNode rebuild = method(changedRebuild, "rebuildIDToEntityMap", "()V");
     rebuild.access = (rebuild.access & ~Opcodes.ACC_PRIVATE) | Opcodes.ACC_PUBLIC;
@@ -1715,20 +1742,17 @@ public final class StructuralCompatibilityTest {
     ClassNode independentNode = read(independent);
     require(independentNode.fields.stream().noneMatch(field -> field.name.equals(ENTITY_LOOKUP_INDEX_REPAIR_FIELD)),
         "changed entity-index rebuild was accepted by the repair matcher");
-    require(!hasOwnershipMarker(independentNode, "campaignListenerPlan"),
-        "broken repair member left the listener plan applied");
-    require(
-        countCalls(method(independentNode, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V"), Opcodes.INVOKESTATIC, HOOKS,
-            "readdChangeListenersIfNeeded", "(Ljava/lang/Object;Ljava/util/List;Ljava/lang/Object;)V") == 0,
-        "broken repair member left the throttle member applied alone");
-    require("SKIPPED_STRUCTURAL".equals(System.getProperty(status)),
-        "changed entity-index rebuild did not fail open locally");
+    require(hasOwnershipMarker(independentNode, "campaignListenerPlan")
+        && Integer.valueOf(2).equals(requireField(independentNode, "smo$campaignListenerPlanMask", "I").value),
+        "missing throttle-only listener plan");
+    require(countHook(independent, "readdChangeListenersIfNeeded") == 1, "throttle hook missing");
     verifyBytecode(independent);
+    System.clearProperty(status);
+    require(new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.CAMPAIGN_ENGINE, null, null,
+        independent) == null && "ALREADY_APPLIED".equals(System.getProperty(status)),
+        "throttle-only postcondition was not revalidated");
 
-    // A broken throttle-member surface rejects the whole plan symmetrically:
-    // the repair member must not be committed without the throttle. The write
-    // is stack-neutral so the class stays verifiable and independent patches
-    // still apply.
+    // A changed listener implementation leaves the repair's shared invocation intact.
     ClassNode changedThrottle = read(original);
     MethodNode readd = method(changedThrottle, "readdChangeListeners", "()V");
     AbstractInsnNode readdReturn = null;
@@ -1742,17 +1766,20 @@ public final class StructuralCompatibilityTest {
     readd.instructions.insertBefore(readdReturn,
         new FieldInsnNode(Opcodes.PUTSTATIC, PrepatcherTransformer.CAMPAIGN_ENGINE, "smo$testWrite", "I"));
     System.clearProperty(status);
-    byte[] throttleOnly = new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.CAMPAIGN_ENGINE, null,
+    byte[] repairOnly = new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.CAMPAIGN_ENGINE, null,
         null, write(changedThrottle));
-    require(throttleOnly != null, "changed listener sweep blocked independent CampaignEngine patches");
-    ClassNode throttleOnlyNode = read(throttleOnly);
-    require(!hasOwnershipMarker(throttleOnlyNode, "campaignListenerPlan"),
-        "broken throttle member left the listener plan applied");
-    require(throttleOnlyNode.fields.stream().noneMatch(field -> field.name.equals(ENTITY_LOOKUP_INDEX_REPAIR_FIELD)),
-        "broken throttle member left the repair member applied alone");
-    require("SKIPPED_STRUCTURAL".equals(System.getProperty(status)),
-        "changed listener sweep did not fail open locally");
-    verifyBytecode(throttleOnly);
+    require(repairOnly != null, "changed listener sweep blocked independent CampaignEngine patches");
+    ClassNode repairNode = read(repairOnly);
+    require(hasOwnershipMarker(repairNode, "campaignListenerPlan")
+        && Integer.valueOf(1).equals(requireField(repairNode, "smo$campaignListenerPlanMask", "I").value),
+        "missing repair-only listener plan");
+    require(repairNode.fields.stream().anyMatch(field -> field.name.equals(ENTITY_LOOKUP_INDEX_REPAIR_FIELD))
+        && countHook(repairOnly, "readdChangeListenersIfNeeded") == 0, "repair-only hook inventory mismatch");
+    verifyBytecode(repairOnly);
+    System.clearProperty(status);
+    require(new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.CAMPAIGN_ENGINE, null, null,
+        repairOnly) == null && "ALREADY_APPLIED".equals(System.getProperty(status)),
+        "repair-only postcondition was not revalidated");
 
     ClassNode partial = read(patched);
     require(partial.fields.removeIf(field -> field.name.equals(ENTITY_LOOKUP_INDEX_REPAIR_FIELD)),
@@ -2449,7 +2476,12 @@ public final class StructuralCompatibilityTest {
     }
   }
 
-  private static void assertExpectedHooks(String className, byte[] bytes) {
+  private static void assertExpectedHooks(String className, byte[] bytes, String starfieldTarget) {
+    if (className.equals(starfieldTarget)) {
+      assertHookCount(bytes, HYPERSPACE_HOOKS, "borrowArrayList", 1);
+      assertHookCount(bytes, HYPERSPACE_HOOKS, "removeAllAndRelease", 1);
+      return;
+    }
     Map<String, Integer> expected = new LinkedHashMap<>();
     switch (className) {
       case PrepatcherTransformer.H -> {
@@ -2466,7 +2498,6 @@ public final class StructuralCompatibilityTest {
         expected.put("borrowHitList", 1);
         expected.put("borrowHitPoint", 1);
         expected.put("getMapLocationCached", 1);
-        expected.put("hitTestCached", 1);
         ClassNode panel = read(bytes);
         require(hasOwnershipMarker(panel, "mapInteractionPlan"), "A unified map-interaction marker is missing");
         require(!hasOwnershipMarker(panel, "intelCallbackCache") && !hasOwnershipMarker(panel, "mapHitTest"),
@@ -2510,7 +2541,16 @@ public final class StructuralCompatibilityTest {
         expected.put("routeJumpPointsForSystem", 3);
         expected.put("routeSystemsForAnchor", 1);
       }
+      case PrepatcherTransformer.CAMPAIGN_FLEET ->
+        require(hasOwnershipMarker(read(bytes), "fleetSensorSelection"), "missing fleetSensorSelection marker");
+      case FractureJumpAvailability.TARGET ->
+        require(hasOwnershipMarker(read(bytes), "fractureJumpAvailability"), "missing fractureJumpAvailability marker");
+      case TacticalJumpCandidates.TARGET ->
+        require(hasOwnershipMarker(read(bytes), "tacticalJumpCandidates"), "missing tacticalJumpCandidates marker");
+      case MarketShareAdjustment.PRODUCERS, MarketShareAdjustment.CONSUMERS ->
+        require(hasOwnershipMarker(read(bytes), "marketShareAdjustment"), "missing marketShareAdjustment marker");
       case PrepatcherTransformer.BASE_LOCATION -> {
+        require(hasOwnershipMarker(read(bytes), "fleetEncounterGeometry"), "missing fleetEncounterGeometry marker");
         expected.put("borrowLocationAdvanceSnapshot", 3);
         expected.put("borrowPausedLocationSnapshot", 2);
         expected.put("strategicJumpLocationEntityChanged", 2);
@@ -2701,10 +2741,6 @@ public final class StructuralCompatibilityTest {
         assertHookCount(bytes, HYPERSPACE_HOOKS, "retainAutomatonSpare", 1);
         assertHookCount(bytes, HYPERSPACE_HOOKS, "acquireAutomatonBuffer", 1);
       }
-      case HyperspacePatches.STARFIELD -> {
-        assertHookCount(bytes, HYPERSPACE_HOOKS, "borrowArrayList", 1);
-        assertHookCount(bytes, HYPERSPACE_HOOKS, "removeAllAndRelease", 1);
-      }
       default -> throw new AssertionError("Unknown target " + className);
     }
     for (Map.Entry<String, Integer> entry : expected.entrySet()) {
@@ -2719,7 +2755,7 @@ public final class StructuralCompatibilityTest {
       assertScratchScope(bytes, "getTextAlignmentFor",
           "(Lcom/fs/starfarer/coreui/oOOO/B;)Lcom/fs/starfarer/api/ui/Alignment;");
     } else if (className.equals(PrepatcherTransformer.A)) {
-      assertScratchScope(bytes, "smo$originalHitTest", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;");
+      assertScratchScope(bytes, "for", "(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;");
     } else if (className.equals(PrepatcherTransformer.Z)) {
       assertScratchScope(bytes, "o00000", "(FF)V");
     } else if (className.equals(PrepatcherTransformer.EVENTS)) {

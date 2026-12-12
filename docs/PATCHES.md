@@ -9,9 +9,8 @@
 
 Основной agent выполняет независимое structural matching фактически загружаемого bytecode. Каждый
 блок имеет ownership marker, postcondition, ASM verification и fail-open fallback.
-Имена внутренних классов и descriptors ниже приведены в каноническом Windows 0.98.5a-RC9 namespace.
-Имена Linux 0.98.5a-RC9 переводятся согласно
-[правилам namespace](COMPATIBILITY.md#native-game-namespaces).
+Имена внутренних классов и дескрипторов ниже соответствуют исходникам патчей. При запуске агент
+находит их аналоги в установленной игре по [правилам привязки](COMPATIBILITY.md#native-game-namespaces).
 
 Hyperspace-патчи проходят тот же независимый structural pipeline единого agent: каждый патч
 проверяет target-класс, метод и descriptor, локальный bytecode-контракт, точное число точек
@@ -35,13 +34,18 @@ classfile или JAR не участвует в решении.
 | `patch.intelCallbackCache` | `EventsPanel` Intel map locations | short TTL для `getMapLocation` | miss/error вызывает callback; class-A instance belongs to `mapInteractionPlan` |
 | `patch.intelEntityIndex` | Intel synthetic entities | identity index | generation/TTL/fallback |
 | `patch.intelReconciliation` | `EventsPanel.addMissingIconsAndRows` | atomic missing-plugin hash membership plus direct existing-icon candidates under one scratch scope | both semantic sites, scope and ownership marker must match together; vanilla equality and full-scan fallback remain |
-| `patch.intelCallbackCache` + `patch.mapHitTest` | class-A `o00000(oOOO/new;)` Intel callback site и `A.for(FFF)` hit test | one atomic `mapInteractionPlan`: short-TTL `getMapLocation` cache plus reusable hit list/point and bounded exact-result cache wrapper | both keys form a feature mask; either member may run alone; the two member surfaces are disjoint methods on one class and commit or roll back together; original method, two non-escaping allocations, one scratch scope, wrapper and vanilla fallback must match together |
+| `patch.intelCallbackCache` + `patch.mapHitTest` | `A.o00000(Lcom/fs/starfarer/util/oOOO/new;)V` и `A.for(FFF)Lcom/fs/starfarer/api/campaign/SectorEntityToken;` | Первый патч кратковременно кэширует ответ Intel `getMapLocation`. Второй переиспользует локальные `ArrayList(Collection)` и `Vector2f(float, float)` в одной области scratch. | `mapInteractionPlan` выбирает компоненты независимо и применяет их атомарно. Каждый вызов `for` выполняет исходный поиск по текущему состоянию карты со всеми тремя аргументами. Результат, включая `null`, не сохраняется. |
 | `patch.systemNebulaCache` | map construction | immutable system metadata cache | synthetic entities создаются заново |
 | `patch.sampleCacheClearThrottle` | map construction | suppress rapid repeated clear | configurable interval |
 | `patch.gridLineCap` | huge sector map | dynamic grid spacing | визуальный LOD only |
 | `patch.intelArrowRendering` | `Z.o00000(FF)` Intel arrows | atomic `getArrowData` TTL cache plus two reusable internal vectors under one scratch scope | callback, both non-escaping allocations, scope and ownership marker must match together; miss/error calls plugin |
 | internal lifecycle | `CampaignEngine.set/resetInstance`, `CampaignEngine.advance`, save boundary | generation reset plus throttled UI-cache/scratch maintenance | two-phase generation boundary; maintenance runs only on campaign thread and forced save sweep still honors idle/grace thresholds |
 | `patch.entityLookupIndexRepair` + `patch.campaignListenerThrottle` | `CampaignEngine.advance` listener-restoration boundary | one atomic listener plan: rebuild the vanilla transient entity-id map once after the boundary, plus skip unchanged internal repository listener sweep | both keys form a feature mask; either member may run alone; private transient readiness bit; exact vanilla rebuild; no steady full scan; public method untouched, periodic audit |
+| `patch.fleetSensorSelection` | `CampaignFleet.updateCounts()V` | завершает выбор порога после первого разбиения однородного массива | оба вызова селектора и порядок суммирования сохраняются |
+| `patch.fleetEncounterGeometry` | `BaseLocation.advance` | отсеивает пары без боя и взаимной цели до расчёта расстояния и радиусов | порядок пар, допуск к бою и поддержка станций сохраняются |
+| `patch.fractureJumpAvailability` | `FractureJumpAbility.isUsable()Z` | останавливает проверку доступности Transverse Jump на первом подходящем колодце | активация и подсказка по-прежнему используют ближайший колодец |
+| `patch.tacticalJumpCandidates` | `TacticalModule.computeJumpPlanTo` | читает флаги точки при первом подходящем направлении | полный поиск в текущем вызове, исходные правила ничьей и короны |
+| `patch.marketShareAdjustment` | `CommodityMarketData$1` и `$2` | сравнивает остатки долей напрямую | две стабильные сортировки, порядок геттеров и округление сохраняются |
 | `patch.campaignSnapshotReuse` | `BaseLocation` | reusable eager snapshots | point-in-time order/mutation isolation |
 | `patch.entityScriptSnapshotReuse` | entity scripts | inline empty fast return; non-empty fresh vanilla snapshot | no scratch scope for empty lists; mutation isolation unchanged |
 | `patch.emptyMemoryAdvanceFastPath` | `Memory.advance(F)V`, post-pause/pre-clock empty path | inline return when expire+require are empty | restoration/pause and non-empty loops, including deferred require removals, remain vanilla |
@@ -55,7 +59,7 @@ classfile или JAR не участвует в решении.
 | `patch.lootTransferNoGlobalEconomyStep` | exact generated-loot `fake_market` constructor branch | exact vanilla skips the unrelated three-step refresh; owned AoTD receives the same explicit synthetic-Cargo dispatch after loot generation | structural anchors, `LOOT` mode, null outpost and real `CargoData`; unknown modes/economies preserve the original global call |
 | `patch.planetConditionMarketOpenNoGlobalEconomyStep` | `CampaignEngine.reportPlayerOpenedMarket` for non-economy condition-only markets | skip only the initial all-market `Economy.nextStep`; keep ability/listener callbacks and `currentlyOpenMarket` publication | exact vanilla `Economy + ReachEconomy` identity scan or accepted owned-AoTD market-open dispatch; live/unknown markets fall back |
 | `patch.vanillaMarketOpenLocalization` | `CampaignEngine.reportPlayerOpenedMarket` plus the immediate live-market Cargo constructor | exact vanilla uses a synchronous one-market refresh and consumes the following duplicate `tripleStep`; owned AoTD receives explicit market-open/Cargo intents | final vanilla `Economy`/`ReachEconomy` contracts, exact class/loader/economy membership, scheduler debt barrier and one-shot vanilla coalescing token; any failed guard or dispatcher executes the original global call |
-| `patch.uiMarketMutationRefresh` | exact vanilla market-overview policy mutations and shared helper; trade `confirmTransaction()V`; five industry-dialog branches plus `IndustryListPanel`; final vanilla `CommodityMarketData`; AoTD Scheduler Bridge V11 | one atomic mutation feature: setter/helper paths use an internal one-shot context, while trade uses a boolean guard around the preserved original `doubleStep()`; vanilla refreshes locally and owned AoTD receives one explicit dispatch; affected IDs rebuild only their global/econ-group records | each independent bytecode surface fails closed locally; every preparation, snapshot, proof and publication read is best-effort; the industry dialog/panel pair activates only after both postconditions hold; changed inventory, non-stock economy, poisoned/stale context, `GLOBAL_TOPOLOGY`, missing barrier/capability, admin, construction queue, custom providers and unknown helpers execute the original global step |
+| `patch.uiMarketMutationRefresh` | exact vanilla market-overview policy mutations and shared helper; trade `confirmTransaction()V`; three eligible actions and two global shutdown branches in the industry dialog plus `IndustryListPanel`; final vanilla `CommodityMarketData`; AoTD Scheduler Bridge V11 | one atomic mutation feature: setter/helper paths use an internal one-shot context, while trade uses a boolean guard around the preserved original `doubleStep()`; vanilla refreshes locally and owned AoTD receives one explicit dispatch; affected IDs rebuild only their global/econ-group records | each independent bytecode surface fails closed locally; every preparation, snapshot, proof and publication read is best-effort; the industry dialog/panel pair activates only after both postconditions hold; changed inventory, non-stock economy, poisoned/stale context, `GLOBAL_TOPOLOGY`, missing barrier/capability, admin, construction queue, custom providers and unknown helpers execute the original global step |
 | `patch.commandTabNoGlobalEconomyStep` | `com.fs.starfarer.campaign.command.F.<init>` | opening Command/Colonies consumes the last committed economy state without a terminal sector-wide `tripleStep()` | exact public constructor descriptor, one class-local `tripleStep`, exact `Global.getSector → getEconomy` chain and terminal `RETURN`; any changed shape remains vanilla |
 | `patch.commodityDetailNoGlobalEconomyStep` | current `CommodityDetailDialogV2` and dormant legacy `CommodityDetailDialog` constructors | commodity producer/consumer/import/export details use already-published `CommodityMarketData` without three synchronous global passes | each class is matched independently by exact constructor descriptor, unique call chain and post-step `CommodityOnMarket.getMarket()` anchor; one mismatch does not disable the other |
 | `patch.marketDefensesNoGlobalEconomyStep` | vanilla `MarketCMD.showDefenses(boolean)` and optional Nexerelin `Nex_MarketCMD.showDefenses(boolean)` | removes each owner-local guarded global `tripleStep()` after interaction fleet, station fleet and station state have already been captured | exact protected method, owner/superclass, market-null guard/join and ordering proof; changed military/UI flow preserves that class's original call |
@@ -94,7 +98,7 @@ fail-closed: original bytes, including `tripleStep()`, are returned unchanged.
 
 ### Explicit AoTD UI economy dispatch
 
-Scheduler Fork `2.0.1-spp1` restores the standard virtual-step contract:
+The [registered Scheduler Fork](COMPATIBILITY.md#aotd-scheduler-fork) keeps standard economy steps global.
 `AoTDEconomy.nextStep(EconWorkParams)`, `doubleStep()`, `tripleStep()` and
 `AoTDReachEconomy.nextStep(EconWorkParams)` always run the full all-market pipeline. They do not
 inspect `currentlyOpenMarket`, infer UI intent from a null payload or consume a Prepatcher context;
@@ -106,7 +110,7 @@ Cargo and trade transformations are boolean guards around the existing virtual
 `nextStep`/`tripleStep`/`doubleStep` invocation; they no longer wrap the enclosing method or publish
 a fork context. Before semantic commit, every proof and diagnostic read is inside the fail-open
 boundary: `false` or an escaped failure leaves the original call in bytecode to execute once outside
-the helper, including when the exact fork/capability is unavailable or a debt barrier cannot prove
+the helper, including when registration or a required capability is missing or a debt barrier cannot prove
 the local cut safe. A successful dispatcher/local refresh is the boolean commit point. Fork and
 Prepatcher diagnostics after that point are contained and cannot turn the committed `true` back into
 `false` or select a duplicate global fallback. The exact fork loader is derived from the two
@@ -114,7 +118,18 @@ callbacks registered by verified Scheduler Bridge V11, so the
 real parent-runtime/child-mod topology is accepted while an equal-name economy from another loader
 is not eligible.
 
-Non-trade market mutation keeps one internal weak, same-thread, epoch-bound context only between an
+On a live vanilla market, the Cargo guard checks the one-shot token and its thread, economy and
+market identities before scanning commodities. The fingerprint observes the identity of already
+published global data without creating it. Only an unchanged fingerprint skips the duplicate step.
+
+Both shutdown branches in `marketinfo.b.dialogDismissed(Lcom/fs/starfarer/ui/public;I)V` keep the
+global `EconomyAPI.tripleStep()V` in `IndustryListPanel.recreateOverview()V`. Removing a producer
+can leave published supply and demand unchanged until the global refresh. Before and after
+`MarketAPI.removeIndustry(String, MarketInteractionMode, boolean)`, the wrapper clears the pending
+mutation context, trade preparation and vanilla Cargo token, including on exceptional exit.
+It publishes no local result. Start upgrading, downgrade and cancel upgrade remain eligible.
+
+Eligible non-trade market mutation keeps one internal weak, same-thread, epoch-bound context only between an
 exact vanilla setter/industry wrapper and its shared helper. Original setters and industry mutators
 execute exactly once outside instrumentation catches. Preparation, before/after snapshots, context
 publication, exact-class/membership proofs and pre-commit diagnostics are fail-open. A failed read
@@ -125,12 +140,9 @@ instead collects its immutable transaction IDs directly inside its guard and use
 round trip. No
 static `Class`, `Method`, `ClassLoader`, campaign object or mod instance is cached for dispatch.
 
-Trade и market overview читают поля рынка `öõõ000` и `ooøO00` соответственно. Matcher проверяет объявление, тип и доступ к тому же полю при повторной обработке.
-
-Only exact Scheduler Fork `2.0.1-spp1` registers. The current declared mask must be exactly
-`0x7ff`. Older, future and partially declared contracts are logged and rejected wholesale
-with mask `0`. Every shipped profile requires economy-restore bit 10. With restore proven, safe
-negotiates `0x5ff`. Enabling `patch.uiMarketMutationRefresh` adds bit 9 and yields `0x7ff`.
+При подтверждении торговли агент проверяет, что сделка и пересчёт цен используют один рынок,
+а обработчик получает тот же объект сделки, который передаётся в уведомление игры.
+В market overview проверяется поле `ooøO00`.
 
 ### AoTD economy-restore coordination
 
@@ -158,43 +170,35 @@ continues in both cases. After a successful negotiation only callback `LinkageEr
 sampled in diagnostics. The hook retains no market or campaign object and owns no serialization
 state; listener lifetime follows the negotiated contract and a linkage downgrade clears it.
 
-`Economy.advance(F)V` и связанное owner-local состояние имеют одного structural-владельца
-`economyAdvancePlan`. Публичные переключатели `patch.economyPersistentSnapshots`,
-`patch.economyLocationCache` и `patch.marketScheduler` образуют feature mask. Все компоненты сначала
-проверяются на одинаковых входных bytes, затем изолированный candidate строится в явном порядке
-persistent snapshots → location cache → scheduler source. Порядок обязателен: location-cache hook
-выбирает persistent-вариант только после установки snapshot state. Поля, accessors, lifecycle/mutator
-hooks, `Economy.advance`, paused path и scheduler registration коммитятся одной транзакцией. Один
-ownership marker и private static final mask подтверждаются общей postcondition; legacy split markers
-и unowned partial state не принимаются.
+`economyAdvancePlan` объединяет в `Economy.advance(F)V` снимки
+(`patch.economyPersistentSnapshots`), кэш расположения (`patch.economyLocationCache`)
+и источник шагов (`patch.marketScheduler`). В одну транзакцию входят поля, методы доступа,
+уведомления об изменениях, обработка паузы и регистрация планировщика. Кэш выбирает вариант
+для постоянных снимков только при наличии соответствующего состояния.
 
-`Market.advance(F)V` имеет одного structural-владельца `marketAdvancePlan`. Три публичных
-переключателя — `patch.economyPersistentSnapshots`, `patch.commodityTemporalFastPath` и
-`patch.directMarketObservation` — образуют feature mask. План проверяет vanilla-состояние всех трёх
-компонентов на одинаковых входных bytes, строит изолированный candidate в порядке snapshots →
-commodity loop → entry observation, затем одним commit заменяет fields/methods класса. Candidate
-получает один ownership marker и private static final mask. Несовместимость любого запрошенного
-компонента оставляет весь `Market` неизменённым; legacy split markers и unowned hook-shaped state не
-принимаются.
+`marketAdvancePlan` объединяет в `Market.advance(F)V` четыре компонента. Это снимки
+(`patch.economyPersistentSnapshots`), цикл товаров (`patch.commodityTemporalFastPath`),
+наблюдение входа (`patch.directMarketObservation`) и граница планировщика
+(`patch.marketScheduler`). В обоих планах поля и методы фиксируются вместе.
+Оба плана используют [правила выбора компонентов](COMPATIBILITY.md#выбор-компонентов-rc10).
+
+| Config | Target/область | Изменение | Основной compatibility-инвариант |
+|---|---|---|---|
 | `patch.tempModExpiryScheduler` | `MutableStatWithTempMods.advance` | direct float countdown ближайшего expiry; one-pass map scan только у deadline/synchronization | sync before mutation/read/save; live-map exposure, subclasses и anomalies используют retained vanilla path |
 | `patch.marketNoOpCallbacks` | inherited `BaseIndustry.advance` | after a full dormant proof, skip disruption/build checks until wake or bounded audit | custom `advance/isDisrupted/getDisruptedKey` stay vanilla; direct disruption-memory edits may wait for audit |
 | `patch.commRelaySystemIndex` | `IntelManager` | conservative spatial system candidates + TTL position audit | original order/live relay checks; bounded coordinate staleness |
 | `patch.shipAdvanceScratch` | `Ship.advance` | reuse 3 lists + command snapshot + 2 sets | fresh listener snapshot, no API objects pooled |
 | `patch.particleCleanup` | `DynamicParticleGroup.advance(F)V` | reuse expiry list + stable linear removal; `NOT_NEEDED` for proven allocation-free array compaction | vanilla keeps advance-before-removal; the already optimized input is preserved byte-for-byte |
-| `patch.loadingTextReader` | `LoadingUtils.o00000(InputStream)String` | streaming UTF-8 normalization; remove one leading BOM | **known-disabled in profiles:** mission startup regression requires separate fix |
+| `patch.loadingTextReader` | static `LoadingUtils` reader from `InputStream` to `String` with a 1 MiB scratch array and leading BOM removal | streaming UTF-8 normalization; remove one leading BOM | **known-disabled in profiles:** mission startup regression requires separate fix |
 | `patch.startupLogAggregation` | loaders/specs/rules/sound | remove/aggregate high-volume INFO | **known-disabled in shipped profiles:** mission startup regression requires separate fix |
 | `patch.rulesLiteralParser` | `Rules` loader body, `(String,ResourceLoaderState)V` | the same nine literal fixed-delimiter operations in the unique parsing body | randomized differential semantics; orchestration wrapper untouched |
 | `patch.saveLoadProgressThrottle` | progress streams | redraw ceiling | final forced updates retained |
 | `patch.saveOutputBufferDedup` | save output chain | remove one duplicate outer buffer | save bytes/format/close chain unchanged |
 
-`CampaignGameManager.super(CampaignEngine$o,J,Z)` имеет correctness-critical structural-владельца
-`saveMethodPlan` только для pre-save barrier. Его feature mask включает forced cache maintenance и
-scheduler debt flush; maintenance-компонент включается при наличии campaign-cache lifecycle или
-scratch/starfield trimming, а scheduler-компонент — при `patch.marketScheduler=true`. Оба компонента
-проверяются на одинаковых входных bytes, затем изолированный candidate коммитится одной транзакцией
-в порядке forced maintenance → scheduler pre-save barrier. Один ownership marker и private static
-final mask подтверждаются общей postcondition; legacy scheduler markers, unowned partial state и
-повреждённый first-instruction barrier не принимаются.
+В `CampaignGameManager.super(CampaignEngine$o,J,Z)` план `saveMethodPlan` отвечает за
+действия до сохранения. Обслуживание кэша запрашивается при активном жизненном цикле кэшей
+кампании, включая очистку временных коллекций. Включение `patch.marketScheduler` запрашивает
+и обслуживание, и погашение долга. Обслуживание предшествует погашению долга.
 
 `patch.saveOutputBufferDedup` теперь является отдельным ordered structural patch с собственным
 ownership marker. Он применяется после `saveMethodPlan`, а общий composition pipeline повторно
@@ -204,6 +208,43 @@ maintenance hook, scheduler flush, component registration и scheduler capabilit
 Таким образом, необязательная allocation-оптимизация больше не влияет на correctness/readiness
 планировщика.
 
+### Расчёты в больших секторах
+
+Пять независимых ключей из этой секции включены в основном профиле, `aggressive` и `debug`.
+В `safe` и при отсутствии соответствующего ключа каждый из них выключен.
+
+- `patch.fleetSensorSelection` меняет только аргумент ранга в двух вызовах
+  `Utils` с дескриптором `([FI)F` из `CampaignFleet.updateCounts()V`. Если значения побитно одинаковы,
+  перестановки не меняют массив и первый элемент даёт тот же порог. Для положительного
+  допустимого ранга передаётся ноль. NaN, разные биты, риск переполнения индекса и
+  недопустимый ранг сохраняют штатный выбор. Смешанные массивы требуют проверки до первого отличия.
+- `patch.fleetEncounterGeometry` работает во внутреннем цикле пар
+  `BaseLocation.advance(FLcom/fs/starfarer/util/oOOO/new;)V` после обоих `canBeEngaged()`.
+  У штатных флотов и движка, при наличии координат, отсутствии боя у обоих и отсутствии цели
+  друг на друга выполняется тот же переход к следующей паре. Для остальных пар остаётся
+  исходная геометрия, включая поправку быстрого хода и проверки присоединения станции.
+  Количество рассмотренных пар по-прежнему квадратично.
+- `patch.fractureJumpAvailability` меняет только проверку результата
+  `getNearestWell(float)NascentGravityWellAPI` на `null` в `isUsable()Z`.
+  Штатная способность обходит колодцы по текущим координатам. Для заведомо далёких
+  объектов пропускается квадратный корень. У оставшихся сохраняются оба радиуса,
+  округление и исходные проверки расстояния. После первого совпадения пропускаются
+  дальнейшие обращения к итератору и геттерам, включая их возможные исключения.
+  Для любого подкласса вызывается исходный виртуальный метод. Результат не кэшируется.
+- `patch.tacticalJumpCandidates` в
+  `TacticalModule.computeJumpPlanTo(LocationAPI)CampaignFleetAI$JumpPlan` оставляет
+  `isStarAnchor()` на месте. После совпадения локации по идентичности, включая разрешённый
+  выход в гиперпространство, проверяет `$unstable`, затем флаг червоточины до сравнения расстояний.
+  Флаги читаются максимум один раз на точку. Индекс StrategicModule не используется.
+  Для неподходящих точек пропускаются создание Memory и преобразование флагов. У нестабильных
+  точек и червоточин теперь читаются направления. Нестандартные геттеры с побочными эффектами
+  и повреждённые записи могут проявиться иначе.
+- `patch.marketShareAdjustment` заменяет только хвост типизированных компараторов
+  `(MarketShareDataAPI, MarketShareDataAPI)int` в `CommodityMarketData.adjustMarketShare(List)V`.
+  Два строгих сравнения возвращают знак разности уже вычисленных остатков. Равенство, разные
+  знаки нуля и неупорядоченная пара с NaN дают ноль. Состав и мутабельность списков,
+  вызовы `getExportMarketShare()` и `getMarketValueFraction()` сохраняются.
+
 ### Unified strategic jump destination plan
 
 `StrategicModule.findNearestSafeJumpPoint(CampaignFleetAPI, LocationAPI)` и expired-plan ветвь
@@ -211,14 +252,9 @@ maintenance hook, scheduler flush, component registration и scheduler capabilit
 переключатели `patch.strategicJumpDestinationFirst` и `patch.strategicJumpDestinationIndex` образуют
 feature mask: первый включает lazy hostile-market score, второй — budgeted destination index.
 Index-компонент определён только над post-state destination-first, поэтому конфигурация
-`index=true, first=false` нормализуется в disabled с warning. Оба компонента проверяются на
-одинаковых входных bytes, затем изолированный candidate строится в явном порядке destination-first
-→ destination index: index matcher потребляет фактический преобразованный post-state первого
-компонента на candidate, а не отдельный ownership marker. Fields, methods и hooks коммитятся одной
-транзакцией. Один ownership marker `smo$patched$strategicJumpDestinationPlan` и private static final
-mask подтверждаются общей postcondition; legacy split markers и unowned partial state не
-принимаются. Несовместимость любого запрошенного компонента оставляет весь `StrategicModule`
-неизменённым.
+`index=true, first=false` нормализуется в disabled с warning. План сначала применяет отбор назначения, затем индекс.
+Изменения выбранных компонентов фиксируются одной транзакцией с маркером
+`smo$patched$strategicJumpDestinationPlan` и общей маской.
 
 Destination-first компонент изменяет только локальный порядок вычислений в
 `StrategicModule.findNearestSafeJumpPoint(CampaignFleetAPI, LocationAPI)`. Vanilla сначала для
@@ -328,14 +364,10 @@ read-only last-access/active-user contract.
 `runCacheMaintenance(true)` до market-debt flush; forced sweep игнорирует только throttle, но сохраняет
 owner idle TTL и scratch grace period.
 
-Только три долгоживущие UI owner-карты используют idle eviction: `LABEL_INDEXES`,
-`INTEL_ENTITY_INDEXES` и `HIT_CACHES`. Freshness TTL содержимого остаётся независимым от
-`*.ownerIdleTtlMs`. Каждое value хранит `lastAccessNanos`; insertion сначала удаляет idle entries, затем
-при жёстком лимите 32/32/64 выполняет линейный identity-preserving LRU по минимальному timestamp.
-Hover cells физически удаляются только общим sweep не чаще `hover.cellPruneIntervalMs`.
-Freshness использует единый half-open контракт: cell валиден только при `age < hover.cellTtlMs` и
-считается expired при `age >= hover.cellTtlMs`. Поэтому результат на точной TTL-границе не зависит
-от того, успел ли maintenance sweep. `lastResult` pruning не затрагивает.
+Только `LABEL_INDEXES` и `INTEL_ENTITY_INDEXES` удаляют записи по времени простоя владельцев.
+Срок актуальности содержимого независим от срока простоя. Каждая запись хранит `lastAccessNanos`.
+При вставке сначала удаляются простаивающие записи. Если достигнут лимит в 32 владельца на индекс,
+линейный поиск выбирает свободную запись с минимальным timestamp, сохраняя сравнение по identity.
 
 Reusable `ScratchFrame` и starfield `ListPool` не получают owner TTL. Scratch сохраняет exact
 concrete types `ArrayList`/`HashSet`; per-collection integer high-water обновляется allocation-free
@@ -757,10 +789,12 @@ ownership field, feature mask и combined postcondition. Решение не з�
 attributes не блокируют патч, пока принадлежащая плану semantic surface остаётся совместимой.
 
 Успешно преобразованный класс получает private synthetic constants
-`smo$patched$fastForwardPresentation` и `smo$fastForwardPresentationMask`. Все включённые компоненты
-одного класса устанавливаются одной транзакцией. Допустимы только полностью vanilla state либо
-полностью patched state с ожидаемой mask. Partial, ambiguous, foreign hook-shaped и mask-mismatch
-состояния получают `SKIPPED_STRUCTURAL` без частичного изменения class bytes.
+`smo$patched$fastForwardPresentation` и `smo$fastForwardPresentationMask`. В маску входят
+[выбранные компоненты класса](COMPATIBILITY.md#выбор-компонентов-rc10).
+Недоступный метод индикатора выделения у `BaseCampaignEntity` не затрагивает
+`SensorContactIndicatorManager`. Без метода индикатора дальности у `CampaignFleet`
+отключается весь компонент `fastForwardFleetPresentation`, а `fastForwardFleetView`
+остаётся независимым.
 
 `fastForward.visualTime=realtime` передаёт финальному call обычный `amount`: визуальная/audio
 presentation идёт в реальном frame cadence, пока simulation ускорена. Значение `simulation`
@@ -782,7 +816,7 @@ byte-for-byte visual parity: сама цель блока — намеренно
 исходный отдельный FastForward Presentation Patch agent одновременно устанавливать не нужно.
 
 Порядок `presentation → structural` является частью runtime-контракта, а не только порядком строк
-регистрации. На пяти общих target-классах presentation pass добавляет private synthetic
+регистрации. На общих target-классах presentation pass добавляет private synthetic
 `smo$patched$fastForwardPresentation` и `smo$fastForwardPresentationMask`. Structural transformer до
 анализа принимает только полностью vanilla presentation-state либо owner/mask с точным набором
 `StarsectorPrepatcherPresentationHooks`; после каждого structural commit и в финале этот набор
@@ -810,7 +844,7 @@ arguments или control-flow anchor, соответствующий класс 
 | `patch.skipNoOpTerrainLayer` | `HyperspaceTerrainPlugin.getActiveLayers` | removes `TERRAIN_9` from backing set | also skips that layer's `preRender` sequence by design |
 | `patch.terrainRandomReuse` | tiled/hyperspace terrain | seeded `Random` ring + batched diagnostics | same seed/draw sequence; cumulative approximate counter; no per-tile `LongAdder`/clock call |
 | `patch.automatonBufferReuse` | automaton + terrain internal reads | owner-local spare `int[][]`; confirmed exact-owner internal reads bypass public escape mark | public/mod/subclass/unconfirmed paths use virtual getter; escaped aliases are never reused; transient state, zero-init |
-| `patch.starfieldCleanupBuffers` | parallax starfield implementation | reusable stale list | two-phase cleanup retained |
+| `patch.starfieldCleanupBuffers` | parallax renderer used by `BackgroundAndStars.renderStarfield(float,float)`; scratch list consumed by `removeAll` | reuse the list of stale particles | two-phase cleanup retained |
 | `patch.starfieldLinearRemoval` | same | thresholded stable iterator removal | order retained; equality-aware fallback |
 
 

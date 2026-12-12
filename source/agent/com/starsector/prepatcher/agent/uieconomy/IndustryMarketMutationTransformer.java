@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.agent.uieconomy;
 
 import com.starsector.prepatcher.agent.TransformDiagnostics;
+import com.starsector.prepatcher.agent.RoleBindings;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -34,9 +35,9 @@ public final class IndustryMarketMutationTransformer implements ClassFileTransfo
   private boolean groupRejected;
 
   public IndustryMarketMutationTransformer(boolean enabled, ClassLoader runtimeLoader) {
-    this.enabled = enabled;
+    this.enabled = enabled && RoleBindings.available("industry.dialog") && RoleBindings.available("industry.dismiss");
     this.runtimeLoader = runtimeLoader;
-    TransformDiagnostics.status(groupStatusProperty(), enabled ? "awaiting-targets" : "disabled");
+    TransformDiagnostics.status(groupStatusProperty(), this.enabled ? "awaiting-targets" : "disabled");
   }
 
   public boolean isTargetEnabled(String internalName) {
@@ -56,7 +57,7 @@ public final class IndustryMarketMutationTransformer implements ClassFileTransfo
     }
     try {
       ClassNode node = read(classfileBuffer);
-      if (!className.equals(node.name)) return null;
+      if (!className.equals(node.name)) throw mismatch("unexpected owner " + node.name);
       if (INDUSTRY_DIALOG.equals(className)) return transformDialog(node);
       return transformPanel(node);
     } catch (StructuralMismatchException mismatch) {

@@ -28,13 +28,15 @@ public final class PresentationStructuralContract {
 
   static final String CAMPAIGN_STATE = "com/fs/starfarer/campaign/CampaignState";
   static final String CAMPAIGN_ENGINE = "com/fs/starfarer/campaign/CampaignEngine";
+  static final String CAMPAIGN_FLEET = "com/fs/starfarer/campaign/fleet/CampaignFleet";
   static final String BASE_LOCATION = "com/fs/starfarer/campaign/BaseLocation";
   static final String BASE_CAMPAIGN_ENTITY = "com/fs/starfarer/campaign/BaseCampaignEntity";
   static final String JUMP_POINT = "com/fs/starfarer/campaign/JumpPoint";
   static final String HYPERSPACE_TERRAIN = "com/fs/starfarer/api/impl/campaign/terrain/HyperspaceTerrainPlugin";
 
   public static final Set<String> OVERLAP_CLASSES =
-      Set.of(CAMPAIGN_STATE, CAMPAIGN_ENGINE, BASE_LOCATION, BASE_CAMPAIGN_ENTITY, JUMP_POINT, HYPERSPACE_TERRAIN);
+      Set.of(CAMPAIGN_STATE, CAMPAIGN_ENGINE, CAMPAIGN_FLEET, BASE_LOCATION, BASE_CAMPAIGN_ENTITY, JUMP_POINT,
+          HYPERSPACE_TERRAIN);
 
   private PresentationStructuralContract() {}
 
@@ -80,7 +82,7 @@ public final class PresentationStructuralContract {
       throw new IllegalStateException(
           "presentation feature mask is not a constant int in " + className + ": " + mask.value);
     }
-    int expectedMask = expectedMask(className, config);
+    int expectedMask = FastForwardPresentationTransformer.selectedMask(node, expectedMask(className, config));
     if (expectedMask == 0) {
       throw new IllegalStateException("presentation-owned overlap is disabled by current " + "configuration in "
           + className + ", actualMask=" + actualMask);
@@ -113,6 +115,19 @@ public final class PresentationStructuralContract {
         if ((mask & FastForwardPresentationTransformer.GLOBAL_ANIMATIONS) != 0) {
           add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "advanceAnimationManager",
               "(Lcom/fs/graphics/anim/AnimationManager;F)V", 2);
+        }
+      }
+      case CAMPAIGN_FLEET -> {
+        if ((mask & FastForwardPresentationTransformer.FLEET_VIEW) != 0) {
+          add(expected, "advance", "(F)V", "advanceFleetView",
+              "(Lcom/fs/starfarer/campaign/fleet/CampaignFleetView;F)V", 1);
+        }
+        if ((mask & FastForwardPresentationTransformer.FLEET_PRESENTATION) != 0) {
+          add(expected, "advance", "(F)V", "updateFleetAbilityLayers",
+              "(Lcom/fs/starfarer/campaign/fleet/FleetAbilityRenderer;)V", 1);
+          add(expected, "advance", "(F)V", "clearFleetView", "(Lcom/fs/starfarer/campaign/fleet/CampaignFleetView;)V", 1);
+          add(expected, "advance", "(F)V", "advanceSensorRangeIndicator", "(Lcom/fs/starfarer/campaign/E;F)V", 1);
+          add(expected, "advance", "(F)V", "advanceFleetPulseFader", "(Lcom/fs/graphics/util/Fader;F)V", 1);
         }
       }
       case BASE_LOCATION -> {

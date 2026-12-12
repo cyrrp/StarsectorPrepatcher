@@ -28,16 +28,41 @@ import static com.starsector.prepatcher.agent.bytecode.Queries.*;
 import com.starsector.prepatcher.agent.patch.Match;
 import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
+import com.starsector.prepatcher.agent.patch.StructuralMismatchException;
 
 public final class LoadingTextReader implements StructuredPatch<LoadingTextReader.Plan> {
+  private static final String DESCRIPTOR = "(Ljava/io/InputStream;)Ljava/lang/String;";
+
   record Plan(MethodNode method) {
   }
 
   @Override
   public Match<Plan> match(ClassNode node) {
-    MethodNode method = requireMethod(node, "o00000", "(Ljava/io/InputStream;)Ljava/lang/String;");
-    int hooks = countCalls(method, Opcodes.INVOKESTATIC, HOOKS, "readUtf8NormalizedWithoutBom",
-        "(Ljava/io/InputStream;)Ljava/lang/String;");
+    Match<Plan> found = null;
+    String reason = "missing UTF-8 reader with leading BOM removal";
+    for (MethodNode method : node.methods) {
+      if ((method.access & Opcodes.ACC_STATIC) == 0 || !DESCRIPTOR.equals(method.desc)) continue;
+      Match<Plan> candidate;
+      if (countCalls(method, Opcodes.INVOKESTATIC, HOOKS, "readUtf8NormalizedWithoutBom", DESCRIPTOR) > 0) {
+        verifyDelegate(method);
+        candidate = Match.alreadyApplied("streaming UTF-8 text reader postcondition matches");
+      } else {
+        if (countStringConstants(method, "\ufeff") == 0) continue;
+        try {
+          requireOriginalLoadingTextReaderShape(method);
+        } catch (StructuralMismatchException mismatch) {
+          reason = mismatch.getMessage();
+          continue;
+        }
+        candidate = Match.plan(new Plan(method));
+      }
+      if (found != null) return Match.incompatible("ambiguous UTF-8 readers with leading BOM removal");
+      found = candidate;
+    }
+    return found == null ? Match.incompatible(reason) : found;
+  }
+
+  private static void requireOriginalLoadingTextReaderShape(MethodNode method) {
     int buffers = 0;
     int oneMiB = 0;
     for (AbstractInsnNode insn : method.instructions.toArray()) {
@@ -48,16 +73,11 @@ public final class LoadingTextReader implements StructuredPatch<LoadingTextReade
     int stringBuffers = countCalls(method, Opcodes.INVOKESPECIAL, "java/lang/StringBuffer", "<init>", "()V");
     int replaceAll = countCalls(method, Opcodes.INVOKEVIRTUAL, "java/lang/String", "replaceAll",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-    if (hooks == 1 && buffers == 0 && oneMiB == 0 && stringBuffers == 0 && replaceAll == 0) {
-      return Match.alreadyApplied("streaming UTF-8 text reader postcondition matches");
-    }
-    requireCount("text reader hook", hooks, 0);
     requireCount("text reader byte-array allocation", buffers, 1);
     requireCount("text reader 1 MiB constant", oneMiB, 1);
     requireCount("text reader StringBuffer", stringBuffers, 1);
     requireCount("text reader CR regex", replaceAll, 1);
-    requireOriginalLoadingTextReaderShape(method);
-    return Match.plan(new Plan(method));
+    requireReaderCallsAndBomTail(method);
   }
 
   @Override
@@ -70,7 +90,7 @@ public final class LoadingTextReader implements StructuredPatch<LoadingTextReade
     if (method.invisibleLocalVariableAnnotations != null) method.invisibleLocalVariableAnnotations.clear();
     method.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
     method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, HOOKS, "readUtf8NormalizedWithoutBom",
-        "(Ljava/io/InputStream;)Ljava/lang/String;", false));
+        DESCRIPTOR, false));
     method.instructions.add(new InsnNode(Opcodes.ARETURN));
     method.maxLocals = 1;
     method.maxStack = 1;
@@ -82,11 +102,21 @@ public final class LoadingTextReader implements StructuredPatch<LoadingTextReade
 
   @Override
   public void verify(Plan plan, ClassNode node) {
-    requireCount("text reader hook", countCalls(plan.method(), Opcodes.INVOKESTATIC, HOOKS, "readUtf8NormalizedWithoutBom",
-        "(Ljava/io/InputStream;)Ljava/lang/String;"), 1);
+    verifyDelegate(plan.method());
   }
 
-  private static void requireOriginalLoadingTextReaderShape(MethodNode method) {
+  private static void verifyDelegate(MethodNode method) {
+    var code = meaningfulInstructions(method);
+    if (code.size() != 3 || !(code.get(0) instanceof VarInsnNode input) || input.getOpcode() != Opcodes.ALOAD
+        || input.var != 0 || !(code.get(1) instanceof MethodInsnNode hook) || hook.getOpcode() != Opcodes.INVOKESTATIC
+        || !HOOKS.equals(hook.owner) || !"readUtf8NormalizedWithoutBom".equals(hook.name) || !DESCRIPTOR.equals(hook.desc)
+        || hook.itf
+        || code.get(2).getOpcode() != Opcodes.ARETURN || !method.tryCatchBlocks.isEmpty()) {
+      throw mismatch("streaming UTF-8 reader delegate changed");
+    }
+  }
+
+  private static void requireReaderCallsAndBomTail(MethodNode method) {
     requireCount("text reader String(byte[],int,int,String) constructor",
         countCalls(method, Opcodes.INVOKESPECIAL, "java/lang/String", "<init>", "([BIILjava/lang/String;)V"), 1);
     requireCount("text reader StringBuffer append", countCalls(method, Opcodes.INVOKEVIRTUAL, "java/lang/StringBuffer",

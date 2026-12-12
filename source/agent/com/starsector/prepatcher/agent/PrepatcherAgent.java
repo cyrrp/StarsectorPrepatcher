@@ -28,7 +28,7 @@ import com.starsector.prepatcher.agent.uieconomy.VanillaDetachedCargoEconomyCont
 import com.starsector.prepatcher.agent.uieconomy.VanillaMarketOpenLocalizationContractTransformer;
 
 public final class PrepatcherAgent {
-  public static final String VERSION = "0.19.1";
+  public static final String VERSION = "0.20.0";
   private PrepatcherAgent() {}
 
   public static void premain(String agentArgs, Instrumentation instrumentation) {
@@ -70,9 +70,12 @@ public final class PrepatcherAgent {
         return;
       }
 
+      GameNamespace.initialize(modRoot.resolve("cache"));
+      config = config.withSchedulerBindings();
+
       // Official ASM is relocated into the agent JAR, so no JDK-internal export or
       // public org.objectweb.asm dependency is needed at runtime.
-      PrepatcherTransformer transformPlan = new PrepatcherTransformer(config);
+      PrepatcherTransformer transformPlan = new PrepatcherTransformer(config, ClassLoader.getSystemClassLoader());
       ReadOnlyUiEconomyStepTransformer readOnlyUiEconomyPlan =
           new ReadOnlyUiEconomyStepTransformer(config.commandTabNoGlobalEconomyStep,
               config.commodityDetailNoGlobalEconomyStep, config.marketDefensesNoGlobalEconomyStep, null);
@@ -83,11 +86,10 @@ public final class PrepatcherAgent {
       IndustryMarketMutationTransformer industryMutationPlan =
           new IndustryMarketMutationTransformer(config.uiMarketMutationRefresh, null);
       boolean syntheticCargoEconomySkipEnabled =
-          config.campaignCargoNoGlobalEconomyStep || config.lootTransferNoGlobalEconomyStep;
+          RoleBindings.available("ui.cargo") && (config.campaignCargoNoGlobalEconomyStep || config.lootTransferNoGlobalEconomyStep);
       boolean marketOpenContextEnabled = config.marketScheduler || config.planetConditionMarketOpenNoGlobalEconomyStep
           || config.vanillaMarketOpenLocalization;
-      boolean syntheticCargoUiEnabled = config.campaignCargoNoGlobalEconomyStep
-          || config.lootTransferNoGlobalEconomyStep || config.vanillaMarketOpenLocalization;
+      boolean syntheticCargoUiEnabled = RoleBindings.available("ui.cargo") && (syntheticCargoEconomySkipEnabled || config.vanillaMarketOpenLocalization);
       Set<String> startupAuditTargets = collectStartupAuditTargets(transformPlan, readOnlyUiEconomyPlan,
           marketOverviewMutationPlan, tradeMutationPlan, industryMutationPlan, config.uiMarketMutationRefresh,
           syntheticCargoEconomySkipEnabled, marketOpenContextEnabled, syntheticCargoUiEnabled,
@@ -131,14 +133,14 @@ public final class PrepatcherAgent {
       } else {
         System.setProperty("starsector.prepatcher.presentationStatus", "disabled-frame-marker-already-loaded");
       }
-      initializeReadOnlyUiEconomyStatuses(config);
+      initializeReadOnlyUiEconomyStatuses(readOnlyUiEconomyPlan);
       System.setProperty(MarketOverviewMutationTransformer.statusProperty(),
-          config.uiMarketMutationRefresh ? "transformer-installed" : "disabled");
+          marketOverviewMutationPlan.isTargetEnabled(MarketOverviewMutationTransformer.TARGET) ? "transformer-installed" : "disabled");
       System.setProperty(TradeMarketMutationTransformer.statusProperty(),
-          config.uiMarketMutationRefresh ? "transformer-installed" : "disabled");
+          tradeMutationPlan.isTargetEnabled(TradeMarketMutationTransformer.TARGET) ? "transformer-installed" : "disabled");
       for (String industryTarget : IndustryMarketMutationTransformer.TARGET_CLASSES) {
         System.setProperty(IndustryMarketMutationTransformer.statusProperty(industryTarget),
-            config.uiMarketMutationRefresh ? "transformer-installed" : "disabled");
+            industryMutationPlan.isTargetEnabled(industryTarget) ? "transformer-installed" : "disabled");
       }
       System.setProperty("starsector.prepatcher.detachedCargoVanillaEconomyContract",
           syntheticCargoEconomySkipEnabled ? "awaiting-economy-load" : "disabled");
@@ -156,7 +158,7 @@ public final class PrepatcherAgent {
       System.setProperty("starsector.prepatcher.campaignCargoNoGlobalEconomyStepPatch", detachedCargoPatchStatus);
       System.setProperty("starsector.prepatcher.aotdDetachedCargoContextPatch", detachedCargoPatchStatus);
       System.setProperty("starsector.prepatcher.lootTransferNoGlobalEconomyStepPatch",
-          config.lootTransferNoGlobalEconomyStep ? "transformer-installed" : "disabled");
+          config.lootTransferNoGlobalEconomyStep && syntheticCargoUiEnabled ? "transformer-installed" : "disabled");
       System.setProperty("starsector.prepatcher.presentationStructuralOrder",
           presentationMarkerLoaded ? "structural-only" : "presentation->structural");
       boolean directObserverEnabled =
@@ -173,7 +175,7 @@ public final class PrepatcherAgent {
         System.setProperty("starsector.prepatcher.directMarketObservation", "disabled");
       }
 
-      OrderedTransformerPipeline pipeline = createOrderedPipeline(config, runtimeLoader, modRoot,
+      OrderedTransformerPipeline pipeline = createOrderedPipeline(config, transformPlan, runtimeLoader, modRoot,
           presentationMarkerLoaded, syntheticCargoEconomySkipEnabled, marketOpenContextEnabled, syntheticCargoUiEnabled,
           directObserverEnabled,
           compatibilityRoute.repairsIllegalNamesInAgentPipeline());
@@ -199,7 +201,8 @@ public final class PrepatcherAgent {
     }
   }
 
-  static OrderedTransformerPipeline createOrderedPipeline(PrepatcherConfig config, ClassLoader runtimeLoader,
+  static OrderedTransformerPipeline createOrderedPipeline(PrepatcherConfig config, PrepatcherTransformer transformPlan,
+      ClassLoader runtimeLoader,
       Path modRoot, boolean presentationMarkerLoaded, boolean syntheticCargoEconomySkipEnabled,
       boolean marketOpenContextEnabled, boolean syntheticCargoUiEnabled, boolean directObserverEnabled,
       boolean repairIllegalNamesInAgentPipeline) {
@@ -212,8 +215,7 @@ public final class PrepatcherAgent {
         new AoTDForkCompatibilityTransformer(config.marketScheduler, runtimeLoader)));
     stages.add(new OrderedTransformerPipeline.Stage("fast-forward presentation", presentationMarkerLoaded
         ? new NoOpTransformer() : new FastForwardPresentationTransformer(config, runtimeLoader)));
-    stages
-        .add(new OrderedTransformerPipeline.Stage("structural plan", new PrepatcherTransformer(config, runtimeLoader)));
+    stages.add(new OrderedTransformerPipeline.Stage("structural plan", transformPlan));
     stages.add(new OrderedTransformerPipeline.Stage("read-only UI economy",
         new ReadOnlyUiEconomyStepTransformer(config.commandTabNoGlobalEconomyStep,
             config.commodityDetailNoGlobalEconomyStep, config.marketDefensesNoGlobalEconomyStep, runtimeLoader)));
@@ -255,7 +257,7 @@ public final class PrepatcherAgent {
       boolean marketOpenContractEnabled, boolean aotdForkCompatibilityEnabled,
       boolean aotdEconomyRestoreCoordinationEnabled, boolean includeDisabled) {
     Set<String> targets = new LinkedHashSet<>();
-    for (String target : PrepatcherTransformer.TARGET_CLASSES) {
+    for (String target : transformPlan.targetClasses) {
       if (includeDisabled || transformPlan.isTargetEnabled(target)) targets.add(target);
     }
     for (String target : PrepatcherTransformer.OPTIONAL_TARGET_CLASSES) {
@@ -317,17 +319,10 @@ public final class PrepatcherAgent {
   }
 
 
-  private static void initializeReadOnlyUiEconomyStatuses(PrepatcherConfig config) {
-    initializeReadOnlyUiEconomyStatus(ReadOnlyUiEconomyStepTransformer.COMMAND_TAB,
-        config.commandTabNoGlobalEconomyStep);
-    initializeReadOnlyUiEconomyStatus(ReadOnlyUiEconomyStepTransformer.COMMODITY_DETAIL_V2,
-        config.commodityDetailNoGlobalEconomyStep);
-    initializeReadOnlyUiEconomyStatus(ReadOnlyUiEconomyStepTransformer.COMMODITY_DETAIL_LEGACY,
-        config.commodityDetailNoGlobalEconomyStep);
-    initializeReadOnlyUiEconomyStatus(ReadOnlyUiEconomyStepTransformer.MARKET_CMD,
-        config.marketDefensesNoGlobalEconomyStep);
-    initializeReadOnlyUiEconomyStatus(ReadOnlyUiEconomyStepTransformer.NEX_MARKET_CMD,
-        config.marketDefensesNoGlobalEconomyStep);
+  private static void initializeReadOnlyUiEconomyStatuses(ReadOnlyUiEconomyStepTransformer plan) {
+    for (String target : ReadOnlyUiEconomyStepTransformer.TARGET_CLASSES) {
+      initializeReadOnlyUiEconomyStatus(target, plan.isTargetEnabled(target));
+    }
   }
 
   private static void initializeReadOnlyUiEconomyStatus(String className, boolean enabled) {

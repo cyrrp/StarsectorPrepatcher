@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.agent.uieconomy;
 
 import com.starsector.prepatcher.agent.TransformDiagnostics;
+import com.starsector.prepatcher.agent.RoleBindings;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -9,6 +10,7 @@ import org.objectweb.asm.tree.ClassNode;
 
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
+import java.util.Objects;
 
 import static com.starsector.prepatcher.agent.bytecode.Contract.*;
 import com.starsector.prepatcher.agent.patch.Match;
@@ -25,20 +27,35 @@ public final class TradeMarketMutationTransformer implements ClassFileTransforme
 
   private final boolean enabled;
   private final ClassLoader runtimeLoader;
+  private final String target;
 
   public TradeMarketMutationTransformer(boolean enabled, ClassLoader runtimeLoader) {
-    this.enabled = enabled;
+    this(enabled, runtimeLoader, TARGET);
+  }
+
+  public TradeMarketMutationTransformer(boolean enabled, ClassLoader runtimeLoader, String target) {
+    this.enabled = enabled && RoleBindings.available("ui.trade");
     this.runtimeLoader = runtimeLoader;
+    this.target = Objects.requireNonNull(target);
   }
 
   public boolean isTargetEnabled(String internalName) {
-    return enabled && TARGET.equals(internalName);
+    return enabled && target.equals(internalName);
+  }
+
+  /** Cargo shares this class. Revalidate the trade postcondition on the bytes it will commit. */
+  public static boolean verifyIfPresent(ClassNode node) {
+    if (node.fields.stream().noneMatch(f -> TradeMarketMutationRefresh.MARKER.equals(f.name))) return false;
+    if (!new TradeMarketMutationRefresh().match(node).alreadyApplied) {
+      throw mismatch("trade postcondition changed during Cargo composition");
+    }
+    return true;
   }
 
   @Override
   public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain, byte[] classfileBuffer) {
-    if (!enabled || !TARGET.equals(className)) return null;
+    if (!isTargetEnabled(className)) return null;
     if (!runtimeVisibleFrom(loader)) {
       recordRejected("SKIPPED_LOADER");
       PrepatcherLog.warn("Trade market-mutation refresh not patched: target loader=" + loaderName(loader)
@@ -47,7 +64,7 @@ public final class TradeMarketMutationTransformer implements ClassFileTransforme
     }
     try {
       ClassNode node = read(classfileBuffer);
-      if (!TARGET.equals(node.name)) { throw mismatch("unexpected owner " + node.name); }
+      if (!target.equals(node.name)) { throw mismatch("unexpected owner " + node.name); }
       TradeMarketMutationRefresh patch = new TradeMarketMutationRefresh();
       Match<TradeMarketMutationRefresh.Plan> match = patch.match(node);
       if (match.alreadyApplied) {

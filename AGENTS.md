@@ -33,8 +33,11 @@ whose surfaces are disjoint.
 These rules govern an atomic group, and independent patches that share a target class:
 
 1. **Merge overlapping patches.** Implement them as one patch or one atomic group with a shared
-   matcher, a shared mutation plan, and a combined postcondition. The group either applies
-   consistently or rolls back consistently.
+   matcher, a shared mutation plan, and a combined postcondition. Before mutation, select the
+   enabled components whose bindings and prerequisites are available. Keep each independently
+   valid component. Omit a dependent component when its prerequisite is missing. Omit the
+   whole group only when no valid plan remains or its shared invariant cannot be proved.
+   Commit the selected plan atomically and report the reason for each omission.
 2. **Define an explicit application order.** Dependencies and ordering are represented in code or
    patch metadata, not implied by switch-case position or comments.
 3. **Make later patches consume the current transformed state.** A later patch analyzes the bytecode

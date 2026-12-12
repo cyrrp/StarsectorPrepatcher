@@ -84,7 +84,7 @@ public final class AoTDEconomyRestoreRuntimeTest {
 
   private static long register(Runnable restoreListener) {
     return StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
-        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+        "runtime-test",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
         restoreListener);
   }

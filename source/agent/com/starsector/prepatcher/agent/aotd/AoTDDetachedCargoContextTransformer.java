@@ -1,6 +1,8 @@
 package com.starsector.prepatcher.agent.aotd;
 
 import com.starsector.prepatcher.agent.TransformDiagnostics;
+import com.starsector.prepatcher.agent.RoleBindings;
+import com.starsector.prepatcher.agent.uieconomy.TradeMarketMutationTransformer;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
@@ -8,7 +10,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 
 import java.lang.instrument.ClassFileTransformer;
-import java.lang.reflect.Method;
 import java.security.ProtectionDomain;
 
 import static com.starsector.prepatcher.agent.bytecode.Contract.*;
@@ -29,7 +30,7 @@ public final class AoTDDetachedCargoContextTransformer implements ClassFileTrans
   private final ClassLoader runtimeLoader;
 
   public AoTDDetachedCargoContextTransformer(boolean enabled, ClassLoader runtimeLoader) {
-    this.enabled = enabled;
+    this.enabled = enabled && RoleBindings.available("ui.cargo");
     this.runtimeLoader = runtimeLoader;
   }
 
@@ -39,14 +40,14 @@ public final class AoTDDetachedCargoContextTransformer implements ClassFileTrans
     if (!enabled || !TARGET.equals(className)) return null;
     if (!runtimeVisibleFrom(loader)) {
       recordRejected("SKIPPED_LOADER");
-      disableRuntime("detached Cargo target loader cannot see runtime bridge");
       PrepatcherLog.warn("AoTD detached-Cargo context not patched: target loader=" + loaderName(loader)
           + ", runtime loader=" + loaderName(runtimeLoader));
       return null;
     }
     try {
       ClassNode node = read(classfileBuffer);
-      if (!TARGET.equals(node.name)) return null;
+      if (!TARGET.equals(node.name)) throw mismatch("unexpected owner " + node.name);
+      boolean tradePatched = TradeMarketMutationTransformer.verifyIfPresent(node);
       DetachedCargoEconomyStep patch = new DetachedCargoEconomyStep();
       Match<DetachedCargoEconomyStep.Plan> match = patch.match(node);
       if (match.alreadyApplied) {
@@ -60,7 +61,11 @@ public final class AoTDDetachedCargoContextTransformer implements ClassFileTrans
       ClassWriter writer = new LoaderNeutralClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
       node.accept(writer);
       byte[] transformed = writer.toByteArray();
-      patch.verify(match.plan, read(transformed));
+      ClassNode output = read(transformed);
+      patch.verify(match.plan, output);
+      if (tradePatched && !TradeMarketMutationTransformer.verifyIfPresent(output)) {
+        throw mismatch("Cargo removed the trade patch");
+      }
       record("APPLIED");
       TransformDiagnostics.status("starsector.prepatcher.aotdUiCallContexts", "ready");
       PrepatcherLog.info("APPLIED campaignCargoNoGlobalEconomyStep to " + className
@@ -69,27 +74,14 @@ public final class AoTDDetachedCargoContextTransformer implements ClassFileTrans
       return transformed;
     } catch (StructuralMismatchException mismatch) {
       recordRejected("SKIPPED_STRUCTURAL");
-      disableRuntime("detached Cargo structural mismatch: " + mismatch.getMessage());
       PrepatcherLog
           .warn("SKIPPED_STRUCTURAL campaignCargoNoGlobalEconomyStep in " + className + ": " + mismatch.getMessage());
       return null;
     } catch (Throwable failure) {
       recordRejected("SKIPPED_ERROR");
-      disableRuntime("detached Cargo transformer error: " + failure.getClass().getName());
       PrepatcherLog.error("SKIPPED_ERROR campaignCargoNoGlobalEconomyStep in " + className
           + "; original Cargo behavior remains active.", failure);
       return null;
-    }
-  }
-
-  private void disableRuntime(String reason) {
-    if (runtimeLoader == null) return;
-    try {
-      Class<?> bridge = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherAotdContract", false, runtimeLoader);
-      Method disable = bridge.getMethod("disableAoTDUiEconomyDispatch", String.class);
-      disable.invoke(null, reason);
-    } catch (Throwable ignored) {
-      // The runtime may not yet be initialized in an offline/early loader.
     }
   }
 
@@ -114,6 +106,7 @@ public final class AoTDDetachedCargoContextTransformer implements ClassFileTrans
   }
 
   private static void recordRejected(String status) {
+    // Rejection leaves the original Cargo call in place. It says nothing about other AoTD UI capabilities.
     TransformDiagnostics.reject("starsector.prepatcher.campaignCargoNoGlobalEconomyStepPatch", status);
     TransformDiagnostics.reject("starsector.prepatcher.aotdDetachedCargoContextPatch", status);
     TransformDiagnostics.reject("starsector.prepatcher.lootTransferNoGlobalEconomyStepPatch", status);

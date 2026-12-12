@@ -13,6 +13,7 @@ import static com.starsector.prepatcher.agent.bytecode.Names.*;
 import static com.starsector.prepatcher.agent.PrepatcherTransformer.*;
 import static com.starsector.prepatcher.agent.bytecode.Queries.*;
 import com.starsector.prepatcher.agent.patch.AlreadyPatchedException;
+import com.starsector.prepatcher.agent.patch.ComponentSelection;
 import com.starsector.prepatcher.agent.patch.Match;
 import com.starsector.prepatcher.agent.patch.PatchAction;
 import com.starsector.prepatcher.agent.patch.PatchReport;
@@ -59,24 +60,33 @@ public final class StrategicJumpDestinationPlan implements StructuredPatch<Strat
 
     boolean owned = hasPatchMarker(node, STRATEGIC_JUMP_DESTINATION_PLAN_PATCH_ID);
     if (owned) {
-      requireStrategicJumpPlanMask(node, requestedMask);
-      requireStrategicJumpPlanPostcondition(node, requestedMask);
-      return Match
-          .alreadyApplied("StrategicModule unified destination plan postcondition matches mask=" + requestedMask);
+      FieldNode field = findField(node, MASK_FIELD);
+      if (field == null || !(field.value instanceof Integer previous))
+        return Match.incompatible("Missing StrategicModule plan mask");
+      int selected = select(node, previous);
+      requireStrategicJumpPlanMask(node, selected);
+      requireStrategicJumpPlanPostcondition(node, selected);
+      return Match.alreadyApplied("StrategicModule unified destination plan postcondition matches mask=" + selected);
     }
     if (findField(node, MASK_FIELD) != null) {
       return Match.incompatible("StrategicModule destination plan mask exists without the ownership marker");
     }
 
-    // Build the plan from independent copies of the same incoming state. A
-    // member that is already hook-shaped, partial, or structurally
-    // incompatible aborts the whole plan before the candidate ClassNode is
-    // modified.
-    Plan plan = inspectStrategicJumpPlan(node, requestedMask);
-    if (plan.featureMask() != requestedMask) {
-      return Match.incompatible("StrategicModule destination plan feature mask changed during inspection");
-    }
-    return Match.plan(plan);
+    ClassNode probe = readClass(writeClass(node));
+    requireStrategicJumpComponentApplicable(probe, destinationFirst, "destination-first");
+    return Match.plan(inspectStrategicJumpPlan(node, select(probe, 0)));
+  }
+
+  private int select(ClassNode afterFirst, int previous) {
+    if ((previous & STRATEGIC_JUMP_FEATURE_DESTINATION_INDEX) == 0) rejectIndexHooks(afterFirst);
+    var selection = new ComponentSelection(afterFirst, requestedMask, previous);
+    selection.prerequisite(STRATEGIC_JUMP_FEATURE_DESTINATION_FIRST);
+    selection.consider(STRATEGIC_JUMP_FEATURE_DESTINATION_INDEX, new StrategicJumpDestinationIndex(), "campaign.advance");
+    return selection.finish(STRATEGIC_JUMP_DESTINATION_PLAN_PATCH_ID);
+  }
+
+  private static void rejectIndexHooks(ClassNode node) {
+    ComponentSelection.rejectHooks(node, "strategicJumpPointsForDestination", "strategicJumpDeferExpiredPlan");
   }
 
   @Override
@@ -105,14 +115,6 @@ public final class StrategicJumpDestinationPlan implements StructuredPatch<Strat
   }
 
   private Plan inspectStrategicJumpPlan(ClassNode incoming, int requestedMask) {
-    // Every member surface must be in its vanilla state, including disabled
-    // members. The probe encodes the member contract directly: destination-first
-    // applies to the vanilla surface, then the index member applies to the
-    // destination-first post-state produced inside the same probe.
-    ClassNode probe = readClass(writeClass(incoming));
-    requireStrategicJumpComponentApplicable(probe, destinationFirst, "destination-first");
-    requireStrategicJumpComponentApplicable(probe, destinationIndex, "destination index");
-
     // Build the complete candidate on an isolated ClassNode. The live
     // candidate supplied to apply() remains read-only throughout planning.
     // The resulting fields/methods are committed together only after every
@@ -133,8 +135,9 @@ public final class StrategicJumpDestinationPlan implements StructuredPatch<Strat
   private void requireStrategicJumpPlanPostcondition(ClassNode node, int mask) {
     requireStrategicJumpComponentState(node, (mask & STRATEGIC_JUMP_FEATURE_DESTINATION_FIRST) != 0, destinationFirst,
         "destination-first");
-    requireStrategicJumpComponentState(node, (mask & STRATEGIC_JUMP_FEATURE_DESTINATION_INDEX) != 0, destinationIndex,
-        "destination index");
+    if ((mask & STRATEGIC_JUMP_FEATURE_DESTINATION_INDEX) != 0)
+      requireStrategicJumpComponentState(node, true, destinationIndex, "destination index");
+    else rejectIndexHooks(node);
   }
 
   private static void requireStrategicJumpComponentApplicable(ClassNode probe, PatchAction component, String label) {

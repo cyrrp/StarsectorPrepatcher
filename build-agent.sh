@@ -11,29 +11,19 @@ ASM_CORE="$MOD_ROOT/lib/asm-9.10.1.jar"
 ASM_TREE="$MOD_ROOT/lib/asm-tree-9.10.1.jar"
 ASM_ANALYSIS="$MOD_ROOT/lib/asm-analysis-9.10.1.jar"
 ASM_COMMONS="$MOD_ROOT/lib/asm-commons-9.10.1.jar"
-CP_BUILD="$ASM_CORE:$ASM_COMMONS:$ASM_TREE"
+CP_BUILD="$ASM_CORE:$ASM_COMMONS:$ASM_TREE:$ASM_ANALYSIS"
 CP_BOOT="$CORE/starfarer.api.jar:$CORE/starfarer_obf.jar:$CORE/log4j-1.2.9.jar"
-find "$MOD_ROOT/source/build" "$MOD_ROOT/source/shared" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_BUILD" -d "$BUILD/build-classes"
-NAMESPACE_TABLES="$MOD_ROOT/source/resources/com/starsector/prepatcher/agent"
-NAMESPACE="$(java -cp "$BUILD/build-classes:$CP_BUILD" com.starsector.prepatcher.build.NamespaceJarTool --detect "$CORE/starfarer_obf.jar" "$NAMESPACE_TABLES")"
-printf '%s\n' "$NAMESPACE" > "$BUILD/game-namespace.txt"
-COMPILE_CORE="$CORE"
-if [[ "$NAMESPACE" != windows-0.98.5a-RC9 ]]; then
-  COMPILE_CORE="$BUILD/canonical-core"
-  mkdir -p "$COMPILE_CORE"
-  for dependency in "$CORE"/*.jar; do
-    case "${dependency##*/}" in starfarer_obf.jar|fs.common_obf.jar|fs.sound_obf.jar|starfarer.api.jar) continue ;; esac
-    cp -- "$dependency" "$COMPILE_CORE/"
-  done
-  for game_jar in starfarer_obf.jar fs.common_obf.jar fs.sound_obf.jar starfarer.api.jar; do
-    java -cp "$BUILD/build-classes:$CP_BUILD" com.starsector.prepatcher.build.NamespaceJarTool \
-      "$NAMESPACE_TABLES/$NAMESPACE.tsv" \
-      "$CORE/$game_jar" "$COMPILE_CORE/$game_jar"
-  done
-fi
+RESOLVER="com.starsector.prepatcher.agent.RoleBindings"
+BINDINGS="$BUILD/game-bindings.tsv"
+COMPILE_CORE="$BUILD/compile-core"
+mkdir -p "$COMPILE_CORE"
+find "$MOD_ROOT/source/build" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_BUILD" -sourcepath "$MOD_ROOT/source/agent" -d "$BUILD/build-classes" "$MOD_ROOT/source/agent/com/starsector/prepatcher/agent/RoleBindings.java"
+java -cp "$BUILD/build-classes:$CP_BUILD" "$RESOLVER" "$CORE" "$BINDINGS"
+for game_jar in starfarer_obf.jar fs.common_obf.jar fs.sound_obf.jar starfarer.api.jar; do
+  java -cp "$BUILD/build-classes:$CP_BUILD" com.starsector.prepatcher.build.NamespaceJarTool "$BINDINGS" "$CORE/$game_jar" "$COMPILE_CORE/$game_jar"
+done
 CP_AGENT="$COMPILE_CORE/starfarer.api.jar:$COMPILE_CORE/starfarer_obf.jar:$COMPILE_CORE/fs.common_obf.jar:$COMPILE_CORE/fs.sound_obf.jar:$CORE/lwjgl.jar:$CORE/lwjgl_util.jar:$ASM_CORE:$ASM_TREE:$ASM_ANALYSIS:$ASM_COMMONS"
-find "$MOD_ROOT/source/agent" "$MOD_ROOT/source/shared" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_AGENT" -d "$BUILD/agent-raw-classes"
-cp -R "$MOD_ROOT/source/resources/." "$BUILD/agent-raw-classes/"
+find "$MOD_ROOT/source/agent" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_AGENT" -d "$BUILD/agent-raw-classes"
 find "$MOD_ROOT/source/bootstrap" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_BOOT" -d "$BUILD/bootstrap-classes"
 # Extract only runtime ASM, then relocate its classes and all agent references into
 # com.starsector.prepatcher.internal.asm with the build-only ASM Commons tool.
@@ -47,7 +37,6 @@ for asm_jar in asm-9.10.1.jar asm-tree-9.10.1.jar asm-analysis-9.10.1.jar asm-co
 done
 java -cp "$BUILD/build-classes:$CP_BUILD" com.starsector.prepatcher.build.AsmRelocator \
   "$BUILD/agent-classes" "$BUILD/agent-raw-classes" "$BUILD/asm-raw-classes"
-cp -R "$MOD_ROOT/source/resources/." "$BUILD/agent-classes/"
 mkdir -p "$BUILD/agent-classes/META-INF/LICENSES"
 cp "$MOD_ROOT/lib/ASM-LICENSE.txt" "$BUILD/agent-classes/META-INF/LICENSES/ASM.txt"
 if grep -aRIl -e 'org/objectweb/asm' -e 'jdk/internal/org/objectweb/asm' \
@@ -58,14 +47,14 @@ fi
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Agent' \
-  'Implementation-Version: 0.19.1' \
+  'Implementation-Version: 0.20.0' \
   'Premain-Class: com.starsector.prepatcher.agent.PrepatcherAgent' \
   'Can-Redefine-Classes: false' \
   'Can-Retransform-Classes: false' '' > "$BUILD/agent.mf"
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Bootstrap' \
-  'Implementation-Version: 0.19.1' '' > "$BUILD/bootstrap.mf"
+  'Implementation-Version: 0.20.0' '' > "$BUILD/bootstrap.mf"
 jar --create --file "$MOD_ROOT/agent/StarsectorPrepatcherAgent.jar" --manifest "$BUILD/agent.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/agent-classes" .
 jar --create --file "$MOD_ROOT/jars/StarsectorPrepatcherBootstrap.jar" --manifest "$BUILD/bootstrap.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/bootstrap-classes" .
 
@@ -91,7 +80,7 @@ for payload_entry in "${REQUIRED_RUNTIME_PAYLOAD[@]}"; do
     exit 1
   fi
 done
-EXPECTED_RUNTIME_PAYLOAD_COUNT=139
+EXPECTED_RUNTIME_PAYLOAD_COUNT=130
 runtime_payload_count="$(grep -Ec '^com/fs/starfarer/api/StarsectorPrepatcher[^/]*\.class$' "$AGENT_ENTRIES" || true)"
 if [[ "$runtime_payload_count" -ne "$EXPECTED_RUNTIME_PAYLOAD_COUNT" ]]; then
   echo "Target-loader runtime payload inventory changed: expected $EXPECTED_RUNTIME_PAYLOAD_COUNT class entries, found $runtime_payload_count." >&2

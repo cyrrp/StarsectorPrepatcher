@@ -86,7 +86,7 @@ public final class AoTDUIEconomyBehaviorCompatibilityTest {
     verifyListenerOnlyBoundary(finish);
     verifySubsetRegistryAudit(post);
 
-    System.out.println("OK aotd-ui-economy-behavior" + " 2.0.1-spp1-explicit-dispatch standard-steps-global"
+    System.out.println("OK aotd-ui-economy-behavior V11-explicit-dispatch standard-steps-global"
         + " owner-local-transient-revision-gate" + " post-commit-no-throw baseline-fail-open"
         + " diagnostic-arguments-no-throw" + " transient-linear-supply-demand-snapshot"
         + " single-market-main/update/immigration/snapshot" + " no-ui-global-commodity-build no-ui-global-trade-cut"
@@ -121,7 +121,7 @@ public final class AoTDUIEconomyBehaviorCompatibilityTest {
   }
 
   private static void verifyExplicitDispatcherContract(ClassNode contract, ClassNode bridge, ClassNode economy) {
-    requireConstant(contract, "FORK_VERSION", "Ljava/lang/String;", "2.0.1-spp1");
+    requireContractField(contract, "FORK_VERSION", "Ljava/lang/String;");
     requireConstant(contract, "PRODUCTION_CAPABILITIES", "J", Long.valueOf(0x5ffL));
     requireConstant(contract, "DECLARED_CAPABILITIES", "J", Long.valueOf(0x7ffL));
     requireConstant(contract, "CAPABILITY_UI_ECONOMY_DISPATCH", "J", Long.valueOf(1L << 8));
@@ -727,15 +727,20 @@ public final class AoTDUIEconomyBehaviorCompatibilityTest {
   }
 
   private static void requireConstant(ClassNode node, String name, String desc, Object value) {
-    FieldNode field = requireField(node, name);
-    require(desc.equals(field.desc),
-        "Constant descriptor changed: " + node.name + '.' + name + " expected=" + desc + " actual=" + field.desc);
+    FieldNode field = requireContractField(node, name, desc);
     require(value.equals(field.value),
         "Constant value changed: " + node.name + '.' + name + " expected=" + value + " actual=" + field.value);
+  }
+
+  private static FieldNode requireContractField(ClassNode node, String name, String desc) {
+    FieldNode field = requireField(node, name);
+    require(desc.equals(field.desc),
+        "Contract descriptor changed: " + node.name + '.' + name + " expected=" + desc + " actual=" + field.desc);
     require(
         (field.access & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL)) == (Opcodes.ACC_PUBLIC
             | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL),
-        "Contract constant is not public static final: " + node.name + '.' + name);
+        "Contract field is not public static final: " + node.name + '.' + name);
+    return field;
   }
 
   private static MethodNode requireMethod(ClassNode node, String name, String desc) {

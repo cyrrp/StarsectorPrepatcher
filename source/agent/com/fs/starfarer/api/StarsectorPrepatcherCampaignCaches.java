@@ -202,7 +202,6 @@ final class StarsectorPrepatcherCampaignCaches {
 
     StarsectorPrepatcherIntelRuntime.maintainLabelIndexes(c, generation, now);
     StarsectorPrepatcherIntelRuntime.maintainIntelEntityIndexes(c, generation, now);
-    StarsectorPrepatcherMapRuntime.maintainHitCaches(c, generation, now);
     StarsectorPrepatcherScratch.trimCurrentScratch(c, now);
     try {
       StarsectorPrepatcherHyperspaceHooks.runPoolMaintenance(now, forced);
@@ -224,9 +223,6 @@ final class StarsectorPrepatcherCampaignCaches {
     long result = value + increment;
     if (((value ^ result) & (increment ^ result)) < 0L) return Long.MAX_VALUE;
     return result;
-  }
-  static boolean hoverCellFresh(long now, long atNanos, int ttlMs) {
-    return ttlMs > 0 && now - atNanos < millisToNanos(ttlMs);
   }
   static boolean idleExpired(long now, long lastAccess, int ttlMs) {
     if (ttlMs <= 0) return false;

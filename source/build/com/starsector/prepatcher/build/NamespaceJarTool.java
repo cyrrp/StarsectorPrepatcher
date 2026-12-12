@@ -1,7 +1,5 @@
 package com.starsector.prepatcher.build;
 
-import com.starsector.prepatcher.namespace.GameNamespaceDetector;
-import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.jar.*;
@@ -11,19 +9,7 @@ import org.objectweb.asm.commons.*;
 /** Offline test/build namespace view. Outputs are private intermediates, never game replacements. */
 public final class NamespaceJarTool {
     public static void main(String[] args) throws Exception {
-        if (args.length == 3 && args[0].equals("--detect")) {
-            try (JarFile jar = new JarFile(args[1])) {
-                JarEntry entry = jar.getJarEntry(GameNamespaceDetector.PROBE);
-                if (entry == null) throw new IOException("Missing " + GameNamespaceDetector.PROBE + " in " + args[1]);
-                Path tables = Path.of(args[2]);
-                try (var probe = jar.getInputStream(entry)) {
-                    System.out.println(GameNamespaceDetector.detect(probe,
-                            id -> Files.newInputStream(tables.resolve(id + ".tsv"))));
-                }
-                return;
-            }
-        }
-        if (args.length != 3) throw new IllegalArgumentException("mapping.tsv linux-input.jar canonical-output.jar");
+        if (args.length != 3) throw new IllegalArgumentException("bindings.tsv native-input.jar build-output.jar");
         Map<String,String> classes = new HashMap<>(), forward = new HashMap<>(), members = new HashMap<>();
         List<String[]> rows = Files.readAllLines(Path.of(args[0])).stream().filter(s -> !s.startsWith("#")).map(s -> s.split("\\t")).toList();
         for (String[] p : rows) if (p[0].equals("C")) { classes.put(p[2],p[1]); forward.put(p[1],p[2]); }

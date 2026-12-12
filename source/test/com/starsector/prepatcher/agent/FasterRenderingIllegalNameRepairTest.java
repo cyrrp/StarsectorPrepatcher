@@ -17,6 +17,8 @@ import org.objectweb.asm.tree.MethodNode;
 import com.starsector.prepatcher.agent.uieconomy.MarketOverviewMutationTransformer;
 import com.starsector.prepatcher.agent.uieconomy.TradeMarketMutationTransformer;
 
+import static com.starsector.prepatcher.agent.bytecode.Queries.countFields;
+
 /** Structural and idempotency checks for Java 27 illegal obfuscator-name repair. */
 public final class FasterRenderingIllegalNameRepairTest {
   private static final String CAMPAIGN_STATE = "com/fs/starfarer/campaign/CampaignState.class";
@@ -29,14 +31,11 @@ public final class FasterRenderingIllegalNameRepairTest {
     byte[] repaired = IllegalObfuscatedMemberNameRepair.repair(CAMPAIGN_STATE, original);
     require(repaired != original, "CampaignState did not require illegal-name repair");
     require(!Arrays.equals(repaired, original), "CampaignState repair changed no bytes");
-    require(originalContains(original, "while.Object"), "fixture no longer contains while.Object");
-    require(!originalContains(repaired, "while.Object"), "repaired bytes retain while.Object");
-    require(originalContains(repaired, "while_Object"), "repaired bytes lack while_Object");
+    verifyFieldRepair(original, repaired, false);
     require(IllegalObfuscatedMemberNameRepair.repair(CAMPAIGN_STATE, repaired) == repaired,
         "repair is not identity-idempotent");
-    verifyExactFieldRepair(Path.of(args[0]), TradeMarketMutationTransformer.TARGET, "class.new$class", "class_new$class");
-    verifyExactFieldRepair(Path.of(args[0]), MarketOverviewMutationTransformer.TARGET, "class.new$for",
-        "class_new$for");
+    verifyExactFieldRepair(Path.of(args[0]), TradeMarketMutationTransformer.TARGET);
+    verifyExactFieldRepair(Path.of(args[0]), MarketOverviewMutationTransformer.TARGET);
     require(IllegalObfuscatedMemberNameRepair.repair("example/Unrelated.class", original) == original,
         "repair changed a non-FR game namespace");
     verifyNoIllegalMethodNames(repaired);
@@ -44,6 +43,7 @@ public final class FasterRenderingIllegalNameRepairTest {
     byte[] syntheticRepaired =
         IllegalObfuscatedMemberNameRepair.repair("com/fs/starfarer/api/IllegalNameRepairFixture.class", synthetic);
     verifyDeclarationAndCalls(syntheticRepaired);
+    verifyFieldRepair(synthetic, syntheticRepaired, true);
 
     byte[] truncated = Arrays.copyOf(original, 12);
     boolean rejected = false;
@@ -56,36 +56,49 @@ public final class FasterRenderingIllegalNameRepairTest {
     System.out.println("OK Java27 illegal-name repair declaration+calls idempotent");
   }
 
-  private static void verifyExactFieldRepair(Path jar, String owner, String legacyName, String repairedName)
-      throws Exception {
+  private static void verifyExactFieldRepair(Path jar, String owner) throws Exception {
     byte[] original = read(jar, owner + ".class");
     byte[] repaired = IllegalObfuscatedMemberNameRepair.repair(owner, original);
     require(repaired != original, owner + " did not require illegal-name repair");
-    require(originalContains(original, legacyName), owner + " lacks expected legacy field " + legacyName);
-    require(!originalContains(repaired, legacyName), owner + " retains legacy field " + legacyName);
-    require(originalContains(repaired, repairedName), owner + " lacks repaired field " + repairedName);
     require(IllegalObfuscatedMemberNameRepair.repair(owner, repaired) == repaired,
         owner + " field repair is not identity-idempotent");
 
-    ClassNode node = new ClassNode(Opcodes.ASM9);
-    new ClassReader(repaired).accept(node, 0);
+    verifyFieldRepair(original, repaired, true);
+    verifyNoIllegalMethodNames(repaired);
+  }
+
+  private static void verifyFieldRepair(byte[] original, byte[] repaired, boolean requireDeclarations) {
+    ClassNode input = new ClassNode();
+    ClassNode output = new ClassNode();
+    new ClassReader(original).accept(input, 0);
+    new ClassReader(repaired).accept(output, 0);
     int declarations = 0;
-    int reads = 0;
-    for (FieldNode field : node.fields) {
-      require(!legacyName.equals(field.name), owner + " retains legacy field declaration " + legacyName);
-      if (repairedName.equals(field.name)) declarations++;
+    for (FieldNode field : input.fields) {
+      if (!field.name.contains(".")) continue;
+      String expected = field.name.replace('.', '_');
+      require(output.fields.stream().filter(f -> expected.equals(f.name) && field.desc.equals(f.desc)).count() == 1,
+          input.name + " missing or duplicate repaired declaration " + expected);
+      require(input.methods.stream().anyMatch(m -> countFields(m, -1, input.name, field.name, field.desc) > 0),
+          input.name + " unreferenced dotted field " + field.name);
+      declarations++;
     }
-    for (MethodNode method : node.methods) {
+    require(!requireDeclarations || declarations > 0, input.name + " did not exercise dotted declarations");
+    int references = 0;
+    for (int i = 0; i < input.methods.size(); i++) {
+      MethodNode method = input.methods.get(i);
+      MethodNode fixed = output.methods.get(i);
       for (AbstractInsnNode instruction : method.instructions) {
-        if (!(instruction instanceof FieldInsnNode field) || !owner.equals(field.owner)) {
-          continue;
-        }
-        require(!legacyName.equals(field.name), owner + " retains legacy field reference " + legacyName);
-        if (repairedName.equals(field.name)) reads++;
+        if (!(instruction instanceof FieldInsnNode field) || !field.name.contains(".")) continue;
+        String expected = field.name.replace('.', '_');
+        require(originalContains(original, field.name) && !originalContains(repaired, field.name)
+            && originalContains(repaired, expected), input.name + " incorrect replacement of " + field.name);
+        require(countFields(fixed, field.getOpcode(), field.owner, expected, field.desc)
+            == countFields(method, field.getOpcode(), field.owner, field.name, field.desc),
+            input.name + "." + method.name + " field access changed " + field.name);
+        references++;
       }
     }
-    require(declarations == 1, owner + " repaired field declaration count changed: " + declarations);
-    require(reads > 0, owner + " repaired field has no references");
+    require(references > 0, input.name + " did not exercise dotted field references");
   }
 
   private static void verifyDeclarationAndCalls(byte[] bytes) {
@@ -134,6 +147,11 @@ public final class FasterRenderingIllegalNameRepairTest {
     declaration.visitEnd();
     MethodVisitor caller = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "call", "()I", null, null);
     caller.visitCode();
+    for (String name : new String[] {"while.Object", "class.new$class", "class.new$for"}) {
+      writer.visitField(Opcodes.ACC_STATIC, name, "I", null, null).visitEnd();
+      caller.visitFieldInsn(Opcodes.GETSTATIC, owner, name, "I");
+      caller.visitInsn(Opcodes.POP);
+    }
     caller.visitMethodInsn(Opcodes.INVOKESTATIC, owner, "while.new", "()I", false);
     caller.visitInsn(Opcodes.IRETURN);
     caller.visitMaxs(1, 0);

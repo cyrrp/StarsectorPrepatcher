@@ -30,7 +30,7 @@ public final class LifecycleGcRegressionTest {
   private static final String BEGIN_METHOD = "beginCampaignEngineChange";
   private static final String COMPLETE_METHOD = "completeCampaignEngineChange";
   private static final List<String> MAP_CACHE_FIELDS = List.of("INTEL_CACHE", "LABEL_INDEXES", "INTEL_ENTITY_INDEXES",
-      "HIT_CACHES", "SAMPLE_CLEAR_TIMES", "CAMPAIGN_LISTENER_STATES", "ROUTE_JUMP_INDEXES", "ROUTE_SYSTEM_INDEXES",
+      "SAMPLE_CLEAR_TIMES", "CAMPAIGN_LISTENER_STATES", "ROUTE_JUMP_INDEXES", "ROUTE_SYSTEM_INDEXES",
       "ECONOMY_LOCATION_STATES", "COMM_RELAY_SYSTEM_INDEXES");
 
   private LifecycleGcRegressionTest() {}
@@ -460,7 +460,7 @@ public final class LifecycleGcRegressionTest {
   private static Field staticField(String name) throws Exception {
     String owner = switch (name) {
       case "INTEL_CACHE", "LABEL_INDEXES", "INTEL_ENTITY_INDEXES", "COMM_RELAY_SYSTEM_INDEXES" -> "IntelRuntime";
-      case "HIT_CACHES", "SAMPLE_CLEAR_TIMES", "nebulaCacheSlot" -> "MapRuntime";
+      case "SAMPLE_CLEAR_TIMES", "nebulaCacheSlot" -> "MapRuntime";
       case "CAMPAIGN_LISTENER_STATES" -> "CampaignListeners";
       case "ROUTE_JUMP_INDEXES", "ROUTE_SYSTEM_INDEXES" -> "RouteIndex";
       case "ECONOMY_LOCATION_STATES" -> "EconomyRuntime";

@@ -6,6 +6,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.analysis.Analyzer;
@@ -15,6 +16,8 @@ import org.objectweb.asm.tree.analysis.BasicVerifier;
 import java.nio.file.Path;
 import java.util.jar.JarFile;
 import com.starsector.prepatcher.agent.uieconomy.IndustryMarketMutationTransformer;
+
+import static com.starsector.prepatcher.agent.bytecode.Queries.nextMeaningful;
 
 /** Exact vanilla industry mutation wrappers and shared-helper fail-closed guard. */
 public final class IndustryMarketMutationTransformerTest {
@@ -95,6 +98,18 @@ public final class IndustryMarketMutationTransformerTest {
         "cancel wrapper mismatch");
     require(calls(method, RUNTIME, "applyVanillaIndustryRemoval",
         "(L" + MARKET_API + ";Ljava/lang/String;L" + MODE + ";Z)V") == 2, "remove wrapper mismatch");
+    for (AbstractInsnNode insn : method.instructions) {
+      if (!(insn instanceof MethodInsnNode call) || !"applyVanillaIndustryRemoval".equals(call.name)) continue;
+      AbstractInsnNode load = nextMeaningful(call);
+      AbstractInsnNode field = nextMeaningful(load);
+      AbstractInsnNode getter = nextMeaningful(field);
+      require(load.getOpcode() == Opcodes.ALOAD && field.getOpcode() == Opcodes.GETFIELD
+          && getter instanceof MethodInsnNode panel && "getIndustryPanel".equals(panel.name)
+          && nextMeaningful(panel) instanceof MethodInsnNode refresh
+          && IndustryMarketMutationTransformer.INDUSTRY_PANEL.equals(refresh.owner)
+          && "recreateOverview".equals(refresh.name) && "()V".equals(refresh.desc),
+          "shutdown no longer enters the shared overview directly");
+    }
     require(calls(method, INDUSTRY, "startUpgrading", "()V") == 0, "original start call remains");
     require(calls(method, MARKET_API, "removeIndustry", "(Ljava/lang/String;L" + MODE + ";Z)V") == 0,
         "original remove calls remain");
@@ -106,10 +121,13 @@ public final class IndustryMarketMutationTransformerTest {
     ClassNode node = read(bytes);
     require(field(node, "spp$patched$industryOverviewMutationGuard") != null, "panel marker missing");
     MethodNode method = method(node, "recreateOverview", "()V");
-    require(calls(method, RUNTIME, "shouldHandleVanillaUiMutationEconomyStep",
-        "(Ljava/lang/Object;Ljava/lang/Object;)Z") == 1, "panel guard missing");
-    require(calls(method, "com/fs/starfarer/api/campaign/econ/EconomyAPI", "tripleStep", "()V") == 1,
-        "global fallback tripleStep was removed");
+    MethodInsnNode guard = uniqueCall(method, RUNTIME, "shouldHandleVanillaUiMutationEconomyStep",
+        "(Ljava/lang/Object;Ljava/lang/Object;)Z");
+    MethodInsnNode step = uniqueCall(method, "com/fs/starfarer/api/campaign/econ/EconomyAPI", "tripleStep", "()V");
+    require(nextMeaningful(guard) instanceof JumpInsnNode branch && branch.getOpcode() == Opcodes.IFNE
+        && nextMeaningful(branch).getOpcode() == Opcodes.ALOAD && nextMeaningful(nextMeaningful(branch)) == step
+        && step.getOpcode() == Opcodes.INVOKEINTERFACE && nextMeaningful(branch.label) == nextMeaningful(step),
+        "panel did not execute exactly the global tripleStep on a false guard");
   }
 
   private static byte[] readClass(Path jarPath, String internalName) throws Exception {

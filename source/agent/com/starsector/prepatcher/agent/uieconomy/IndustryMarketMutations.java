@@ -20,9 +20,9 @@ import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 
 /**
- * Dialog surface of the industry market-mutation patch. The five proven
- * dialogDismissed branches publish a one-shot mutation context through
- * runtime wrappers. This class is half of an atomic group with
+ * Dialog surface of the industry market-mutation patch. Three dialogDismissed
+ * branches publish a one-shot context. Both removals invalidate it so the
+ * shared panel runs its global step. This class is half of an atomic group with
  * IndustryOverviewMutationGuard; the group bookkeeping lives in
  * IndustryMarketMutationTransformer.
  */

@@ -237,12 +237,12 @@ public final class FastForwardPresentationStructuralPlanTest {
         break;
       }
     }
-    expectStructuralSkip(transformer, name, write(missing), "missing action-indicator site did not skip");
+    checkAnimationOnly(transformer, name, write(missing));
 
     ClassNode duplicate = read(vanilla);
     MethodNode duplicateAdvance = method(duplicate, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V");
     duplicateAdvance.instructions.insertBefore(duplicateAdvance.instructions.getLast(), actionIndicatorCall());
-    expectStructuralSkip(transformer, name, write(duplicate), "duplicated action-indicator site did not skip");
+    checkAnimationOnly(transformer, name, write(duplicate));
 
     ClassNode mixed = read(patched);
     MethodInsnNode mixedAction =
@@ -303,7 +303,7 @@ public final class FastForwardPresentationStructuralPlanTest {
 
   private static void verifyCampaignFleetPulseSelection() throws Exception {
     String name = "com/fs/starfarer/campaign/fleet/CampaignFleet";
-    PrepatcherConfig config = config("patch.fastForwardFleetPresentation", "true");
+    PrepatcherConfig config = config("patch.fastForwardFleetPresentation", "true", "patch.fastForwardFleetView", "true");
     FastForwardPresentationTransformer transformer = new FastForwardPresentationTransformer(config);
     byte[] patched = transformer.transformBytesForTest(name, campaignFleet(false));
     require(patched != null, "CampaignFleet plan did not apply");
@@ -313,8 +313,23 @@ public final class FastForwardPresentationStructuralPlanTest {
     require(
         count(method, Opcodes.INVOKESTATIC, HOOKS, "advanceFleetPulseFader", "(Lcom/fs/graphics/util/Fader;F)V") == 1,
         "CampaignFleet pulse fader wrapper missing");
-    expectStructuralSkip(transformer, name, campaignFleet(true),
-        "CampaignFleet accepted two faders in the same presentation region");
+    byte[] viewOnly = transformer.transformBytesForTest(name, campaignFleet(true));
+    require(viewOnly != null && countHooks(viewOnly) == 1, "ambiguous pulse lost independent fleet view");
+    MethodNode view = method(read(viewOnly), "advance", "(F)V");
+    require(count(view, Opcodes.INVOKESTATIC, HOOKS, "advanceFleetView",
+        "(Lcom/fs/starfarer/campaign/fleet/CampaignFleetView;F)V") == 1, "fleet view missing");
+    require(transformer.transformBytesForTest(name, viewOnly) == null, "fleet view failed revalidation");
+    verifyBytecode(viewOnly);
+  }
+
+  private static void checkAnimationOnly(FastForwardPresentationTransformer transformer, String name, byte[] input)
+      throws Exception {
+    byte[] result = transformer.transformBytesForTest(name, input);
+    require(result != null && countHooks(result) == 2, "independent global animations lost");
+    require(Integer.valueOf(FastForwardPresentationTransformer.GLOBAL_ANIMATIONS)
+        .equals(fieldValue(result, FastForwardPresentationTransformer.MASK_FIELD)), "unexpected animation subset");
+    require(transformer.transformBytesForTest(name, result) == null, "animation subset failed revalidation");
+    verifyBytecode(result);
   }
 
   private static InsnList actionIndicatorCall() {

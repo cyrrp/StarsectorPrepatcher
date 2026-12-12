@@ -42,7 +42,7 @@ public final class AoTDScriptLoaderUiDispatchRuntimeTest {
         Consumer<Object> delivery = callback(forkLoader, Consumer.class, "accept");
         Runnable economyRestore = callback(forkLoader, Runnable.class, "run");
         long negotiated = StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
-            StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+            "runtime-test",
             StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, delivery, economyRestore);
         require(negotiated == StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES,
             "child-loader fork contract was not negotiated");

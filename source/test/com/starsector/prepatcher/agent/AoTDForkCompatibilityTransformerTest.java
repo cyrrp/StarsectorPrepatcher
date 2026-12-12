@@ -162,13 +162,44 @@ public final class AoTDForkCompatibilityTransformerTest {
           assertUnowned(loader, domain(url), original, "missing " + missing);
         }
       }
-      for (String fieldName : List.of("BRIDGE_SCHEMA", "FORK_VERSION", "DECLARED_CAPABILITIES", "PRODUCTION_CAPABILITIES")) {
+      for (String variant : List.of("changed", "runtime", "missing", "descriptor", "instance", "private", "duplicate")) {
+        String owner = "data.kaysaar.aotd.tot.compat.PrepatcherContract";
+        Map<String, byte[]> modified = new HashMap<>(classes);
+        ClassNode contract = read(modified.get(owner));
+        FieldNode version = field(contract, "FORK_VERSION");
+        switch (variant) {
+          case "changed" -> version.value = "another-build";
+          case "runtime" -> version.value = null;
+          case "missing" -> contract.fields.remove(version);
+          case "descriptor" -> {
+            version.desc = "I";
+            version.value = 123;
+          }
+          case "instance" -> version.access &= ~Opcodes.ACC_STATIC;
+          case "private" -> version.access = (version.access & ~Opcodes.ACC_PUBLIC) | Opcodes.ACC_PRIVATE;
+          case "duplicate" -> contract.fields.add(version);
+          default -> throw new AssertionError(variant);
+        }
+        modified.put(owner, write(contract));
+        URL url = fixtureJar(directory, files, "version-" + variant + ".jar", modified);
+        try (URLClassLoader loader = resourceOnlyLoader(new URL[]{url})) {
+          if (variant.equals("changed") || variant.equals("runtime")) {
+            assertOwned(loader, domain(url), original, "diagnostic version " + variant);
+          } else {
+            assertUnowned(loader, domain(url), original, "incompatible version field " + variant);
+          }
+        }
+      }
+      for (String fieldName : List.of("BRIDGE_SCHEMA", "MOD_ID", "DECLARED_CAPABILITIES", "PRODUCTION_CAPABILITIES")) {
         String owner = fieldName.equals("BRIDGE_SCHEMA") ? BRIDGE : "data/kaysaar/aotd/tot/compat/PrepatcherContract";
         Map<String, byte[]> future = new HashMap<>(classes);
         ClassNode node = read(future.get(owner.replace('/', '.')));
         FieldNode field = field(node, fieldName);
-        field.value = fieldName.equals("BRIDGE_SCHEMA") ? Integer.valueOf(999)
-            : fieldName.equals("FORK_VERSION") ? "future-fork" : Long.valueOf(0);
+        field.value = switch (fieldName) {
+          case "BRIDGE_SCHEMA" -> Integer.valueOf(999);
+          case "MOD_ID" -> "another-mod";
+          default -> Long.valueOf(0);
+        };
         future.put(owner.replace('/', '.'), write(node));
         URL url = fixtureJar(directory, files, "future-" + fieldName + ".jar", future);
         try (URLClassLoader loader = resourceOnlyLoader(new URL[]{url})) {

@@ -5,7 +5,6 @@ import com.starsector.prepatcher.agent.TransformDiagnostics;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.FieldNode;
 
 import java.lang.instrument.ClassFileTransformer;
 import java.nio.charset.StandardCharsets;
@@ -44,25 +43,22 @@ public final class AoTDSchedulerBridgeTransformer implements ClassFileTransforme
       ClassNode node = new ClassNode();
       new ClassReader(classfileBuffer).accept(node, 0);
       if (!TARGET.equals(node.name)) return null;
-      Object schemaValue = fieldValue(node, "BRIDGE_SCHEMA");
-      Object markerValue = fieldValue(node, "BRIDGE_MARKER");
-      if (!Integer.valueOf(CURRENT_BRIDGE_SCHEMA).equals(schemaValue) || !CURRENT_BRIDGE_MARKER.equals(markerValue)) {
+      if (!AoTDForkClassOwnership.matchesBridge(node)) {
         record("UNSUPPORTED_CONTRACT");
-        PrepatcherLog.warn("Unsupported AoTD Scheduler Bridge: expected schema=" + CURRENT_BRIDGE_SCHEMA + ", marker="
-            + CURRENT_BRIDGE_MARKER + "; actual schema=" + schemaValue + ", marker=" + markerValue);
+        PrepatcherLog.warn("AoTD Scheduler Bridge is missing the public V11 contract constants.");
         return null;
       }
       if (!AoTDForkClassOwnership.matchesContract(loader, protectionDomain)) {
         record("UNSUPPORTED_CONTRACT");
         return null;
       }
-      Object patchMarker = fieldValue(node, AoTDSchedulerBridge.PATCH_FIELD);
-      if (patchMarker != null) {
-        record(AoTDSchedulerBridge.PATCH_VALUE.equals(patchMarker) ? "ALREADY_PATCHED" : "UNSUPPORTED_CONTRACT");
-        return null;
-      }
       AoTDSchedulerBridge patch = new AoTDSchedulerBridge();
       Match<AoTDSchedulerBridge.Plan> match = patch.match(node);
+      if (node.fields.stream().anyMatch(field -> AoTDSchedulerBridge.PATCH_FIELD.equals(field.name))) {
+        patch.verify(match.plan, node);
+        record("ALREADY_PATCHED");
+        return null;
+      }
       patch.mutate(match.plan);
       patch.verify(match.plan, node);
       ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
@@ -82,11 +78,6 @@ public final class AoTDSchedulerBridgeTransformer implements ClassFileTransforme
     for (ClassLoader current = loader; current != null; current = current.getParent())
       if (current == runtimeLoader) return true;
     return false;
-  }
-
-  private static Object fieldValue(ClassNode node, String name) {
-    for (FieldNode field : node.fields) if (name.equals(field.name)) return field.value;
-    return null;
   }
 
   private static boolean containsForbiddenReflectionReference(byte[] bytes) {

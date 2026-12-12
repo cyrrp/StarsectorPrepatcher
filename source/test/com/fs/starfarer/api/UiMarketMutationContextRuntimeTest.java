@@ -21,7 +21,7 @@ public final class UiMarketMutationContextRuntimeTest {
       StarsectorPrepatcherRuntimeBridge.configure(PrepatcherConfig.load(configFile), configFile.getParent());
       StarsectorPrepatcherAotdContract.setAoTDEconomyRestoreCompletionContract(true, "runtime-test");
       long negotiated = StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
-          StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+          "runtime-test",
           StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
           () -> {});
       require((negotiated & StarsectorPrepatcherRuntimeBridge.AOTD_CAPABILITY_UI_MARKET_MUTATION_REFRESH) != 0L,

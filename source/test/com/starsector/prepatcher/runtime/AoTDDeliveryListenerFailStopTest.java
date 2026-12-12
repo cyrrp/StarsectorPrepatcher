@@ -23,7 +23,7 @@ public final class AoTDDeliveryListenerFailStopTest {
     };
 
     long negotiated = StarsectorPrepatcherAotdContract.registerAoTDForkContract("aotd_theory_of_toolbox",
-        StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+        "runtime-test",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, broken,
         () -> {});
     require((negotiated & StarsectorPrepatcherRuntimeBridge.AOTD_CAPABILITY_NATIVE_DELIVERY_EVENTS) != 0L,

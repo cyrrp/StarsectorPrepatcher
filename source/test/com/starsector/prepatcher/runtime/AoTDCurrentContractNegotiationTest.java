@@ -11,7 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.Consumer;
 
-/** Strict-current 2.0.1-spp1 negotiation, structural gate, safe profile, and diagnostics. */
+/** V11 negotiation, structural gate, safe profile, and diagnostic-only fork versions. */
 public final class AoTDCurrentContractNegotiationTest {
   private AoTDCurrentContractNegotiationTest() {}
 
@@ -43,16 +43,21 @@ public final class AoTDCurrentContractNegotiationTest {
       require((safeProfile & StarsectorPrepatcherRuntimeBridge.AOTD_CAPABILITY_UI_MARKET_MUTATION_REFRESH) == 0L,
           "safe profile negotiated disabled optional mutation refresh");
 
-      for (String unsupported : new String[]{"1.0.14-spp4", "1.0.14-spp5", "1.0.14-spp6", "1.0.14-spp7", "1.0.14-spp8",
-          "1.0.14-spp9", "1.0.14-spp13", "2.0.1-spp1-unreviewed-future"}) {
-        long rejected = register(unsupported, StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES,
+      for (String version : new String[]{"2.0.1-spp1", "2.0.2-spp1", "other-build", "", null}) {
+        long negotiated = register(version, StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES,
             ignored -> {}, () -> {});
-        require(rejected == 0L, "unsupported fork was accepted: " + unsupported);
-        require("rejected-fork-version-mismatch".equals(System.getProperty("starsector.prepatcher.aotdContract")),
-            "unsupported fork did not publish version-mismatch diagnostic");
+        require(negotiated == safeProfile, "version changed negotiation on repeat registration: " + version);
+        require("active".equals(System.getProperty("starsector.prepatcher.aotdContract"))
+            && String.valueOf(version).equals(System.getProperty("starsector.prepatcher.aotdForkVersion"))
+            && StarsectorPrepatcherAotdContract.getAoTDForkContractStatus().contains("fork=" + version + ";"),
+            "registration did not publish the diagnostic version: " + version);
       }
+      WeakReference<ClassLoader> conflicting = registerRejectedChildLoaderContract();
+      require("conflicting-loader-registration".equals(System.getProperty("starsector.prepatcher.aotdContract")),
+          "a different callback loader replaced the active contract");
+      awaitCollected(conflicting, "rejected replacement callbacks retained their child loader");
 
-      long wrongMask = register(StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+      long wrongMask = register("runtime-test",
           StarsectorPrepatcherRuntimeBridge.AOTD_REQUIRED_CAPABILITIES, ignored -> {},
           () -> {});
       require(wrongMask == 0L, "partial declared mask was accepted");
@@ -60,13 +65,13 @@ public final class AoTDCurrentContractNegotiationTest {
           "rejected-declared-capabilities-mismatch".equals(System.getProperty("starsector.prepatcher.aotdContract")),
           "partial mask did not publish declared-mask diagnostic");
 
-      long missingCallbacks = register(StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+      long missingCallbacks = register("runtime-test",
           StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, null, null);
       require(missingCallbacks == 0L, "current contract without callbacks was accepted");
       require("rejected-delivery-listener-missing".equals(System.getProperty("starsector.prepatcher.aotdContract")),
           "missing callback did not publish callback diagnostic");
 
-      long missingRestoreListener = register(StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+      long missingRestoreListener = register("runtime-test",
           StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
           null);
       require(missingRestoreListener == 0L, "current contract without restore listener was accepted");
@@ -84,12 +89,12 @@ public final class AoTDCurrentContractNegotiationTest {
     } finally {
       Files.deleteIfExists(configFile);
     }
-    System.out.println("OK AoTD strict 2.0.1-spp1 contract required=0x5ff optional=0x7ff "
-        + "structural-gate/loader-gc/safe/current/obsolete/future/mask/" + "callback diagnostics");
+    System.out.println("OK AoTD V11 contract required=0x5ff optional=0x7ff "
+        + "structural-gate/loader-gc/safe/re-registration/version diagnostics/mask/callbacks");
   }
 
   private static long registerCurrent() {
-    return register(StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+    return register("runtime-test",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, ignored -> {},
         () -> {});
   }
@@ -105,10 +110,10 @@ public final class AoTDCurrentContractNegotiationTest {
     ClassLoader loader = new ClassLoader(ClassLoader.getSystemClassLoader()) {};
     Object callbacks = Proxy.newProxyInstance(loader, new Class<?>[]{Consumer.class, Runnable.class},
         (proxy, method, args) -> null);
-    long rejected = register(StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_FORK_VERSION,
+    long rejected = register("runtime-test",
         StarsectorPrepatcherRuntimeBridge.AOTD_CURRENT_DECLARED_CAPABILITIES, (Consumer<Object>) callbacks,
         (Runnable) callbacks);
-    require(rejected == 0L, "child-loader contract unexpectedly bypassed structural gate");
+    require(rejected == 0L, "child-loader contract unexpectedly accepted");
     return new WeakReference<>(loader);
   }
 
