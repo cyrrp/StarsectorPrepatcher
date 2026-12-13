@@ -105,8 +105,11 @@ probes select their conservative outcome without propagating it. Run on Windows 
 - **R — runtime:** на реальной modded-сборке есть `APPLIED`/`ALREADY_APPLIED`, нет
   `SKIPPED_ERROR`, optimizer exception или падения игры.
 - **A — activity:** счётчик или отдельный лог подтверждает выполнение оптимизированного пути.
-- **B — behavior:** целевой сценарий пройден без визуальной, игровой или callback-регрессии;
-  fallback и граничные случаи проверены отдельно.
+- **B — behavior** оценивается по согласованному поведению патча в [каталоге](PATCHES.md).
+  Проверьте игровой результат и видимые эффекты в целевом сценарии. Для каждого одобренного
+  отличия от ваниллы воспроизведите условие, при котором оно проявляется, и проверьте границы
+  изменения. Отдельно проверьте сохраняемые гарантии, включая вызовы модов и работу fallback.
+  Непредусмотренное расхождение требует разбора и решения владельца до принятия патча.
 - **P — performance:** записана A/B-телеметрия на одном сохранении, сцене, масштабе и настройках;
   сравниваются frame time, allocations и call counts, а не только субъективный FPS.
 
@@ -126,6 +129,200 @@ probes select their conservative outcome without propagating it. Run on Windows 
 статусов/успехов и очистка контекста после исключения обязательны. Проверяется и реальная
 Trade/Cargo поздняя ошибка: оба повтора возвращают исправленный Java-27 вход без Trade marker и
 без сообщения `APPLIED` для отменённой правки.
+
+## Воспроизводимый полёт в гиперпространстве на RC10
+
+[run.py](../tools/benchmark/run.py) запускает Windows-стенд с Miko, Faster Rendering,
+Prepatcher и форком AoTD. Нужны Python 3.10+, JDK 17 в `jre` игры, сохранение внутри
+звёздной системы и `campaignSpeedupMult=2`. Пример для PowerShell из корня репозитория
+
+```powershell
+python tools/benchmark/run.py --game $game --save $saveFolderName --release $releaseJar --order ABBA --profile
+```
+
+`--release` задаёт JAR AoTD для A. Для B берётся установленный JAR либо `--candidate`.
+Для проверки ключа Prepatcher передайте один JAR обоим вариантам и задайте два полных
+файла через `--settings-a` и `--settings-b`. Меняйте один фактор за серию. Временные
+копии игры, модов и сохранения удаляются после теста. Результаты, логи и варианты
+JAR AoTD остаются в `.build/benchmark/<серия>/`.
+
+Для оценки запаса производительности `--ceiling` заменяет ограничение 60 FPS на 240
+и отключает VSync только во временной копии игры. Оба варианта получают одни настройки.
+Сверяйте `ceiling` и хеш `game_settings` в `inputs.json`. Отдельно повторите тест
+с обычным лимитом. При разной частоте кадров сравнивайте выделенные байты за кадр
+и за секунду, время CPU и число долгих кадров.
+
+Параметр `--agent` подменяет JAR Prepatcher во всех временных копиях серии.
+Для сопоставления двух сборок задайте вторую через `--agent-b` и передайте соответствующие
+профили через `--settings-a` и `--settings-b`. Проводите независимые запуски в порядке
+`--order ABBA`. Сверяйте хеши JAR и профилей, статусы применения, пройденный путь и игровые
+дни. Вариант `--agent-b` несовместим с `--paired` и `--fixed-arms`.
+Для запуска локальной сборки укажите также её полный профиль. Например, для проверки
+двух прототипов по отдельности на одном профиле используйте следующую команду.
+
+```powershell
+python -B tools/benchmark/run.py --game $game --save $saveFolderName --release $releaseJar --agent agent/StarsectorPrepatcherAgent.jar --settings-b prepatcher.properties --affinity $mask --paired 1 --stages --probe-b "first=$firstJar" --probe-b "second=$secondJar"
+```
+
+Для проверки изолированного прототипа укажите установленный JAR AoTD в `--release`
+и передайте `--probe-b orbit=путь_к_агенту.jar`. Только в B тестовая JVM загрузит
+копию агента после Prepatcher перед измерителем. Каждый агент должен вывести в stdout
+ровно одну строку вида `BENCH_APPLIED orbit` после успешной трансформации. Проверяйте
+состав и SHA-256 в `inputs.json`. Для проверки совместного эффекта нескольких
+прототипов повторите параметр в нужном порядке. Самостоятельный эффект каждого
+сначала измеряйте отдельно. Включайте только проверенные локальные агенты.
+
+Для дополнительной проверки на одном маршруте используйте `--order B` и один
+экспериментальный агент с двумя реализациями. В `premain` агент
+указывает в системном свойстве `bench.crossover` бинарное имя класса с полем
+`public static volatile boolean benchUseCandidate`. При `false` выполняется исходный
+расчёт, при `true` экспериментальный. Цена проверки поля присутствует в обеих ветках.
+Если вариант меняет состояние симуляции или переносит работу в следующий интервал,
+сравнивайте его в отдельных запусках с одним исходным сохранением. Чередование внутри
+полёта в этом случае смешивает эффекты двух вариантов.
+
+Для такого сравнения укажите `--fixed-arms --order ABBA` и один `--probe-b`
+с переключателем. В каждом новом процессе загружается тот же прототип, JAR AoTD
+из `--release` и профиль из `--settings-b` либо установленный профиль. Перед
+вылетом из системы агент один раз задаёт вариант из `fixed_arm` в `inputs.json`.
+Весь путь проходит в одном режиме, включая разогрев. Сравнивайте `summary.csv`
+и `comparison.csv`. Загрузка сохранения предшествует установке переключателя.
+
+За 60 секунд тест чередует реализации каждые две секунды. Первые 12 секунд
+прогревают обе ветки, далее трижды повторяется `ABBABAAB`. В `crossover.csv`
+помечены кадры для сравнения. Отбрасываются прогрев, первые 250 мс каждого
+интервала и кадры, пересекающие границу. В `paired.csv` приведены средние значения
+за кадр для каждой пары соседних интервалов и среднее по 12 парам с равными весами.
+Для изменений в отрисовке проверяйте полный кадр и `outside_advance_ns`, разность
+между временем кадра и обновлением кампании. Она также включает ожидания и ввод.
+В `summary.csv` строка с `crossover=1` описывает смешанный прогон. Не включайте её
+в сравнение отдельных JVM. Подтверждайте результат в независимых запусках ABBA.
+
+В режиме `--paired N` используется одинаковый JAR AoTD из `--release` и один профиль
+из `--settings-b` либо установленный профиль. Сначала выполняется контроль A/A без
+прототипов. Расписание только размечает кадры этого полёта. Оно показывает влияние
+маршрута и шума, но не измеряет цену самого переключателя или изменения компиляции JIT.
+Затем каждый из N циклов запускает по одному прототипу в указанном порядке, после чего
+повторяет их в обратном порядке в новых JVM с инверсией A и B. Каждый полёт длится 60 с.
+Сверьте состав прогона и `invert` в `inputs.json`, дождитесь всех повторов.
+
+В `effects-<имя>.csv` отрицательная разность B − A означает уменьшение метрики.
+Контроль, отдельные полёты и объединённые результаты прототипа (`treatment`) приводятся
+раздельно. Сводка обновляется только после завершения обоих направлений для прототипа.
+Проверяются инверсия и совпадение входов, включая хеш прототипа. Для интервала 95%
+4000 раз выбираются с возвращением целые пары внутри одного полёта. Он характеризует
+разброс пар этого полёта. У объединённого среднего интервал не указывается.
+Соседние интервалы могут быть зависимы. Учитывайте разброс между загрузками, результат
+контроля и согласованность направления эффекта при инверсии. Не суммируйте экономию
+отдельных прототипов. Проверяйте общий вариант отдельным запуском.
+Автономные проверки расчётов запускаются командой `python -B tools/benchmark/test_run.py`.
+
+Оставьте окно игры активным, без ввода. Разрешение задаёт `--resolution` (2560x1440
+по умолчанию), ограничитель FPS и VSync остаются из настроек игры.
+
+Для процессоров с разными группами ядер повторите сравнение на каждой группе.
+`--affinity` принимает маску логических процессоров Windows, например `0xffff`
+для CPU 0–15. Сверьте нумерацию и топологию кэшей на конкретной машине.
+Маску наследует вся JVM при запуске. Число доступных процессоров может повлиять
+на выбор числа потоков GC и JIT. Без параметра сохраняется маска запускающего процесса.
+
+Отдельный тестовый агент в каждом новом процессе подставляет копию слота для команды
+«Продолжить». На Ares Vega он закрывает предупреждение Wide Horizons кнопкой OK
+и отключает обучающие подсказки на время прогона. Флот на ×2 летит к ближайшей точке
+выхода из системы, переходит через `doHyperspaceTransition` и летит вверх на ×2.
+По умолчанию тестовый агент вызывает `setNoEngaging` у флота игрока перед вылетом
+и повторно после перехода, который может заменить таймер. Это действует только
+на временную копию. Параметр `--allow-encounters` сохраняет обычные встречи.
+Сравнивайте только прогоны с одинаковым `no_engaging` в `inputs.json`.
+В старых записях без этого поля встречи разрешены.
+Измеряется полёт в гиперпространстве в течение `--seconds` секунд реального времени
+(60 по умолчанию). `--warm` добавляет предварительный полёт перед замером. Пауза,
+диалог в полёте, потеря фокуса или смена масштаба во время измерения прерывают серию.
+
+Сверяйте `inputs.json`, `scene.txt`, продвижение игровых дней и смещение на север.
+Погода, события и координаты выхода могут различаться между загрузками.
+`summary.csv` содержит средний FPS, время кадра, перцентили, число кадров длиннее
+1/30 с, среднюю длительность `advance` с обоими шагами симуляции, CPU и выделенные
+байты игрового потока за кадр. Сверяйте также `thread_mb_per_second`, объём выделений
+этого потока в миллионах байтов за реальную секунду. При росте FPS он может вырасти
+даже при снижении затрат на один кадр. Это не объём живой памяти и не время пауз GC.
+`picks` и `pick_ms` показывают число завершённых
+вызовов `pickDestMarket` и их суммарное время за весь интервал. В `comparison.csv`
+приведены средние по прогонам, границы разброса и разность B − A. Нулевой счётчик
+исключает вывод о скорости выбора рынка за этот интервал. В `frames.csv` интервалы
+между началами отрисовки включают ожидание синхронизации, времена указаны в наносекундах.
+Координаты `x,y` в конце интервала позволяют отдельно сравнивать общие участки маршрута
+при разной скорости движения флота. В `segments.csv` сравнивайте полные полосы по
+3000 единиц к северу от начала замера с близкими диапазонами X. Для отдельных запусков
+A и B в `segment-comparison.csv` остаются только полные полосы, общие для всех запусков.
+Каждый полёт имеет одинаковый вес. Положительный `x_gap` показывает разрыв между
+диапазонами X. Нулевой разрыв означает лишь наличие пересечения. Даже на общем
+участке погода и активность флотов могут отличаться.
+
+В `activity.json` и `summary.csv` значения `gc_collections` и `gc_ms` показывают
+прирост числа сборок и суммарного времени работы сборщиков JVM за замер. Счётчики
+читаются только на границах полёта. Время работы сборщиков может включать одновременную
+с игрой работу. Для анализа пауз используйте события `jdk.GCPhasePause` в JFR
+или запустите стенд с `--gc-log` на G1 без обязательной записи JFR. Во втором случае
+стенд сопоставляет время завершения каждой паузы из `gc.log` с границами замера в
+`uptime.txt` по часам JVM с точностью до миллисекунды. В `summary.csv` попадают
+число пауз `gc_pauses`, их сумма `gc_pause_sum_ms` и максимум `gc_pause_max_ms`.
+Учитываются паузы, завершившиеся после начала замера и до его конца включительно.
+Для сравнения сборок мусора используйте отдельные запуски с фиксированным вариантом.
+Внутри одного полёта сборки нельзя приписывать конкретному варианту оптимизации.
+
+Для отдельного опыта `--stationary` удерживает флот у выхода из прыжка, обнуляя
+скорость и возвращая его в исходную точку каждый кадр. Симуляция идёт с ускорением ×2.
+Проверяйте продвижение игровых дней, постоянство координат и отсутствие переходов.
+Такой опыт проверяет нагрузку в одной точке. Сравнивайте его с тем же сценарием.
+
+Дополнительные измерения включаются независимо.
+
+- `--stages` записывает в `stages.csv` время в наносекундах, число вызовов и объём
+  выделенной памяти в байтах за кадр на основном потоке. Счётчик JVM читается на границах
+  каждого участка. Отдельно измеряются симуляция (`campaign_step`) и отрисовка (`render`).
+  В `stage-means.csv` приведены средние значения. В текущем гиперпространстве
+  отдельно измеряются участки `BaseLocation.advance` от начала обхода сущностей до
+  служебных точек, от них до добавлений и удалений, а также оставшиеся участки
+  (`hyper_other`, время двух участков и один вызов на шаг). Весь `BaseLocation.advanceEvenIfPaused`,
+  поиск реле и обновление подсказок измеряются каждый своим таймером. Вложенные участки
+  уже учтены в общих показателях времени и памяти. Для проверки влияния инструментирования повторите
+  маршрут без таймеров.
+- `--census` делает снимки объектов гиперпространства до и после замера. В `census.csv`
+  классы разделены по расстоянию до игрока (дальше 6000 единиц либо ближе, включая
+  границу). Сравниваются объекты по идентичности. Проверяйте движение, изменение
+  видимости, доступности открытия и яркости, появление и удаление. Поле `in_view`
+  проверяет радиус объекта, а `terrain_in_render_range` для ландшафта использует
+  дальность отрисовки его плагина, как в `CampaignTerrain.render`. У сетки облаков
+  радиус объекта может быть нулевым. Попадание в дальность отрисовки не гарантирует
+  наличие видимых тайлов. Видимость для сенсоров учитывается отдельно. Снимки пропускают
+  промежуточные события. Диагностика удерживает ссылки и может инициализировать
+  состояние через геттеры.
+- `--counts` считает на основном потоке обращения к тегам и памяти, вызовы менеджера
+  контактов, уведомления об обнаружении и вызовы обработчика открытия из этого
+  менеджера. В `BaseCampaignEntity.advance` отдельно считаются фактические вызовы
+  обновления рынка после обеих проверок, включая подмножества для точных классов
+  `JumpPoint` и `NascentGravityWell`. Счётчик охватывает исходный вызов и замену
+  планировщиком. В `counts.csv` записаны кадры, в `count-means.csv` итоги. Эти счётчики
+  меняют горячий код. Проверяйте производительность отдельно без них. Отсутствие
+  событий открытия на маршруте не подтверждает корректность начисления XP.
+
+`--profile` пишет `profile.jfr` и `hotspots.csv` для каждого прогона. В сводке JFR
+выборки Java и native игрового потока разделены, веса аллокаций оценочные, паузы GC
+относятся ко всей JVM. Исключается вес самого раннего по времени события выделения
+памяти игрового потока, поскольку он захватывает загрузку сохранения до начала записи.
+Порядок событий в файле может отличаться от хронологического. Сверяйте сумму оценок
+с суммой `thread_bytes` по кадрам. Строки `phase` относят каждый сэмпл одной метрики к
+одной группе по стеку. Доля сэмплов не равна времени, которое можно сэкономить.
+Строки `inclusive` пересекаются, а `caller` показывает
+первого вызывающего за пределами пакетов `java.*` и `jdk.*`. Строки `site` разбивают
+стек игры по методу, дескриптору и смещению байткода. Повтор одного места вызова
+в рекурсивном стеке учитывается один раз на сэмпл. Учитывайте инлайнинг JIT
+и смещение инструкций после трансформаций при интерпретации. Для вывода о конкретной
+ветке внутри заинлайненного метода нужны отдельные счётчики или контрольный опыт.
+Например, перед оптимизацией коллизий проверьте наличие деревьев в таблицах,
+которым JFR приписывает время в `HashMap.TreeNode`. Проверяйте влияние профилировщика
+отдельной серией без `--profile`. При сравнении учитывайте разброс повторов каждого варианта.
 
 ## Сначала зафиксировать время жизни и ownership
 
@@ -239,8 +436,10 @@ Review не считается завершённым без следующих 
    `ALREADY_APPLIED` допустим только после полной проверки сериализованного класса.
 5. **Guard contract:** перечислены все runtime inputs и причина каждого structural pattern check. Disabled
    status должен быть заметен пользователю, а не только присутствовать в отдельном debug log.
-6. **Fallback contract:** malformed/custom/throwing inputs сохраняют vanilla result, order, identity,
-   exception timing и не создают rebuild storm.
+6. **Fallback contract.** На некорректных входах, пользовательских реализациях и исключениях
+   проверяются результат, порядок, идентичность объектов и момент исключения. Эталон для каждого
+   свойства — ванилла либо явно одобренное и описанное отличие. Частые ошибки не должны вызывать
+   непрерывные перестроения.
 7. **Freshness contract:** для TTL указаны mutable inputs, максимальная допустимая задержка и дешёвые
    same-frame invalidators. Производительность не оправдывает незаявленное изменение семантики.
 8. **Toolchain contract:** команды воспроизводимы из clean checkout, используют Java 17 и explicit
@@ -275,7 +474,9 @@ Review не считается завершённым без следующих 
 - exact-count verifier: один missing/unchanged/duplicate target обязан завершать процесс ненулевым кодом;
 - lifecycle GC: несколько load/reset generations, reentrant reset, normal/exceptional unwind и GC без
   «лечащего» обращения к cache;
-- behavior parity для identity/order/duplicates/custom equality/callback exception/public aliases;
+- поведенческие тесты по критерию B для identity/order/duplicates/custom equality/callback exception/public
+  aliases. Для одобренного отличия тест проверяет новый ожидаемый результат и сохраняет сравнение
+  с ваниллой за пределами согласованного изменения.
 - TTL tests с mutation непосредственно после build и на boundary истечения;
 - repeated malformed/failure test, подтверждающий bounded rebuild/allocation rate;
 - documentation consistency: строгий `X.Y.Z` совпадает в `mod_info.json`, agent sources и
@@ -347,9 +548,15 @@ SHA-256 класса и содержащего JAR не участвуют в co
 
 Допустим исходный класс или полный результат ожидаемой маски. Посторонние изменения
 private-методов, полей или отладочных атрибутов не мешают применению. При потере вызова,
-дубликате, перемещении или неверном источнике аргумента проверить отказ затронутого
-компонента. Для RC10 дополнительно проверить [сохранение независимых компонентов](#проверка-состава-планов-rc10).
+дубликате, перемещении или нарушении требований к источнику аргумента проверить отказ
+затронутого компонента. Для RC10 дополнительно проверить [сохранение независимых компонентов](#проверка-состава-планов-rc10).
 Смешанное состояние, чужие хуки и ошибочная маска отклоняются целиком.
+
+Для [обновления сенсорного контакта](COMPATIBILITY.md#presentation-и-structural-patches)
+в `SensorContactIndicatorManager.advance(F)V` проверить передачу того же индикатора
+и значения времени в обёртку при `amount * 2f` и при `0f`. Обе формы должны пройти
+первичное и повторное распознавание. Для остальных вызовов сохраняются требования
+к исходным аргументам.
 
 `CampaignState.advance(...)` доказывает протокол `false → advance/true loop → false` через CFG и
 `SourceValue`; номера JVM locals не являются контрактом. `CampaignFleet` выбирает pulse fader по
@@ -383,7 +590,7 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 
 | Патч | Сценарий для A/B | Activity signal | Обязательная проверка поведения |
 |---|---|---|---|
-| `patch.mapRenderStuff` | global/system map с тысячами entities/icons и длительный render | `retainCalls`, `avoidedContainsUpperBound`, `retainKeysScanned/Removed`, `retainEqualityFallbacks`; allocation profile/GC | тот же набор и порядок иконок; custom keys сохраняют `equals/hashCode`; один scope очищает обе reusable collections на normal/exceptional exit; missing/ambiguous reconciliation или allocation site отменяет всю группу |
+| `patch.mapRenderStuff` | `MapRenderEntityListTest`, global/system map с тысячами entities/icons и длительный render | `retainCalls`, `avoidedContainsUpperBound`, `retainKeysScanned/Removed`, `retainEqualityFallbacks`; allocation profile/GC | тот же набор и порядок иконок; custom keys сохраняют `equals/hashCode`; один scope очищает обе reusable collections на normal/exceptional exit; missing/ambiguous reconciliation или allocation site отменяет всю группу |
 | `patch.labelSpatialCandidates` | global map на нескольких zoom и плотных кластерах | `labelCandidates=candidates/total` | те же решения о размещении/скрытии подписей на границах bucket и после TTL rebuild |
 | `patch.mapHitTest` | Быстрые переходы между двумя целями и пустой точкой внутри квадрата 3×3 пикселя, дальний переход, перемещение цели под неподвижный курсор, изменение третьего аргумента, вложенный вызов и исключение. Проверить отдельно и вместе с `patch.intelCallbackCache`. | `MapHitTestParityTest` сравнивает исходный и изменённый байткод на модели карты. В игре проверить карту системы и гиперпространства, профиль аллокаций и GC. | На каждый вызов приходится один поиск с тем же результатом по identity, `null` или исключением, что и у игры. Список и точка изолированы по глубине и освобождаются при любом выходе. Повреждение scope или одной из замен нарушает постусловие плана. |
 | `patch.intelCallbackCache` | Intel map locations и plugins разных модов | `mapLocationHits/Misses` | callback return/`null`/exception fallback; допустима только заявленная TTL-видимость изменений |
@@ -398,6 +605,20 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 | `patch.entityLookupIndexRepair` | load where a mod calls `getEntityById()` before XStream attaches star systems; repeated campaign advances; second loaded engine | patch status; exact ASM control-flow and field postconditions; idempotency and partial-state rejection | the first post-load listener restoration is followed by exactly one vanilla map rebuild; later ticks do not rebuild; the transient bit re-arms on the next load; listener-throttle enabled/disabled compositions both verify |
 | `patch.fleetSensorSelection` | одинаковые и смешанные сенсоры, ±0, NaN, граничные ранги, маски presentation | время двух выборок и биты сумм | совпадают обе суммы, повторная трансформация сохраняет оба вызова |
 | `patch.fleetEncounterGeometry` | пары без цели, цель в обе стороны, бой, станция, переопределённый геттер, обычный и быстрый ход | вызовы геометрии, события у границы дистанции | совпадают порядок и результат событий, сохраняются снимки и presentation |
+| `patch.orbitProjectionCache` | неподвижный и движущийся объект, новый центр и радиус, смена коэффициентов, повторный вход, загрузка сохранения | координаты, вызовы геттеров, время кадра и аллокации в гиперпространстве | проекция и интерполяция сохраняются, кэш не попадает в сохранение, после загрузки первый расчёт корректен |
+| `patch.tooltipDistanceCull` | игрок, точки прыжка, скрытые и далёкие объекты, обе ветви выбора, равенство и NaN | победитель и порядок обращений к объектам, время поиска | при стабильных геттерах выбор сохранён, дальние объекты пропускают дорогие проверки |
+| `patch.staticSensorContacts` | все сочетания с `patch.fastForwardSensorIndicators`, подклассы, смена локации и профиля, открытие, последний контакт, Бездна | таймеры, обе команды проявления, события открытия и XP, видимость и время кадра | сокращение только для подходящих объектов, исходная обработка открытий и контактов, индикаторы проявляются |
+| `patch.distantIdleContacts` | `DistantIdleContactsTest`, с обёртками презентации и без них, выбор, открытие, активный контакт, обратный ход, дистанция 6000 | оба таймера, видимость, выделение, обновление памяти и скриптов | пропуск только при полном проявлении и бездействии выделения, сохранён вход в блок памяти |
+| `patch.distantPointUpdates` | `DistantPointUpdatesTest`, оба режима снимка, пауза и смена локации внутри прохода, пересечение порога, облака, вложенные вызовы | индикаторы, освещение, восстановление локации, очистка и предел ёмкости буфера | активные индикаторы, паузные вызовы и рельеф обновляются, метки не переходят в следующий снимок |
+| `patch.hyperspacePointGroups` | переход с паузой, смена состава без изменения размера, движение источника и якоря, камера, новая задача, срок памяти, загрузка | оба снимка, положение выхода, доступность перехода, частота проекций | перестройка сразу обновляет координаты, видимая точка просыпается, новая работа не получает долг, состояние уходит со сменой кампании |
+| `patch.hyperspaceCursorRadar` | выбор цели и значки при движении, масштабировании, телепортации точки, замене элемента и открытии карты | выбор курсора, сохранённые ключи, порядок, число запросов до обновления | стабильный результат в пределах выборки, полная карта без фильтра, при телепортации максимум 11 пропущенных проверок |
+| `patch.remoteAsteroidSleep` | удалённая система, прибытие игрока, скрипт, подкласс, смена орбиты, истечение памяти | поворот, движение, сроки, индикатор до и после входа | в удалённой системе допускается пропуск визуальной части, активные задачи и память работают, текущая система не меняется |
+| `patch.systemAnchorMotion` | `SystemAnchorMotionTest`, перенос системы, чужая цель орбиты, подкласс токена, движение, исключение | координаты и вызовы орбиты по шагам | штатный якорь следует за системой без задержки, пользовательская орбита сохраняет вызов |
+| `patch.marketIteration` | `MarketIterationTest`, повторный вход, изменение коллекции, исключения плагина, восемь планов с обходами | маска, порядок, время и получатель четырёх обходов | условия и отрасли завершают свой снимок, живые итераторы сохраняют реакцию на изменения, без снимков компонент выключен |
+| `patch.abyssLayerDepth` | `AbyssLayerDepthTest`, слои, вложенное рисование, смена игрока, исключение, модовый расчёт глубины | вызовы расчёта и цвет тайлов | первая выборка каждого слоя и игрока вызывает виртуальный метод, после исключения внешний контекст восстановлен |
+| `patch.distantPointSleep` | `DistantPointSleepTest`, камера, приближение, открытие, новые скрипты, сроки памяти, сохранение и загрузка | вызовы движения, орбиты, освещения, индикаторов, шаг после пробуждения | пропуск только для дальних точек без работы вне кадра, без переноса времени на новые задачи |
+| `patch.contrailVectorReuse` | `ContrailVectorReuseTest`, пустые и длинные следы, вложенная отрисовка, повторная трансформация | аргументы рисования, затухание, выделения на вызов | независимые векторы, те же вершины и порядок, отказ при изменении потребителя |
+| `patch.distantOrbitCadence` | `DistantOrbitCadenceTest`, все сочетания с кэшем, подвижный центр, границы радиуса, приближение, сохранение и загрузка | шаги и время между пересчётами, ошибка координат, поведение навигации | до 15 пропущенных шагов, первая ближняя позиция совпадает с текущей проекцией, счётчик не сериализуется |
 | `patch.fractureJumpAvailability` | пустая область, раннее и позднее совпадение, подвижные колодцы, порог, NaN, подкласс | результат `isUsable()`, чтения геттеров, время полного промаха и плотного случая | тот же признак доступности, нет чтений после первого совпадения у штатной способности, сохранён виртуальный вызов у подкласса |
 | `patch.tacticalJumpCandidates` | прямое изменение направлений, равные расстояния, NaN, запрет прыжка, корона | порядок флагов, выбранные объекты и команды ИИ | идентичный выбор в текущем вызове, без ожидания индекса |
 | `patch.marketShareAdjustment` | равные остатки, NaN и меняющиеся геттеры, базовая экономика и наследник AoTD | трасса чтений, порядок обоих списков, биты долей | совпадают значения и исключения, повреждённые компараторы отклоняются |
@@ -409,7 +630,7 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 | `patch.strategicJumpDestinationFirst` | system→hyperspace, hyperspace→system, system A→B, null target; 0/1/multiple accepted destinations | hostile-market call location/count and campaign frame tails | выбранный candidate и early-return совпадают; 0 scans для rejected jump points и ровно 1 для accepted jump point |
 | `patch.strategicJumpDestinationIndex` | cold lookup в arbitrary small/large location; exact target+fallback union; negative miss; point add/clear/remove, retarget, source add/remove, direct mutable edit, malformed getter, generation reset, capacity pressure и missing capability surface | `strategicJumpIndex*` admissions/deferred/deferred-plan/build/work/audit/retry-heap/queue/phase/oldest-age/full-maintenance/overrun/failure/eviction counters; ASM source+expiry+four topology surfaces; JFR post-load frame tails | lookup не читает destinations и не строит index; один maintenance ≤ `indexMaxWorkUnits`, полный lock+selection+queue+LRU+cleanup time вычитается из wall-clock bucket, overrun ограничен одной неделимой unit; retry/audit selection не сканирует LRU; `BUILDING`/`REFRESHING` не вытесняются capacity pressure; нет location type/size admission branch; non-READY не возвращает full list и сохраняет expired plan; READY subset сохраняет outer identity order/dedup; miss пустой; point delta не запускает full build; failures имеют один heap entry и cooldown; destination-first postcondition остаётся валидной |
 | `patch.economyLocationCache` | ускорение времени в секторе с большим числом markets | `economyLocationChecks/Dirty/Skips` + JFR | explicit dirty rebuild same-frame; add/remove/reorder/move/id сразу меняет fingerprint; reset очищает state |
-| `patch.marketScheduler` | ×1/×4/×10/×100 constant-step batches; mixed raw-float RLE runs; run-limit overflow; nested market context; all [scheduler registration bits](PATCHES.md#единый-market-scheduler) and missing-registration negatives; MilitaryBase/LionsGuardHQ/RecentUnrest wrappers; JAR-wide construction-mutator inventory; exact real-fork `AoTDConstructionSite.setAssignedWonder` wrapper plus future changed fixture; dirty/safety/forced construction scans; queue/building/upgrading/multiple/probe-failure reasons; bounded per-reason diagnostic CSV; coalesced/exact save and callback-failure policy; two periodic + six core event sources; observer-only class containing direct Market.advance | tick/batch/source counters; pending steps/runs gauges and high-water; capability mask; coalesced/context/replay counters; construction reason gauges, scan/transition/cost counters, `logs/market-construction-diagnostics/session-*/samples.csv`; CSV risk report; ASM/actual-agent | scheduler remains synchronous if any semantic wrapper/barrier is absent; exact step order is available inside local wrappers; no averaging at run limit; steady state does not scan all industries per input; reasons distinguish queue/building/upgrading/uncertain states; diagnostic cap applies independently per category and retains no game objects; time does not cross mutation boundary; begun failing save callbacks are not replayed; observer-only mode returns original bytes; global intercomponent/RNG equivalence remains explicitly unproven |
+| `patch.marketScheduler` | ×1/×4/×10/×100 constant-step batches; mixed raw-float RLE runs; run-limit overflow; nested market context; all [scheduler registration bits](PATCHES.md#единый-market-scheduler) and missing-registration negatives; MilitaryBase/LionsGuardHQ/RecentUnrest wrappers; JAR-wide construction-mutator inventory; exact real-fork `AoTDConstructionSite.setAssignedWonder` wrapper plus future changed fixture; dirty/safety/forced construction scans; queue/building/upgrading/multiple/probe-failure reasons; bounded per-reason diagnostic CSV; coalesced/exact save and callback-failure policy; two periodic + six core event sources; observer-only class containing direct Market.advance | tick/batch/source counters; pending steps/runs gauges and high-water; capability mask; coalesced/context/replay counters; construction reason gauges, scan/transition/cost counters, `logs/market-construction-diagnostics/session-*/samples.csv`; CSV risk report; ASM/actual-agent | `MarketSchedulerRuntimeTest` verifies identity lookups, weak-key cleanup, nested depth reuse and reset on underflow. The scheduler remains synchronous if any semantic wrapper/barrier is absent; exact step order is available inside local wrappers; no averaging at run limit; steady state does not scan all industries per input; reasons distinguish queue/building/upgrading/uncertain states; diagnostic cap applies independently per category and retains no game objects; time does not cross mutation boundary; begun failing save callbacks are not replayed; observer-only mode returns original bytes; global intercomponent/RNG equivalence remains explicitly unproven |
 | `patch.aotdEconomyRestoreCoordination` | real RC9 `CoreLifecyclePluginImpl.econPostSaveRestore()V`; altered call count/order/tail/exception-region fixtures; repeated transform; disabled switch; missing, throwing and linkage-failing V11 listener | patch status; unique hook immediately before sole `RETURN`; restore signal/completion/failure counters; negotiated bit 10; ASM/actual-agent | hook occurs after all restore/reapply calls, performs no market scan, and never lets callback failure escape; structural or linkage failure removes only restore coordination |
 | `patch.campaignCargoNoGlobalEconomyStep` | detached Cargo in hyperspace/system under exact vanilla, economy subclasses and registered AoTD; real station/planet Cargo; unrelated `tripleStep`; changed cargo/Economy bytecode; dispatcher accept/reject/throw and missing capability | cargo transformer status; final `Economy.tripleStep/getEconomy` contract; vanilla skip, AoTD explicit-dispatch and original-call fallback counters; JFR absence of global work only on accepted paths | only the proven `fake_market` CARGO branch is eligible; exact vanilla skips all three steps and the registered fork dispatches a synthetic intent; no wrapper context exists; rejection/error/subclass/replacement retains the original virtual global call |
 | `patch.lootTransferNoGlobalEconomyStep` | vanilla/AoTD ruins and generic salvage `showLoot`; exact `LOOT` mode with generated `CargoData`; altered mode/cargo-type fixtures; dispatcher accept/reject/throw; unknown synthetic modes and replacement economies | `lootTransferVanillaStepsSkipped`, AoTD explicit-dispatch and global-fallback counters; original virtual call inventory; JFR absence of all-market work only after accepted dispatch | only the proven `fake_market + LOOT + CargoData` branch is eligible and loot is generated first; exact vanilla skips, the registered fork dispatches, and every rejected/unknown path executes the original global call without a ThreadLocal handoff |
@@ -421,7 +642,7 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 | `patch.marketDefensesNoGlobalEconomyStep` | vanilla market plus real Nexerelin 0.12.1d `ExerelinCore.jar`; market with/without station, interaction fleet and disrupted defenses; child mod loader plus bootstrap/unrelated-loader rejection; mutate market-null branch/join, captured-state ordering and future Nex superclass; repeated transform | separate vanilla/Nex status properties, call-order indices for interaction/station/state versus `tripleStep`, raw/patched call inventory, marker/idempotency, ASM verifier and actual-javaagent child-loader load | each owner-local global call is removed only when all defense inputs are proven captured before it; local option/fleet/station and Nex invasion/responder logic remains byte-for-byte; absent Nex, changed shape or loader mismatch retains the original call without modifying `ExerelinCore.jar` |
 | `patch.directMarketObservation` | mod classes в system/child loaders: real temporary `mod_info.json`, observation enabled and scheduler-sync-only, executed and never-executed call sites, ARG/CONST/derived amount, exception, reflection/MethodHandle, known planet engine path, two report intervals и validation smoke | `call-sites.csv`, `observations.csv`, `stacks.csv`, `unknown-stacks.csv`, `summary.csv`, `session.json`, `prepatcher.log`; explicit `mod_id`, `mod_name`, `mod_directory`, `jar_name`, `source`; JFR overhead A/B | wrapper installs whenever observation or scheduler requires it; call multiplicity/thread/exception сохраняются; without debt amount is exact, with scheduler debt callback gets `pending + direct`; manifest exists before first execution when observer is active; mod identity comes from owning `mod_info.json` rather than manual source-path parsing; metadata v1 remains readable; unknown budget renews per interval; observer failure does not suppress original call |
 | internal `economyAdvancePlan` | все 7 непустых комбинаций persistent/location/scheduler; повреждённый location region; unowned split state; damaged scheduler hook; повторная обработка и mask mismatch | patch status `economyAdvancePlan`, ownership marker, private feature-mask field, exact persistent/location/scheduler hook counts, scheduler registration, ASM verifier | один commit и один marker; location hook согласован с наличием persistent state; disabled components остаются vanilla; отказ одного компонента не оставляет другие; legacy split markers не принимаются; полный candidate idempotent только при той же mask |
-| internal `marketAdvancePlan` | все 15 непустых комбинаций snapshots/commodity/entry/scheduler-semantics; повреждённый commodity region; unowned split state; missing semantic registration; damaged hook; повторная обработка и mask mismatch | patch status `marketAdvancePlan`, ownership marker, private feature-mask field, exact component hook counts, ASM verifier | один commit и один marker; disabled components остаются vanilla; отказ одного компонента не оставляет другие; legacy split markers не принимаются; полный candidate idempotent только при той же mask |
+| internal `marketAdvancePlan` | все 23 допустимых непустых сочетания снимков, товаров, наблюдения, планировщика и обходов, повреждённый цикл товаров, чужое состояние, отсутствие регистрации, повреждение хука, смена маски | статус, маркер, маска, число вызовов компонентов, ASM | повреждение общей структуры отклоняет весь план, недоступные обходы не мешают снимкам, старые отдельные маркеры отклоняются, повтор разрешён при той же маске |
 | internal `saveMethodPlan` + ordered `saveOutputBufferDedup` | пять config-сценариев: buffer-only, maintenance-only, maintenance+buffer, scheduler+maintenance, all; barrier masks `1`/`3`; повреждённая 1 MiB allocation; malformed maintenance prefix; unowned barrier/dedup states; damaged flush hook; повторная обработка и barrier-mask mismatch | отдельные patch statuses/ownership markers; `smo$saveMethodPlanMask`; exact maintenance/flush/registration/buffer counts; ASM verifier и earlier-postcondition revalidation | maintenance+flush коммитятся одним correctness-critical barrier; scheduler barrier остаётся первой save-инструкцией; dedup применяется после barrier; несовместимый buffer pattern пропускает только `saveOutputBufferDedup` и не удаляет scheduler capability; malformed barrier не регистрирует capability, но не блокирует независимый dedup; legacy scheduler markers не принимаются |
 | `patch.economyPersistentSnapshots` | 1000+ markets, неизменные структуры, nested callbacks, backing-list replacement и прямые live-list edits | aggregate `economyPersistent*`; split `economyMarketPersistent*`, `marketConditionPersistent*`, `marketIndustryPersistent*`; `economyLocationEpochHits/Audits/SequenceMismatches` + JFR | API mutator и source replacement инвалидируют немедленно; unchanged owner-local audit не перепубликует fingerprint и не использует global map; direct edit виден не позже audit; RandomAccess/iterator identity order совпадает; старый snapshot не мутируется; load/clone/reset не сохраняют state; removed scratch hooks отсутствуют, paused-condition copy остаётся vanilla |
 | `patch.localResourcesNoColdMarketData` | warm/cold vanilla; exact AoTD committed raw units around conversion threshold; illegal demand/supply matrix; wrong AoTD market-data type; foreign/future subclasses; repeated tooltip/paused economy | `localResourcesColdAvoided/AoTDColdAvoided/WarmReads/PeekFallbacks`; constructor/materialization probes; exact real-fork and future-contract fixtures; ASM/actual-class-load verifier | warm result equals raw; cold call performs no `CommodityMarketData`/AoTD supply-demand materialization; AoTD uses its exact conversion script, including positive raw -> zero converted edge; unavailable/changed contract calls preserved raw path; the getter pair applies atomically; no optional loader root |
@@ -431,7 +652,7 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 | `patch.commodityTemporalFastPath` | 1000+ markets: stable commodities, API mutations, temporary expiry, retained `getMods()` map, reorder/add/remove commodity и shared/subclass stats | sampled `commodityTemporalMarkets/Entries/Active/InactiveSkips`; exact dirty/exposure/audit/rebuild/fallback counters; JFR `Market.advance`; actual-javaagent smoke | stable entry покидает active list; API mutation будит к следующему market tick; порядок live list сохраняется; expiry/reapply выполняются; shared/subclass/foreign state идёт vanilla; direct mutation обнаруживается не позже audit; owner/role/state не входят в save |
 | `patch.tempModExpiryScheduler` | 1000+ markets, tied/nearby/ULP durations, add/refresh/remove/has/getMods/save, live-map mutation и subclass owner | `tempModInitialSweeps/ExpirySweeps/SyncSweeps/ScheduleRebuilds/ModsScanned/ExternalExposures/SubclassFallbacks/FailureFallbacks` + JFR + child-JVM actual-agent/XStream smoke | current minimum использует repeated float countdown; нет aggregate deadline comparison; one-pass materialize/removal/rebuild; add/remove/getMods/save синхронизируют; `hasMod` не sweep; exposure/subclass/anomaly идут retained vanilla; transient fields не входят в save |
 | `patch.marketNoOpCallbacks` | тысячи inherited vanilla/BaseIndustry subclasses: dormant, building, disrupted, direct disruption-memory edit и custom overrides | JFR `BaseIndustry.advance`; structural retained-body/wake checks; isolated actual-agent audit=2 smoke; callback counters в fixture | dormant inherited call skips between audits; building/setDisrupted wake same call; custom `advance/isDisrupted/getDisruptedKey` full cadence; condition callbacks untouched; state transient |
-| `patch.commRelaySystemIndex` | hyperspace с functional/nonfunctional relays и 1000+ systems | index hits/builds/fallbacks, candidates/total, validation scans/systems | relay и Random/tie behavior совпадают; size/endpoints проверяются каждый query; exact identity/location audit выполняется по TTL; владелец релиза принимает bounded staleness до TTL для direct middle-system mutation |
+| `patch.commRelaySystemIndex` | `CommRelaySystemIndexTest`, 1000+ систем, работающие и отключённые ретрансляторы, замена списка, слота, тега и кампании, нулевой TTL | попадания, перестроения, число проверенных систем, повторные сканирования тегов, дальность и ничьи | размер и крайние системы проверяются каждый запрос, остальные координаты и идентичность систем по TTL, новые совпадения в гиперпространстве видны максимум через 250 мс, потеря тега видна сразу, порядок и RNG сохранены |
 | `patch.shipAdvanceScratch` | бой 100–300 ships/fighters с modded listeners/commands | scratch counts + allocation profile | listener snapshot fresh; order, multiplicity, callback count и nested reentrancy совпадают |
 | `patch.particleCleanup` | particle-heavy эффект с массовым expiry | group/expiry/linear-removal counts or proven `NOT_NEEDED` | vanilla keeps advance-before-cleanup and stable survivors; an already optimized FR body and its native ordering remain unchanged |
 | `patch.loadingTextReader` | **known-disabled:** изолированный startup/mission прогон больших JSON/CSV с CRLF, UTF-8 boundary и ошибками чтения | allocation profile + loading/save runtime suite + mission smoke | текст, normalization, close и exception timing совпадают с vanilla; до доказательства переключатель остаётся `false` во всех профилях |
@@ -476,7 +697,10 @@ Safe baseline остаётся `20` классов/`59` wrapper sites, aggressiv
 
 ## Presentation/structural composition
 
-Для пяти пересекающихся target-классов проверяются:
+Проверяйте все классы, которые меняют оба этапа.
+[FastForwardPresentationCompatibilityTest](../source/test/com/starsector/prepatcher/agent/FastForwardPresentationCompatibilityTest.java)
+вычисляет пересечение целей и сверяет его со списком ожидаемых изменений и контрактом
+совместного применения. Для каждого общего класса обязательны следующие проверки.
 
 - exact application order `presentation → structural`;
 - owner/mask и точный hook inventory presentation pass;

@@ -587,7 +587,7 @@ public final class Allocations {
     Set<AbstractInsnNode> rmwLoads = validateArrowVectorRmw(method, local, spec, ordinal);
     accountedLoads.addAll(rmwLoads);
     Map<String, Integer> expected = expectedScratchUses(owner, spec, ordinal);
-    if (!scratchUsesMatch(expected, observed)) {
+    if (!expected.equals(observed)) {
       throw mismatch(label + " local " + local + " use contract changed: expected " + expected + ", found " + observed);
     }
 
@@ -600,6 +600,55 @@ public final class Allocations {
     }
     for (MethodInsnNode iterator : iterators) {
       requireIteratorLifetime(owner, method, iterator, label + " local " + local);
+    }
+    if (spec.hookName().equals("borrowRenderEntityList")) {
+      requireRenderListLifetime(owner, method, local, frames, (VarInsnNode) nextMeaningful(iterators.get(0)));
+    }
+  }
+
+  // The result now has verifier type List. Track compressed stack maps without rewriting any frames.
+  private static void requireRenderListLifetime(String owner, MethodNode method, int local,
+      Frame<SourceValue>[] frames, VarInsnNode iteratorStore) {
+    List<Object> locals = new ArrayList<>(List.of(initialFrameLocals(owner, method)));
+    for (AbstractInsnNode insn : method.instructions) {
+      if (insn instanceof FrameNode frame) {
+        switch (frame.type) {
+          case Opcodes.F_NEW, Opcodes.F_FULL -> {
+            locals.clear();
+            locals.addAll(frame.local);
+          }
+          case Opcodes.F_APPEND -> locals.addAll(frame.local);
+          case Opcodes.F_CHOP -> locals.subList(locals.size() - frame.local.size(), locals.size()).clear();
+          default -> { continue; }
+        }
+        int slot = 0;
+        for (Object type : locals) {
+          if (slot == local && !Opcodes.TOP.equals(type) && !"java/util/List".equals(type)) {
+            throw mismatch("render entity list has incompatible stack map type " + type);
+          }
+          slot += Opcodes.LONG.equals(type) || Opcodes.DOUBLE.equals(type) ? 2 : 1;
+        }
+      }
+      // One classified ALOAD can still escape via DUP, or through a branch into an unclassified use.
+      if (!(insn instanceof VarInsnNode load) || load.getOpcode() != Opcodes.ALOAD) continue;
+      AbstractInsnNode next = nextMeaningful(load);
+      if (load.var == local) {
+        // add(value), addAll(this.field), iterator(), retainAll(list) or retainAllFast(set,list,this).
+        if (next instanceof VarInsnNode arg && arg.getOpcode() == Opcodes.ALOAD) {
+          next = nextMeaningful(arg);
+          if (next instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD) next = nextMeaningful(field);
+        }
+      } else {
+        if (load.var != iteratorStore.var
+            || !sourceContains(frameBefore(method, load, frames).getLocal(load.var), iteratorStore)) continue;
+        if (!(next instanceof MethodInsnNode call) || !(callMatches(call, Opcodes.INVOKEINTERFACE,
+            "java/util/Iterator", "next", "()Ljava/lang/Object;")
+            || callMatches(call, Opcodes.INVOKEINTERFACE, "java/util/Iterator", "hasNext", "()Z"))) {
+          throw mismatch("render entity iterator escaped its loop");
+        }
+      }
+      if (!(next instanceof MethodInsnNode)) throw mismatch("render entity list or iterator has an indirect use");
+      requireNoControlBoundary(load, next, "render entity list or iterator");
     }
   }
 
@@ -617,16 +666,14 @@ public final class Allocations {
   }
 
   private static String scratchUseKey(AllocationSpec spec, MethodInsnNode call, int position) {
-    if (spec.hookName().equals("borrowEntityList")) {
+    if (spec.hookName().equals("borrowRenderEntityList")) {
       boolean collectionOperation = call.getOpcode() == Opcodes.INVOKEINTERFACE && call.owner.equals("java/util/Set")
-          && (call.name.equals("retainAll") || call.name.equals("removeAll"))
-          && call.desc.equals("(Ljava/util/Collection;)Z") && position == 0;
+          && call.name.equals("retainAll") && call.desc.equals("(Ljava/util/Collection;)Z") && position == 0;
       boolean optimizedOperation =
           call.getOpcode() == Opcodes.INVOKESTATIC && call.owner.equals(HOOKS) && call.name.equals("retainAllFast")
               && call.desc.equals("(Ljava/util/Set;Ljava/util/Collection;Ljava/lang/Object;)Z") && position == 1;
-      if (collectionOperation || optimizedOperation) return "safe-collection-membership-consumer";
-    }
-    if (call.getOpcode() == Opcodes.INVOKESTATIC && call.owner.equals(HOOKS) && position == 0) {
+      if (collectionOperation || optimizedOperation) return "render-entity-reconciliation";
+    } else if (call.getOpcode() == Opcodes.INVOKESTATIC && call.owner.equals(HOOKS) && position == 0) {
       if (call.name.equals("scratchListAdd") && call.desc.equals("(Ljava/util/List;Ljava/lang/Object;)Z")) {
         return Opcodes.INVOKEINTERFACE + "|java/util/List|add|" + "(Ljava/lang/Object;)Z|receiver";
       }
@@ -650,11 +697,11 @@ public final class Allocations {
   private static Map<String, Integer> expectedScratchUses(String owner, AllocationSpec spec, int ordinal) {
     Map<String, Integer> expected = new LinkedHashMap<>();
     switch (spec.hookName()) {
-      case "borrowEntityList" -> {
+      case "borrowRenderEntityList" -> {
         expectUse(expected, Opcodes.INVOKEINTERFACE, "java/util/List", "addAll", "(Ljava/util/Collection;)Z", -1, 3);
         expectUse(expected, Opcodes.INVOKEINTERFACE, "java/util/List", "add", "(Ljava/lang/Object;)Z", -1, 1);
         expectUse(expected, Opcodes.INVOKEINTERFACE, "java/util/List", "iterator", "()Ljava/util/Iterator;", -1, 1);
-        expected.put("safe-collection-membership-consumer", -1);
+        expected.put("render-entity-reconciliation", 1);
       }
       case "borrowClassSet" -> {
         expectUse(expected, Opcodes.INVOKEINTERFACE, "java/util/Set", "add", "(Ljava/lang/Object;)Z", -1, 7);
@@ -683,17 +730,6 @@ public final class Allocations {
       default -> throw mismatch("no scratch use contract for " + spec.hookName());
     }
     return expected;
-  }
-
-  private static boolean scratchUsesMatch(Map<String, Integer> expected, Map<String, Integer> observed) {
-    if (!expected.keySet().equals(observed.keySet())) return false;
-    for (Map.Entry<String, Integer> entry : expected.entrySet()) {
-      int actual = observed.getOrDefault(entry.getKey(), 0);
-      if (entry.getValue() < 0) {
-        if (actual < 1) return false;
-      } else if (actual != entry.getValue()) { return false; }
-    }
-    return true;
   }
 
   static void expectUse(Map<String, Integer> expected, int opcode, String owner, String name, String desc, int position,

@@ -17,13 +17,50 @@ import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.TryCatchBlockNode;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.IntInsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LineNumberNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 import static com.starsector.prepatcher.agent.bytecode.ClassIO.*;
 import static com.starsector.prepatcher.agent.bytecode.Contract.*;
 import static com.starsector.prepatcher.agent.bytecode.Queries.*;
 
 public final class OwnedTemplates {
+  // Include operands, branch destinations and stack maps, ignoring only labels and debug lines.
+  public static List<Object> templateBody(MethodNode method) {
+    var code = meaningfulInstructions(method);
+    List<Object> result = new ArrayList<>();
+    result.add(method.tryCatchBlocks.size());
+    for (var block : method.tryCatchBlocks) {
+      result.add(block.type);
+      result.add(code.indexOf(nextMeaningful(block.start)));
+      result.add(code.indexOf(nextMeaningful(block.end)));
+      result.add(code.indexOf(nextMeaningful(block.handler)));
+    }
+    for (var n : method.instructions) {
+      if (n instanceof LabelNode || n instanceof LineNumberNode) continue;
+      result.add(n.getOpcode());
+      if (n instanceof FrameNode f) {
+        result.add(f.type);
+        result.add(f.local);
+        result.add(f.stack);
+      } else if (n instanceof FieldInsnNode f) result.add(List.of(f.owner, f.name, f.desc));
+      else if (n instanceof MethodInsnNode m) result.add(List.of(m.owner, m.name, m.desc, m.itf));
+      else if (n instanceof TypeInsnNode t) result.add(t.desc);
+      else if (n instanceof VarInsnNode v) result.add(v.var);
+      else if (n instanceof IntInsnNode i) result.add(i.operand);
+      else if (n instanceof LdcInsnNode l) result.add(l.cst);
+      else if (n instanceof JumpInsnNode j) result.add(code.indexOf(nextMeaningful(j.label)));
+      else if (!(n instanceof InsnNode)) throw mismatch("unexpected template instruction");
+    }
+    return result;
+  }
+
   public static ClassNode loadOwnedTemplate(String owner, String resource, String label) {
     try (InputStream input = OwnedTemplates.class.getResourceAsStream(resource)) {
       if (input == null) throw mismatch("missing " + label + " template resource");

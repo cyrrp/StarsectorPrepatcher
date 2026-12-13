@@ -47,7 +47,17 @@ import com.starsector.prepatcher.agent.campaign.EntityScriptSnapshotReuse;
 import com.starsector.prepatcher.agent.campaign.FleetEncounterGeometry;
 import com.starsector.prepatcher.agent.campaign.FleetSensorSelection;
 import com.starsector.prepatcher.agent.campaign.FractureJumpAvailability;
+import com.starsector.prepatcher.agent.campaign.ContrailVectorReuse;
+import com.starsector.prepatcher.agent.campaign.OrbitProjectionCache;
+import com.starsector.prepatcher.agent.campaign.DistantIdleContacts;
+import com.starsector.prepatcher.agent.campaign.DistantOrbitCadence;
+import com.starsector.prepatcher.agent.campaign.DistantPointSleep;
+import com.starsector.prepatcher.agent.campaign.DistantPointUpdates;
+import com.starsector.prepatcher.agent.campaign.PointGroupWakeups;
+import com.starsector.prepatcher.agent.campaign.StaticSensorContacts;
+import com.starsector.prepatcher.agent.campaign.SystemAnchorMotion;
 import com.starsector.prepatcher.agent.campaign.TacticalJumpCandidates;
+import com.starsector.prepatcher.agent.campaign.TooltipDistanceCull;
 import com.starsector.prepatcher.agent.mapintel.GridLineCap;
 import com.starsector.prepatcher.agent.hyperspace.HyperspacePatches;
 import com.starsector.prepatcher.agent.hyperspace.HyperspaceViewportBounds;
@@ -68,6 +78,7 @@ import com.starsector.prepatcher.agent.economy.MarketShareAdjustment;
 import com.starsector.prepatcher.agent.economy.MarketShareDataPutElision;
 import com.starsector.prepatcher.agent.economy.MarketShareLinearAggregation;
 import com.starsector.prepatcher.agent.mapintel.NearbyLabelIconLookup;
+import com.starsector.prepatcher.agent.hyperspace.AbyssLayerDepth;
 import com.starsector.prepatcher.agent.hyperspace.NoOpTerrainLayerSkip;
 import com.starsector.prepatcher.agent.presentation.PresentationStructuralContract;
 import com.starsector.prepatcher.agent.economy.PunitivePlayerShareLocalCache;
@@ -147,6 +158,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   public static final int MARKET_ADVANCE_FEATURE_COMMODITY_TEMPORAL = 2;
   public static final int MARKET_ADVANCE_FEATURE_ENTRY_OBSERVATION = 4;
   public static final int MARKET_ADVANCE_FEATURE_SCHEDULER_SEMANTICS = 8;
+  public static final int MARKET_ADVANCE_FEATURE_ITERATION = 16;
   public static final String SAVE_METHOD_PLAN_PATCH_ID = "saveMethodPlan";
   public static final String STRATEGIC_JUMP_DESTINATION_PLAN_PATCH_ID = "strategicJumpDestinationPlan";
   public static final int STRATEGIC_JUMP_FEATURE_DESTINATION_FIRST = 1;
@@ -182,8 +194,10 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   public static final String PK_CMD = "com/fs/starfarer/api/impl/campaign/rulecmd/PK_CMD";
   static final Set<String> FIXED_TARGET_CLASSES = Set.of(H, A, Z, EVENTS, CAMPAIGN_STATE, CAMPAIGN_ENGINE,
       CAMPAIGN_FLEET, TacticalJumpCandidates.TARGET, FractureJumpAvailability.TARGET,
+      ContrailVectorReuse.TARGET, OrbitProjectionCache.TARGET, StaticSensorContacts.TARGET, TooltipDistanceCull.TARGET,
       MarketShareAdjustment.PRODUCERS, MarketShareAdjustment.CONSUMERS,
       COURSE_WIDGET, STRATEGIC_MODULE, JUMP_POINT, JUMP_DESTINATION, BASE_LOCATION, BASE_CAMPAIGN_ENTITY, MEMORY,
+      PointGroupWakeups.TOKEN,
       CORE_SCRIPT, ECONOMY, MARKET, BASE_INDUSTRY, COMMODITY_MARKET_DATA, PUNITIVE_EXPEDITION_MANAGER, MILITARY_BASE,
       LIONS_GUARD_HQ, RECENT_UNREST, CONSTRUCTION_QUEUE, COMMODITY_ON_MARKET, LOCAL_RESOURCES_SUBMARKET, REACH_ECONOMY,
       MUTABLE_STAT, MUTABLE_STAT_WITH_TEMP_MODS, INTEL_MANAGER, SHIP, DYNAMIC_PARTICLE_GROUP, LOADING_UTILS,
@@ -259,7 +273,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
     switch (className) {
       case H -> {
         envelope.apply(state, "mapRenderStuff", config.mapRenderStuff && RoleBindings.available("map.render.draw"),
-            new MapRenderReconciliation());
+            new MapRenderReconciliation(config.hyperspaceCursorRadar));
         envelope.apply(state, "labelSpatialCandidates",
             config.labelSpatialCandidates && RoleBindings.available("map.icon.entity"), new NearbyLabelIconLookup());
         envelope.apply(state, "intelEntityIndex", config.intelEntityIndex, new IntelIconEntityIndex());
@@ -295,8 +309,12 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       case STRATEGIC_MODULE ->
         envelope.applyPlan(state, STRATEGIC_JUMP_DESTINATION_PLAN_PATCH_ID, requestedStrategicJumpDestinationFeatureMask(),
             StrategicJumpDestinationPlan::new);
-      case JUMP_POINT -> envelope.apply(state, STRATEGIC_JUMP_DESTINATION_INDEX_PATCH_ID,
-          config.strategicJumpDestinationIndex, new StrategicJumpDestinationInvalidation());
+      case JUMP_POINT -> {
+        envelope.apply(state, STRATEGIC_JUMP_DESTINATION_INDEX_PATCH_ID, config.strategicJumpDestinationIndex,
+            new StrategicJumpDestinationInvalidation());
+        pointWakeups(state);
+      }
+      case PointGroupWakeups.TOKEN -> pointWakeups(state);
       case JUMP_DESTINATION -> envelope.apply(state, STRATEGIC_JUMP_DESTINATION_INDEX_PATCH_ID,
           config.strategicJumpDestinationIndex, new StrategicJumpDestinationRetarget());
       case CAMPAIGN_FLEET ->
@@ -304,6 +322,18 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       case FractureJumpAvailability.TARGET ->
         envelope.apply(state, "fractureJumpAvailability", config.fractureJumpAvailability,
             new FractureJumpAvailability());
+      case ContrailVectorReuse.TARGET ->
+        envelope.apply(state, "contrailVectorReuse", config.contrailVectorReuse, new ContrailVectorReuse(loader));
+      case OrbitProjectionCache.TARGET -> {
+        envelope.apply(state, "orbitProjectionCache", config.orbitProjectionCache,
+            loader == null ? new OrbitProjectionCache() : new OrbitProjectionCache(loader));
+        envelope.apply(state, "distantOrbitCadence", config.distantOrbitCadence,
+            loader == null ? new DistantOrbitCadence() : new DistantOrbitCadence(loader));
+      }
+      case StaticSensorContacts.TARGET ->
+        envelope.apply(state, "staticSensorContacts", config.staticSensorContacts, new StaticSensorContacts());
+      case TooltipDistanceCull.TARGET ->
+        envelope.apply(state, "tooltipDistanceCull", config.tooltipDistanceCull, new TooltipDistanceCull(config.hyperspaceCursorRadar));
       case TacticalJumpCandidates.TARGET ->
         envelope.apply(state, "tacticalJumpCandidates", config.tacticalJumpCandidates, new TacticalJumpCandidates());
       case MarketShareAdjustment.PRODUCERS, MarketShareAdjustment.CONSUMERS ->
@@ -312,19 +342,34 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
         // BaseLocation owns authoritative addTag/removeTag/clearTags events.
         envelope.apply(state, CORE_WORLDS_PATCH_ID, config.coreWorldsExtentCache, new CoreWorldsTagHooks());
         envelope.apply(state, "campaignSnapshotReuse", config.campaignSnapshotReuse && RoleBindings.available("campaign.advance"),
-            new CampaignSnapshotReuse());
+            new CampaignSnapshotReuse(config.hyperspacePointGroups));
+        envelope.apply(state, "distantPointUpdates",
+            config.distantPointUpdates && RoleBindings.available("campaign.advance"),
+            loader == null ? new DistantPointUpdates() : new DistantPointUpdates(loader));
         envelope.apply(state, STRATEGIC_JUMP_DESTINATION_INDEX_PATCH_ID, config.strategicJumpDestinationIndex,
             new StrategicJumpLocationMutation());
         envelope.apply(state, "fleetEncounterGeometry",
             config.fleetEncounterGeometry && RoleBindings.available("campaign.advance"), new FleetEncounterGeometry());
+        boolean points = config.distantPointSleep, asteroids = config.remoteAsteroidSleep;
+        envelope.apply(state, points ? "distantPointSleep" : "remoteAsteroidSleep",
+            (points || asteroids) && RoleBindings.available("campaign.advance"),
+            new DistantPointSleep(loader, points, asteroids));
+        envelope.apply(state, "systemAnchorMotion", config.systemAnchorMotion && RoleBindings.available("campaign.advance"),
+            new SystemAnchorMotion(loader));
       }
       case BASE_CAMPAIGN_ENTITY -> {
+        envelope.apply(state, "distantIdleContacts",
+            config.distantIdleContacts && RoleBindings.available("selection.advance"), new DistantIdleContacts(loader));
         envelope.apply(state, "entityScriptSnapshotReuse", config.entityScriptSnapshotReuse,
             new EntityScriptSnapshotReuse());
         envelope.apply(state, "marketScheduler", config.marketScheduler, new EntityMarketSchedulerSource());
+        pointWakeups(state);
       }
-      case MEMORY -> envelope.apply(state, "emptyMemoryAdvanceFastPath", config.emptyMemoryAdvanceFastPath,
-          new EmptyMemoryAdvanceFastPath());
+      case MEMORY -> {
+        envelope.apply(state, "emptyMemoryAdvanceFastPath", config.emptyMemoryAdvanceFastPath,
+            new EmptyMemoryAdvanceFastPath());
+        pointWakeups(state);
+      }
       case CORE_SCRIPT ->
         envelope.apply(state, CORE_WORLDS_PATCH_ID, config.coreWorldsExtentCache, new CoreWorldsExtentCache());
       case ECONOMY -> envelope.applyPlan(state, ECONOMY_ADVANCE_PLAN_PATCH_ID, requestedEconomyAdvanceFeatureMask(),
@@ -426,6 +471,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
         envelope.apply(state, "skipNoOpTerrainLayer", config.skipNoOpTerrainLayer, new NoOpTerrainLayerSkip());
         envelope.apply(state, "terrainRandomReuse", config.terrainRandomReuse, new TerrainRandomReuse(1));
         envelope.apply(state, "automatonInternalReads", config.automatonBufferReuse, new AutomatonInternalReads());
+        envelope.apply(state, "abyssLayerDepth", config.abyssLayerDepth, new AbyssLayerDepth());
       }
       case HyperspacePatches.AUTOMATON ->
         envelope.apply(state, "automatonBufferReuse", config.automatonBufferReuse, new AutomatonBufferReuse());
@@ -453,6 +499,11 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   }
 
 
+  private void pointWakeups(StructuralPatchEnvelope.TransformState state) {
+    envelope.apply(state, "hyperspacePointGroups",
+        config.hyperspacePointGroups && RoleBindings.available("campaign.advance"), new PointGroupWakeups());
+  }
+
   boolean isTargetEnabled(String className) {
     return switch (className) {
       case H -> RoleBindings.available("map.render") && (config.mapRenderStuff || config.labelSpatialCandidates
@@ -467,16 +518,24 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
         config.coreWorldsExtentCache || campaignCacheLifecycleEnabled() || campaignListenerPlanEnabled();
       case COURSE_WIDGET -> config.routeJumpPointIndex && RoleBindings.available("map.course");
       case STRATEGIC_MODULE -> strategicJumpDestinationPlanEnabled();
-      case JUMP_POINT, JUMP_DESTINATION -> config.strategicJumpDestinationIndex;
+      case JUMP_POINT -> config.strategicJumpDestinationIndex || config.hyperspacePointGroups;
+      case PointGroupWakeups.TOKEN -> config.hyperspacePointGroups;
+      case JUMP_DESTINATION -> config.strategicJumpDestinationIndex;
       case CAMPAIGN_FLEET -> config.fleetSensorSelection;
       case FractureJumpAvailability.TARGET -> config.fractureJumpAvailability;
+      case ContrailVectorReuse.TARGET -> config.contrailVectorReuse;
+      case OrbitProjectionCache.TARGET -> config.orbitProjectionCache || config.distantOrbitCadence;
+      case StaticSensorContacts.TARGET -> config.staticSensorContacts;
+      case TooltipDistanceCull.TARGET -> config.tooltipDistanceCull;
       case TacticalJumpCandidates.TARGET -> config.tacticalJumpCandidates;
       case MarketShareAdjustment.PRODUCERS, MarketShareAdjustment.CONSUMERS -> config.marketShareAdjustment;
       case BASE_LOCATION ->
         config.coreWorldsExtentCache || config.campaignSnapshotReuse || config.strategicJumpDestinationIndex
-            || (config.fleetEncounterGeometry && RoleBindings.available("campaign.advance"));
-      case BASE_CAMPAIGN_ENTITY -> config.entityScriptSnapshotReuse || config.marketScheduler;
-      case MEMORY -> config.emptyMemoryAdvanceFastPath;
+            || ((config.fleetEncounterGeometry || config.distantPointUpdates || config.distantPointSleep
+                || config.remoteAsteroidSleep || config.systemAnchorMotion) && RoleBindings.available("campaign.advance"));
+      case BASE_CAMPAIGN_ENTITY -> config.entityScriptSnapshotReuse || config.marketScheduler || config.hyperspacePointGroups
+          || (config.distantIdleContacts && RoleBindings.available("selection.advance"));
+      case MEMORY -> config.emptyMemoryAdvanceFastPath || config.hyperspacePointGroups;
       case CORE_SCRIPT -> config.coreWorldsExtentCache;
       case ECONOMY -> config.economyLocationCache || config.economyPersistentSnapshots || config.marketScheduler;
       case MARKET -> config.economyPersistentSnapshots || config.commodityTemporalFastPath
@@ -505,7 +564,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
         config.marketScheduler;
       case HyperspacePatches.BASE_TILED -> config.hyperspaceViewportBounds || config.terrainRandomReuse;
       case HyperspacePatches.HYPER_TERRAIN ->
-        config.skipNoOpTerrainLayer || config.terrainRandomReuse || config.automatonBufferReuse;
+        config.skipNoOpTerrainLayer || config.terrainRandomReuse || config.automatonBufferReuse || config.abyssLayerDepth;
       case HyperspacePatches.AUTOMATON -> config.automatonBufferReuse;
       default -> false;
     } || (config.starfieldCleanupBuffers && className.equals(starfieldTarget));
@@ -545,6 +604,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
     int mask = 0;
     if (config.economyPersistentSnapshots) {
       mask |= MARKET_ADVANCE_FEATURE_PERSISTENT_SNAPSHOTS;
+      if (config.marketIteration) mask |= MARKET_ADVANCE_FEATURE_ITERATION;
     }
     if (config.commodityTemporalFastPath) {
       mask |= MARKET_ADVANCE_FEATURE_COMMODITY_TEMPORAL;
@@ -605,7 +665,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
         || config.campaignListenerThrottle || config.routeJumpPointIndex || config.strategicJumpDestinationIndex
         || config.economyLocationCache || config.marketScheduler || config.economyGroupIndex
         || config.commRelaySystemIndex || config.commodityTemporalFastPath || config.scratchTrimEnabled
-        || config.starfieldCleanupBuffers;
+        || config.starfieldCleanupBuffers || config.hyperspacePointGroups || config.hyperspaceCursorRadar;
   }
 
 

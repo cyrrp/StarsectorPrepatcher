@@ -4,13 +4,16 @@ import com.fs.starfarer.api.campaign.SectorEntityToken;
 import com.fs.starfarer.api.campaign.StarSystemAPI;
 import com.fs.starfarer.api.campaign.comm.IntelInfoPlugin;
 import com.fs.starfarer.campaign.CampaignEngine;
+import com.fs.starfarer.campaign.Hyperspace;
 import com.fs.starfarer.api.ui.SectorMapAPI;
 import com.starsector.prepatcher.agent.PrepatcherConfig;
 import org.lwjgl.util.vector.Vector2f;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
@@ -21,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Map label spatial index, intel icon caches, and comm-relay candidate index. */
 final class StarsectorPrepatcherIntelRuntime {
@@ -64,6 +68,7 @@ final class StarsectorPrepatcherIntelRuntime {
     LABEL_INDEXES = new IdentityHashMap<>();
     INTEL_ENTITY_INDEXES = new IdentityHashMap<>();
     COMM_RELAY_SYSTEM_INDEXES = Collections.synchronizedMap(new WeakHashMap<>());
+    RELAY_TAGS = new AtomicReference<>();
   }
 
 
@@ -73,6 +78,7 @@ final class StarsectorPrepatcherIntelRuntime {
   private static volatile IdentityHashMap<List<?>, IntelEntityIndex> INTEL_ENTITY_INDEXES = new IdentityHashMap<>();
   private static volatile Map<Object, CommRelaySystemIndex> COMM_RELAY_SYSTEM_INDEXES =
       Collections.synchronizedMap(new WeakHashMap<>());
+  private static volatile AtomicReference<RelayTags> RELAY_TAGS = new AtomicReference<>();
   static void maintainLabelIndexes(PrepatcherConfig c, long generation, long now) {
     IdentityHashMap<LinkedHashMap<?, ?>, LabelIndex> indexes = LABEL_INDEXES;
     synchronized (indexes) {
@@ -104,6 +110,62 @@ final class StarsectorPrepatcherIntelRuntime {
       }
     }
   }
+  // Only the hyperspace comm_relay query is redirected. IntelManager immediately
+  // iterates the result and still reads functionality, positions and range live.
+  static List<SectorEntityToken> hyperspaceCommRelays(Hyperspace location, String tag) {
+    PrepatcherConfig c = StarsectorPrepatcherHooks.config;
+    long generation = StarsectorPrepatcherCampaignCaches.campaignCacheGeneration;
+    // Capture the generation's slot before any game callbacks can detach it.
+    AtomicReference<RelayTags> slot = RELAY_TAGS;
+    if (c == null || !c.commRelaySystemIndex || c.commRelayIndexTtlMs <= 0
+        || !StarsectorPrepatcherCampaignCaches.campaignCachesReady(generation)) {
+      return location.getEntitiesWithTag(tag);
+    }
+
+    List<SectorEntityToken> all = location.getAllEntities();
+    int size = all.size();
+    long now = StarsectorPrepatcherCampaignCaches.nanoTime();
+    RelayTags old = slot.get();
+    if (old != null) {
+      List<SectorEntityToken> hit = old.lookup(location, all, size, now, tag);
+      if (hit != null) return hit;
+      slot.compareAndSet(old, null);
+    }
+
+    List<SectorEntityToken> result = new ArrayList<>();
+    int[] slots = new int[4];
+    int index = 0;
+    for (SectorEntityToken entity : all) {
+      if (entity.hasTag(tag)) {
+        if (result.size() == slots.length) slots = Arrays.copyOf(slots, slots.length * 2);
+        slots[result.size()] = index;
+        result.add(entity);
+      }
+      index++;
+    }
+    slot.compareAndSet(null, new RelayTags(new WeakReference<>(location), new WeakReference<>(all),
+        new WeakReference<>(result), size, now, slots));
+    return result;
+  }
+
+  private record RelayTags(WeakReference<Hyperspace> location, WeakReference<List<SectorEntityToken>> source,
+      WeakReference<List<SectorEntityToken>> matches, int size, long builtAt, int[] slots) {
+    // A new tag on an otherwise unchanged non-match can wait until the next scan.
+    private static final long TTL_NANOS = 250_000_000L;
+
+    List<SectorEntityToken> lookup(Hyperspace current, List<SectorEntityToken> all, int count, long now, String tag) {
+      long age = now - builtAt;
+      if (age < 0 || age >= TTL_NANOS || count != size || location.get() != current || source.get() != all) return null;
+      List<SectorEntityToken> result = matches.get();
+      if (result == null) return null;
+      for (int i = 0; i < result.size(); i++) {
+        SectorEntityToken entity = result.get(i);
+        if (all.get(slots[i]) != entity || !entity.hasTag(tag)) return null;
+      }
+      return result;
+    }
+  }
+
   /**
    * Returns only spatially plausible systems, in the exact original
    * getStarSystems() order. The original IntelManager loop still performs all

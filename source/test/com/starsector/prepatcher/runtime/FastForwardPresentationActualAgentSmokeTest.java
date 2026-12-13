@@ -1,6 +1,6 @@
 package com.starsector.prepatcher.runtime;
 
-import java.util.LinkedHashSet;
+import com.starsector.prepatcher.agent.presentation.PresentationStructuralContract;
 import java.util.Set;
 
 /** Loads every aggressive presentation target through the packaged javaagent. */
@@ -26,17 +26,14 @@ public final class FastForwardPresentationActualAgentSmokeTest {
       "com.fs.starfarer.api.impl.campaign.CoronalTapParticleScript",
       "com.fs.starfarer.api.impl.campaign.world.ZigLeashAssignmentAI"};
 
-  private static final Set<String> OVERLAPS =
-      Set.of("com.fs.starfarer.campaign.CampaignState", "com.fs.starfarer.campaign.CampaignEngine",
-          "com.fs.starfarer.campaign.BaseLocation", "com.fs.starfarer.campaign.BaseCampaignEntity",
-          "com.fs.starfarer.api.impl.campaign.terrain.HyperspaceTerrainPlugin");
-
   private FastForwardPresentationActualAgentSmokeTest() {}
 
   public static void main(String[] args) throws Exception {
     require(TARGETS.length == 24, "aggressive target inventory must contain 24 classes");
-    require(new LinkedHashSet<>(Set.of(TARGETS)).size() == TARGETS.length,
-        "aggressive target inventory contains duplicates");
+    Set<String> targets = Set.of(TARGETS);
+    for (String shared : PresentationStructuralContract.OVERLAP_CLASSES) {
+      require(targets.contains(shared.replace('/', '.')), "missing shared presentation target " + shared);
+    }
     require("transformer-installed".equals(System.getProperty("starsector.prepatcher.status")),
         "prepatcher transformer was not installed: " + System.getProperty("starsector.prepatcher.status"));
     require("presentation->structural".equals(System.getProperty("starsector.prepatcher.presentationStructuralOrder")),
@@ -49,7 +46,7 @@ public final class FastForwardPresentationActualAgentSmokeTest {
       String key = "starsector.prepatcher.patchStatus." + name + ".fastForwardPresentation";
       String status = System.getProperty(key);
       require("APPLIED".equals(status), name + " presentation status: expected APPLIED, found " + status);
-      if (OVERLAPS.contains(name)) {
+      if (PresentationStructuralContract.OVERLAP_CLASSES.contains(name.replace('.', '/'))) {
         require(
             "PASSED".equals(
                 System.getProperty("starsector.prepatcher.patchStatus." + name + ".presentationStructuralComposition")),

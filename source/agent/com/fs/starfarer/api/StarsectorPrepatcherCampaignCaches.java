@@ -131,6 +131,8 @@ final class StarsectorPrepatcherCampaignCaches {
   private static void clearCampaignCaches() {
     // The generation is already closed. Owners detach roots without acquiring
     // cache/state monitors; in-flight calls retain their old local objects.
+    StarsectorPrepatcherPointGroups.reset();
+    StarsectorPrepatcherCursorRadar.reset();
     StarsectorPrepatcherIntelRuntime.campaignLifecycleReset();
     StarsectorPrepatcherMapRuntime.campaignLifecycleReset();
     StarsectorPrepatcherCampaignListeners.campaignLifecycleReset();

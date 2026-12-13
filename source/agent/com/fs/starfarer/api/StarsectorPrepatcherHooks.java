@@ -9,6 +9,7 @@ import com.fs.starfarer.api.campaign.econ.CommodityOnMarketAPI;
 import com.fs.starfarer.api.impl.campaign.econ.impl.ConstructionQueue;
 import com.fs.starfarer.api.impl.campaign.submarkets.LocalResourcesSubmarketPlugin;
 import com.fs.starfarer.campaign.CampaignEngine;
+import com.fs.starfarer.campaign.Hyperspace;
 import com.fs.starfarer.campaign.econ.reach.ReachEconomy;
 import com.fs.starfarer.api.ui.SectorMapAPI;
 import com.fs.starfarer.api.ui.TooltipMakerAPI;
@@ -88,6 +89,7 @@ public final class StarsectorPrepatcherHooks {
     if (cause instanceof Error error) throw error;
     throw new RuntimeException(cause);
   }
+
   // Spatial cell helpers
 
   static int floorCell(float value, float cellSize) {
@@ -194,6 +196,9 @@ public final class StarsectorPrepatcherHooks {
   public static boolean retainAllFast(Set target, Collection keep, Object mapOwner) {
     return StarsectorPrepatcherScratch.retainAllFast(target, keep, mapOwner);
   }
+  public static List<Object> borrowRenderEntityList(Collection<?> source) {
+    return StarsectorPrepatcherScratch.borrowRenderEntityList(source);
+  }
   public static ArrayList borrowEntityList(Collection source) {
     return StarsectorPrepatcherScratch.borrowEntityList(source);
   }
@@ -291,6 +296,9 @@ public final class StarsectorPrepatcherHooks {
 
   // StarsectorPrepatcherIntelRuntime
 
+  public static List<SectorEntityToken> hyperspaceCommRelays(Hyperspace location, String tag) {
+    return StarsectorPrepatcherIntelRuntime.hyperspaceCommRelays(location, tag);
+  }
   public static List commRelayCandidateSystems(CampaignEngine engine, Vector2f playerLocation, float unitsPerLy,
       float maxRangeLy) {
     return StarsectorPrepatcherIntelRuntime.commRelayCandidateSystems(engine, playerLocation, unitsPerLy, maxRangeLy);

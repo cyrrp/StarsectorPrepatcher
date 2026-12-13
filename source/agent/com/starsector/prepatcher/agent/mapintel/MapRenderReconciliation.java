@@ -1,6 +1,10 @@
 package com.starsector.prepatcher.agent.mapintel;
 
+import com.starsector.prepatcher.agent.PrepatcherLog;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
@@ -38,17 +42,35 @@ import com.starsector.prepatcher.agent.patch.StructuralMismatchException;
 public final class MapRenderReconciliation implements StructuredPatch<MapRenderReconciliation.Plan> {
   private static final String HOOK_DESC = "(Ljava/util/Set;Ljava/util/Collection;Ljava/lang/Object;)Z";
   private static final String SET_ADD_DESC = "(Ljava/util/Set;Ljava/lang/Object;)Z";
+  private static final String LIST_HOOK = "borrowRenderEntityList";
+  private static final String LIST_HOOK_DESC = "(Ljava/util/Collection;)Ljava/util/List;";
   private static final String SCOPE = "H.renderStuff";
+  private static final String RADAR = "com/fs/starfarer/api/StarsectorPrepatcherCursorRadar";
+  private static final String RADAR_DESC = "(Ljava/util/List;ZZLjava/util/LinkedHashMap;)Ljava/util/Collection;";
+  private final boolean candidates;
+
+  public MapRenderReconciliation() { this(false); }
+
+  public MapRenderReconciliation(boolean candidates) {
+    this.candidates = candidates;
+  }
 
   /** The proven method, the reconciliation call, the pre-mutation retainAll count, and the
    * per-spec allocation plans. */
   record Plan(String owner, MethodNode method, MethodInsnNode retainCall, int rawRetainAll,
-      List<List<AllocationPlan>> plans) {
+      List<List<AllocationPlan>> plans, boolean filterRadar) {
   }
 
   @Override
   public Match<Plan> match(ClassNode node) {
     MethodNode method = requireMethod(node, "renderStuff", "(FZ)V");
+    for (AbstractInsnNode insn : method.instructions) {
+      if (insn instanceof MethodInsnNode call && call.owner.equals(HOOKS)
+          && (call.name.equals("borrowEntityList") || call.name.equals(LIST_HOOK)
+              && (call.getOpcode() != Opcodes.INVOKESTATIC || call.itf || !call.desc.equals(LIST_HOOK_DESC)))) {
+        return Match.incompatible("H.renderStuff has an incompatible entity list hook");
+      }
+    }
     List<AllocationSpec> specs = hRenderStuffAllocationSpecs();
     PatchState scopeState = scratchScopeState(node.name, method, SCOPE);
     PatchState mutationState = hRenderScratchMutationState(method);
@@ -95,25 +117,18 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
       return Match.incompatible("H.renderStuff has a scope/mutation hook without the complete owned group");
     }
 
-    // Validate every scratch local before changing any instruction in the shared method.
-    for (int i = 0; i < specs.size(); i++) {
-      AllocationSpec spec = specs.get(i);
-      for (int j = 0; j < plans.get(i).size(); j++) {
-        requireScratchUseContract(node.name, method, plans.get(i).get(j).local(), spec, j, SCOPE);
-      }
-    }
-
-    // The original applyHRetainAll installed the scope at this point; running the install
-    // guards read-only here keeps the refusal order identical.
+    // Each candidate has already passed its complete scratch use contract.
     requireScratchScopeInstallable(method, SCOPE);
     MethodInsnNode call = originalRetain.get(0);
     int entityListLocal =
         requireLoadedLocal(argumentSource(method, call, frames, 0), Opcodes.ALOAD, "retainAll keep collection");
     AbstractInsnNode beforeCall = previousMeaningful(call);
-    if (!(beforeCall instanceof VarInsnNode load) || load.getOpcode() != Opcodes.ALOAD || load.var != entityListLocal) {
+    if (plans.get(0).get(0).local() != entityListLocal || !(beforeCall instanceof VarInsnNode load)
+        || load.getOpcode() != Opcodes.ALOAD || load.var != entityListLocal) {
       return Match.incompatible("retainAll keep collection is not loaded directly from its proven local");
     }
-    return Match.plan(new Plan(node.name, method, call, rawCalls.size(), plans));
+    boolean filter = radarPlan(node, method, plans.get(0).get(0).constructor(), false);
+    return Match.plan(new Plan(node.name, method, call, rawCalls.size(), plans, filter));
   }
 
   @Override
@@ -129,10 +144,21 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
         plan.rawRetainAll() - 1);
 
     applyHRenderScratchCollections(method, hRenderStuffAllocationSpecs(), plan.plans());
+    if (plan.filterRadar()) {
+      var filter = new InsnList();
+      filter.add(new VarInsnNode(Opcodes.ALOAD, 0));
+      filter.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, plan.owner(), "isRadarMode", "()Z", false));
+      filter.add(new VarInsnNode(Opcodes.ILOAD, 2));
+      filter.add(new VarInsnNode(Opcodes.ALOAD, 0));
+      filter.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, plan.owner(), "getIcons", "()" + LINKED_MAP_DESC, false));
+      filter.add(new MethodInsnNode(Opcodes.INVOKESTATIC, RADAR, "radar", RADAR_DESC, false));
+      method.instructions.insertBefore(plan.plans().get(0).get(0).constructor(), filter);
+    }
     int observedMutations = replaceHRenderScratchMutations(plan.owner(), method);
 
     PatchReport report = new PatchReport();
     report.add("linear map reconciliation", 1);
+    if (plan.filterRadar()) report.add("hyperspaceCursorRadar radar", 1);
     report.add("render scratch collections", 2);
     report.add("render scratch peak observations", observedMutations);
     return report;
@@ -186,8 +212,7 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
 
   private static List<AllocationSpec> hRenderStuffAllocationSpecs() {
     return List.of(
-        new AllocationSpec("java/util/ArrayList", "(Ljava/util/Collection;)V", "borrowEntityList",
-            "(Ljava/util/Collection;)Ljava/util/ArrayList;", 1),
+        new AllocationSpec("java/util/ArrayList", "(Ljava/util/Collection;)V", LIST_HOOK, LIST_HOOK_DESC, 1),
         new AllocationSpec("java/util/HashSet", "()V", "borrowClassSet", "()Ljava/util/HashSet;", 1));
   }
 
@@ -243,7 +268,34 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
     }
   }
 
-  private static void validatePatchedHRenderStuff(ClassNode node, MethodNode method, MethodInsnNode retainHook,
+  private boolean radarPlan(ClassNode node, MethodNode method, MethodInsnNode copy, boolean patched) {
+    int hooks = countCalls(method, -1, RADAR, null, null);
+    AbstractInsnNode source = previousMeaningful(copy);
+    if (hooks != 0) {
+      if (!candidates || !patched || hooks != 1) throw mismatch("unexpected radar filter");
+      requireCall(asMethod(source, SCOPE), Opcodes.INVOKESTATIC, RADAR, "radar", RADAR_DESC, SCOPE);
+      source = previousMeaningful(source);
+      requireCall(asMethod(source, SCOPE), Opcodes.INVOKEVIRTUAL, node.name, "getIcons", "()" + LINKED_MAP_DESC, SCOPE);
+      requireVar(source = previousMeaningful(source), Opcodes.ALOAD, 0, "icons owner");
+      requireVar(source = previousMeaningful(source), Opcodes.ILOAD, 2, "update flag");
+      source = previousMeaningful(source);
+      requireCall(asMethod(source, SCOPE), Opcodes.INVOKEVIRTUAL, node.name, "isRadarMode", "()Z", SCOPE);
+      requireVar(source = previousMeaningful(source), Opcodes.ALOAD, 0, "radar owner");
+      source = previousMeaningful(source);
+    }
+    var mode = optionalMethod(node, "isRadarMode", "()Z");
+    boolean select = candidates && mode != null && (mode.access & Opcodes.ACC_STATIC) == 0
+        && source instanceof MethodInsnNode call && callMatches(call, Opcodes.INVOKEVIRTUAL,
+            "com/fs/starfarer/campaign/BaseLocation", "getEntities", "(Ljava/lang/Class;)Ljava/util/List;")
+        && previousMeaningful(source) instanceof LdcInsnNode type
+        && Type.getObjectType("com/fs/starfarer/campaign/CampaignEntity").equals(type.cst);
+    if (patched && select != (hooks == 1)) throw mismatch("radar source or candidate filter changed");
+    if (candidates && !select && !patched)
+      PrepatcherLog.warn("hyperspaceCursorRadar omitted on H: radar mode or entity source unavailable");
+    return select;
+  }
+
+  private void validatePatchedHRenderStuff(ClassNode node, MethodNode method, MethodInsnNode retainHook,
       List<AllocationSpec> specs, List<List<Integer>> hookedLocals) {
     Frame<SourceValue>[] frames = sourceFrames(node.name, method);
     MethodInsnNode keySet = requireSourceMethod(argumentSource(method, retainHook, frames, 0), Opcodes.INVOKEVIRTUAL,
@@ -251,11 +303,13 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
     FieldInsnNode iconsField = requireSourceField(receiverSource(method, keySet, frames), Opcodes.GETFIELD, node.name,
         LINKED_MAP_DESC, "icons map receiver");
     requireIconsGetter(node, iconsField.name);
+    radarPlan(node, method, only(calls(method, Opcodes.INVOKESTATIC, HOOKS, LIST_HOOK, LIST_HOOK_DESC),
+        "render entity list"), true);
 
     int entityListLocal = requireLoadedLocal(argumentSource(method, retainHook, frames, 1), Opcodes.ALOAD,
         "retainAllFast keep collection");
     if (hookedLocals.get(0).size() != 1 || hookedLocals.get(0).get(0) != entityListLocal) {
-      throw mismatch("retainAllFast does not consume the owned borrowEntityList local");
+      throw mismatch("retainAllFast does not consume the owned render entity list");
     }
     int ownerLocal =
         requireLoadedLocal(argumentSource(method, retainHook, frames, 2), Opcodes.ALOAD, "retainAllFast owner");

@@ -35,8 +35,8 @@ import com.starsector.prepatcher.agent.bytecode.AllocationPair;
 final class MarketPersistentSnapshots implements StructuredPatch<MarketPersistentSnapshots.Plan> {
   private static final String MARKET_CONDITIONS_STATE_FIELD = "smo$marketConditionsSnapshotState";
   private static final String MARKET_INDUSTRIES_STATE_FIELD = "smo$marketIndustriesSnapshotState";
-  private static final String MARKET_CONDITIONS_ACCESSOR = "smo$borrowPersistentConditionsSnapshot";
-  private static final String MARKET_INDUSTRIES_ACCESSOR = "smo$borrowPersistentIndustriesSnapshot";
+  static final String MARKET_CONDITIONS_ACCESSOR = "smo$borrowPersistentConditionsSnapshot";
+  static final String MARKET_INDUSTRIES_ACCESSOR = "smo$borrowPersistentIndustriesSnapshot";
 
   private final int auditFrames;
 

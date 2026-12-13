@@ -1,6 +1,15 @@
 package com.starsector.prepatcher.agent;
 
+import com.starsector.prepatcher.agent.campaign.CampaignSnapshotReuse;
+import com.starsector.prepatcher.agent.mapintel.MapRenderReconciliation;
+import com.starsector.prepatcher.agent.patch.StructuralMismatchException;
+import com.starsector.prepatcher.agent.patch.StructuredPatch;
 import com.starsector.prepatcher.agent.campaign.FractureJumpAvailability;
+import com.starsector.prepatcher.agent.campaign.ContrailVectorReuse;
+import com.starsector.prepatcher.agent.campaign.OrbitProjectionCache;
+import com.starsector.prepatcher.agent.campaign.StaticSensorContacts;
+import com.starsector.prepatcher.agent.campaign.PointGroupWakeups;
+import com.starsector.prepatcher.agent.campaign.TooltipDistanceCull;
 import com.starsector.prepatcher.agent.campaign.TacticalJumpCandidates;
 import com.starsector.prepatcher.agent.economy.MarketShareAdjustment;
 
@@ -48,6 +57,9 @@ import com.starsector.prepatcher.agent.hyperspace.HyperspaceViewportBounds;
 /** In-memory regression harness; it never writes modified game classes. */
 public final class StructuralCompatibilityTest {
   private static final String HOOKS = "com/fs/starfarer/api/StarsectorPrepatcherHooks";
+  private static final String POINT_GROUPS = "com/fs/starfarer/api/StarsectorPrepatcherPointGroups";
+  private static final String CURSOR_RADAR = "com/fs/starfarer/api/StarsectorPrepatcherCursorRadar";
+  private static final String MARKET_ITERATION = "com/fs/starfarer/api/StarsectorPrepatcherMarketIteration";
   private static final String HYPERSPACE_HOOKS = "com/fs/starfarer/api/StarsectorPrepatcherHyperspaceHooks";
   private static final String TEMP_MOD_HOOKS = "com/fs/starfarer/api/StarsectorPrepatcherTempModHooks";
   private static final String CORE_WORLDS_RUNTIME = "com/fs/starfarer/api/StarsectorPrepatcherCoreWorldsRuntime";
@@ -70,7 +82,12 @@ public final class StructuralCompatibilityTest {
     PrepatcherLog.initialize(testLog);
     PrepatcherConfig defaults = PrepatcherConfig.load(null);
     require(!defaults.fleetSensorSelection && !defaults.tacticalJumpCandidates && !defaults.marketShareAdjustment
-        && !defaults.fleetEncounterGeometry && !defaults.fractureJumpAvailability,
+        && !defaults.fleetEncounterGeometry && !defaults.fractureJumpAvailability && !defaults.orbitProjectionCache
+        && !defaults.staticSensorContacts && !defaults.tooltipDistanceCull && !defaults.distantOrbitCadence
+        && !defaults.distantPointUpdates && !defaults.distantIdleContacts
+        && !defaults.distantPointSleep && !defaults.contrailVectorReuse && !defaults.hyperspacePointGroups
+        && !defaults.hyperspaceCursorRadar && !defaults.systemAnchorMotion && !defaults.abyssLayerDepth
+        && !defaults.remoteAsteroidSleep && !defaults.marketIteration,
         "new campaign optimizations require explicit configuration");
     require(!defaults.loadingTextReader, "patch.loadingTextReader must remain disabled when configuration is missing");
     require(!defaults.startupLogAggregation,
@@ -128,6 +145,7 @@ public final class StructuralCompatibilityTest {
     List<Path> suppliedJars =
         Arrays.stream(args).skip(1).map(value -> Path.of(value).toAbsolutePath().normalize()).toList();
     runLoaderGuardTests(config, suppliedJars);
+    runLocalitySwitchTests(suppliedJars);
     runMarketSchedulerStructuralTest(suppliedJars);
     runEconomyAdvancePlanAtomicTests(suppliedJars);
     runMarketAdvancePlanAtomicTests(suppliedJars);
@@ -174,6 +192,65 @@ public final class StructuralCompatibilityTest {
     System.out.println("SUMMARY jars=" + jars + " transformedClasses=" + classes + " verifiedMethods=" + methods);
   }
 
+
+  private static void runLocalitySwitchTests(List<Path> jars) throws Exception {
+    var constructor = PrepatcherConfig.class.getDeclaredConstructor(Properties.class);
+    constructor.setAccessible(true);
+    byte[] location = classBytes(jars, PrepatcherTransformer.BASE_LOCATION);
+    byte[] mouse = classBytes(jars, TooltipDistanceCull.TARGET);
+    byte[] map = classBytes(jars, PrepatcherTransformer.H);
+    for (int mask = 0; mask < 8; mask++) {
+      boolean points = (mask & 1) != 0, asteroids = (mask & 2) != 0, grouped = (mask & 4) != 0;
+      var p = new Properties();
+      for (String key : List.of("campaignSnapshotReuse", "distantOrbitCadence", "distantPointUpdates"))
+        p.setProperty("patch." + key, "true");
+      p.setProperty("patch.distantPointSleep", String.valueOf(points));
+      p.setProperty("patch.remoteAsteroidSleep", String.valueOf(asteroids));
+      p.setProperty("patch.hyperspacePointGroups", String.valueOf(grouped));
+      p.setProperty("patch.tooltipDistanceCull", String.valueOf(points));
+      p.setProperty("patch.mapRenderStuff", String.valueOf(asteroids));
+      p.setProperty("patch.hyperspaceCursorRadar", String.valueOf(grouped));
+      var transformer = new PrepatcherTransformer(constructor.newInstance(p));
+      byte[] base = transformer.transform(null, PrepatcherTransformer.BASE_LOCATION, null, null, location);
+      assertHookCount(base, POINT_GROUPS, "filter", grouped && points ? 2 : 0);
+      String runtime = "com/fs/starfarer/api/StarsectorPrepatcherPointSleep";
+      assertHookCount(base, runtime, "begin", points || asteroids ? 1 : 0);
+      assertHookCount(base, runtime, "sleep", points && !asteroids ? 1 : 0);
+      assertHookCount(base, runtime, "sleepAsteroid", !points && asteroids ? 1 : 0);
+      assertHookCount(base, runtime, "sleepPointOrAsteroid", points && asteroids ? 1 : 0);
+      verifyBytecode(base);
+      byte[] pick = transformer.transform(null, TooltipDistanceCull.TARGET, null, null, mouse);
+      byte[] draw = transformer.transform(null, PrepatcherTransformer.H, null, null, map);
+      assertHookCount(pick == null ? mouse : pick, CURSOR_RADAR, "pick", grouped && points ? 1 : 0);
+      assertHookCount(draw == null ? map : draw, CURSOR_RADAR, "radar", grouped && asteroids ? 1 : 0);
+      if (mask != 7) continue;
+      requireRejectedHook(base, new CampaignSnapshotReuse(true), POINT_GROUPS, "filter");
+      requireRejectedHook(pick, new TooltipDistanceCull(true), CURSOR_RADAR, "pick");
+      requireRejectedHook(draw, new MapRenderReconciliation(true), CURSOR_RADAR, "radar");
+      for (String target : List.of(PrepatcherTransformer.BASE_CAMPAIGN_ENTITY, PrepatcherTransformer.JUMP_POINT,
+          PrepatcherTransformer.MEMORY, PointGroupWakeups.TOKEN)) {
+        byte[] changed = transformer.transform(null, target, null, null, classBytes(jars, target));
+        requireRejectedHook(changed, new PointGroupWakeups(), POINT_GROUPS,
+            target.equals(PointGroupWakeups.TOKEN) ? "moved" : "touch");
+      }
+    }
+  }
+
+  private static void requireRejectedHook(byte[] bytes, StructuredPatch<?> patch, String owner, String name) {
+    var node = read(bytes);
+    for (var method : node.methods) {
+      for (var insn : method.instructions) {
+        if (!(insn instanceof MethodInsnNode hook) || !owner.equals(hook.owner) || !name.equals(hook.name)) continue;
+        hook.name = "foreign";
+        try {
+          var match = patch.match(node);
+          require(match.plan == null && !match.alreadyApplied && !match.notNeeded, "accepted damaged " + name);
+        } catch (StructuralMismatchException expected) {}
+        return;
+      }
+    }
+    throw new AssertionError("missing fixture " + name);
+  }
 
   private static void runEconomyAdvancePlanAtomicTests(List<Path> jarPaths) throws Exception {
     byte[] original = classBytes(jarPaths, PrepatcherTransformer.ECONOMY);
@@ -500,8 +577,10 @@ public final class StructuralCompatibilityTest {
     Constructor<PrepatcherConfig> constructor = PrepatcherConfig.class.getDeclaredConstructor(Properties.class);
     constructor.setAccessible(true);
 
-    for (int mask = 1; mask <= 15; mask++) {
+    for (int mask = 1; mask <= 31; mask++) {
+      if ((mask & 16) != 0 && (mask & 1) == 0) continue;
       Properties properties = new Properties();
+      properties.setProperty("patch.marketIteration", Boolean.toString((mask & 16) != 0));
       properties.setProperty("patch.economyPersistentSnapshots", Boolean.toString((mask & 1) != 0));
       properties.setProperty("patch.commodityTemporalFastPath", Boolean.toString((mask & 2) != 0));
       properties.setProperty("patch.directMarketObservation", Boolean.toString((mask & 4) != 0));
@@ -528,6 +607,8 @@ public final class StructuralCompatibilityTest {
           "Market.advance commodity component count changed mask=" + mask);
       require(countHook(patched, "observeMarketAdvanceEntry") == (((mask & 4) != 0) ? 1 : 0),
           "Market.advance observation component count changed mask=" + mask);
+      for (String walk : List.of("conditions", "submarkets", "people", "industries"))
+        assertHookCount(patched, MARKET_ITERATION, walk, (mask & 16) != 0 ? 1 : 0);
       boolean scheduler = (mask & 8) != 0;
       require(
           countHook(patched, "beginMarketAdvanceInvocation") == (scheduler ? 1 : 0)
@@ -543,6 +624,7 @@ public final class StructuralCompatibilityTest {
 
     Properties allProperties = new Properties();
     allProperties.setProperty("patch.economyPersistentSnapshots", "true");
+    allProperties.setProperty("patch.marketIteration", "true");
     allProperties.setProperty("patch.commodityTemporalFastPath", "true");
     allProperties.setProperty("patch.directMarketObservation", "true");
     allProperties.setProperty("patch.marketScheduler", "true");
@@ -599,7 +681,7 @@ public final class StructuralCompatibilityTest {
     rejected = new PrepatcherTransformer(constructor.newInstance(maskThreeProperties)).transform(null,
         PrepatcherTransformer.MARKET, null, null, complete);
     require(rejected == null, "Market.advance accepted a transformed class under a different feature mask");
-    System.out.println("OK market-advance-plan masks=15 atomic rollback ownership mask postcondition");
+    System.out.println("OK market-advance-plan masks=23 atomic rollback ownership mask postcondition");
   }
 
   private static void runCoreMarketAdvanceCoverageTest(List<Path> jarPaths) throws Exception {
@@ -1064,7 +1146,7 @@ public final class StructuralCompatibilityTest {
         new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.H, null, null, missing);
     require(missingResult != null, "other H patches were lost when retainAll was missing");
     require(countHook(missingResult, "retainAllFast") == 0, "missing retainAll site was patched unexpectedly");
-    require(countHook(missingResult, "borrowEntityList") == 0 && countHook(missingResult, "borrowClassSet") == 0,
+    require(countHook(missingResult, "borrowRenderEntityList") == 0 && countHook(missingResult, "borrowClassSet") == 0,
         "missing retainAll site left a partial renderStuff patch");
     assertHIndependentHooks(missingResult, "missing retainAll site");
     verifyBytecode(missingResult);
@@ -1074,7 +1156,7 @@ public final class StructuralCompatibilityTest {
         new PrepatcherTransformer(config).transform(null, PrepatcherTransformer.H, null, null, ambiguous);
     require(ambiguousResult != null, "other H patches were lost for ambiguous retainAll");
     require(countHook(ambiguousResult, "retainAllFast") == 0, "ambiguous retainAll sites were patched unexpectedly");
-    require(countHook(ambiguousResult, "borrowEntityList") == 0 && countHook(ambiguousResult, "borrowClassSet") == 0,
+    require(countHook(ambiguousResult, "borrowRenderEntityList") == 0 && countHook(ambiguousResult, "borrowClassSet") == 0,
         "ambiguous retainAll sites left a partial renderStuff patch");
     assertHIndependentHooks(ambiguousResult, "ambiguous retainAll sites");
     verifyBytecode(ambiguousResult);
@@ -1086,7 +1168,7 @@ public final class StructuralCompatibilityTest {
         "independent H patches were lost when a render scratch allocation was missing");
     require(
         countHook(missingAllocationResult, "retainAllFast") == 0
-            && countHook(missingAllocationResult, "borrowEntityList") == 0
+            && countHook(missingAllocationResult, "borrowRenderEntityList") == 0
             && countHook(missingAllocationResult, "borrowClassSet") == 0,
         "missing class-set allocation produced a partial renderStuff patch");
     assertHIndependentHooks(missingAllocationResult, "missing class-set allocation");
@@ -1127,7 +1209,7 @@ public final class StructuralCompatibilityTest {
     PrepatcherConfig renderOnly = constructor.newInstance(renderOnlyProperties);
     byte[] patchedH = new PrepatcherTransformer(renderOnly).transform(null, PrepatcherTransformer.H, null, null, h);
     require(
-        patchedH != null && countHook(patchedH, "retainAllFast") == 1 && countHook(patchedH, "borrowEntityList") == 1
+        patchedH != null && countHook(patchedH, "retainAllFast") == 1 && countHook(patchedH, "borrowRenderEntityList") == 1
             && countHook(patchedH, "borrowClassSet") == 1,
         "patch.mapRenderStuff did not own its complete H.renderStuff group");
     require(new PrepatcherTransformer(renderOnly).transform(null, PrepatcherTransformer.A, null, null, a) == null,
@@ -2486,7 +2568,8 @@ public final class StructuralCompatibilityTest {
     switch (className) {
       case PrepatcherTransformer.H -> {
         expected.put("retainAllFast", 1);
-        expected.put("borrowEntityList", 1);
+        assertHookCount(bytes, CURSOR_RADAR, "radar", 1);
+        expected.put("borrowRenderEntityList", 1);
         expected.put("borrowClassSet", 1);
         expected.put("nearbyLabelIcons", 1);
         expected.put("getIntelIconEntityIndexed", 1);
@@ -2545,12 +2628,33 @@ public final class StructuralCompatibilityTest {
         require(hasOwnershipMarker(read(bytes), "fleetSensorSelection"), "missing fleetSensorSelection marker");
       case FractureJumpAvailability.TARGET ->
         require(hasOwnershipMarker(read(bytes), "fractureJumpAvailability"), "missing fractureJumpAvailability marker");
+      case ContrailVectorReuse.TARGET ->
+        require(hasOwnershipMarker(read(bytes), "contrailVectorReuse"), "missing contrailVectorReuse marker");
+      case OrbitProjectionCache.TARGET -> {
+        require(hasOwnershipMarker(read(bytes), "orbitProjectionCache"), "missing orbitProjectionCache marker");
+        require(hasOwnershipMarker(read(bytes), "distantOrbitCadence"), "missing distantOrbitCadence marker");
+      }
+      case StaticSensorContacts.TARGET ->
+        require(hasOwnershipMarker(read(bytes), "staticSensorContacts"), "missing staticSensorContacts marker");
+      case TooltipDistanceCull.TARGET -> {
+        require(hasOwnershipMarker(read(bytes), "tooltipDistanceCull"), "missing tooltipDistanceCull marker");
+        assertHookCount(bytes, CURSOR_RADAR, "pick", 1);
+      }
+      case PointGroupWakeups.TOKEN -> assertHookCount(bytes, POINT_GROUPS, "moved", 1);
       case TacticalJumpCandidates.TARGET ->
         require(hasOwnershipMarker(read(bytes), "tacticalJumpCandidates"), "missing tacticalJumpCandidates marker");
       case MarketShareAdjustment.PRODUCERS, MarketShareAdjustment.CONSUMERS ->
         require(hasOwnershipMarker(read(bytes), "marketShareAdjustment"), "missing marketShareAdjustment marker");
       case PrepatcherTransformer.BASE_LOCATION -> {
         require(hasOwnershipMarker(read(bytes), "fleetEncounterGeometry"), "missing fleetEncounterGeometry marker");
+        require(hasOwnershipMarker(read(bytes), "distantPointUpdates"), "missing distantPointUpdates marker");
+        require(hasOwnershipMarker(read(bytes), "distantPointSleep"), "missing distantPointSleep marker");
+        for (String hook : List.of("borrow", "skipPausedCallback", "release"))
+          assertHookCount(bytes, "com/fs/starfarer/api/StarsectorPrepatcherPointUpdates", hook, 1);
+        assertHookCount(bytes, POINT_GROUPS, "filter", 2);
+        assertHookCount(bytes, "com/fs/starfarer/api/StarsectorPrepatcherAnchorMotion", "advance", 1);
+        for (String hook : List.of("begin", "sleepPointOrAsteroid"))
+          assertHookCount(bytes, "com/fs/starfarer/api/StarsectorPrepatcherPointSleep", hook, 1);
         expected.put("borrowLocationAdvanceSnapshot", 3);
         expected.put("borrowPausedLocationSnapshot", 2);
         expected.put("strategicJumpLocationEntityChanged", 2);
@@ -2562,14 +2666,15 @@ public final class StructuralCompatibilityTest {
             "BaseLocation destination-index marker is missing");
       }
       case PrepatcherTransformer.BASE_CAMPAIGN_ENTITY -> {
+        assertHookCount(bytes, POINT_GROUPS, "touch", 9);
+        assertHookCount(bytes, POINT_GROUPS, "rebind", 2);
+        assertHookCount(bytes, POINT_GROUPS, "moved", 1);
         // Entity-script empty fast path remains inline. The condition-only
         // market call site is routed through a marked scheduler/observer hook.
+        assertHookCount(bytes, "com/fs/starfarer/api/StarsectorPrepatcherDistantContacts", "advanceDistantContact", 1);
         expected.put("advanceMarketScheduled", 1);
       }
-      case PrepatcherTransformer.MEMORY -> {
-        // Fully inline; the previous helper-based version was measurable
-        // in real campaign telemetry.
-      }
+      case PrepatcherTransformer.MEMORY -> assertHookCount(bytes, POINT_GROUPS, "touch", 2);
       case PrepatcherTransformer.CORE_SCRIPT -> {
         assertHookCount(bytes, CORE_WORLDS_RUNTIME, "update", 1);
         require(hasOwnershipMarker(read(bytes), "coreWorldsExtentCache"), "CoreScript core-worlds marker is missing");
@@ -2582,6 +2687,8 @@ public final class StructuralCompatibilityTest {
         expected.put("markPersistentSnapshotStructure", 3);
       }
       case PrepatcherTransformer.MARKET -> {
+        for (String walk : List.of("conditions", "submarkets", "people", "industries"))
+          assertHookCount(bytes, MARKET_ITERATION, walk, 1);
         expected.put("borrowPersistentSnapshotFrames", 2);
         expected.put("newPersistentSnapshotState", 6);
         expected.put("markPersistentSnapshotStructure", 6);
@@ -2664,6 +2771,7 @@ public final class StructuralCompatibilityTest {
         expected.put("strategicJumpDeferExpiredPlan", 1);
       }
       case PrepatcherTransformer.JUMP_POINT -> {
+        assertHookCount(bytes, POINT_GROUPS, "touch", 2);
         ClassNode jumpPoint = read(bytes);
         require(hasOwnershipMarker(jumpPoint, "strategicJumpDestinationIndex"),
             "JumpPoint destination-index marker is missing");
@@ -2676,7 +2784,10 @@ public final class StructuralCompatibilityTest {
             "JumpDestination destination-index marker is missing");
         expected.put("strategicJumpDestinationRetargeted", 1);
       }
-      case PrepatcherTransformer.INTEL_MANAGER -> expected.put("commRelayCandidateSystems", 1);
+      case PrepatcherTransformer.INTEL_MANAGER -> {
+        expected.put("commRelayCandidateSystems", 1);
+        expected.put("hyperspaceCommRelays", 1);
+      }
       case PrepatcherTransformer.SHIP -> {
         expected.put("borrowShipList", 3);
         expected.put("borrowShipListSnapshot", 1);
@@ -2731,6 +2842,7 @@ public final class StructuralCompatibilityTest {
             className + " atomic viewport-bounds marker is missing");
       }
       case HyperspacePatches.HYPER_TERRAIN -> {
+        require(hasOwnershipMarker(read(bytes), "abyssLayerDepth"), "missing abyssLayerDepth marker");
         int layerFilters =
             countHook(bytes, HYPERSPACE_HOOKS, "filterLayers") + countHook(bytes, HYPERSPACE_HOOKS, "filterLayerSet");
         require(layerFilters == 1, className + " layer filter hook expected=1 actual=" + layerFilters);

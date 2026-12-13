@@ -165,6 +165,38 @@ public final class MarketSchedulerRuntimeTest {
     Object map = field(schedulerCampaign(), "states");
     require(map.getClass().getSimpleName().equals("WeakIdentityMap"),
         "market scheduler state is not weak-identity keyed: " + map.getClass());
+    var ctor = map.getClass().getDeclaredConstructor();
+    ctor.setAccessible(true);
+    Object isolated = ctor.newInstance();
+    var get = map.getClass().getDeclaredMethod("get", Object.class);
+    var put = map.getClass().getDeclaredMethod("put", Object.class, Object.class);
+    var insert = map.getClass().getDeclaredMethod("putIfAbsent", Object.class, Object.class);
+    for (Method method : List.of(get, put, insert)) method.setAccessible(true);
+    Object first = new String("same"), second = new String("same");
+    put.invoke(isolated, first, 1);
+    require(get.invoke(isolated, second) == null, "equal keys conflated");
+    require(insert.invoke(isolated, first, 2).equals(1), "lost original value");
+    put.invoke(isolated, first, 3);
+    insert.invoke(isolated, second, 4);
+    require(get.invoke(isolated, first).equals(3) && get.invoke(isolated, second).equals(4), "replacement");
+    require(field(field(isolated, "lookup"), "key") == null, "strong lookup retained");
+    var entries = (java.util.Map<?, ?>) field(isolated, "values");
+    var weak = (java.lang.ref.Reference<?>) entries.keySet().iterator().next();
+    Object stale = weak.get();
+    weak.clear();
+    weak.enqueue();
+    require(get.invoke(isolated, stale) == null && entries.size() == 1, "stale key cleanup");
+
+    var contexts = (ThreadLocal<?>) schedulerField("MARKET_ADVANCE_INVOCATION").get(null);
+    Object holder = contexts.get();
+    StarsectorPrepatcherHooks.beginMarketAdvanceInvocation(null);
+    StarsectorPrepatcherHooks.beginMarketAdvanceInvocation(null);
+    StarsectorPrepatcherHooks.endMarketAdvanceInvocation();
+    require(field(holder, "depth").equals(1), "lost outer invocation");
+    StarsectorPrepatcherHooks.endMarketAdvanceInvocation();
+    require(contexts.get() == holder && field(holder, "depth").equals(0), "invocation reuse");
+    StarsectorPrepatcherHooks.endMarketAdvanceInvocation();
+    require(contexts.get() != holder, "underflow did not reset invocation");
   }
 
   private static void assertStaggeringAndAmountConservation(SectorContext sector, MutableLocation current,

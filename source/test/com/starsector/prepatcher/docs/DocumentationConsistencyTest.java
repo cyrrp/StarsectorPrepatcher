@@ -351,7 +351,12 @@ public final class DocumentationConsistencyTest {
       requirePropertyValue(relative, properties, "patch.startupLogAggregation", "false");
       String enabled = Boolean.toString(!relative.equals("profiles/safe.properties"));
       for (String key : List.of("patch.fleetSensorSelection", "patch.tacticalJumpCandidates",
-          "patch.marketShareAdjustment", "patch.fleetEncounterGeometry", "patch.fractureJumpAvailability")) {
+          "patch.marketShareAdjustment", "patch.fleetEncounterGeometry", "patch.fractureJumpAvailability",
+          "patch.orbitProjectionCache", "patch.staticSensorContacts", "patch.tooltipDistanceCull",
+          "patch.distantOrbitCadence", "patch.distantIdleContacts", "patch.distantPointUpdates",
+          "patch.distantPointSleep", "patch.contrailVectorReuse", "patch.hyperspacePointGroups",
+          "patch.hyperspaceCursorRadar", "patch.remoteAsteroidSleep", "patch.systemAnchorMotion",
+          "patch.marketIteration", "patch.abyssLayerDepth")) {
         requirePropertyValue(relative, properties, key, enabled);
       }
     }

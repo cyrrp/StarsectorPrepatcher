@@ -258,11 +258,86 @@ final class StarsectorPrepatcherScratch {
   public static ArrayList borrowEntityList(Collection source) {
     PrepatcherConfig c = StarsectorPrepatcherHooks.config;
     if (c == null || !c.mapRenderStuff) return new ArrayList(source);
-    ArrayList list = SCRATCH.get().scopeFrame().entityList;
+    ScratchFrame frame = SCRATCH.get().scopeFrame();
+    ArrayList list = frame.entityList;
     list.clear();
     list.addAll(source);
-    SCRATCH.get().scopeFrame().observeRetainedList(list);
+    frame.observeRetainedList(list);
     return list;
+  }
+
+  /** Only the proven List local in renderStuff may borrow the frame's backing array. */
+  @SuppressWarnings("unchecked")
+  public static List<Object> borrowRenderEntityList(Collection<?> source) {
+    PrepatcherConfig c = StarsectorPrepatcherHooks.config;
+    if (c == null || !c.mapRenderStuff) return new ArrayList<>(source);
+    Scratch scratch = SCRATCH.get();
+    if (scratch.scopeDepth == 0) return new ArrayList<>(source);
+    // Mod collections (including ArrayList subclasses) must only see the original no-arg toArray().
+    if (source == null || source.getClass() != ArrayList.class) return borrowEntityList(source);
+    ScratchFrame frame = scratch.scopeFrame();
+    if (frame.renderEntities == null) frame.renderEntities = new RenderEntityList(c.scratchTrimMaxListCapacity);
+    frame.renderEntities.copyFrom(source);
+    return frame.renderEntities;
+  }
+
+  /** Append-only until scope close. No access to ArrayList internals or callbacks with pooled storage. */
+  private static final class RenderEntityList extends AbstractList<Object> implements RandomAccess {
+    private final int limit;
+    private Object[] elements;
+    private int size;
+    private boolean oversizedTouched;
+
+    RenderEntityList(int limit) {
+      this.limit = limit;
+      elements = new Object[Math.min(1024, limit)];
+    }
+
+    void copyFrom(Collection<?> source) {
+      if (size != 0) clear();
+      int count = source.size();
+      elements = source.toArray(elements);
+      size = count;
+      modCount++;
+    }
+
+    @Override public int size() { return size; }
+    @Override public Object get(int index) {
+      return elements[java.util.Objects.checkIndex(index, size)];
+    }
+
+    private void reserve(int count) {
+      if (count > Integer.MAX_VALUE - size) throw new OutOfMemoryError();
+      int required = size + count;
+      if (required > elements.length) {
+        int grown = elements.length + (elements.length >> 1);
+        if (required <= limit) grown = Math.min(grown, limit);
+        elements = Arrays.copyOf(elements, Math.max(required, grown));
+      }
+      modCount++;
+    }
+
+    @Override public boolean add(Object value) {
+      reserve(1);
+      elements[size++] = value;
+      return true;
+    }
+
+    @Override public boolean addAll(Collection<?> source) {
+      Object[] items = source.toArray();
+      reserve(items.length);
+      System.arraycopy(items, 0, elements, size, items.length);
+      size += items.length;
+      return items.length != 0;
+    }
+
+    @Override public void clear() {
+      // Only appends are allowed between clears. Remember the peak even across a second borrow.
+      oversizedTouched |= size > limit;
+      Arrays.fill(elements, 0, size, null);
+      size = 0;
+      modCount++;
+    }
   }
   /**
    * Reuses the defensive snapshots taken by BaseLocation.advance(). The
@@ -477,8 +552,10 @@ final class StarsectorPrepatcherScratch {
     }
   }
   static final class ScratchFrame {
-    ArrayList<Object> entityList = new ArrayList<>(1024);
-    int entityListHighWater = 1024;
+    private RenderEntityList renderEntities;
+    // The legacy ArrayList is only populated for mod sources or older callers.
+    ArrayList<Object> entityList = new ArrayList<>();
+    int entityListHighWater;
     ArrayList<Object> hitList = new ArrayList<>(1024);
     int hitListHighWater = 1024;
     HashSet<Object> classSet = new HashSet<>(16);
@@ -610,6 +687,7 @@ final class StarsectorPrepatcherScratch {
 
     void refreshHighWater() {
       listHighWater = Math.max(entityListHighWater, hitListHighWater);
+      if (renderEntities != null) listHighWater = Math.max(listHighWater, renderEntities.elements.length);
       listHighWater = Math.max(listHighWater, labelCandidatesHighWater);
       for (SnapshotList snapshot : campaignSnapshots) {
         listHighWater = Math.max(listHighWater, snapshot.retainedCapacity());
@@ -648,6 +726,7 @@ final class StarsectorPrepatcherScratch {
 
     long retainedListCapacityEstimate() {
       long total = entityListHighWater + hitListHighWater + labelCandidatesHighWater;
+      if (renderEntities != null) total += renderEntities.elements.length;
       total += 3L + 8L + 4L; // known initial capacities of retained list containers
       for (SnapshotList snapshot : campaignSnapshots) total += snapshot.retainedCapacity();
       for (Integer peak : pooledListHighWaters) total += peak;
@@ -661,6 +740,11 @@ final class StarsectorPrepatcherScratch {
     }
 
     void clear(PrepatcherConfig c, long now) {
+      if (renderEntities != null) {
+        if (!renderEntities.isEmpty()) renderEntities.clear();
+        listOversizedTouched |= renderEntities.oversizedTouched;
+        renderEntities.oversizedTouched = false;
+      }
       refreshHighWater();
       if (c != null && c.scratchTrimEnabled && consumeOversizedUse()) {
         oversizedLastUseNanos = now;

@@ -29,7 +29,7 @@ public final class NativeRuntimeLinkageSmokeTest {
         Class<?> bridge=Class.forName("com.fs.starfarer.api.StarsectorPrepatcherPresentationHooks$SelectionIndicatorBridge",true,loader);
         Field advance=bridge.getDeclaredField("ADVANCE"); advance.setAccessible(true);
         if(!(advance.get(null) instanceof MethodHandle)) throw new AssertionError("selection indicator MethodHandle unresolved");
-        if(count!=130) throw new AssertionError("payload inventory changed: "+count);
+        if(count!=142) throw new AssertionError("payload inventory changed: "+count);
         if (args[1].equals("--missing-sensor")) {
             verifyMissingSensor(loader, hooks, args[2]);
             return;
@@ -58,7 +58,16 @@ public final class NativeRuntimeLinkageSmokeTest {
             type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();
             nativeTargets++;
         }
-        if(nativeTargets!=79) throw new AssertionError("native target inventory changed: "+nativeTargets);
+        if(nativeTargets!=83) throw new AssertionError("native target inventory changed: "+nativeTargets);
+        for (String site : List.of("StarSystem$UpdateFromSystemLocationOrbit.orbitProjectionCache",
+                "StarSystem$UpdateFromSystemLocationOrbit.distantOrbitCadence",
+                "BaseCampaignEntity.distantIdleContacts", "BaseLocation.distantPointUpdates",
+                "BaseLocation.distantPointSleep", "fleet.ContrailEngineV2.contrailVectorReuse",
+                "comms.v2.IntelManager.commRelaySystemIndex",
+                "SensorContactIndicatorManager.staticSensorContacts", "F.tooltipDistanceCull")) {
+            String status = System.getProperty("starsector.prepatcher.patchStatus.com.fs.starfarer.campaign." + site);
+            if (!"APPLIED".equals(status)) throw new AssertionError("native status " + site + " = " + status);
+        }
         System.out.println("OK native runtime linkage payload="+count+" nativeTargets="+nativeTargets+" sensor-native-descriptor/member selection-reflection-bridge icon-access");
     }
 

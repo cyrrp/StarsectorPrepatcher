@@ -16,12 +16,11 @@ import com.starsector.prepatcher.agent.patch.Match;
 import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.PatchAction;
 import com.starsector.prepatcher.agent.patch.AlreadyPatchedException;
+import com.starsector.prepatcher.agent.patch.ComponentSelection;
 
 /**
- * Owns the complete Market.advance(F)V transformation surface. The four
- * independently configurable components are inspected against the same
- * incoming class, then committed in one explicit order and validated by one
- * combined postcondition. No component marker is emitted.
+ * Owns Market.advance(F)V. Iteration consumes the persistent snapshots in the
+ * final semantic body. All selected edits share one commit and postcondition.
  */
 public final class MarketAdvancePlan implements StructuredPatch<MarketAdvancePlan.Plan> {
   private static final String MASK_FIELD = "smo$marketAdvancePlanMask";
@@ -46,27 +45,36 @@ public final class MarketAdvancePlan implements StructuredPatch<MarketAdvancePla
   @Override
   public Match<Plan> match(ClassNode node) {
     if (requestedMask == 0) { return Match.incompatible("Market.advance patch plan has an empty feature mask"); }
+    if ((requestedMask & MARKET_ADVANCE_FEATURE_ITERATION) != 0
+        && (requestedMask & MARKET_ADVANCE_FEATURE_PERSISTENT_SNAPSHOTS) == 0) {
+      return Match.incompatible("Market iteration requires persistent snapshots");
+    }
     rejectLegacyMarketAdvanceMarkers(node);
 
     boolean owned = hasPatchMarker(node, MARKET_ADVANCE_PLAN_PATCH_ID);
     if (owned) {
-      requireMarketAdvancePlanMask(node, requestedMask);
-      requireMarketAdvancePlanPostcondition(node, requestedMask);
-      return Match.alreadyApplied("Market.advance unified patch-plan postcondition matches mask=" + requestedMask);
+      FieldNode field = findField(node, MASK_FIELD);
+      if (field == null || !(field.value instanceof Integer previous))
+        return Match.incompatible("Missing Market plan mask");
+      int selected = selectIteration(node, previous);
+      requireMarketAdvancePlanMask(node, selected);
+      requireMarketAdvancePlanPostcondition(node, selected);
+      return Match.alreadyApplied("Market.advance unified patch-plan postcondition matches mask=" + selected);
     }
     if (findField(node, MASK_FIELD) != null) {
       return Match.incompatible("Market.advance plan mask exists without the ownership marker");
     }
 
-    // Build the plan from independent copies of the same incoming state. A
-    // component that is already hook-shaped, partial, or structurally
-    // incompatible aborts the whole plan before the candidate ClassNode is
-    // modified.
-    Plan plan = inspectMarketAdvancePatchPlan(node, requestedMask);
-    if (plan.featureMask() != requestedMask) {
-      return Match.incompatible("Market.advance plan feature mask changed during inspection");
-    }
-    return Match.plan(plan);
+    return Match.plan(inspectMarketAdvancePatchPlan(node));
+  }
+
+  private int selectIteration(ClassNode node, int previous) {
+    if ((previous & MARKET_ADVANCE_FEATURE_ITERATION) == 0) MarketAdvanceIteration.requireAbsent(node);
+    if ((requestedMask & MARKET_ADVANCE_FEATURE_ITERATION) == 0) return requestedMask;
+    var selection = new ComponentSelection(node, requestedMask, previous);
+    selection.prerequisite(requestedMask & ~MARKET_ADVANCE_FEATURE_ITERATION);
+    selection.consider(MARKET_ADVANCE_FEATURE_ITERATION, new MarketAdvanceIteration());
+    return selection.finish(MARKET_ADVANCE_PLAN_PATCH_ID);
   }
 
   @Override
@@ -94,10 +102,9 @@ public final class MarketAdvancePlan implements StructuredPatch<MarketAdvancePla
     requireMarketAdvancePlanPostcondition(node, plan.featureMask());
   }
 
-  private Plan inspectMarketAdvancePatchPlan(ClassNode incoming, int requestedMask) {
-    // Every component must be in its vanilla state, including disabled
-    // components. This prevents the unified owner from adopting legacy,
-    // foreign, or mixed split-patch state.
+  private Plan inspectMarketAdvancePatchPlan(ClassNode incoming) {
+    // Prove the existing components against the incoming state. Iteration is
+    // inspected separately because it requires the installed snapshot producers.
     requireMarketAdvanceComponentVanilla(incoming, persistentSnapshots, "persistent snapshots");
     requireMarketAdvanceComponentVanilla(incoming, commodityTemporal, "commodity temporal loop");
     requireMarketAdvanceComponentVanilla(incoming, entryObservation, "entry observation");
@@ -125,18 +132,38 @@ public final class MarketAdvancePlan implements StructuredPatch<MarketAdvancePla
       PatchReport component = schedulerBoundary.apply(planned);
       combined.add("scheduler semantic boundary", component.total);
     }
-    return new Plan(incoming, requestedMask, writeClass(planned), combined);
+    if ((requestedMask & MARKET_ADVANCE_FEATURE_ITERATION) != 0) {
+      // Refresh maxStack after the commodity edit and make subsequent frames
+      // independent of the four iterator loops before analyzing their locals.
+      planned = readClassExpanded(writeClass(planned));
+    }
+    int selected = selectIteration(planned, 0);
+    if ((selected & MARKET_ADVANCE_FEATURE_ITERATION) != 0) {
+      PatchReport component = structured(new MarketAdvanceIteration()).apply(planned);
+      combined.add("market iteration", component.total);
+    }
+    return new Plan(incoming, selected, writeClass(planned), combined);
   }
 
   private void requireMarketAdvancePlanPostcondition(ClassNode node, int mask) {
     requireMarketAdvanceComponentState(node, (mask & MARKET_ADVANCE_FEATURE_PERSISTENT_SNAPSHOTS) != 0,
         persistentSnapshots, "persistent snapshots");
-    requireMarketAdvanceComponentState(node, (mask & MARKET_ADVANCE_FEATURE_COMMODITY_TEMPORAL) != 0, commodityTemporal,
-        "commodity temporal loop");
+    boolean iteration = (mask & MARKET_ADVANCE_FEATURE_ITERATION) != 0;
+    boolean commodity = (mask & MARKET_ADVANCE_FEATURE_COMMODITY_TEMPORAL) != 0;
+    if (iteration && !commodity) {
+      // Probe the intact commodity loop without attempting its frame repair, which
+      // targets the industry iterator frame retired by the final component.
+      if (new MarketCommodityTemporalFastPath().match(node).plan == null)
+        throw mismatch("Market iteration did not preserve the original commodity loop");
+    } else {
+      requireMarketAdvanceComponentState(node, commodity, commodityTemporal, "commodity temporal loop");
+    }
     requireMarketAdvanceComponentState(node, (mask & MARKET_ADVANCE_FEATURE_ENTRY_OBSERVATION) != 0, entryObservation,
         "entry observation");
     requireMarketAdvanceComponentState(node, (mask & MARKET_ADVANCE_FEATURE_SCHEDULER_SEMANTICS) != 0,
         schedulerBoundary, "scheduler semantic boundary");
+    if (iteration) MarketAdvanceIteration.requireApplied(node);
+    else MarketAdvanceIteration.requireAbsent(node);
   }
 
   private static void requireMarketAdvanceComponentVanilla(ClassNode incoming, PatchAction component, String label) {
@@ -167,7 +194,7 @@ public final class MarketAdvancePlan implements StructuredPatch<MarketAdvancePla
 
   private static void rejectLegacyMarketAdvanceMarkers(ClassNode node) {
     for (String legacy : List.of("economyPersistentSnapshots", "commodityTemporalFastPath", "directMarketObservation",
-        "marketScheduler")) {
+        "marketScheduler", "marketIteration")) {
       if (hasPatchMarker(node, legacy)) {
         throw mismatch("legacy split Market.advance ownership marker is present: " + legacy);
       }

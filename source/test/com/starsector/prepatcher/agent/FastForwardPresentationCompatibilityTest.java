@@ -1,13 +1,20 @@
 package com.starsector.prepatcher.agent;
 
+import static com.starsector.prepatcher.agent.bytecode.Contract.only;
+import static com.starsector.prepatcher.agent.bytecode.Contract.requireMethod;
+import static com.starsector.prepatcher.agent.bytecode.Queries.calls;
+import static com.starsector.prepatcher.agent.bytecode.Queries.previousMeaningful;
+
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.VarInsnNode;
 import org.objectweb.asm.tree.analysis.Analyzer;
 import org.objectweb.asm.tree.analysis.AnalyzerException;
 import org.objectweb.asm.tree.analysis.BasicValue;
@@ -38,6 +45,7 @@ public final class FastForwardPresentationCompatibilityTest {
       "com/fs/starfarer/campaign/CampaignEngine", Set.of("smo$patched$campaignCacheLifecycle",
           "smo$patched$coreWorldsExtentCache", "smo$patched$marketScheduler", "smo$patched$campaignListenerPlan"),
       PrepatcherTransformer.CAMPAIGN_FLEET, Set.of("smo$patched$fleetSensorSelection"),
+      "com/fs/starfarer/campaign/SensorContactIndicatorManager", Set.of("smo$patched$staticSensorContacts"),
       "com/fs/starfarer/campaign/BaseLocation",
       Set.of("smo$patched$campaignSnapshotReuse", "smo$patched$coreWorldsExtentCache",
           "smo$patched$strategicJumpDestinationIndex", "smo$patched$fleetEncounterGeometry"),
@@ -215,9 +223,8 @@ public final class FastForwardPresentationCompatibilityTest {
           require(reduced ? Integer.bitCount(requested ^ selected) == 1 && (selected & requested) == selected
               : requested == selected, "incorrect selection " + name + " without " + missing);
           require(transformer.transformBytesForTest(name, transformed) == null, "subset repeat " + name);
-          if (name.equals(entity) || name.equals(fleet))
-            require(PresentationStructuralContract.inspect(name, transformed, config).present(),
-                "structural overlap rejected the selected presentation mask");
+          require(PresentationStructuralContract.inspect(name, transformed, config).present(),
+              "structural overlap rejected the selected presentation mask for " + name);
         }
       }
       new RoleBindings(java.util.List.of(), Map.of("campaign.state.advance", "NO_MATCH"), null).publish();
@@ -275,12 +282,15 @@ public final class FastForwardPresentationCompatibilityTest {
   }
 
   private static void verifyTransformerChain(Map<String, byte[]> originals) throws Exception {
+    verifySensorSwitches(originals);
     PrepatcherConfig config = config(chainProperties());
     FastForwardPresentationTransformer presentation = new FastForwardPresentationTransformer(config);
     Set<String> overlaps = new LinkedHashSet<>(presentation.targetClassesForTest());
     overlaps.retainAll(new PrepatcherTransformer(config).targetClasses);
     require(overlaps.equals(CHAIN_MARKERS.keySet()),
         "presentation/structural target intersection changed: " + overlaps);
+    require(overlaps.equals(PresentationStructuralContract.OVERLAP_CLASSES),
+        "presentation ownership inventory differs from the shared targets: " + overlaps);
 
     for (Map.Entry<String, Set<String>> entry : CHAIN_MARKERS.entrySet()) {
       String name = entry.getKey();
@@ -346,6 +356,65 @@ public final class FastForwardPresentationCompatibilityTest {
         "tampered presentation hook inventory did not fail composition");
   }
 
+  private static void verifySensorSwitches(Map<String, byte[]> originals) throws Exception {
+    String manager = "com/fs/starfarer/campaign/SensorContactIndicatorManager";
+    byte[] original = originals.get(manager);
+    verifySensorTime(original, false);
+    verifySensorTime(original, true);
+    for (boolean indicators : new boolean[] {false, true}) {
+      for (boolean contacts : new boolean[] {false, true}) {
+        Properties flags = chainProperties();
+        flags.setProperty("patch.fastForwardSensorIndicators", Boolean.toString(indicators));
+        flags.setProperty("patch.staticSensorContacts", Boolean.toString(contacts));
+        PrepatcherConfig config = config(flags);
+        byte[] wrapped = new FastForwardPresentationTransformer(config).transform(null, manager, null, null, original);
+        require((wrapped != null) == indicators, "indicator switch ignored");
+        byte[] input = wrapped == null ? original : wrapped;
+        byte[] changed = new PrepatcherTransformer(config).transform(null, manager, null, null, input);
+        require((changed != null) == contacts, "static contact switch ignored");
+        byte[] output = changed == null ? input : changed;
+        require(countPresentationCalls(output) == (indicators ? 1 : 0), "unexpected sensor presentation call");
+        verifyMethods(output);
+      }
+    }
+  }
+
+  private static void verifySensorTime(byte[] original, boolean frozen) throws Exception {
+    ClassNode node = read(original);
+    MethodNode method = requireMethod(node, "advance", "(F)V");
+    String indicator = node.name + "$SensorContactIndicator";
+    MethodInsnNode call = only(calls(method, Opcodes.INVOKEVIRTUAL, indicator, "advance", "(F)V"), indicator);
+    AbstractInsnNode amount = previousMeaningful(call);
+    int receiver = ((VarInsnNode) previousMeaningful(amount)).var;
+    if (frozen) {
+      method.instructions.set(amount, new InsnNode(Opcodes.FCONST_0));
+    } else {
+      method.instructions.insertBefore(call, new InsnNode(Opcodes.FCONST_2));
+      method.instructions.insertBefore(call, new InsnNode(Opcodes.FMUL));
+    }
+
+    var presentation = new FastForwardPresentationTransformer(config(chainProperties()));
+    byte[] wrapped = presentation.transformBytesForTest(node.name, write(node));
+    require(wrapped != null, "custom sensor time rejected");
+    verifyMethods(wrapped);
+    MethodNode updated = requireMethod(read(wrapped), "advance", "(F)V");
+    var hook = only(calls(updated, Opcodes.INVOKESTATIC, PRESENTATION_HOOKS, "advanceSensorContactIndicator",
+        "(L" + indicator + ";F)V"), indicator);
+    var value = previousMeaningful(hook);
+    if (frozen) {
+      require(value.getOpcode() == Opcodes.FCONST_0, "sensor time zero replaced");
+    } else {
+      require(value.getOpcode() == Opcodes.FMUL && previousMeaningful(value).getOpcode() == Opcodes.FCONST_2,
+          "sensor time scale replaced");
+      value = previousMeaningful(previousMeaningful(value));
+      require(value instanceof VarInsnNode load && load.getOpcode() == Opcodes.FLOAD
+          && load.var == ((VarInsnNode) amount).var, "sensor time input changed");
+    }
+    require(previousMeaningful(value) instanceof VarInsnNode load && load.getOpcode() == Opcodes.ALOAD
+        && load.var == receiver, "sensor indicator changed");
+    require(presentation.transformBytesForTest(node.name, wrapped) == null, "sensor time wrapper reapplied");
+  }
+
   private static Properties chainProperties() {
     Properties properties = profileProperties(false);
 
@@ -354,6 +423,7 @@ public final class FastForwardPresentationCompatibilityTest {
     properties.setProperty("patch.entityLookupIndexRepair", "true");
     properties.setProperty("patch.campaignSnapshotReuse", "true");
     properties.setProperty("patch.fleetSensorSelection", "true");
+    properties.setProperty("patch.staticSensorContacts", "true");
     properties.setProperty("patch.fleetEncounterGeometry", "true");
     properties.setProperty("patch.entityScriptSnapshotReuse", "true");
     properties.setProperty("patch.skipNoOpTerrainLayer", "true");

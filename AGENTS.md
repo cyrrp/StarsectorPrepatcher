@@ -66,13 +66,29 @@ These rules govern an atomic group, and independent patches that share a target 
   Development shorthand — `P0`, `P2A`, phase and milestone numbers, task ids — never reaches them.
   Priorities and phases belong in `docs/ROADMAP.md` and stay there.
 
-## Discussion before implementation
+## Experiments and integration decisions
 
-Before implementing a new patch, or changing an existing one's semantics, settle its purpose with the
-repository owner: which measured game cost it removes, how it works, what it must observe. The
-governing question for each point is why. Fallbacks, version pins, hash pins and allowlists added to
-code require explicit approval before they are written — each one hides a failure the owner may want
-to see.
+Design, implement and test isolated prototypes independently. The owner authorizes experiments
+with any behavior, including alternative algorithms, timing, fallbacks and compatibility checks.
+Keep experimental changes outside the shipped mod, player installation and original saves.
+Experimental results do not authorize integration.
+
+When looking for candidates, start with what the player can see or experience, including later
+effects after travel, interaction and reload. Explore removing whole passes, changing cadence
+and approximating distant systems. Differences in internal call sequences or individual simulated
+outcomes alone do not rule out an experiment. Identify a concrete player-visible consequence
+before treating such a difference as a gameplay cost.
+
+Before recommending a patch, explain in plain language what a player might notice, including
+the expected effect on gameplay, saves and other mods. If no gameplay change is expected,
+explain why and describe the remaining risks. Separate observed effects from hypothetical ones
+and measured savings from estimates. State what was tested and what remains uncertain.
+
+The owner decides what enters the mod. Before integrating a new patch or changing an existing
+one, agree on the optimization, intended differences and gameplay outcomes to preserve.
+Full equivalence to vanilla is not a prerequisite. Approval covers only the described differences.
+Keep all other documented guarantees in force. Fallbacks, version pins, hash pins and allowlists
+in the mod require explicit approval before integration.
 
 ## Uncertainty
 
@@ -81,7 +97,7 @@ to see.
 2. A single design-preserving way to complete a contract: explain the derivation from the owning
    sections and update the documents in the same change. Do not promote a preference into "the only
    thing that follows".
-3. Ask before acting when a step chooses between meaningful product behaviors; contradicts
+3. For product changes, ask before acting when a step chooses between meaningful product behaviors; contradicts
    `PATCHES.md` or `COMPATIBILITY.md`, or weakens something mandatory (a test, an invariant, a gate);
    or requires a runtime contract that cannot be verified.
 

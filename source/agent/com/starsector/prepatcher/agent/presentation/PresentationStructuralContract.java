@@ -29,6 +29,7 @@ public final class PresentationStructuralContract {
   static final String CAMPAIGN_STATE = "com/fs/starfarer/campaign/CampaignState";
   static final String CAMPAIGN_ENGINE = "com/fs/starfarer/campaign/CampaignEngine";
   static final String CAMPAIGN_FLEET = "com/fs/starfarer/campaign/fleet/CampaignFleet";
+  static final String SENSOR_CONTACT_MANAGER = "com/fs/starfarer/campaign/SensorContactIndicatorManager";
   static final String BASE_LOCATION = "com/fs/starfarer/campaign/BaseLocation";
   static final String BASE_CAMPAIGN_ENTITY = "com/fs/starfarer/campaign/BaseCampaignEntity";
   static final String JUMP_POINT = "com/fs/starfarer/campaign/JumpPoint";
@@ -36,7 +37,7 @@ public final class PresentationStructuralContract {
 
   public static final Set<String> OVERLAP_CLASSES =
       Set.of(CAMPAIGN_STATE, CAMPAIGN_ENGINE, CAMPAIGN_FLEET, BASE_LOCATION, BASE_CAMPAIGN_ENTITY, JUMP_POINT,
-          HYPERSPACE_TERRAIN);
+          HYPERSPACE_TERRAIN, SENSOR_CONTACT_MANAGER);
 
   private PresentationStructuralContract() {}
 
@@ -116,6 +117,10 @@ public final class PresentationStructuralContract {
           add(expected, "advance", "(FLcom/fs/starfarer/util/oOOO/new;)V", "advanceAnimationManager",
               "(Lcom/fs/graphics/anim/AnimationManager;F)V", 2);
         }
+      }
+      case SENSOR_CONTACT_MANAGER -> {
+        add(expected, "advance", "(F)V", "advanceSensorContactIndicator",
+            "(Lcom/fs/starfarer/campaign/SensorContactIndicatorManager$SensorContactIndicator;F)V", 1);
       }
       case CAMPAIGN_FLEET -> {
         if ((mask & FastForwardPresentationTransformer.FLEET_VIEW) != 0) {

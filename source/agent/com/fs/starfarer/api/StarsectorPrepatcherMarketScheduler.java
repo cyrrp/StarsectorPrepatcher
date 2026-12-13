@@ -170,8 +170,8 @@ final class StarsectorPrepatcherMarketScheduler {
       MARKET_ADVANCE_INVOCATION.remove();
       return;
     }
+    // Keep only the integer depth between sequential market calls on this thread.
     invocation.depth--;
-    if (invocation.depth == 0) MARKET_ADVANCE_INVOCATION.remove();
   }
   public static boolean hasCurrentMarketAdvanceBatch(MarketAPI market) {
     if (market == null) return false;
@@ -2110,18 +2110,29 @@ final class StarsectorPrepatcherMarketScheduler {
   static final class WeakIdentityMap<K, V> {
     private final ReferenceQueue<K> queue = new ReferenceQueue<>();
     private final HashMap<IdentityWeakReference<K>, V> values = new HashMap<>();
+    private final LookupKey lookup = new LookupKey();
+
+    // The map monitor protects this temporary key. Only queue-registered weak keys enter values.
+    private V find(K key, boolean remove) {
+      Object previous = lookup.key;
+      lookup.key = key;
+      try {
+        return remove ? values.remove(lookup) : values.get(lookup);
+      } finally {
+        lookup.key = previous;
+      }
+    }
 
     synchronized V get(K key) {
       if (key == null) return null;
       expungeStaleEntries();
-      return values.get(new IdentityWeakReference<>(key));
+      return find(key, false);
     }
 
     synchronized V putIfAbsent(K key, V value) {
       if (key == null) throw new NullPointerException("key");
       expungeStaleEntries();
-      IdentityWeakReference<K> lookup = new IdentityWeakReference<>(key);
-      V existing = values.get(lookup);
+      V existing = find(key, false);
       if (existing != null) return existing;
       values.put(new IdentityWeakReference<>(key, queue), value);
       return null;
@@ -2130,7 +2141,7 @@ final class StarsectorPrepatcherMarketScheduler {
     synchronized void put(K key, V value) {
       if (key == null) throw new NullPointerException("key");
       expungeStaleEntries();
-      values.remove(new IdentityWeakReference<>(key));
+      find(key, true);
       values.put(new IdentityWeakReference<>(key, queue), value);
     }
 
@@ -2157,13 +2168,20 @@ final class StarsectorPrepatcherMarketScheduler {
       }
     }
   }
+  private static final class LookupKey {
+    Object key;
+
+    @Override public int hashCode() { return System.identityHashCode(key); }
+
+    @Override public boolean equals(Object other) {
+      if (this == other) return true;
+      if (key == null) return false;
+      if (other instanceof IdentityWeakReference<?> weak) return weak.get() == key;
+      return other instanceof LookupKey that && key == that.key;
+    }
+  }
   static final class IdentityWeakReference<T> extends WeakReference<T> {
     private final int identityHash;
-
-    IdentityWeakReference(T referent) {
-      super(referent);
-      identityHash = System.identityHashCode(referent);
-    }
 
     IdentityWeakReference(T referent, ReferenceQueue<T> queue) {
       super(referent, queue);
@@ -2178,6 +2196,7 @@ final class StarsectorPrepatcherMarketScheduler {
     @Override
     public boolean equals(Object other) {
       if (this == other) return true;
+      if (other instanceof LookupKey lookup) return lookup.equals(this);
       if (!(other instanceof IdentityWeakReference<?> reference)) return false;
       Object left = get();
       return left != null && left == reference.get();

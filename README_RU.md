@@ -2,9 +2,9 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Текущая версия: **0.20.0** для **Starsector 0.98.5a-RC10** (Windows/Linux).
+Текущая версия: **0.21.0** для **Starsector 0.98.5a-RC10** (Windows/Linux).
 
-Если играете с **AoTD — Theory of Toolbox** на RC10, до запуска установите и включите [Scheduler Fork `2.0.2-spp1`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork). В Prepatcher 0.20.0 этот форк нужен для оптимизации рынков AoTD.
+Если играете с **AoTD — Theory of Toolbox** на RC10, до запуска установите и включите [Scheduler Fork `2.0.2-spp1`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork). В Prepatcher 0.21.0 этот форк нужен для оптимизации рынков AoTD.
 
 Если используете Faster Rendering, установите v1.0.8 с объединённым `fr.jar`. После обновления заново создайте конфигурацию Mikohime.
 

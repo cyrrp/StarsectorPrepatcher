@@ -54,7 +54,11 @@ foreach ($gameJar in @('starfarer_obf.jar','fs.common_obf.jar','fs.sound_obf.jar
 }
 $agentCp = @((Join-Path $compileCore 'starfarer.api.jar'),(Join-Path $compileCore 'starfarer_obf.jar'),(Join-Path $compileCore 'fs.common_obf.jar'),(Join-Path $compileCore 'fs.sound_obf.jar'),(Join-Path $core 'lwjgl.jar'),(Join-Path $core 'lwjgl_util.jar'),$buildCp) -join ';'
 $bootstrapCp = @((Join-Path $core 'starfarer.api.jar'),(Join-Path $core 'starfarer_obf.jar'),(Join-Path $core 'log4j-1.2.9.jar')) -join ';'
-& javac -encoding UTF-8 --release 17 -cp $agentCp -d $agentRawClasses $agentSources
+# A full checkout path for each source can exceed Windows' command line limit.
+$utf8 = New-Object Text.UTF8Encoding($false)
+$sourceList = Join-Path $build 'agent-sources.args'
+[IO.File]::WriteAllLines($sourceList, [string[]]($agentSources | ForEach-Object { '"' + $_.Replace('\', '/') + '"' }), $utf8)
+& javac '-J-Dfile.encoding=UTF-8' -encoding UTF-8 --release 17 -cp $agentCp -d $agentRawClasses "@$sourceList"
 if ($LASTEXITCODE -ne 0) { throw 'Agent compilation failed.' }
 & javac -encoding UTF-8 --release 17 -cp $bootstrapCp -d $bootstrapClasses $bootstrapSources
 if ($LASTEXITCODE -ne 0) { throw 'Bootstrap compilation failed.' }
@@ -87,11 +91,10 @@ foreach ($classFile in Get-ChildItem -LiteralPath $agentClasses -Filter *.class 
         throw "Unrelocated ASM reference remains in $($classFile.FullName)"
     }
 }
-$utf8 = New-Object Text.UTF8Encoding($false)
 $agentManifest = Join-Path $build 'agent.mf'
 $bootstrapManifest = Join-Path $build 'bootstrap.mf'
-[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.20.0`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
-[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.20.0`n`n", $utf8)
+[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.21.0`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
+[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.21.0`n`n", $utf8)
 $agentJar = Join-Path $modRoot 'agent\StarsectorPrepatcherAgent.jar'
 & jar --create --file $agentJar --manifest $agentManifest --date=2026-01-01T00:00:00Z -C $agentClasses .
 if ($LASTEXITCODE -ne 0) { throw 'Agent JAR creation failed.' }
@@ -109,7 +112,14 @@ $requiredRuntimePayload = @(
     'com/fs/starfarer/api/StarsectorPrepatcherTempModHooks.class',
     'com/fs/starfarer/api/StarsectorPrepatcherPresentationHooks.class',
     'com/fs/starfarer/api/StarsectorPrepatcherStrategicJumpIndex.class',
-    'com/fs/starfarer/api/StarsectorPrepatcherMarketShareRuntime.class'
+    'com/fs/starfarer/api/StarsectorPrepatcherMarketShareRuntime.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherDistantContacts.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherPointUpdates.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherPointSleep.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherPointGroups.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherCursorRadar.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherAnchorMotion.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherMarketIteration.class'
     'com/fs/starfarer/api/StarsectorPrepatcherEconomyHotpathRuntime.class'
 )
 $agentEntries = @(& jar tf $agentJar)
@@ -119,7 +129,7 @@ foreach ($entry in $requiredRuntimePayload) {
         throw "Required target-loader runtime payload is missing from the agent JAR: $entry"
     }
 }
-$expectedRuntimePayloadCount = 130
+$expectedRuntimePayloadCount = 142
 $runtimePayloadEntries = @($agentEntries | Where-Object {
     $_ -cmatch '^com/fs/starfarer/api/StarsectorPrepatcher[^/]*\.class$'
 })

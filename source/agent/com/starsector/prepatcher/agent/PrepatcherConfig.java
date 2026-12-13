@@ -40,6 +40,20 @@ public final class PrepatcherConfig {
   public final boolean fleetSensorSelection;
   public final boolean tacticalJumpCandidates;
   public final boolean fractureJumpAvailability;
+  public final boolean orbitProjectionCache;
+  public final boolean distantOrbitCadence;
+  public final boolean distantIdleContacts;
+  public final boolean distantPointSleep;
+  public final boolean contrailVectorReuse;
+  public final boolean distantPointUpdates;
+  public final boolean tooltipDistanceCull;
+  public final boolean hyperspacePointGroups;
+  public final boolean hyperspaceCursorRadar;
+  public final boolean remoteAsteroidSleep;
+  public final boolean systemAnchorMotion;
+  public final boolean marketIteration;
+  public final boolean abyssLayerDepth;
+  public final boolean staticSensorContacts;
   public final boolean marketShareAdjustment;
   public final boolean fleetEncounterGeometry;
   public final boolean entityScriptSnapshotReuse;
@@ -191,6 +205,26 @@ public final class PrepatcherConfig {
     fleetSensorSelection = bool("patch.fleetSensorSelection", false);
     tacticalJumpCandidates = bool("patch.tacticalJumpCandidates", false);
     fractureJumpAvailability = bool("patch.fractureJumpAvailability", false);
+    orbitProjectionCache = bool("patch.orbitProjectionCache", false);
+    distantOrbitCadence = bool("patch.distantOrbitCadence", false);
+    distantIdleContacts = bool("patch.distantIdleContacts", false);
+    distantPointSleep = bool("patch.distantPointSleep", false);
+    contrailVectorReuse = bool("patch.contrailVectorReuse", false);
+    distantPointUpdates = bool("patch.distantPointUpdates", false);
+    tooltipDistanceCull = bool("patch.tooltipDistanceCull", false);
+    boolean groups = bool("patch.hyperspacePointGroups", false);
+    hyperspacePointGroups = groups && campaignSnapshotReuse && distantOrbitCadence && distantPointSleep
+        && distantPointUpdates;
+    if (groups && !hyperspacePointGroups)
+      PrepatcherLog.warn("patch.hyperspacePointGroups requires campaignSnapshotReuse, distantOrbitCadence, "
+          + "distantPointSleep and distantPointUpdates");
+    hyperspaceCursorRadar = bool("patch.hyperspaceCursorRadar", false);
+    if (hyperspaceCursorRadar && (!mapRenderStuff || !tooltipDistanceCull))
+      PrepatcherLog.warn("patch.hyperspaceCursorRadar only filters enabled mapRenderStuff and tooltipDistanceCull scans");
+    remoteAsteroidSleep = bool("patch.remoteAsteroidSleep", false);
+    systemAnchorMotion = bool("patch.systemAnchorMotion", false);
+    abyssLayerDepth = bool("patch.abyssLayerDepth", false);
+    staticSensorContacts = bool("patch.staticSensorContacts", false);
     marketShareAdjustment = bool("patch.marketShareAdjustment", false);
     fleetEncounterGeometry = bool("patch.fleetEncounterGeometry", false);
     entityScriptSnapshotReuse = bool("patch.entityScriptSnapshotReuse", true);
@@ -208,6 +242,10 @@ public final class PrepatcherConfig {
     economyGroupIndex = bool("patch.economyGroupIndex", false);
     warnRemovedEconomySnapshotReuse();
     economyPersistentSnapshots = bool("patch.economyPersistentSnapshots", false);
+    boolean iteration = bool("patch.marketIteration", false);
+    marketIteration = iteration && economyPersistentSnapshots;
+    if (iteration && !marketIteration)
+      PrepatcherLog.warn("patch.marketIteration requires patch.economyPersistentSnapshots");
     commodityEventModDirtyCache = bool("patch.commodityEventModDirtyCache", false);
     marketScheduler = bool("patch.marketScheduler", false);
     campaignCargoNoGlobalEconomyStep = bool("patch.campaignCargoNoGlobalEconomyStep", true);

@@ -248,6 +248,19 @@ class Verify {
                 "-Djava.library.path=" + nativeCore.resolve(windows ? "native/windows" : "native/linux"));
         test(campaign, "fleet-sensor-selection.txt", A + "FleetSensorSelectionTest", nativeGameJar);
         test(campaign, "fracture-jump-availability.txt", A + "FractureJumpAvailabilityTest");
+        test(campaign, "orbit-projection-cache.txt", A + "OrbitProjectionCacheTest", nativeGameJar);
+        test(campaign, "static-sensor-contacts.txt", A + "StaticSensorContactsTest", nativeGameJar);
+        test(campaign, "distant-orbit-cadence.txt", A + "DistantOrbitCadenceTest", nativeGameJar);
+        test(campaign, "distant-point-updates.txt", A + "DistantPointUpdatesTest", nativeGameJar);
+        test(campaign, "abyss-layer-depth.txt", A + "AbyssLayerDepthTest", nativeGameJar);
+        test(campaign, "market-iteration.txt", A + "MarketIterationTest", nativeGameJar);
+        test(campaign, "system-anchor-motion.txt", A + "SystemAnchorMotionTest", nativeGameJar);
+        test(campaign, "distant-point-sleep.txt", A + "VerifiedGameLoader", A + "DistantPointSleepTest");
+        test(campaign, "contrail-vector-reuse.txt", A + "VerifiedGameLoader", A + "ContrailVectorReuseTest");
+        test(campaign, "map-render-entity-list.txt", A + "MapRenderEntityListTest", nativeGameJar);
+        test(campaign, "distant-idle-contacts.txt", A + "VerifiedGameLoader", A + "DistantIdleContactsTest");
+        test(campaign, "comm-relay-system-index.txt", A + "CommRelaySystemIndexTest", nativeGameJar);
+        test(campaign, "tooltip-distance-cull.txt", A + "TooltipDistanceCullTest", nativeGameJar);
         test(campaign, "market-share-adjustment.txt", A + "MarketShareAdjustmentTest", nativeGameJar, aotd);
         test(campaign, "tactical-jump-candidates.txt", A + "VerifiedGameLoader", A + "TacticalJumpCandidatesTest");
         test(campaign, "fleet-encounter-geometry.txt", A + "VerifiedGameLoader", A + "FleetEncounterGeometryTest");
@@ -384,6 +397,9 @@ class Verify {
         String migration = "aotd-supply-demand-xstream-migration.txt";
         if (aotd == null) skip(migration, "AoTD fork absent");
         else test(forkVm.with(xstream(), origin("aotd-supply-demand-xstream")), migration, R + "AoTDSupplyDemandXStreamMigrationTest");
+        var locality = new Jvm(reference, cp(runtimeCp, nativeCore.resolve("log4j-1.2.9.jar")), NONE,
+                "-Djava.library.path=" + nativeCore.resolve(windows ? "native/windows" : "native/linux"), attach(aggressive));
+        test(locality, "hyperspace-locality-actual-agent.txt", R + "HyperspaceLocalityActualAgentSmokeTest");
         test(vm, "core-worlds-actual-agent.txt", R + "CoreWorldsActualAgentSmokeTest");
         test(vm, "vanilla-detached-cargo-actual-agent.txt", R + "VanillaDetachedCargoContractActualAgentSmokeTest");
         test(vm, "ui-economy-actual-agent.txt", R + "UiEconomyActualAgentSmokeTest", nex);
