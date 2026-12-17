@@ -96,6 +96,7 @@ public final class PrepatcherConfig {
   public final boolean rulesLiteralParser;
   public final boolean saveLoadProgressThrottle;
   public final boolean saveOutputBufferDedup;
+  public final boolean zstdSaveCompression;
   public final boolean hyperspaceViewportBounds;
   public final boolean skipNoOpTerrainLayer;
   public final boolean terrainRandomReuse;
@@ -272,6 +273,7 @@ public final class PrepatcherConfig {
     startupLogAggregation = bool("patch.startupLogAggregation", false);
     rulesLiteralParser = bool("patch.rulesLiteralParser", true);
     saveLoadProgressThrottle = bool("patch.saveLoadProgressThrottle", true);
+    zstdSaveCompression = bool("patch.zstdSaveCompression", true);
     saveOutputBufferDedup = bool("patch.saveOutputBufferDedup", true);
     hyperspaceViewportBounds = mergedHyperspaceViewportBounds();
     skipNoOpTerrainLayer = bool("patch.skipNoOpTerrainLayer", true);

@@ -22,7 +22,8 @@ java -cp "$BUILD/build-classes:$CP_BUILD" "$RESOLVER" "$CORE" "$BINDINGS"
 for game_jar in starfarer_obf.jar fs.common_obf.jar fs.sound_obf.jar starfarer.api.jar; do
   java -cp "$BUILD/build-classes:$CP_BUILD" com.starsector.prepatcher.build.NamespaceJarTool "$BINDINGS" "$CORE/$game_jar" "$COMPILE_CORE/$game_jar"
 done
-CP_AGENT="$COMPILE_CORE/starfarer.api.jar:$COMPILE_CORE/starfarer_obf.jar:$COMPILE_CORE/fs.common_obf.jar:$COMPILE_CORE/fs.sound_obf.jar:$CORE/lwjgl.jar:$CORE/lwjgl_util.jar:$ASM_CORE:$ASM_TREE:$ASM_ANALYSIS:$ASM_COMMONS"
+ZSTD="$MOD_ROOT/lib/zstd-jni-1.5.7-4-x64.jar"
+CP_AGENT="$ZSTD:$COMPILE_CORE/starfarer.api.jar:$COMPILE_CORE/starfarer_obf.jar:$COMPILE_CORE/fs.common_obf.jar:$COMPILE_CORE/fs.sound_obf.jar:$CORE/lwjgl.jar:$CORE/lwjgl_util.jar:$ASM_CORE:$ASM_TREE:$ASM_ANALYSIS:$ASM_COMMONS"
 find "$MOD_ROOT/source/agent" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_AGENT" -d "$BUILD/agent-raw-classes"
 find "$MOD_ROOT/source/bootstrap" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_BOOT" -d "$BUILD/bootstrap-classes"
 # Extract only runtime ASM, then relocate its classes and all agent references into
@@ -37,6 +38,7 @@ for asm_jar in asm-9.10.1.jar asm-tree-9.10.1.jar asm-analysis-9.10.1.jar asm-co
 done
 java -cp "$BUILD/build-classes:$CP_BUILD" com.starsector.prepatcher.build.AsmRelocator \
   "$BUILD/agent-classes" "$BUILD/agent-raw-classes" "$BUILD/asm-raw-classes"
+( cd "$BUILD/agent-classes" && jar xf "$ZSTD" )
 mkdir -p "$BUILD/agent-classes/META-INF/LICENSES"
 cp "$MOD_ROOT/lib/ASM-LICENSE.txt" "$BUILD/agent-classes/META-INF/LICENSES/ASM.txt"
 if grep -aRIl -e 'org/objectweb/asm' -e 'jdk/internal/org/objectweb/asm' \
@@ -47,14 +49,14 @@ fi
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Agent' \
-  'Implementation-Version: 0.21.0' \
+  'Implementation-Version: 0.22.0' \
   'Premain-Class: com.starsector.prepatcher.agent.PrepatcherAgent' \
   'Can-Redefine-Classes: false' \
   'Can-Retransform-Classes: false' '' > "$BUILD/agent.mf"
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Bootstrap' \
-  'Implementation-Version: 0.21.0' '' > "$BUILD/bootstrap.mf"
+  'Implementation-Version: 0.22.0' '' > "$BUILD/bootstrap.mf"
 jar --create --file "$MOD_ROOT/agent/StarsectorPrepatcherAgent.jar" --manifest "$BUILD/agent.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/agent-classes" .
 jar --create --file "$MOD_ROOT/jars/StarsectorPrepatcherBootstrap.jar" --manifest "$BUILD/bootstrap.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/bootstrap-classes" .
 
@@ -75,6 +77,7 @@ REQUIRED_RUNTIME_PAYLOAD=(
   'com/fs/starfarer/api/StarsectorPrepatcherDistantContacts.class'
   'com/fs/starfarer/api/StarsectorPrepatcherPointUpdates.class'
   'com/fs/starfarer/api/StarsectorPrepatcherPointSleep.class'
+  'com/fs/starfarer/api/StarsectorPrepatcherSaveStreams.class'
   'com/fs/starfarer/api/StarsectorPrepatcherPointGroups.class'
   'com/fs/starfarer/api/StarsectorPrepatcherCursorRadar.class'
   'com/fs/starfarer/api/StarsectorPrepatcherAnchorMotion.class'
@@ -87,7 +90,7 @@ for payload_entry in "${REQUIRED_RUNTIME_PAYLOAD[@]}"; do
     exit 1
   fi
 done
-EXPECTED_RUNTIME_PAYLOAD_COUNT=142
+EXPECTED_RUNTIME_PAYLOAD_COUNT=143
 runtime_payload_count="$(grep -Ec '^com/fs/starfarer/api/StarsectorPrepatcher[^/]*\.class$' "$AGENT_ENTRIES" || true)"
 if [[ "$runtime_payload_count" -ne "$EXPECTED_RUNTIME_PAYLOAD_COUNT" ]]; then
   echo "Target-loader runtime payload inventory changed: expected $EXPECTED_RUNTIME_PAYLOAD_COUNT class entries, found $runtime_payload_count." >&2

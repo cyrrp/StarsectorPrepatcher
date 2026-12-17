@@ -89,6 +89,7 @@ import com.starsector.prepatcher.agent.mapintel.SampleCacheClearThrottle;
 import com.starsector.prepatcher.agent.startup.SaveLoadProgressThrottle;
 import com.starsector.prepatcher.agent.campaign.SaveMethodPlan;
 import com.starsector.prepatcher.agent.startup.SaveOutputBufferDedup;
+import com.starsector.prepatcher.agent.startup.ZstdSaveCompression;
 import com.starsector.prepatcher.agent.combat.ShipAdvanceScratch;
 import com.starsector.prepatcher.agent.startup.SpecStoreStartupLogs;
 import com.starsector.prepatcher.agent.hyperspace.StarfieldCleanupBuffers;
@@ -459,6 +460,8 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
         // mismatch may skip deduplication without disabling scheduler readiness.
         envelope.apply(state, SAVE_OUTPUT_BUFFER_DEDUP_PATCH_ID, config.saveOutputBufferDedup,
             new SaveOutputBufferDedup());
+        // Keep the reader installed so disabling writes allows conversion back to XML.
+        envelope.apply(state, "zstdSaveCompression", true, new ZstdSaveCompression(config.zstdSaveCompression));
       }
       case PLANET_SURVEY_PANEL, LUDDIC_PATH_BASE_INTEL, PIRATE_BASE_INTEL, DECIV_TRACKER, PK_CMD ->
         envelope.apply(state, "marketScheduler", config.marketScheduler, new CoreMarketEventSynchronization());
@@ -558,8 +561,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       case RULES -> config.startupLogAggregation || config.rulesLiteralParser;
       case PROGRESS_INPUT -> config.saveLoadProgressThrottle && RoleBindings.available("progress.input.tick");
       case PROGRESS_OUTPUT -> config.saveLoadProgressThrottle && RoleBindings.available("progress.output.tick");
-      case CAMPAIGN_GAME_MANAGER ->
-        RoleBindings.available("save.serialize") && (saveMethodPlanEnabled() || config.saveOutputBufferDedup);
+      case CAMPAIGN_GAME_MANAGER -> RoleBindings.available("save.serialize");
       case PLANET_SURVEY_PANEL, LUDDIC_PATH_BASE_INTEL, PIRATE_BASE_INTEL, DECIV_TRACKER, PK_CMD ->
         config.marketScheduler;
       case HyperspacePatches.BASE_TILED -> config.hyperspaceViewportBounds || config.terrainRandomReuse;
@@ -587,10 +589,6 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   private boolean marketAdvancePlanEnabled() {
     return config.economyPersistentSnapshots || config.commodityTemporalFastPath || config.directMarketObservation
         || config.marketScheduler;
-  }
-
-  private boolean saveMethodPlanEnabled() {
-    return config.marketScheduler || campaignCacheLifecycleEnabled();
   }
 
   private int requestedSaveMethodFeatureMask() {

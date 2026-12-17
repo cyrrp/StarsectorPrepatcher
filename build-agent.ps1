@@ -52,7 +52,8 @@ foreach ($gameJar in @('starfarer_obf.jar','fs.common_obf.jar','fs.sound_obf.jar
     & java -cp "$buildClasses;$buildCp" com.starsector.prepatcher.build.NamespaceJarTool $bindings (Join-Path $core $gameJar) (Join-Path $compileCore $gameJar)
     if ($LASTEXITCODE -ne 0) { throw "Cannot prepare compile-time game classes: $gameJar" }
 }
-$agentCp = @((Join-Path $compileCore 'starfarer.api.jar'),(Join-Path $compileCore 'starfarer_obf.jar'),(Join-Path $compileCore 'fs.common_obf.jar'),(Join-Path $compileCore 'fs.sound_obf.jar'),(Join-Path $core 'lwjgl.jar'),(Join-Path $core 'lwjgl_util.jar'),$buildCp) -join ';'
+$zstd = Join-Path $modRoot 'lib/zstd-jni-1.5.7-4-x64.jar'
+$agentCp = @($zstd,(Join-Path $compileCore 'starfarer.api.jar'),(Join-Path $compileCore 'starfarer_obf.jar'),(Join-Path $compileCore 'fs.common_obf.jar'),(Join-Path $compileCore 'fs.sound_obf.jar'),(Join-Path $core 'lwjgl.jar'),(Join-Path $core 'lwjgl_util.jar'),$buildCp) -join ';'
 $bootstrapCp = @((Join-Path $core 'starfarer.api.jar'),(Join-Path $core 'starfarer_obf.jar'),(Join-Path $core 'log4j-1.2.9.jar')) -join ';'
 # A full checkout path for each source can exceed Windows' command line limit.
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -80,6 +81,11 @@ foreach ($asmJarName in @('asm-9.10.1.jar','asm-tree-9.10.1.jar','asm-analysis-9
 }
 & java -cp "$buildClasses;$buildCp" com.starsector.prepatcher.build.AsmRelocator $agentClasses $agentRawClasses $asmRawClasses
 if ($LASTEXITCODE -ne 0) { throw 'ASM relocation failed.' }
+Push-Location $agentClasses
+try {
+    & jar xf $zstd
+    if ($LASTEXITCODE -ne 0) { throw "Failed to extract Zstandard." }
+} finally { Pop-Location }
 $asmLicenseTarget = Join-Path $agentClasses 'META-INF\LICENSES\ASM.txt'
 New-Item -ItemType Directory -Force (Split-Path -Parent $asmLicenseTarget) | Out-Null
 Copy-Item -LiteralPath (Join-Path $modRoot 'lib\ASM-LICENSE.txt') -Destination $asmLicenseTarget -Force
@@ -93,8 +99,8 @@ foreach ($classFile in Get-ChildItem -LiteralPath $agentClasses -Filter *.class 
 }
 $agentManifest = Join-Path $build 'agent.mf'
 $bootstrapManifest = Join-Path $build 'bootstrap.mf'
-[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.21.0`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
-[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.21.0`n`n", $utf8)
+[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.22.0`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
+[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.22.0`n`n", $utf8)
 $agentJar = Join-Path $modRoot 'agent\StarsectorPrepatcherAgent.jar'
 & jar --create --file $agentJar --manifest $agentManifest --date=2026-01-01T00:00:00Z -C $agentClasses .
 if ($LASTEXITCODE -ne 0) { throw 'Agent JAR creation failed.' }
@@ -105,6 +111,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Bootstrap JAR creation failed.' }
 # defines them in the target game loader. Keep them as normal class entries,
 # but never link to them from the agent control-loader classes.
 $requiredRuntimePayload = @(
+    'com/fs/starfarer/api/StarsectorPrepatcherSaveStreams.class',
     'com/fs/starfarer/api/StarsectorPrepatcherHooks.class',
     'com/fs/starfarer/api/StarsectorPrepatcherHyperspaceHooks.class',
     'com/fs/starfarer/api/StarsectorPrepatcherRuntimeBridge.class',
@@ -129,7 +136,7 @@ foreach ($entry in $requiredRuntimePayload) {
         throw "Required target-loader runtime payload is missing from the agent JAR: $entry"
     }
 }
-$expectedRuntimePayloadCount = 142
+$expectedRuntimePayloadCount = 143
 $runtimePayloadEntries = @($agentEntries | Where-Object {
     $_ -cmatch '^com/fs/starfarer/api/StarsectorPrepatcher[^/]*\.class$'
 })

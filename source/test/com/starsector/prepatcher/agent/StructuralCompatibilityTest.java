@@ -361,14 +361,20 @@ public final class StructuralCompatibilityTest {
 
     // Scenario bits remain config-oriented for readability in this test:
     // 1=output dedup, 2=scheduler, 4=campaign-cache maintenance.
-    for (int scenarioMask : new int[]{1, 4, 5, 6, 7}) {
+    String streams = "com/fs/starfarer/api/StarsectorPrepatcherSaveStreams";
+    for (int scenarioMask : new int[]{0, 1, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15}) {
       Properties properties = savePlanProperties(scenarioMask);
+      boolean zstd = (scenarioMask & 8) != 0;
+      if (!zstd) properties.setProperty("patch.zstdSaveCompression", "false");
       PrepatcherConfig featureConfig = constructor.newInstance(properties);
       byte[] patched = new PrepatcherTransformer(featureConfig).transform(null,
           PrepatcherTransformer.CAMPAIGN_GAME_MANAGER, null, null, original);
       require(patched != null, "save method patches did not apply scenario=" + scenarioMask);
       ClassNode node = read(patched);
 
+      require(hasOwnershipMarker(node, "zstdSaveCompression") && countHook(patched, streams, "read") == 1
+          && countHook(patched, streams, "verify") == 1 && countHook(patched, streams, "write") == (zstd ? 1 : 0),
+          "campaign stream hooks changed scenario=" + scenarioMask);
       boolean dedup = (scenarioMask & 1) != 0;
       boolean scheduler = (scenarioMask & 2) != 0;
       boolean maintenance = (scenarioMask & 4) != 0;
@@ -529,6 +535,17 @@ public final class StructuralCompatibilityTest {
     byte[] complete = new PrepatcherTransformer(all).transform(null, PrepatcherTransformer.CAMPAIGN_GAME_MANAGER, null,
         null, original);
     require(complete != null, "save all-feature fixture did not apply");
+    ClassNode damaged = read(complete);
+    for (MethodNode m : damaged.methods) {
+      for (AbstractInsnNode insn : m.instructions) {
+        if (insn instanceof MethodInsnNode call && call.owner.equals(streams) && call.name.equals("verify"))
+          call.name = "missingChecksum";
+      }
+    }
+    require(new PrepatcherTransformer(all).transform(null, PrepatcherTransformer.CAMPAIGN_GAME_MANAGER,
+        null, null, write(damaged)) == null && "SKIPPED_STRUCTURAL".equals(System.getProperty(
+            "starsector.prepatcher.patchStatus." + PrepatcherTransformer.CAMPAIGN_GAME_MANAGER.replace('/', '.')
+                + ".zstdSaveCompression")), "damaged checksum hook accepted");
     ClassNode tampered = read(complete);
     MethodNode tamperedSave =
         method(tampered, "super", "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;");
@@ -2074,7 +2091,7 @@ public final class StructuralCompatibilityTest {
     patches.put(PrepatcherTransformer.BASE_CAMPAIGN_ENTITY, List.of("marketScheduler"));
     patches.put(PrepatcherTransformer.ECONOMY, List.of("economyAdvancePlan"));
     patches.put(PrepatcherTransformer.MARKET, List.of("marketAdvancePlan"));
-    patches.put(PrepatcherTransformer.CAMPAIGN_GAME_MANAGER, List.of("saveMethodPlan", "saveOutputBufferDedup"));
+    patches.put(PrepatcherTransformer.CAMPAIGN_GAME_MANAGER, List.of("saveMethodPlan", "saveOutputBufferDedup", "zstdSaveCompression"));
     patches.put(PrepatcherTransformer.BASE_INDUSTRY, List.of("marketNoOpCallbacks"));
     patches.put(PrepatcherTransformer.MUTABLE_STAT, List.of("commodityTemporalBinding"));
     patches.put(PrepatcherTransformer.MUTABLE_STAT_WITH_TEMP_MODS, List.of("tempModExpiryScheduler"));

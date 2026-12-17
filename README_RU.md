@@ -2,11 +2,17 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Текущая версия: **0.21.0** для **Starsector 0.98.5a-RC10** (Windows/Linux).
+Текущая версия: **0.22.0** для **Starsector 0.98.5a-RC10** (Windows/Linux).
 
-Если играете с **AoTD — Theory of Toolbox** на RC10, до запуска установите и включите [Scheduler Fork `2.0.2-spp1`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork). В Prepatcher 0.21.0 этот форк нужен для оптимизации рынков AoTD.
+Если играете с **AoTD — Theory of Toolbox** на RC10, до запуска установите и включите [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork). В Prepatcher 0.22.0 этот форк нужен для оптимизации рынков AoTD.
 
 Если используете Faster Rendering, установите v1.0.8 с объединённым `fr.jar`. После обновления заново создайте конфигурацию Mikohime.
+
+## Сохранения и удаление
+
+На Windows и Linux x64 агент по умолчанию сжимает `campaign.xml` алгоритмом Zstandard. Старые XML и ZIP загружаются как обычно. При `compressSaveGameData=true` игра продолжает использовать свой ZIP.
+
+**Перед удалением агента или откатом версии** укажите `patch.zstdSaveCompression=false` в `prepatcher.properties`. Для обычного XML оставьте в настройках игры `compressSaveGameData=false`. Перезапустите игру с агентом и пересохраните каждую нужную кампанию. Самому AoTD Scheduler Fork для запуска требуется активный Prepatcher даже при сохранениях в XML. Другие слоты и резервные копии останутся в прежнем формате. Для чтения Zstandard нужен агент, в том числе у получателя сохранения.
 
 ## Установка в Windows
 

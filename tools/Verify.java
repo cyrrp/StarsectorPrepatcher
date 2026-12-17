@@ -239,6 +239,7 @@ class Verify {
         String docs = test(new Jvm(platformVm.java, tests.toString()), "documentation-consistency.txt",
                 "com.starsector.prepatcher.docs.DocumentationConsistencyTest", root);
         if (linux()) report("linux-documentation-consistency.txt", docs);
+        test(new Jvm(reference, cp(tests, agent)), "save-streams.txt", R + "SaveStreamsTest");
         test(platformVm, prefix + "control-plane-isolation.txt", A + "ControlPlaneIsolationTest");
         test(platformVm, prefix + "platform-isolation.txt", A + "PlatformNamespaceIsolationTest");
         test(platformVm, prefix + "namespace-selection.txt", A + "GameNamespaceSelectionTest", agent, bindings);

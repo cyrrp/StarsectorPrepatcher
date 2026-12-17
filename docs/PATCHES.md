@@ -214,7 +214,10 @@ state; listener lifetime follows the negotiated contract and a linkage downgrade
 | `patch.saveLoadProgressThrottle` | progress streams | redraw ceiling | final forced updates retained |
 | `patch.saveOutputBufferDedup` | save output chain | remove one duplicate outer buffer | save bytes/format/close chain unchanged |
 
-В `CampaignGameManager.super(CampaignEngine$o,J,Z)` план `saveMethodPlan` отвечает за
+У `CampaignGameManager` метод роли `save.serialize` имеет дескриптор
+`(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;`.
+В Windows RC10 он называется `o00000`, в Linux RC10 и в пространстве имён агента — `super`.
+План `saveMethodPlan` отвечает за
 действия до сохранения. Обслуживание кэша запрашивается при активном жизненном цикле кэшей
 кампании, включая очистку временных коллекций. Включение `patch.marketScheduler` запрашивает
 и обслуживание, и погашение долга. Обслуживание предшествует погашению долга.
@@ -226,6 +229,27 @@ ownership marker. Он применяется после `saveMethodPlan`, а о
 maintenance hook, scheduler flush, component registration и scheduler capability остаются активны.
 Таким образом, необязательная allocation-оптимизация больше не влияет на correctness/readiness
 планировщика.
+
+### Сжатие кампании
+
+`patch.zstdSaveCompression=true` по умолчанию во всех профилях. В методе `save.serialize`
+агент оборачивает выходной поток перед `List.add(Object)` только на участке регистрации
+потока для `XStream.toXML(Object,OutputStream)` с `CampaignEngine.getInstance()`.
+Игра получает тот же объект в списке очистки и в локальной переменной для записи,
+сброса и закрытия. Обычный XML записывается в `campaign.xml` как кадр Zstandard уровня 1
+с контрольной суммой. При `false` запись полностью остаётся за игрой.
+
+Чтение остаётся активным в обоих режимах. В методе загрузки `CampaignGameManager`
+`(Ljava/lang/String;Lcom/fs/starfarer/campaign/G;Lcom/fs/starfarer/campaign/CampaignEngine$o;ZZ)Ljava/lang/String;`
+на обеих платформах RC10 агент находит единственный `XStream.fromXML(InputStream)` с приведением
+к `CampaignEngine`. Перед вызовом он проверяет сигнатуру `28 B5 2F FD`, возвращает
+прочитанные байты в поток и распаковывает только Zstandard. Локальная переменная для
+закрытия получает тот же поток. После вызова агент дочитывает кадр до конца для проверки
+контрольной суммы до передачи кампании игре.
+
+При `compressSaveGameData=true` игра пишет свой ZIP. Оба ZIP-потока передаются без изменений.
+Файлы описания, флаг ZIP, порядок замены файлов и создания резервных копий остаются за игрой.
+Слоты и резервные копии преобразуются только при перезаписи соответствующего файла.
 
 ### Расчёты в больших секторах
 
