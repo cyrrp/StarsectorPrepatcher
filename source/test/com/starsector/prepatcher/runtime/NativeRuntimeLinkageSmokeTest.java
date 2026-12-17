@@ -29,7 +29,7 @@ public final class NativeRuntimeLinkageSmokeTest {
         Class<?> bridge=Class.forName("com.fs.starfarer.api.StarsectorPrepatcherPresentationHooks$SelectionIndicatorBridge",true,loader);
         Field advance=bridge.getDeclaredField("ADVANCE"); advance.setAccessible(true);
         if(!(advance.get(null) instanceof MethodHandle)) throw new AssertionError("selection indicator MethodHandle unresolved");
-        if(count!=143) throw new AssertionError("payload inventory changed: "+count);
+        if(count!=144) throw new AssertionError("payload inventory changed: "+count);
         if (args[1].equals("--missing-sensor")) {
             verifyMissingSensor(loader, hooks, args[2]);
             return;

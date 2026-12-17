@@ -58,6 +58,7 @@ public final class StarsectorPrepatcherRuntimeBridge {
     StarsectorPrepatcherAotdContract.configure(config);
     StarsectorPrepatcherUiEconomyRuntime.configure(config);
     StarsectorPrepatcherHooks.configure(config, modRoot);
+    if (config.followDefaultAudioDevice) StarsectorPrepatcherAudio.configure(modRoot);
     StarsectorPrepatcherCoreWorldsRuntime.configure(config);
     StarsectorPrepatcherHyperspaceHooks.configure(config);
     StarsectorPrepatcherPresentationHooks.configure(config);

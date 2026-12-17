@@ -69,6 +69,8 @@ PAYLOAD_FILES=(
   agent/StarsectorPrepatcherAgent.jar jars/StarsectorPrepatcherBootstrap.jar
   profiles/aggressive.properties profiles/debug.properties profiles/safe.properties
   logs/README.txt scripts/common.sh
+  lib/windows/FollowDefaultAudioDevice.dll lib/windows/StarsectorPrepatcherOpenAL.dll
+  lib/windows/COPYING lib/windows/LICENSE-pffft lib/windows/openal-soft-1.25.2.tar.gz
 )
 mapfile -t PAYLOAD_FILES < <(printf '%s\n' "${PAYLOAD_FILES[@]}" | LC_ALL=C sort)
 printf '%s\n' "${PAYLOAD_FILES[@]}" SHA256SUMS.txt > "$INCLUDE_LIST"

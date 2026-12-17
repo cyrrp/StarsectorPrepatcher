@@ -207,7 +207,8 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       HyperspacePatches.BASE_TILED, HyperspacePatches.HYPER_TERRAIN, HyperspacePatches.AUTOMATON);
 
 
-  public static final Set<String> OPTIONAL_TARGET_CLASSES = Set.of(NEX_PUNITIVE_EXPEDITION_MANAGER);
+  public static final Set<String> OPTIONAL_TARGET_CLASSES =
+      Set.of(NEX_PUNITIVE_EXPEDITION_MANAGER, FollowDefaultAudioDevice.TARGET);
 
   private final PrepatcherConfig config;
   final String starfieldTarget;
@@ -247,7 +248,8 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
     // Never emit a typed hook call unless caller and hook are owned by the
     // exact same loader; a mismatch would otherwise become a late
     // loader-constraint LinkageError at the first invocation.
-    if (runtimeLoader != null && className.startsWith("com/fs/") && loader != runtimeLoader) {
+    if (runtimeLoader != null && loader != runtimeLoader
+        && (className.startsWith("com/fs/") || FollowDefaultAudioDevice.TARGET.equals(className))) {
       String key = "starsector.prepatcher.patchStatus." + className.replace('/', '.') + ".classLoader";
       boolean logged = "SKIPPED_LOADER".equals(System.getProperty(key));
       TransformDiagnostics.reject(key, "SKIPPED_LOADER");
@@ -272,6 +274,8 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
     StructuralPatchEnvelope.TransformState state =
         new StructuralPatchEnvelope.TransformState(className, classfileBuffer, presentationComposition);
     switch (className) {
+      case FollowDefaultAudioDevice.TARGET ->
+        envelope.apply(state, "followDefaultAudioDevice", config.followDefaultAudioDevice, new FollowDefaultAudioDevice());
       case H -> {
         envelope.apply(state, "mapRenderStuff", config.mapRenderStuff && RoleBindings.available("map.render.draw"),
             new MapRenderReconciliation(config.hyperspaceCursorRadar));
@@ -509,6 +513,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
 
   boolean isTargetEnabled(String className) {
     return switch (className) {
+      case FollowDefaultAudioDevice.TARGET -> config.followDefaultAudioDevice;
       case H -> RoleBindings.available("map.render") && (config.mapRenderStuff || config.labelSpatialCandidates
           || config.intelEntityIndex || config.systemNebulaCache || config.sampleCacheClearThrottle || config.gridLineCap);
       case A -> RoleBindings.available("map.input") && (config.intelCallbackCache && RoleBindings.available("map.input.location")

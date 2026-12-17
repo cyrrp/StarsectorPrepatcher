@@ -2,9 +2,9 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Текущая версия: **0.22.0** для **Starsector 0.98.5a-RC10** (Windows/Linux).
+Текущая версия: **0.23.0** для **Starsector 0.98.5a-RC10** (Windows/Linux).
 
-Если играете с **AoTD — Theory of Toolbox** на RC10, до запуска установите и включите [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork). В Prepatcher 0.22.0 этот форк нужен для оптимизации рынков AoTD.
+Если играете с **AoTD — Theory of Toolbox** на RC10, до запуска установите и включите [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork). В Prepatcher 0.23.0 этот форк нужен для оптимизации рынков AoTD.
 
 Если используете Faster Rendering, установите v1.0.8 с объединённым `fr.jar`. После обновления заново создайте конфигурацию Mikohime.
 
@@ -32,6 +32,10 @@
 4. Включите **StarsectorPrepatcher** в лаунчере (рекомендуется для вывода статуса патчей в журнал игры) и запустите игру.
 
 Для удаления: в Mikohime от Gaius со встроенной интеграцией отключите **StarsectorPrepatcher** через `Configure_Me.cmd` и пересоздайте конфигурацию перед удалением папки мода. Для остальных путей запуска используйте `StarsectorPrepatcher.bat` → **Remove javaagent** (он создаёт резервную копию каждого изменяемого файла с меткой времени), либо удалите запись `-javaagent` вручную.
+
+На Windows x64 игра следует за устройством вывода звука по умолчанию. Если вы используете
+другой звуковой патч или хотите вернуть штатный звук, укажите `patch.followDefaultAudioDevice=false`
+в `prepatcher.properties` и перезапустите игру.
 
 ## Установка в Linux
 

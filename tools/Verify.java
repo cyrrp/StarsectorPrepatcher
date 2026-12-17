@@ -242,6 +242,10 @@ class Verify {
         test(new Jvm(reference, cp(tests, agent)), "save-streams.txt", R + "SaveStreamsTest");
         test(platformVm, prefix + "control-plane-isolation.txt", A + "ControlPlaneIsolationTest");
         test(platformVm, prefix + "platform-isolation.txt", A + "PlatformNamespaceIsolationTest");
+        Path mikoLwjgl = game.resolve("mikohime/lwjgl.jar");
+        test(nativeTests, prefix + "default-audio-device.txt", A + "FollowDefaultAudioDeviceTest", nativeCore.resolve("lwjgl.jar"));
+        if (Files.isRegularFile(mikoLwjgl))
+            test(nativeTests, prefix + "miko-audio-device.txt", A + "FollowDefaultAudioDeviceTest", mikoLwjgl);
         test(platformVm, prefix + "namespace-selection.txt", A + "GameNamespaceSelectionTest", agent, bindings);
         Path nativeGameJar = nativeCore.resolve(coreJars.get(0));
         test(nativeTests, "map-survey-bindings.txt", A + "OtherBindingsTest");

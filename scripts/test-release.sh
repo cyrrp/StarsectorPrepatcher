@@ -15,6 +15,10 @@ printf 'Release fixture\n' > "$release_fixture/docs/releases/1.2.3.md"
 printf 'Fixture notes\n' > "$release_fixture/.build/release-notes.md"
 printf 'agent fixture\n' > "$release_fixture/agent/StarsectorPrepatcherAgent.jar"
 printf 'bootstrap fixture\n' > "$release_fixture/jars/StarsectorPrepatcherBootstrap.jar"
+mkdir -p "$release_fixture/lib/windows"
+for file in FollowDefaultAudioDevice.dll StarsectorPrepatcherOpenAL.dll COPYING LICENSE-pffft openal-soft-1.25.2.tar.gz; do
+  printf 'audio fixture\n' > "$release_fixture/lib/windows/$file"
+done
 mkdir -p "$release_fixture/profiles" "$release_fixture/logs" "$release_fixture/scripts" "$release_fixture/source" "$release_fixture/tools"
 for file in LICENSE README.md README_RU.md prepatcher.properties StarsectorPrepatcher.bat StarsectorPrepatcher.sh install-agent.ps1 uninstall-agent.ps1 profiles/aggressive.properties profiles/debug.properties profiles/safe.properties logs/README.txt scripts/common.sh; do
   printf 'player fixture\n' > "$release_fixture/$file"
@@ -35,7 +39,8 @@ fi
 mkdir "$fixture/extracted"
 (cd "$fixture/extracted" && jar xf "$release_fixture/.build/StarsectorPrepatcher-1.2.3.zip")
 (cd "$fixture/extracted/StarsectorPrepatcher" && sha256sum --check --quiet SHA256SUMS.txt)
-[[ "$(wc -l < "$fixture/extracted/StarsectorPrepatcher/SHA256SUMS.txt")" -eq 16 ]]
+[[ "$(wc -l < "$fixture/extracted/StarsectorPrepatcher/SHA256SUMS.txt")" -eq 21 ]]
+diff -r "$release_fixture/lib/windows" "$fixture/extracted/StarsectorPrepatcher/lib/windows"
 printf 'changed after build\n' >> "$release_fixture/agent/StarsectorPrepatcherAgent.jar"
 if bash "$release_fixture/release.sh" --dry-run > "$fixture/release-stale.log" 2>&1; then
   echo 'Release accepted stale checksums' >&2; exit 1

@@ -24,7 +24,12 @@ for game_jar in starfarer_obf.jar fs.common_obf.jar fs.sound_obf.jar starfarer.a
 done
 ZSTD="$MOD_ROOT/lib/zstd-jni-1.5.7-4-x64.jar"
 CP_AGENT="$ZSTD:$COMPILE_CORE/starfarer.api.jar:$COMPILE_CORE/starfarer_obf.jar:$COMPILE_CORE/fs.common_obf.jar:$COMPILE_CORE/fs.sound_obf.jar:$CORE/lwjgl.jar:$CORE/lwjgl_util.jar:$ASM_CORE:$ASM_TREE:$ASM_ANALYSIS:$ASM_COMMONS"
-find "$MOD_ROOT/source/agent" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_AGENT" -d "$BUILD/agent-raw-classes"
+# Compile mutually dependent sources together even when xargs would split the command.
+(
+  cd "$MOD_ROOT"
+  find source/agent -name '*.java' -print | LC_ALL=C sort | sed 's/^/"/;s/$/"/' > .build/agent-sources.args
+  javac -encoding UTF-8 --release 17 -cp "$CP_AGENT" -d "$BUILD/agent-raw-classes" @.build/agent-sources.args
+)
 find "$MOD_ROOT/source/bootstrap" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_BOOT" -d "$BUILD/bootstrap-classes"
 # Extract only runtime ASM, then relocate its classes and all agent references into
 # com.starsector.prepatcher.internal.asm with the build-only ASM Commons tool.
@@ -49,14 +54,14 @@ fi
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Agent' \
-  'Implementation-Version: 0.22.0' \
+  'Implementation-Version: 0.23.0' \
   'Premain-Class: com.starsector.prepatcher.agent.PrepatcherAgent' \
   'Can-Redefine-Classes: false' \
   'Can-Retransform-Classes: false' '' > "$BUILD/agent.mf"
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Bootstrap' \
-  'Implementation-Version: 0.22.0' '' > "$BUILD/bootstrap.mf"
+  'Implementation-Version: 0.23.0' '' > "$BUILD/bootstrap.mf"
 jar --create --file "$MOD_ROOT/agent/StarsectorPrepatcherAgent.jar" --manifest "$BUILD/agent.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/agent-classes" .
 jar --create --file "$MOD_ROOT/jars/StarsectorPrepatcherBootstrap.jar" --manifest "$BUILD/bootstrap.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/bootstrap-classes" .
 
@@ -77,6 +82,7 @@ REQUIRED_RUNTIME_PAYLOAD=(
   'com/fs/starfarer/api/StarsectorPrepatcherDistantContacts.class'
   'com/fs/starfarer/api/StarsectorPrepatcherPointUpdates.class'
   'com/fs/starfarer/api/StarsectorPrepatcherPointSleep.class'
+  'com/fs/starfarer/api/StarsectorPrepatcherAudio.class'
   'com/fs/starfarer/api/StarsectorPrepatcherSaveStreams.class'
   'com/fs/starfarer/api/StarsectorPrepatcherPointGroups.class'
   'com/fs/starfarer/api/StarsectorPrepatcherCursorRadar.class'
@@ -90,7 +96,7 @@ for payload_entry in "${REQUIRED_RUNTIME_PAYLOAD[@]}"; do
     exit 1
   fi
 done
-EXPECTED_RUNTIME_PAYLOAD_COUNT=143
+EXPECTED_RUNTIME_PAYLOAD_COUNT=144
 runtime_payload_count="$(grep -Ec '^com/fs/starfarer/api/StarsectorPrepatcher[^/]*\.class$' "$AGENT_ENTRIES" || true)"
 if [[ "$runtime_payload_count" -ne "$EXPECTED_RUNTIME_PAYLOAD_COUNT" ]]; then
   echo "Target-loader runtime payload inventory changed: expected $EXPECTED_RUNTIME_PAYLOAD_COUNT class entries, found $runtime_payload_count." >&2

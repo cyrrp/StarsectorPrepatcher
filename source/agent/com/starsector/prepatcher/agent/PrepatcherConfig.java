@@ -11,6 +11,7 @@ public final class PrepatcherConfig {
   private final Properties properties = new Properties();
 
   public final boolean enabled;
+  public final boolean followDefaultAudioDevice;
   public final boolean mapRenderStuff;
   public final boolean mapHitTest;
   public final boolean labelSpatialCandidates;
@@ -175,6 +176,9 @@ public final class PrepatcherConfig {
   private PrepatcherConfig(Properties p) {
     properties.putAll(p);
     enabled = bool("enabled", true);
+    followDefaultAudioDevice = bool("patch.followDefaultAudioDevice", true)
+        && System.getProperty("os.name", "").startsWith("Windows")
+        && "amd64".equalsIgnoreCase(System.getProperty("os.arch"));
     mapRenderStuff = bool("patch.mapRenderStuff", true);
     mapHitTest = bool("patch.mapHitTest", true);
     labelSpatialCandidates = bool("patch.labelSpatialCandidates", true);

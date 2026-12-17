@@ -12,13 +12,32 @@
   и их файлы `.zip.sha256`.
 - В ZIP входят два JAR, метаданные, настройки, профили, лицензия, оба README, инструкция в logs,
   скрипты установки и запуска с общей библиотекой. Манифест архива покрывает все файлы, кроме себя.
-  Меню Windows предлагает установку, удаление и справку. Исходники, тесты, инструменты разработки,
+  В `lib/windows` входят обе звуковые DLL, лицензии и исходники OpenAL Soft.
+  Меню Windows предлагает установку, удаление и справку. Исходники мода, тесты, инструменты разработки,
   их зависимости, внутренние документы и демонстрационные материалы остаются в репозитории.
 - `bash scripts/test-release.sh` проверяет состав, контрольные суммы распакованных файлов и отказ
   при изменении файла после хеширования. Его также запускает `bash scripts/test-shell.sh`.
 - При жалобе на антивирус сохраните оригинал и хеши, сравните результаты для ZIP и отдельных
   файлов, проверьте итоговый архив. В отчёте выпуска укажите даты, набор движков и пробелы
   в данных Defender.
+
+## Проверка смены устройства вывода
+
+- Для `patch.followDefaultAudioDevice` тест `FollowDefaultAudioDeviceTest` в `tools/Verify.java`
+  проверяет LWJGL игры и при наличии Mikohime, повторное применение, повреждённые внедрения,
+  чужой загрузчик и отключение. На Linux проверить неизменность класса.
+- В x64 Developer PowerShell с JDK в `JAVA_HOME` запустить
+  `source/native/windows/build.ps1 -Test` перед сборкой агента. На машине с двумя выходами
+  требовать фактического перехода на второй и возврата по тестовому событию, тот же контекст,
+  источник в состоянии воспроизведения и тот же буфер. Имитировать успешное открытие
+  без подключения и отказ следующей попытки. В обоих случаях ждать повтора, затем проверить
+  восстановление без нового события. При отсутствии второго выхода тест завершается кодом 2.
+- В отдельной копии на Java 17, Java 27 и с Faster Rendering проверить два цикла создания
+  и уничтожения звука без оставшихся потоков. Отключить ключ, затем отдельно убрать DLL мода
+  до запуска и проверить штатный звук. При отключённом звуке в лаунчере монитор не нужен.
+- В игре на Windows менять вывод во время музыки и боя, отключить и вернуть Bluetooth,
+  временно оставить систему без выхода. Проверить продолжение музыки, эффекты и регулировку
+  громкости после возврата устройства, перезагрузки сохранения и выхода в меню.
 
 ## Windows installer gate
 
@@ -380,7 +399,7 @@ JARs for ordering checks and a real javaagent process for final transformer-stat
 bytecode instead of maintaining a duplicate list of Cargo or market-open cases. Every exact-target
 transformer must expose `TARGET`, `TARGET_CLASSES` and, where applicable,
 `OPTIONAL_TARGET_CLASSES`; its complete target universe must equal the inventory consumed by the
-startup loaded-class audit. Presentation targets and the open-ended mod call-site observer require
+startup loaded-class audit. LWJGL audio, presentation targets and the open-ended mod call-site observer require
 explicit special policies. The test defines one already-loaded synthetic class for every declared
 target and verifies rejection in the runtime loader, non-rejection when the feature target is absent,
 and non-rejection of an unrelated-loader copy. Adding a transformer without an audit entry or an

@@ -28,7 +28,7 @@ import com.starsector.prepatcher.agent.uieconomy.VanillaDetachedCargoEconomyCont
 import com.starsector.prepatcher.agent.uieconomy.VanillaMarketOpenLocalizationContractTransformer;
 
 public final class PrepatcherAgent {
-  public static final String VERSION = "0.22.0";
+  public static final String VERSION = "0.23.0";
   private PrepatcherAgent() {}
 
   public static void premain(String agentArgs, Instrumentation instrumentation) {
@@ -90,10 +90,12 @@ public final class PrepatcherAgent {
       boolean marketOpenContextEnabled = config.marketScheduler || config.planetConditionMarketOpenNoGlobalEconomyStep
           || config.vanillaMarketOpenLocalization;
       boolean syntheticCargoUiEnabled = RoleBindings.available("ui.cargo") && (syntheticCargoEconomySkipEnabled || config.vanillaMarketOpenLocalization);
-      Set<String> startupAuditTargets = collectStartupAuditTargets(transformPlan, readOnlyUiEconomyPlan,
+      Set<String> startupAuditTargets = new LinkedHashSet<>(collectStartupAuditTargets(transformPlan, readOnlyUiEconomyPlan,
           marketOverviewMutationPlan, tradeMutationPlan, industryMutationPlan, config.uiMarketMutationRefresh,
           syntheticCargoEconomySkipEnabled, marketOpenContextEnabled, syntheticCargoUiEnabled,
-          config.vanillaMarketOpenLocalization, config.marketScheduler, config.aotdEconomyRestoreCoordination, false);
+          config.vanillaMarketOpenLocalization, config.marketScheduler, config.aotdEconomyRestoreCoordination, false));
+      // An existing audio context can keep playing without the optional device monitor.
+      boolean auditAudio = startupAuditTargets.remove(FollowDefaultAudioDevice.TARGET);
       FastForwardPresentationTransformer presentationPlan = new FastForwardPresentationTransformer(config);
       Class<?> loadedTarget =
           findLoadedTarget(instrumentation, startupAuditTargets, ClassLoader.getSystemClassLoader());
@@ -121,6 +123,11 @@ public final class PrepatcherAgent {
 
       boolean presentationMarkerLoaded =
           recordLoadedPresentationTargets(instrumentation, presentationPlan, runtimeLoader);
+      if (auditAudio
+          && findLoadedTarget(instrumentation, Set.of(FollowDefaultAudioDevice.TARGET), runtimeLoader) != null) {
+        StructuralPatchEnvelope.recordStatus(FollowDefaultAudioDevice.TARGET, "followDefaultAudioDevice", "SKIPPED_LOADED");
+        PrepatcherLog.warn("followDefaultAudioDevice: LWJGL AL already loaded, keeping existing audio");
+      }
 
       // Publish enabled-state diagnostics before exposing the one ordered pipeline.
       System.setProperty(AoTDEconomyRestoreCompletionTransformer.statusProperty(),

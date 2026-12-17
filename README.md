@@ -2,9 +2,9 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Current version: **0.22.0** for **Starsector 0.98.5a-RC10** (Windows/Linux).
+Current version: **0.23.0** for **Starsector 0.98.5a-RC10** (Windows/Linux).
 
-If you use **AoTD — Theory of Toolbox** on RC10, install and enable [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork) before launching. Prepatcher 0.22.0 requires this fork for its AoTD market optimizations.
+If you use **AoTD — Theory of Toolbox** on RC10, install and enable [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork) before launching. Prepatcher 0.23.0 requires this fork for its AoTD market optimizations.
 
 If you use Faster Rendering, install v1.0.8 with the merged `fr.jar`. Regenerate your Mikohime configuration after updating.
 
@@ -32,6 +32,10 @@ By default, the agent writes `campaign.xml` with Zstandard compression on Window
 4. Enable **StarsectorPrepatcher** in the launcher (recommended for patch status in the game log) and start the game.
 
 To remove: for Gaius's Mikohime with built-in integration, disable **StarsectorPrepatcher** in `Configure_Me.cmd` and regenerate the configuration before deleting the mod folder. For other launch paths, run `StarsectorPrepatcher.bat` and choose **Remove javaagent** (it backs up each changed file with a timestamp), or delete the `-javaagent` entry manually.
+
+On Windows x64 the game follows the default audio output. If you use another audio fix or
+want the original sound system, set `patch.followDefaultAudioDevice=false` in
+`prepatcher.properties` and restart the game.
 
 ## Linux installation
 
