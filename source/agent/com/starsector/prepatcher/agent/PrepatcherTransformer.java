@@ -208,7 +208,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
 
 
   public static final Set<String> OPTIONAL_TARGET_CLASSES =
-      Set.of(NEX_PUNITIVE_EXPEDITION_MANAGER, FollowDefaultAudioDevice.TARGET);
+      Set.of(NEX_PUNITIVE_EXPEDITION_MANAGER, FollowDefaultAudioDevice.TARGET, GraphicsLibPerSpriteNormalCache.TARGET);
 
   private final PrepatcherConfig config;
   final String starfieldTarget;
@@ -245,6 +245,12 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       ProtectionDomain protectionDomain, byte[] classfileBuffer) {
     if (!isTargetEnabled(className))
       return null;
+    if (runtimeLoader != null && GraphicsLibPerSpriteNormalCache.TARGET.equals(className)
+        && !GraphicsLibPerSpriteNormalCache.visible(loader, runtimeLoader)) {
+      StructuralPatchEnvelope.recordStatus(className, GraphicsLibPerSpriteNormalCache.ID, "SKIPPED_LOADER");
+      PrepatcherLog.warn("SKIPPED_LOADER " + className + ": GraphicsLib cannot see the game runtime");
+      return null;
+    }
     // Never emit a typed hook call unless caller and hook are owned by the
     // exact same loader; a mismatch would otherwise become a late
     // loader-constraint LinkageError at the first invocation.
@@ -274,6 +280,9 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
     StructuralPatchEnvelope.TransformState state =
         new StructuralPatchEnvelope.TransformState(className, classfileBuffer, presentationComposition);
     switch (className) {
+      case GraphicsLibPerSpriteNormalCache.TARGET ->
+        envelope.apply(state, GraphicsLibPerSpriteNormalCache.ID, config.graphicsLibPerSpriteNormalCache,
+            new GraphicsLibPerSpriteNormalCache());
       case FollowDefaultAudioDevice.TARGET ->
         envelope.apply(state, "followDefaultAudioDevice", config.followDefaultAudioDevice, new FollowDefaultAudioDevice());
       case H -> {
@@ -513,6 +522,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
 
   boolean isTargetEnabled(String className) {
     return switch (className) {
+      case GraphicsLibPerSpriteNormalCache.TARGET -> config.graphicsLibPerSpriteNormalCache;
       case FollowDefaultAudioDevice.TARGET -> config.followDefaultAudioDevice;
       case H -> RoleBindings.available("map.render") && (config.mapRenderStuff || config.labelSpatialCandidates
           || config.intelEntityIndex || config.systemNebulaCache || config.sampleCacheClearThrottle || config.gridLineCap);

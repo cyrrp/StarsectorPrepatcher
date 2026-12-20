@@ -93,6 +93,14 @@ public final class StartupAuditCoverageTest {
         PrepatcherAgent.findLoadedTarget(instrumentation(unrelatedNexTarget), auditedUniverse, runtimeParent) == null,
         "startup audit accepted an unrelated-loader Nex target");
 
+    String graphics = GraphicsLibPerSpriteNormalCache.TARGET;
+    Class<?> texture = nexChildLoader.define(graphics, minimalClass(graphics));
+    require(PrepatcherAgent.findLoadedTarget(instrumentation(texture), auditedUniverse, runtimeParent) == texture,
+        "startup audit missed GraphicsLib in the mod loader");
+    Class<?> foreign = unrelatedNexLoader.define(graphics, minimalClass(graphics));
+    require(PrepatcherAgent.findLoadedTarget(instrumentation(foreign), auditedUniverse, runtimeParent) == null,
+        "startup audit accepted an unrelated GraphicsLib copy");
+
     String sampleTarget = auditedUniverse.iterator().next();
     Class<?> sampleClass = targetLoader.loaded(sampleTarget);
     require(PrepatcherAgent.findLoadedTarget(instrumentation(sampleClass), Set.of(), targetLoader) == null,

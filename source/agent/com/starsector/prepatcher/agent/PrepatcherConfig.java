@@ -11,6 +11,7 @@ public final class PrepatcherConfig {
   private final Properties properties = new Properties();
 
   public final boolean enabled;
+  public final boolean graphicsLibPerSpriteNormalCache;
   public final boolean followDefaultAudioDevice;
   public final boolean mapRenderStuff;
   public final boolean mapHitTest;
@@ -176,6 +177,7 @@ public final class PrepatcherConfig {
   private PrepatcherConfig(Properties p) {
     properties.putAll(p);
     enabled = bool("enabled", true);
+    graphicsLibPerSpriteNormalCache = bool("patch.graphicsLibPerSpriteNormalCache", true);
     followDefaultAudioDevice = bool("patch.followDefaultAudioDevice", true)
         && System.getProperty("os.name", "").startsWith("Windows")
         && "amd64".equalsIgnoreCase(System.getProperty("os.arch"));

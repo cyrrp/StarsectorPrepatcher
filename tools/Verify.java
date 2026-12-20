@@ -27,6 +27,8 @@ class Verify {
         COMPATIBILITY_JAVA   Java 27+ executable (otherwise game jdk-* or current Java 27+)
         FR_JAR               Merged Faster Rendering agent (default: fr.jar in core)
         AOTD_TOOLBOX_JAR     Optional maintained AoTD toolbox fork
+        GRAPHICSLIB_JAR      GraphicsLib Graphics.jar (defaults to the installed mod)
+        GRAPHICSLIB_ALT_JAR  Optional second Graphics.jar for cross-version checks
         NEX_JAR              Optional Nexerelin core (also accepts NEXERELIN_JAR)
         PREPATCHER_ARGS      Installed Linux Mikohime/FR argument file (default: core/Miko_Simple.txt)
         Reports: .build/reports
@@ -242,6 +244,12 @@ class Verify {
         test(new Jvm(reference, cp(tests, agent)), "save-streams.txt", R + "SaveStreamsTest");
         test(platformVm, prefix + "control-plane-isolation.txt", A + "ControlPlaneIsolationTest");
         test(platformVm, prefix + "platform-isolation.txt", A + "PlatformNamespaceIsolationTest");
+        Path graphics = optional(game.resolve("mods/GraphicsLib/jars/Graphics.jar"), "GRAPHICSLIB_JAR");
+        Path alternate = env("GRAPHICSLIB_ALT_JAR");
+        if (graphics != null || alternate != null)
+            test(nativeTests.with(ALL), "graphicslib-normal-cache.txt", A + "GraphicsLibPerSpriteNormalCacheTest",
+                    isolated("graphicslib-off"), graphics, alternate);
+        else skip("graphicslib-normal-cache.txt", "GraphicsLib absent");
         Path mikoLwjgl = game.resolve("mikohime/lwjgl.jar");
         test(nativeTests, prefix + "default-audio-device.txt", A + "FollowDefaultAudioDeviceTest", nativeCore.resolve("lwjgl.jar"));
         if (Files.isRegularFile(mikoLwjgl))

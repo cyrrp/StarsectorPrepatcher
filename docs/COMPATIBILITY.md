@@ -15,7 +15,7 @@ hyperspace-патчи из `starfarer.api.jar` и `starfarer_obf.jar`, неза�
 
 ## Classloader-архитектура и Faster Rendering
 
-Prepatcher 0.23.0 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
+Prepatcher 0.24.0 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
 
 - `JAVA17_STANDARD` uses normal instrumentation on Java 17–26.
 - `JAVA27_STANDARD` covers vanilla Java 27+, including Java 28. Before patch matching it repairs illegal dotted obfuscator member names in game classes. The replacement preserves UTF-8 length and declaration/reference agreement.
@@ -68,6 +68,26 @@ target, который вызывает typed runtime, loader должен бы�
 `LinkageError` и делает несовместимость видимой.
 
 В `sound.Sound` патч `patch.startupLogAggregation` удаляет сопоставленный pure-INFO блок inline. Для этого участка достаточно structural marker и точного числа sites. В поставляемых профилях патч отключён.
+
+## Карты нормалей GraphicsLib
+
+[Проверка карт нормалей](PATCHES.md#карты-нормалей-graphicslib) входит в `structural plan`
+после fast-forward presentation и перед read-only UI economy. У необязательной цели
+`org/dark/shaders/util/TextureData` нет пересечения с другими патчами. При ранней загрузке
+действует общая проверка уже загруженных целей, включая дочерний загрузчик мода.
+
+Вызовы `StarsectorPrepatcherNormalCache` используют только типы JDK в дескрипторах.
+Загрузчик игры или его потомок должен видеть и этот класс, и `Global` именно из загрузчика
+игры. При подмене или недоступности любого из них класс остаётся без изменений
+(`SKIPPED_LOADER`). Агент не загружает GraphicsLib для поиска цели.
+
+Оба обхода, запись общего хеша, статические поля, аргументы пути, переход к исходному
+спрайту, загрузки по тому же пути, получатель и файл вызова записи PNG проверяются вместе.
+Для `ALREADY_APPLIED` требуются маркер, все четыре вызова на своих местах, отсутствие
+старого чтения флага и получение логического результата записи. При неоднозначности или
+частичной правке весь план получает `SKIPPED_STRUCTURAL`. Различия других методов и хеши
+JAR на выбор не влияют. Ошибка чтения отпечатка исключает попадание, ошибка сохранения
+индекса не прерывает загрузку текстур.
 
 ## Звук на Windows
 
@@ -915,7 +935,7 @@ final schema and marker fields. On repeat, the bridge verifies the direct calls,
 and return instructions in each rewritten method. The generated code reads `FORK_VERSION` with `GETSTATIC`.
 Its value is diagnostic only. Changing it alone neither blocks registration nor makes an
 incompatible bridge eligible. For the game and fork builds under test, see the
-[0.23.0 release report](releases/0.23.0.md).
+[0.24.0 release report](releases/0.24.0.md).
 
 | Owner in `data.kaysaar.aotd.tot.compat` | Required public static final fields |
 |---|---|
