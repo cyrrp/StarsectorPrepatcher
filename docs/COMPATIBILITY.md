@@ -15,7 +15,12 @@ hyperspace-патчи из `starfarer.api.jar` и `starfarer_obf.jar`, неза�
 
 ## Classloader-архитектура и Faster Rendering
 
-Prepatcher 0.24.1 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
+Prepatcher 0.24.2 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
+
+The build adapts the agent's private ASM reader to accept the JVM preview minor version
+for the highest class file major version that ASM already accepts. The reader preserves the
+preview flag. This does not enable preview features in the JVM or add support for new bytecode
+structures. The build stops for review if ASM changes the expected version check.
 
 - `JAVA17_STANDARD` uses normal instrumentation on Java 17–26.
 - `JAVA27_STANDARD` covers vanilla Java 27+, including Java 28. Before patch matching it repairs illegal dotted obfuscator member names in game classes. The replacement preserves UTF-8 length and declaration/reference agreement.
@@ -935,7 +940,7 @@ final schema and marker fields. On repeat, the bridge verifies the direct calls,
 and return instructions in each rewritten method. The generated code reads `FORK_VERSION` with `GETSTATIC`.
 Its value is diagnostic only. Changing it alone neither blocks registration nor makes an
 incompatible bridge eligible. For the game and fork builds under test, see the
-[0.24.1 release report](releases/0.24.1.md).
+[0.24.2 release report](releases/0.24.2.md).
 
 | Owner in `data.kaysaar.aotd.tot.compat` | Required public static final fields |
 |---|---|

@@ -233,6 +233,7 @@ class Verify {
 
     void verify(List<String> overrides) throws Exception {
         syntax();
+        run(root, "bundled-asm.txt", args(jdk.resolve(executable("java")), "-cp", agent, "tools/VerifyAsm.java"));
         prepare();
         System.out.printf("native=%s compile=%s Java17=%s Java27+=%s FR=%s AoTD=%s Nex=%s%n",
                 nativeCore, core, reference, modern, fr, aotd, nex);

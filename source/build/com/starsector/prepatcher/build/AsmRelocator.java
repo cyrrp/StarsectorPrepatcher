@@ -28,6 +28,7 @@ public final class AsmRelocator {
     for (int index = 1; index < args.length; index++) {
       relocateTree(Path.of(args[index]), output);
     }
+    AsmPreview.patch(output.resolve(PRIVATE_ASM + "/ClassReader.class"));
   }
 
   private static void relocateTree(Path input, Path output) throws IOException {
