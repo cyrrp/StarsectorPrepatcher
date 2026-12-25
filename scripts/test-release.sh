@@ -26,7 +26,8 @@ done
 printf 'developer fixture\n' > "$release_fixture/build-agent.ps1"
 printf 'verifier fixture\n' > "$release_fixture/tools/Verify.java"
 printf 'source fixture\n' > "$release_fixture/source/Test.java"
-(cd "$release_fixture" && find . -type f ! -path './.build/*' ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum --text > SHA256SUMS.txt)
+(cd "$release_fixture" && find . -type f ! -path './.build/*' ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum --text) > "$fixture/checksums"
+mv "$fixture/checksums" "$release_fixture/SHA256SUMS.txt"
 bash "$release_fixture/release.sh" --dry-run > "$fixture/release-valid.log" 2>&1 \
   || { cat "$fixture/release-valid.log" >&2; exit 1; }
 [[ -s "$release_fixture/.build/StarsectorPrepatcher-1.2.3.zip" ]]

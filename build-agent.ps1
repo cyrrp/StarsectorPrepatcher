@@ -34,10 +34,10 @@ New-Item -ItemType Directory -Force $agentRawClasses, $asmRawClasses, $agentClas
 $agentSources = Get-ChildItem -Recurse -Filter *.java (Join-Path $modRoot 'source\agent') | ForEach-Object FullName
 $buildSources = Get-ChildItem -Recurse -Filter *.java (Join-Path $modRoot 'source\build') | ForEach-Object FullName
 $bootstrapSources = Get-ChildItem -Recurse -Filter *.java (Join-Path $modRoot 'source\bootstrap') | ForEach-Object FullName
-$asmCore = Join-Path $modRoot 'lib\asm-9.10.1.jar'
-$asmTree = Join-Path $modRoot 'lib\asm-tree-9.10.1.jar'
-$asmAnalysis = Join-Path $modRoot 'lib\asm-analysis-9.10.1.jar'
-$asmCommons = Join-Path $modRoot 'lib\asm-commons-9.10.1.jar'
+$asmCore = Join-Path $modRoot 'lib\asm-9.11.1.jar'
+$asmTree = Join-Path $modRoot 'lib\asm-tree-9.11.1.jar'
+$asmAnalysis = Join-Path $modRoot 'lib\asm-analysis-9.11.1.jar'
+$asmCommons = Join-Path $modRoot 'lib\asm-commons-9.11.1.jar'
 $buildCp = @($asmCore,$asmCommons,$asmTree,$asmAnalysis) -join ';'
 $agentSource = Join-Path $modRoot 'source/agent'
 $bindingsSource = Join-Path $agentSource 'com/starsector/prepatcher/agent/RoleBindings.java'
@@ -66,7 +66,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Bootstrap compilation failed.' }
 
 # Extract only the runtime ASM components. A build-only ASM Commons pass then moves
 # every ASM class and every agent reference into the private Prepatcher namespace.
-foreach ($asmJarName in @('asm-9.10.1.jar','asm-tree-9.10.1.jar','asm-analysis-9.10.1.jar','asm-commons-9.10.1.jar')) {
+foreach ($asmJarName in @('asm-9.11.1.jar','asm-tree-9.11.1.jar','asm-analysis-9.11.1.jar','asm-commons-9.11.1.jar')) {
     $asmJarPath = Join-Path $modRoot "lib\$asmJarName"
     if (-not (Test-Path -LiteralPath $asmJarPath -PathType Leaf)) {
         throw "Required ASM library is missing: $asmJarPath"
@@ -99,8 +99,8 @@ foreach ($classFile in Get-ChildItem -LiteralPath $agentClasses -Filter *.class 
 }
 $agentManifest = Join-Path $build 'agent.mf'
 $bootstrapManifest = Join-Path $build 'bootstrap.mf'
-[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.24.0`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
-[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.24.0`n`n", $utf8)
+[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.24.1`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
+[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.24.1`n`n", $utf8)
 $agentJar = Join-Path $modRoot 'agent\StarsectorPrepatcherAgent.jar'
 & jar --create --file $agentJar --manifest $agentManifest --date=2026-01-01T00:00:00Z -C $agentClasses .
 if ($LASTEXITCODE -ne 0) { throw 'Agent JAR creation failed.' }

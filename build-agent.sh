@@ -7,10 +7,10 @@ for directory in agent-raw-classes asm-raw-classes agent-classes build-classes b
   clean_build_directory "$directory"
 done
 mkdir -p "$BUILD/agent-raw-classes" "$BUILD/asm-raw-classes" "$BUILD/agent-classes" "$BUILD/build-classes" "$BUILD/bootstrap-classes" "$MOD_ROOT/agent" "$MOD_ROOT/jars"
-ASM_CORE="$MOD_ROOT/lib/asm-9.10.1.jar"
-ASM_TREE="$MOD_ROOT/lib/asm-tree-9.10.1.jar"
-ASM_ANALYSIS="$MOD_ROOT/lib/asm-analysis-9.10.1.jar"
-ASM_COMMONS="$MOD_ROOT/lib/asm-commons-9.10.1.jar"
+ASM_CORE="$MOD_ROOT/lib/asm-9.11.1.jar"
+ASM_TREE="$MOD_ROOT/lib/asm-tree-9.11.1.jar"
+ASM_ANALYSIS="$MOD_ROOT/lib/asm-analysis-9.11.1.jar"
+ASM_COMMONS="$MOD_ROOT/lib/asm-commons-9.11.1.jar"
 CP_BUILD="$ASM_CORE:$ASM_COMMONS:$ASM_TREE:$ASM_ANALYSIS"
 CP_BOOT="$CORE/starfarer.api.jar:$CORE/starfarer_obf.jar:$CORE/log4j-1.2.9.jar"
 RESOLVER="com.starsector.prepatcher.agent.RoleBindings"
@@ -33,7 +33,7 @@ CP_AGENT="$ZSTD:$COMPILE_CORE/starfarer.api.jar:$COMPILE_CORE/starfarer_obf.jar:
 find "$MOD_ROOT/source/bootstrap" -name '*.java' -print0 | xargs -0 javac -encoding UTF-8 --release 17 -cp "$CP_BOOT" -d "$BUILD/bootstrap-classes"
 # Extract only runtime ASM, then relocate its classes and all agent references into
 # com.starsector.prepatcher.internal.asm with the build-only ASM Commons tool.
-for asm_jar in asm-9.10.1.jar asm-tree-9.10.1.jar asm-analysis-9.10.1.jar asm-commons-9.10.1.jar; do
+for asm_jar in asm-9.11.1.jar asm-tree-9.11.1.jar asm-analysis-9.11.1.jar asm-commons-9.11.1.jar; do
   asm_path="$MOD_ROOT/lib/$asm_jar"
   if [[ ! -f "$asm_path" ]]; then
     echo "Required ASM library is missing: $asm_path" >&2
@@ -54,14 +54,14 @@ fi
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Agent' \
-  'Implementation-Version: 0.24.0' \
+  'Implementation-Version: 0.24.1' \
   'Premain-Class: com.starsector.prepatcher.agent.PrepatcherAgent' \
   'Can-Redefine-Classes: false' \
   'Can-Retransform-Classes: false' '' > "$BUILD/agent.mf"
 printf '%s\n' \
   'Manifest-Version: 1.0' \
   'Implementation-Title: StarsectorPrepatcher Bootstrap' \
-  'Implementation-Version: 0.24.0' '' > "$BUILD/bootstrap.mf"
+  'Implementation-Version: 0.24.1' '' > "$BUILD/bootstrap.mf"
 jar --create --file "$MOD_ROOT/agent/StarsectorPrepatcherAgent.jar" --manifest "$BUILD/agent.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/agent-classes" .
 jar --create --file "$MOD_ROOT/jars/StarsectorPrepatcherBootstrap.jar" --manifest "$BUILD/bootstrap.mf" --date=2026-01-01T00:00:00Z -C "$BUILD/bootstrap-classes" .
 
