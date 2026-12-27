@@ -15,7 +15,7 @@ hyperspace-патчи из `starfarer.api.jar` и `starfarer_obf.jar`, неза�
 
 ## Classloader-архитектура и Faster Rendering
 
-Prepatcher 0.24.2 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
+Prepatcher 0.24.3 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
 
 The build adapts the agent's private ASM reader to accept the JVM preview minor version
 for the highest class file major version that ASM already accepts. The reader preserves the
@@ -103,9 +103,12 @@ LWJGL проверяется отдельно от обязательных иг
 трансформация не выполняется. Все три вызова проверяются вместе. На Linux и при выключенном
 ключе класс не переписывается и DLL не загружаются.
 
-При создании звука агент использует `lib/windows/FollowDefaultAudioDevice.dll` и переименованную
-Win64-библиотеку `soft_oal.dll` из [OpenAL Soft](https://github.com/kcat/openal-soft/releases/tag/1.25.2)
-под именем `StarsectorPrepatcherOpenAL.dll`. Лицензии и исходники OpenAL Soft лежат рядом.
+При создании звука агент использует `lib/windows/FollowDefaultAudioDevice.dll` и собственную
+сборку [OpenAL Soft 1.25.2](https://github.com/kcat/openal-soft/releases/tag/1.25.2)
+под именем `StarsectorPrepatcherOpenAL.dll`. Она содержит [изменения стереомикшера](PATCHES.md#смена-устройства-вывода).
+Лицензии и архив изменённых исходников `openal-soft-1.25.2.tar.gz` лежат рядом с DLL.
+В архив входят описание изменений `STARSECTOR.txt`, применённый патч и сценарий сборки
+`build-starsector.sh` для MinGW-w64.
 Проверяются функции и поддержка уведомлений, версия игры и хеши DLL не участвуют в выборе.
 При недоступной библиотеке или отсутствии поддержки сохраняется исходный поиск LWJGL.
 После неудачной попытки открыть устройство остаются штатные кандидаты. При активном патче
@@ -940,7 +943,7 @@ final schema and marker fields. On repeat, the bridge verifies the direct calls,
 and return instructions in each rewritten method. The generated code reads `FORK_VERSION` with `GETSTATIC`.
 Its value is diagnostic only. Changing it alone neither blocks registration nor makes an
 incompatible bridge eligible. For the game and fork builds under test, see the
-[0.24.2 release report](releases/0.24.2.md).
+[0.24.3 release report](releases/0.24.3.md).
 
 | Owner in `data.kaysaar.aotd.tot.compat` | Required public static final fields |
 |---|---|

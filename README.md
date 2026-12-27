@@ -2,9 +2,9 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Current version: **0.24.2** for **Starsector 0.98.5a-RC10** (Windows/Linux).
+Current version: **0.24.3** for **Starsector 0.98.5a-RC10** (Windows/Linux).
 
-If you use **AoTD — Theory of Toolbox** on RC10, install and enable [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork) before launching. Prepatcher 0.24.2 requires this fork for its AoTD market optimizations.
+If you use **AoTD — Theory of Toolbox** on RC10, install and enable [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork) before launching. Prepatcher 0.24.3 requires this fork for its AoTD market optimizations.
 
 If you use Faster Rendering, install v1.0.8 with the merged `fr.jar`. Regenerate your Mikohime configuration after updating.
 
@@ -33,9 +33,14 @@ By default, the agent writes `campaign.xml` with Zstandard compression on Window
 
 To remove: for Gaius's Mikohime with built-in integration, disable **StarsectorPrepatcher** in `Configure_Me.cmd` and regenerate the configuration before deleting the mod folder. For other launch paths, run `StarsectorPrepatcher.bat` and choose **Remove javaagent** (it backs up each changed file with a timestamp), or delete the `-javaagent` entry manually.
 
-On Windows x64 the game follows the default audio output. If you use another audio fix or
-want the original sound system, set `patch.followDefaultAudioDevice=false` in
-`prepatcher.properties` and restart the game.
+On Windows x64 the game follows the default audio output and uses standard stereo for
+headphones by default. Keep the entire `lib/windows` folder when updating. Leave the game
+and Mikohime audio libraries in place. The modified OpenAL Soft library, its license and
+its source archive are in `lib/windows`.
+
+If you disabled audio switching because the sound changed, set `patch.followDefaultAudioDevice=true`
+in `prepatcher.properties` and restart the game. To use another audio patch or let the launcher
+choose the library, set it to `false` and restart.
 
 ## Linux installation
 
