@@ -24,7 +24,7 @@ structures. The build stops for review if ASM changes the expected version check
 
 - `JAVA17_STANDARD` uses normal instrumentation on Java 17–26.
 - `JAVA27_STANDARD` covers vanilla Java 27+, including Java 28. Before patch matching it repairs illegal dotted obfuscator member names in game classes. The replacement preserves UTF-8 length and declaration/reference agreement.
-- `FR_AGENT_CHAIN` consumes the bytes repaired by Faster Rendering. Load one merged FR agent with `Premain-Class: com.genir.renderer.agent.Agent` before Prepatcher. Both the v1.0.8 route and the 1.0.10-cyrrp route use this probe. A temporary observer checks a synthetic declaration, its self-call and the defined method bodies.
+- `FR_AGENT_CHAIN` consumes the bytes repaired by Faster Rendering. Load one merged FR agent with `Premain-Class: com.genir.renderer.agent.Agent` before Prepatcher. Both the v1.0.8 route and the v1.1.0 route use this probe. A temporary observer checks a synthetic declaration, its self-call and the defined method bodies.
 
 On Java 27+ Prepatcher checks the effective agent arguments and requires its own agent to be last. An unchanged probe with no active FR selects vanilla. An unsafe mutation, failed configured FR probe, orphaned FR runtime or ambiguous agent configuration aborts startup with `fatal-incompatible-java-route`. The chosen profile and probe outcome are published in `starsector.prepatcher.javaCompatibilityProfile` and `starsector.prepatcher.javaCompatibilityProbe`.
 
