@@ -30,7 +30,7 @@ import com.starsector.prepatcher.agent.uieconomy.VanillaDetachedCargoEconomyCont
 import com.starsector.prepatcher.agent.uieconomy.VanillaMarketOpenLocalizationContractTransformer;
 
 public final class PrepatcherAgent {
-  public static final String VERSION = "0.25.0";
+  public static final String VERSION = "0.25.1";
   private PrepatcherAgent() {}
 
   public static void premain(String agentArgs, Instrumentation instrumentation) {

@@ -15,7 +15,7 @@ hyperspace-патчи из `starfarer.api.jar` и `starfarer_obf.jar`, неза�
 
 ## Classloader-архитектура и Faster Rendering
 
-Prepatcher 0.25.0 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
+Prepatcher 0.25.1 targets Starsector 0.98.5a-RC10 on Windows and Linux. The agent manifest declares `Can-Retransform-Classes: false`. Selection occurs before game targets load.
 
 The build adapts the agent's private ASM reader to accept the JVM preview minor version
 for the highest class file major version that ASM already accepts. The reader preserves the
@@ -24,7 +24,7 @@ structures. The build stops for review if ASM changes the expected version check
 
 - `JAVA17_STANDARD` uses normal instrumentation on Java 17–26.
 - `JAVA27_STANDARD` covers vanilla Java 27+, including Java 28. Before patch matching it repairs illegal dotted obfuscator member names in game classes. The replacement preserves UTF-8 length and declaration/reference agreement.
-- `FR_AGENT_CHAIN` consumes the bytes repaired by Faster Rendering. Load one merged FR agent with `Premain-Class: com.genir.renderer.agent.Agent` before Prepatcher. Both the v1.0.8 route and the v1.1.0 route use this probe. A temporary observer checks a synthetic declaration, its self-call and the defined method bodies.
+- `FR_AGENT_CHAIN` consumes the bytes repaired by Faster Rendering. Load one merged FR agent with `Premain-Class: com.genir.renderer.agent.Agent` before Prepatcher. Versions v1.0.8, v1.1.0 and v1.1.1 use this probe. A temporary observer checks a synthetic declaration, its self-call and the defined method bodies.
 
 On Java 27+ Prepatcher checks the effective agent arguments and requires its own agent to be last. An unchanged probe with no active FR selects vanilla. An unsafe mutation, failed configured FR probe, orphaned FR runtime or ambiguous agent configuration aborts startup with `fatal-incompatible-java-route`. The chosen profile and probe outcome are published in `starsector.prepatcher.javaCompatibilityProfile` and `starsector.prepatcher.javaCompatibilityProbe`.
 
@@ -322,6 +322,15 @@ Native game/runtime validation remains separate from this build-time representat
 не должно быть пути к его изменению до создания новой строки. Любое несовпадение
 оставляет метод без изменений с `SKIPPED_STRUCTURAL`. Повторная проверка требует
 единственного вызова помощника с исходным массивом и отсутствия прежнего форматирования.
+
+При замене загрузчика CSV агентом FR проверка читает полученный от него класс.
+Входной метод передаёт исходный текст и флаг диагностики в `parseCSV(String, boolean)`,
+возвращающий `CSVLoader$CSVData`, и добавляет результат `csvRow(List, List)` в массив.
+Вход и сборка строки не должны форматировать объект. Единственный вызов
+`JSONObject.toString(2)` в парсере должен передавать результат прямо в сообщение
+`last added row` и далее в выбрасываемое `JSONException`. При выполнении этих условий
+`NOT_NEEDED` сохраняет байткод FR без маркера Prepatcher. Проверка повторяется
+после следующих преобразований класса. Несовпадение даёт `SKIPPED_STRUCTURAL`.
 
 [Поиск при сборке данных](PATCHES.md#поиск-при-сборке-данных) использует отдельные
 участки загрузчиков. Для `Rules` порядок применения — `startupLogAggregation`,
@@ -1095,7 +1104,7 @@ final schema and marker fields. On repeat, the bridge verifies the direct calls,
 and return instructions in each rewritten method. The generated code reads `FORK_VERSION` with `GETSTATIC`.
 Its value is diagnostic only. Changing it alone neither blocks registration nor makes an
 incompatible bridge eligible. For the game and fork builds under test, see the
-[0.25.0 release report](releases/0.25.0.md).
+[0.25.1 release report](releases/0.25.1.md).
 
 | Owner in `data.kaysaar.aotd.tot.compat` | Required public static final fields |
 |---|---|

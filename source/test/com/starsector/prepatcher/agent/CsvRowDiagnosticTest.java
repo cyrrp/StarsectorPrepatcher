@@ -31,6 +31,12 @@ public final class CsvRowDiagnosticTest {
         if (off.transform(null, target, null, null, raw) != null) throw new AssertionError("disabled");
         Files.writeString(config, "patch.csvRowDiagnostic=true\n");
         var on = new PrepatcherTransformer(PrepatcherConfig.load(config), null, null);
+        if (args.length == 2) {
+          byte[] fr = Files.readAllBytes(java.nio.file.Path.of(args[1]));
+          if (off.transform(null, target, null, null, fr) != null) throw new AssertionError("disabled FR");
+          fastRendering(jar, target, on, raw, fr);
+          return;
+        }
         var changed = apply(on, target, raw, "APPLIED");
         verifyClass(changed);
         apply(on, target, changed, "ALREADY_APPLIED");
@@ -47,6 +53,43 @@ public final class CsvRowDiagnosticTest {
       }
       System.out.println("OK CSV " + target + ", 2008 comparisons and 20 structural refusals");
     }
+  }
+
+  private static void fastRendering(JarFile jar, String target, PrepatcherTransformer on,
+      byte[] raw, byte[] input) throws Exception {
+    boolean split = readClass(input).methods.stream().anyMatch(m -> m.name.equals("parseCSV"));
+    byte[] output = apply(on, target, input, split ? "NOT_NEEDED" : "APPLIED");
+    compare(parser(jar, target, raw), parser(jar, target, output == null ? input : output));
+    if (split) {
+      for (int i = 0; i < 4; i++) {
+        var node = readClass(input);
+        var load = node.methods.stream().filter(m -> m.desc.equals(DESC)).findFirst().orElseThrow();
+        var parse = node.methods.stream().filter(m -> m.name.equals("parseCSV")).findFirst().orElseThrow();
+        var format = calls(parse, INVOKEVIRTUAL, "org/json/JSONObject", "toString", null).get(0);
+        switch (i) {
+          case 0 -> load.instructions.set(previousMeaningful(calls(load, INVOKESTATIC, target, "parseCSV", null).get(0)),
+              new InsnNode(ICONST_0));
+          case 1 -> parse.instructions.set(previousMeaningful(format), new InsnNode(ICONST_1));
+          case 2 -> ((InvokeDynamicInsnNode) nextMeaningful(format)).bsmArgs[0] = "\001 missing \001";
+          case 3 -> {
+            var row = node.methods.stream().filter(m -> m.name.equals("csvRow")).findFirst().orElseThrow();
+            var eager = new InsnList();
+            eager.add(new InsnNode(DUP));
+            eager.add(new InsnNode(ICONST_2));
+            eager.add(format.clone(null));
+            eager.add(new InsnNode(POP));
+            row.instructions.insertBefore(meaningfulInstructions(row).stream()
+                .filter(n -> n.getOpcode() == ARETURN).findFirst().orElseThrow(), eager);
+          }
+        }
+        var writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        node.accept(writer);
+        byte[] altered = writer.toByteArray();
+        parser(jar, target, altered);
+        apply(on, target, altered, "SKIPPED_STRUCTURAL");
+      }
+    }
+    System.out.println("OK CSV with Fast Rendering " + target + ", 2008 comparisons, split=" + split);
   }
 
   private static byte[] apply(PrepatcherTransformer t, String target, byte[] input, String expected) {

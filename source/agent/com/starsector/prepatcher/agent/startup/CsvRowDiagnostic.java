@@ -13,10 +13,15 @@ public final class CsvRowDiagnostic implements StructuredPatch<CsvRowDiagnostic.
   private static final String SB = "java/lang/StringBuilder", APPEND = "(Ljava/lang/String;)Ljava/lang/StringBuilder;";
   private static final String LAST = "csvLastRow", DESC = "(Lorg/json/JSONArray;)Ljava/lang/String;";
   private static final String MARK = "], last added row:\n";
+  private static final String LOAD = "(Ljava/lang/String;)Lorg/json/JSONArray;";
+  private static final String FR_PARSE = "(Ljava/lang/String;Z)Lcom/genir/renderer/overrides/loading/CSVLoader$CSVData;";
+  private static final String FR_ROW = "(Ljava/util/List;Ljava/util/List;)Lorg/json/JSONObject;";
   record Plan(MethodNode method, AbstractInsnNode eager, AbstractInsnNode use) {}
 
   @Override public Match<Plan> match(ClassNode node) {
-    var m = only(node.methods.stream().filter(x -> x.desc.equals("(Ljava/lang/String;)Lorg/json/JSONArray;")
+    var parser = optionalMethod(node, "parseCSV", FR_PARSE);
+    if (parser != null) return fastRendering(node, parser);
+    var m = only(node.methods.stream().filter(x -> x.desc.equals(LOAD)
         && (x.access & ACC_STATIC) != 0 && countStringConstants(x, MARK) != 0).toList(), L);
     var code = meaningfulInstructions(m);
     var c = new LoaderCursor(L, code.get(0));
@@ -87,6 +92,32 @@ public final class CsvRowDiagnostic implements StructuredPatch<CsvRowDiagnostic.
           || v.var == 10 && n != init && n != save) throw mismatch(L + " unexpected local use");
     }
     return post ? Match.alreadyApplied(L) : Match.plan(new Plan(m, eager, use));
+  }
+
+  // FR builds rows from lists. Its only pretty-print must feed the error directly.
+  private static Match<Plan> fastRendering(ClassNode node, MethodNode parser) {
+    var load = only(node.methods.stream().filter(m -> m.desc.equals(LOAD) && (m.access & ACC_STATIC) != 0).toList(), L);
+    var c = new LoaderCursor(L, meaningfulInstructions(load).get(0));
+    c.local(ALOAD, 0);
+    c.take(ICONST_1);
+    c.call(INVOKESTATIC, node.name, "parseCSV", FR_PARSE);
+    var row = requireMethod(node, "csvRow", FR_ROW);
+    var append = only(calls(load, INVOKEVIRTUAL, ARRAY, "put", "(Ljava/lang/Object;)Lorg/json/JSONArray;"), L);
+    requireCall(asMethod(previousMeaningful(append), L), INVOKESTATIC, node.name, row.name, row.desc, L);
+    for (var method : java.util.List.of(load, row, parser)) {
+      requireCount(L, countCalls(method, -1, ROW, "toString", "(I)Ljava/lang/String;"), method == parser ? 1 : 0);
+      requireCount(L, countCalls(method, -1, HOOKS, LAST, DESC), 0);
+    }
+    if (!parser.tryCatchBlocks.isEmpty()) throw mismatch(L + " exception edge");
+    var last = only(calls(parser, INVOKESTATIC, node.name, row.name, row.desc), L);
+    c = new LoaderCursor(L, nextMeaningful(last));
+    c.take(ICONST_2);
+    c.call(INVOKEVIRTUAL, ROW, "toString", "(I)Ljava/lang/String;");
+    var message = (InvokeDynamicInsnNode) c.take(INVOKEDYNAMIC);
+    if (message.bsmArgs.length != 1 || !"\001, last added row:\n\001".equals(message.bsmArgs[0])) throw mismatch(L);
+    c.call(INVOKESPECIAL, "org/json/JSONException", "<init>", "(Ljava/lang/String;)V");
+    c.take(ATHROW);
+    return Match.notNeeded("Fast Rendering formats the last CSV row only on a quote error");
   }
 
   // Once a row enters the output it must not be used again. The reset stores

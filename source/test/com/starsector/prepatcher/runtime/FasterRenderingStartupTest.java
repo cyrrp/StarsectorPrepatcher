@@ -28,6 +28,7 @@ public final class FasterRenderingStartupTest implements ClassFileTransformer {
     if (name == null || loader != getClass().getClassLoader()) return null;
     String file = switch (name) {
       case TEXTURES -> "texture.class";
+      case "com/fs/starfarer/loading/G", "com/fs/starfarer/loading/void" -> "csv.class";
       case FR + "FileLoaderFast" -> "catalog.class";
       case FR + "ResourceHandle", FR + "ResourceHandleAdapter" -> name + ".class";
       default -> null;
@@ -49,6 +50,12 @@ public final class FasterRenderingStartupTest implements ClassFileTransformer {
     applied("com/fs/starfarer/loading/LoadingUtils", "startupJsonDocuments");
     applied(TEXTURES, NORMALS);
     applied(FR + "FileLoaderFast", NORMALS);
+    String csv = FasterRenderingStartupTest.class.getResource("/com/fs/starfarer/loading/G.class") == null
+        ? "com.fs.starfarer.loading.void" : "com.fs.starfarer.loading.G";
+    var loader = Class.forName(csv, false, FasterRenderingStartupTest.class.getClassLoader());
+    boolean frParser = java.util.Arrays.stream(loader.getDeclaredMethods()).anyMatch(m -> m.getName().equals("parseCSV"));
+    String status = System.getProperty("starsector.prepatcher.patchStatus." + csv + ".csvRowDiagnostic");
+    if (!(frParser ? "NOT_NEEDED" : "APPLIED").equals(status)) throw new AssertionError(csv + " " + status);
     System.out.println("OK Faster Rendering startup composition");
   }
 

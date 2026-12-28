@@ -348,6 +348,8 @@ class Verify {
         var mutations = new Jvm(modern, cp(inputs, nativeTests.cp), ALL);
         test(mutations, report, A + "IssuedNormalMapsTest", isolated("issued-off"), inputs.resolve("catalog.class"));
         test(mutations, report, A + "NormalTextureCaptureTest", inputs.resolve("texture.class"));
+        test(new Jvm(modern, cp(fr, nativeTests.cp), ALL), report, A + "CsvRowDiagnosticTest",
+                nativeCore.resolve(coreJars.get(0)), inputs.resolve("csv.class"));
     }
 
     void optionalFork(Jvm vm) throws Exception {
