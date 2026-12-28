@@ -93,7 +93,7 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
     List<List<AllocationPlan>> plans = new ArrayList<>();
     List<List<Integer>> hookedLocals = new ArrayList<>();
     for (AllocationSpec spec : specs) {
-      List<AllocationPlan> found = hRenderStuffAllocationPlans(node.name, method, spec);
+      List<AllocationPlan> found = hRenderStuffAllocationPlans(node.name, method, spec, frames);
       List<Integer> locals = storedHookResultLocals(method, spec);
       allocationsOriginal &= found.size() == spec.expected() && locals.isEmpty();
       allocationsPatched &= found.isEmpty() && locals.size() == spec.expected();
@@ -105,7 +105,7 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
       if (scopeState != PatchState.PATCHED || mutationState != PatchState.PATCHED) {
         return Match.incompatible("H.renderStuff hooks exist without the complete scratch scope");
       }
-      validatePatchedHRenderStuff(node, method, retainHooks.get(0), specs, hookedLocals);
+      validatePatchedHRenderStuff(node, method, retainHooks.get(0), specs, hookedLocals, frames);
       return Match
           .alreadyApplied("H.renderStuff map reconciliation, scratch collections, and scope " + "are already present");
     }
@@ -177,7 +177,8 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
         || hRenderScratchMutationState(plan.method()) != PatchState.PATCHED) {
       throw mismatch("H.renderStuff hooks exist without the complete scratch scope");
     }
-    validatePatchedHRenderStuff(node, plan.method(), retainHooks.get(0), specs, hookedLocals);
+    validatePatchedHRenderStuff(node, plan.method(), retainHooks.get(0), specs, hookedLocals,
+        sourceFrames(node.name, plan.method()));
   }
 
   private static PatchState hRenderScratchMutationState(MethodNode method) {
@@ -216,9 +217,8 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
         new AllocationSpec("java/util/HashSet", "()V", "borrowClassSet", "()Ljava/util/HashSet;", 1));
   }
 
-  private static List<AllocationPlan> hRenderStuffAllocationPlans(String owner, MethodNode method,
-      AllocationSpec spec) {
-    Frame<SourceValue>[] frames = sourceFrames(owner, method);
+  private static List<AllocationPlan> hRenderStuffAllocationPlans(String owner, MethodNode method, AllocationSpec spec,
+      Frame<SourceValue>[] frames) {
     List<AllocationPlan> result = new ArrayList<>();
     for (AbstractInsnNode insn : method.instructions.toArray()) {
       if (!(insn instanceof TypeInsnNode allocation) || allocation.getOpcode() != Opcodes.NEW
@@ -245,7 +245,7 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
         continue;
       }
       try {
-        requireScratchUseContract(owner, method, store.var, spec, result.size(), "H.renderStuff candidate");
+        requireScratchUseContract(owner, method, store.var, spec, result.size(), "H.renderStuff candidate", frames);
         result.add(new AllocationPlan(allocation, duplicate, constructor, store.var));
       } catch (StructuralMismatchException ignored) {
         // A same-type allocation with a different use contract is unrelated to this surface.
@@ -296,8 +296,7 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
   }
 
   private void validatePatchedHRenderStuff(ClassNode node, MethodNode method, MethodInsnNode retainHook,
-      List<AllocationSpec> specs, List<List<Integer>> hookedLocals) {
-    Frame<SourceValue>[] frames = sourceFrames(node.name, method);
+      List<AllocationSpec> specs, List<List<Integer>> hookedLocals, Frame<SourceValue>[] frames) {
     MethodInsnNode keySet = requireSourceMethod(argumentSource(method, retainHook, frames, 0), Opcodes.INVOKEVIRTUAL,
         "java/util/LinkedHashMap", "keySet", "()Ljava/util/Set;", "retainAllFast set argument");
     FieldInsnNode iconsField = requireSourceField(receiverSource(method, keySet, frames), Opcodes.GETFIELD, node.name,
@@ -321,7 +320,7 @@ public final class MapRenderReconciliation implements StructuredPatch<MapRenderR
     for (int i = 0; i < specs.size(); i++) {
       AllocationSpec spec = specs.get(i);
       for (int j = 0; j < hookedLocals.get(i).size(); j++) {
-        requireScratchUseContract(node.name, method, hookedLocals.get(i).get(j), spec, j, SCOPE);
+        requireScratchUseContract(node.name, method, hookedLocals.get(i).get(j), spec, j, SCOPE, frames);
       }
     }
   }

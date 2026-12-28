@@ -9,6 +9,7 @@
 # Binary payloads: never translated, never diffed as text.
 *.jar binary
 *.dll binary
+*.so binary
 *.gz binary
 *.gif binary
 *.png binary

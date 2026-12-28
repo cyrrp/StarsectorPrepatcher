@@ -1,6 +1,10 @@
 package com.starsector.prepatcher.agent;
 
 
+import com.starsector.prepatcher.agent.uieconomy.ReadOnlyUiEconomyStepTransformer;
+import com.starsector.prepatcher.agent.startup.AoTDProductionVariants;
+import com.starsector.prepatcher.agent.startup.AshLibShipVariants;
+import com.starsector.prepatcher.agent.startup.BlueprintPackageFiltering;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 import java.util.HashSet;
@@ -66,6 +70,9 @@ import com.starsector.prepatcher.agent.mapintel.IntelIconEntityIndex;
 import com.starsector.prepatcher.agent.mapintel.IntelMapLocationCache;
 import com.starsector.prepatcher.agent.mapintel.IntelMissingIconReconciliation;
 import com.starsector.prepatcher.agent.startup.LoadingTextReader;
+import com.starsector.prepatcher.agent.startup.StartupDocumentScope;
+import com.starsector.prepatcher.agent.startup.CsvRowDiagnostic;
+import com.starsector.prepatcher.agent.startup.StartupJsonDocuments;
 import com.starsector.prepatcher.agent.startup.LoadingUtilsStartupLogs;
 import com.starsector.prepatcher.agent.economy.LocalResourcesColdMarketDataElision;
 import com.starsector.prepatcher.agent.economy.LocalResourcesTooltipSnapshot;
@@ -84,6 +91,8 @@ import com.starsector.prepatcher.agent.presentation.PresentationStructuralContra
 import com.starsector.prepatcher.agent.economy.PunitivePlayerShareLocalCache;
 import com.starsector.prepatcher.agent.economy.ReachEconomyGroupIndex;
 import com.starsector.prepatcher.agent.mapintel.RouteJumpPointIndex;
+import com.starsector.prepatcher.agent.startup.RuleIdIndex;
+import com.starsector.prepatcher.agent.startup.FactionTagIndex;
 import com.starsector.prepatcher.agent.startup.RulesLiteralParser;
 import com.starsector.prepatcher.agent.mapintel.SampleCacheClearThrottle;
 import com.starsector.prepatcher.agent.startup.SaveLoadProgressThrottle;
@@ -179,6 +188,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   public static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
   public static final String DYNAMIC_PARTICLE_GROUP = "com/fs/graphics/particle/DynamicParticleGroup";
   public static final String LOADING_UTILS = "com/fs/starfarer/loading/LoadingUtils";
+  public static final String CSV_LINUX = "com/fs/starfarer/loading/G", CSV_CORE = "com/fs/starfarer/loading/void";
   public static final String RULES = "com/fs/starfarer/campaign/rules/Rules";
   public static final String SPEC_STORE = "com/fs/starfarer/loading/SpecStore";
   public static final String TEXTURE_LOADER = "com/fs/graphics/TextureLoader";
@@ -194,21 +204,22 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   public static final String DECIV_TRACKER = "com/fs/starfarer/api/impl/campaign/intel/deciv/DecivTracker";
   public static final String PK_CMD = "com/fs/starfarer/api/impl/campaign/rulecmd/PK_CMD";
   static final Set<String> FIXED_TARGET_CLASSES = Set.of(H, A, Z, EVENTS, CAMPAIGN_STATE, CAMPAIGN_ENGINE,
-      CAMPAIGN_FLEET, TacticalJumpCandidates.TARGET, FractureJumpAvailability.TARGET,
-      ContrailVectorReuse.TARGET, OrbitProjectionCache.TARGET, StaticSensorContacts.TARGET, TooltipDistanceCull.TARGET,
-      MarketShareAdjustment.PRODUCERS, MarketShareAdjustment.CONSUMERS,
-      COURSE_WIDGET, STRATEGIC_MODULE, JUMP_POINT, JUMP_DESTINATION, BASE_LOCATION, BASE_CAMPAIGN_ENTITY, MEMORY,
-      PointGroupWakeups.TOKEN,
-      CORE_SCRIPT, ECONOMY, MARKET, BASE_INDUSTRY, COMMODITY_MARKET_DATA, PUNITIVE_EXPEDITION_MANAGER, MILITARY_BASE,
-      LIONS_GUARD_HQ, RECENT_UNREST, CONSTRUCTION_QUEUE, COMMODITY_ON_MARKET, LOCAL_RESOURCES_SUBMARKET, REACH_ECONOMY,
-      MUTABLE_STAT, MUTABLE_STAT_WITH_TEMP_MODS, INTEL_MANAGER, SHIP, DYNAMIC_PARTICLE_GROUP, LOADING_UTILS,
-      RULES, SPEC_STORE, TEXTURE_LOADER, SOUND, PROGRESS_INPUT, PROGRESS_OUTPUT,
-      CAMPAIGN_GAME_MANAGER, PLANET_SURVEY_PANEL, LUDDIC_PATH_BASE_INTEL, PIRATE_BASE_INTEL, DECIV_TRACKER, PK_CMD,
-      HyperspacePatches.BASE_TILED, HyperspacePatches.HYPER_TERRAIN, HyperspacePatches.AUTOMATON);
+      CAMPAIGN_FLEET, TacticalJumpCandidates.TARGET, FractureJumpAvailability.TARGET, ContrailVectorReuse.TARGET,
+      OrbitProjectionCache.TARGET, StaticSensorContacts.TARGET, TooltipDistanceCull.TARGET,
+      MarketShareAdjustment.PRODUCERS, MarketShareAdjustment.CONSUMERS, COURSE_WIDGET, STRATEGIC_MODULE, JUMP_POINT,
+      JUMP_DESTINATION, BASE_LOCATION, BASE_CAMPAIGN_ENTITY, MEMORY, PointGroupWakeups.TOKEN, CORE_SCRIPT, ECONOMY,
+      MARKET, BASE_INDUSTRY, COMMODITY_MARKET_DATA, PUNITIVE_EXPEDITION_MANAGER, MILITARY_BASE, LIONS_GUARD_HQ,
+      RECENT_UNREST, CONSTRUCTION_QUEUE, COMMODITY_ON_MARKET, LOCAL_RESOURCES_SUBMARKET, REACH_ECONOMY, MUTABLE_STAT,
+      MUTABLE_STAT_WITH_TEMP_MODS, INTEL_MANAGER, SHIP, DYNAMIC_PARTICLE_GROUP, StartupDocumentScope.TARGET,
+      LOADING_UTILS, BlueprintPackageFiltering.TARGET, RULES, SPEC_STORE, TEXTURE_LOADER, SOUND, PROGRESS_INPUT,
+      PROGRESS_OUTPUT, CAMPAIGN_GAME_MANAGER, PLANET_SURVEY_PANEL, LUDDIC_PATH_BASE_INTEL, PIRATE_BASE_INTEL,
+      DECIV_TRACKER, PK_CMD, HyperspacePatches.BASE_TILED, HyperspacePatches.HYPER_TERRAIN,
+      HyperspacePatches.AUTOMATON);
 
 
   public static final Set<String> OPTIONAL_TARGET_CLASSES =
-      Set.of(NEX_PUNITIVE_EXPEDITION_MANAGER, FollowDefaultAudioDevice.TARGET, GraphicsLibPerSpriteNormalCache.TARGET);
+      Set.of(CSV_LINUX, CSV_CORE, NEX_PUNITIVE_EXPEDITION_MANAGER, FollowDefaultAudioDevice.TARGET, GraphicsLibPerSpriteNormalCache.TARGET,
+          IssuedNormalMaps.TARGET, AoTDProductionVariants.TARGET, AshLibShipVariants.TARGET);
 
   private final PrepatcherConfig config;
   final String starfieldTarget;
@@ -243,8 +254,25 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
   @Override
   public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
       ProtectionDomain protectionDomain, byte[] classfileBuffer) {
-    if (!isTargetEnabled(className))
+    if (!isTargetEnabled(className)) return null;
+    if (runtimeLoader != null && AshLibShipVariants.TARGET.equals(className)
+        && !AshLibShipVariants.visible(loader, runtimeLoader)) {
+      StructuralPatchEnvelope.recordStatus(className, AshLibShipVariants.ID, "SKIPPED_LOADER");
+      PrepatcherLog.warn("SKIPPED_LOADER " + className + ": AshLib cannot see the game runtime");
       return null;
+    }
+    if (runtimeLoader != null && AoTDProductionVariants.TARGET.equals(className)
+        && !ReadOnlyUiEconomyStepTransformer.isSameOrChildLoader(loader, runtimeLoader)) {
+      StructuralPatchEnvelope.recordStatus(className, AoTDProductionVariants.ID, "SKIPPED_LOADER");
+      PrepatcherLog.warn("SKIPPED_LOADER " + className + ": unrelated production manager loader");
+      return null;
+    }
+    if (runtimeLoader != null && IssuedNormalMaps.TARGET.equals(className)
+        && (loader != runtimeLoader || !IssuedNormalMaps.visible(loader))) {
+      StructuralPatchEnvelope.recordStatus(className, GraphicsLibPerSpriteNormalCache.ID, "SKIPPED_LOADER");
+      PrepatcherLog.warn("SKIPPED_LOADER " + className + ": FR cannot see the normal cache runtime");
+      return null;
+    }
     if (runtimeLoader != null && GraphicsLibPerSpriteNormalCache.TARGET.equals(className)
         && !GraphicsLibPerSpriteNormalCache.visible(loader, runtimeLoader)) {
       StructuralPatchEnvelope.recordStatus(className, GraphicsLibPerSpriteNormalCache.ID, "SKIPPED_LOADER");
@@ -280,11 +308,15 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
     StructuralPatchEnvelope.TransformState state =
         new StructuralPatchEnvelope.TransformState(className, classfileBuffer, presentationComposition);
     switch (className) {
-      case GraphicsLibPerSpriteNormalCache.TARGET ->
-        envelope.apply(state, GraphicsLibPerSpriteNormalCache.ID, config.graphicsLibPerSpriteNormalCache,
-            new GraphicsLibPerSpriteNormalCache());
-      case FollowDefaultAudioDevice.TARGET ->
-        envelope.apply(state, "followDefaultAudioDevice", config.followDefaultAudioDevice, new FollowDefaultAudioDevice());
+      case IssuedNormalMaps.TARGET -> envelope.apply(state, GraphicsLibPerSpriteNormalCache.ID,
+          config.graphicsLibPerSpriteNormalCache, new IssuedNormalMaps(runtimeLoader));
+      case GraphicsLibPerSpriteNormalCache.TARGET -> envelope.applyPlan(state, GraphicsLibPerSpriteNormalCache.ID,
+          config.graphicsLibPerSpriteNormalCache ? GraphicsLibPerSpriteNormalCache.CACHE
+              | GraphicsLibPerSpriteNormalCache.PRELOAD | GraphicsLibPerSpriteNormalCache.IMAGE
+              | GraphicsLibPerSpriteNormalCache.PUBLISH : 0,
+          mask -> new GraphicsLibPerSpriteNormalCache());
+      case FollowDefaultAudioDevice.TARGET -> envelope.apply(state, "followDefaultAudioDevice",
+          config.followDefaultAudioDevice, new FollowDefaultAudioDevice());
       case H -> {
         envelope.apply(state, "mapRenderStuff", config.mapRenderStuff && RoleBindings.available("map.render.draw"),
             new MapRenderReconciliation(config.hyperspaceCursorRadar));
@@ -442,20 +474,37 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       case SHIP -> envelope.apply(state, "shipAdvanceScratch", config.shipAdvanceScratch, new ShipAdvanceScratch());
       case DYNAMIC_PARTICLE_GROUP ->
         envelope.apply(state, "particleCleanup", config.particleCleanup, new DynamicParticleCleanup());
+      case AshLibShipVariants.TARGET ->
+        envelope.apply(state, AshLibShipVariants.ID, config.ashLibShipVariants, new AshLibShipVariants(loader));
+      case AoTDProductionVariants.TARGET ->
+        envelope.apply(state, AoTDProductionVariants.ID, config.aotdProductionVariants, new AoTDProductionVariants());
+      case BlueprintPackageFiltering.TARGET -> envelope.apply(state, BlueprintPackageFiltering.ID,
+          config.blueprintPackageFiltering, new BlueprintPackageFiltering());
+      case StartupDocumentScope.TARGET -> envelope.applyPlan(state, StartupDocumentScope.ID,
+          (config.startupJsonDocuments ? 1 : 0) | (config.graphicsLibPerSpriteNormalCache ? 2 : 0),
+          StartupDocumentScope::new);
+      case CSV_LINUX, CSV_CORE -> envelope.apply(state, "csvRowDiagnostic", config.csvRowDiagnostic, new CsvRowDiagnostic());
       case LOADING_UTILS -> {
         envelope.apply(state, "loadingTextReader", config.loadingTextReader, new LoadingTextReader());
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation, new LoadingUtilsStartupLogs());
+        envelope.apply(state, StartupJsonDocuments.ID, config.startupJsonDocuments, new StartupJsonDocuments());
       }
       case RULES -> {
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation,
             new StartupInfoBlockSuppression("Loading rule: ", 1, 3, true, "perRuleInfo"));
         envelope.apply(state, "rulesLiteralParser", config.rulesLiteralParser, new RulesLiteralParser());
+        envelope.apply(state, RuleIdIndex.ID, config.ruleIdIndex, new RuleIdIndex());
       }
-      case SPEC_STORE ->
+      case SPEC_STORE -> {
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation, new SpecStoreStartupLogs());
-      case TEXTURE_LOADER ->
+        envelope.apply(state, FactionTagIndex.ID, config.factionTagIndex, new FactionTagIndex());
+      }
+      case TEXTURE_LOADER -> {
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation, new StartupInfoBlockSuppression(
             "Cleaned buffer for texture %s (using reflection)", 1, 5, true, "textureCleanupInfo"));
+        envelope.apply(state, GraphicsLibPerSpriteNormalCache.ID, config.graphicsLibPerSpriteNormalCache,
+            new NormalTextureCapture());
+      }
       case SOUND -> {
         // Suppress the INFO block inline. The structural marker records application.
         envelope.apply(state, "startupLogAggregation", config.startupLogAggregation,
@@ -522,7 +571,7 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
 
   boolean isTargetEnabled(String className) {
     return switch (className) {
-      case GraphicsLibPerSpriteNormalCache.TARGET -> config.graphicsLibPerSpriteNormalCache;
+      case IssuedNormalMaps.TARGET, GraphicsLibPerSpriteNormalCache.TARGET -> config.graphicsLibPerSpriteNormalCache;
       case FollowDefaultAudioDevice.TARGET -> config.followDefaultAudioDevice;
       case H -> RoleBindings.available("map.render") && (config.mapRenderStuff || config.labelSpatialCandidates
           || config.intelEntityIndex || config.systemNebulaCache || config.sampleCacheClearThrottle || config.gridLineCap);
@@ -571,9 +620,16 @@ public final class PrepatcherTransformer implements ClassFileTransformer {
       case INTEL_MANAGER -> config.commRelaySystemIndex;
       case SHIP -> config.shipAdvanceScratch;
       case DYNAMIC_PARTICLE_GROUP -> config.particleCleanup;
-      case LOADING_UTILS -> config.loadingTextReader || config.startupLogAggregation;
-      case SPEC_STORE, TEXTURE_LOADER, SOUND -> config.startupLogAggregation;
-      case RULES -> config.startupLogAggregation || config.rulesLiteralParser;
+      case AshLibShipVariants.TARGET -> config.ashLibShipVariants;
+      case AoTDProductionVariants.TARGET -> config.aotdProductionVariants;
+      case BlueprintPackageFiltering.TARGET -> config.blueprintPackageFiltering;
+      case StartupDocumentScope.TARGET -> config.startupJsonDocuments || config.graphicsLibPerSpriteNormalCache;
+      case CSV_LINUX, CSV_CORE -> config.csvRowDiagnostic;
+      case LOADING_UTILS -> config.loadingTextReader || config.startupLogAggregation || config.startupJsonDocuments;
+      case TEXTURE_LOADER -> config.startupLogAggregation || config.graphicsLibPerSpriteNormalCache;
+      case SPEC_STORE -> config.startupLogAggregation || config.factionTagIndex;
+      case SOUND -> config.startupLogAggregation;
+      case RULES -> config.startupLogAggregation || config.rulesLiteralParser || config.ruleIdIndex;
       case PROGRESS_INPUT -> config.saveLoadProgressThrottle && RoleBindings.available("progress.input.tick");
       case PROGRESS_OUTPUT -> config.saveLoadProgressThrottle && RoleBindings.available("progress.output.tick");
       case CAMPAIGN_GAME_MANAGER -> RoleBindings.available("save.serialize");

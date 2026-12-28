@@ -22,13 +22,15 @@ import com.starsector.prepatcher.agent.economy.DirectMarketObserveTransformer;
 import com.starsector.prepatcher.agent.presentation.FastForwardPresentationTransformer;
 import com.starsector.prepatcher.agent.uieconomy.IndustryMarketMutationTransformer;
 import com.starsector.prepatcher.agent.uieconomy.MarketOverviewMutationTransformer;
+import com.starsector.prepatcher.agent.startup.AoTDProductionVariants;
+import com.starsector.prepatcher.agent.startup.AshLibShipVariants;
 import com.starsector.prepatcher.agent.uieconomy.ReadOnlyUiEconomyStepTransformer;
 import com.starsector.prepatcher.agent.uieconomy.TradeMarketMutationTransformer;
 import com.starsector.prepatcher.agent.uieconomy.VanillaDetachedCargoEconomyContractTransformer;
 import com.starsector.prepatcher.agent.uieconomy.VanillaMarketOpenLocalizationContractTransformer;
 
 public final class PrepatcherAgent {
-  public static final String VERSION = "0.24.3";
+  public static final String VERSION = "0.25.0";
   private PrepatcherAgent() {}
 
   public static void premain(String agentArgs, Instrumentation instrumentation) {
@@ -317,6 +319,8 @@ public final class PrepatcherAgent {
       String internalName = GameNamespace.current().canonicalName(loaded.getName().replace('.', '/'));
       if (!startupAuditTargets.contains(internalName)) continue;
       if (ReadOnlyUiEconomyStepTransformer.NEX_MARKET_CMD.equals(internalName)
+          || AoTDProductionVariants.TARGET.equals(internalName)
+          || AshLibShipVariants.TARGET.equals(internalName)
           || GraphicsLibPerSpriteNormalCache.TARGET.equals(internalName)) {
         if (ReadOnlyUiEconomyStepTransformer.isSameOrChildLoader(loaded.getClassLoader(), runtimeLoader)) return loaded;
         continue;

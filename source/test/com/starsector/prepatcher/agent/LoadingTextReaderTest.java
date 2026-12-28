@@ -31,7 +31,7 @@ public final class LoadingTextReaderTest {
     if (args.length == 0) throw new IllegalArgumentException("Expected starfarer_obf.jar path(s)");
     Path config = Files.createTempFile("loading-text-reader", ".properties");
     try {
-      Files.writeString(config, "patch.loadingTextReader=true\npatch.startupLogAggregation=false\n");
+      Files.writeString(config, "patch.loadingTextReader=true\npatch.startupLogAggregation=false\npatch.startupJsonDocuments=false\n");
       var transformer = new PrepatcherTransformer(PrepatcherConfig.load(config), null, null);
       for (String arg : args) {
         try (JarFile jar = new JarFile(arg);

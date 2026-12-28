@@ -36,6 +36,11 @@ import java.util.Set;
  */
 public final class StarsectorPrepatcherHooks {
 
+  public static String csvLastRow(org.json.JSONArray rows) throws org.json.JSONException {
+    int size = rows.length();
+    return size == 0 ? null : rows.getJSONObject(size - 1).toString(2);
+  }
+
   static volatile PrepatcherConfig config;
   static volatile Path modRoot;
   private StarsectorPrepatcherHooks() {}

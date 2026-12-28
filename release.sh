@@ -69,6 +69,7 @@ PAYLOAD_FILES=(
   agent/StarsectorPrepatcherAgent.jar jars/StarsectorPrepatcherBootstrap.jar
   profiles/aggressive.properties profiles/debug.properties profiles/safe.properties
   logs/README.txt scripts/common.sh
+  lib/bc7/BC7-LICENSES.txt lib/bc7/bc7.dll lib/bc7/libbc7.so
   lib/windows/FollowDefaultAudioDevice.dll lib/windows/StarsectorPrepatcherOpenAL.dll
   lib/windows/COPYING lib/windows/LICENSE-pffft lib/windows/openal-soft-1.25.2.tar.gz
 )

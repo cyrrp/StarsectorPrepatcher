@@ -27,6 +27,7 @@ class Verify {
         COMPATIBILITY_JAVA   Java 27+ executable (otherwise game jdk-* or current Java 27+)
         FR_JAR               Merged Faster Rendering agent (default: fr.jar in core)
         AOTD_TOOLBOX_JAR     Optional maintained AoTD toolbox fork
+        ASHLIB_JAR           Optional AshLib mod jar
         GRAPHICSLIB_JAR      GraphicsLib Graphics.jar (defaults to the installed mod)
         GRAPHICSLIB_ALT_JAR  Optional second Graphics.jar for cross-version checks
         NEX_JAR              Optional Nexerelin core (also accepts NEXERELIN_JAR)
@@ -245,6 +246,9 @@ class Verify {
         test(new Jvm(reference, cp(tests, agent)), "save-streams.txt", R + "SaveStreamsTest");
         test(platformVm, prefix + "control-plane-isolation.txt", A + "ControlPlaneIsolationTest");
         test(platformVm, prefix + "platform-isolation.txt", A + "PlatformNamespaceIsolationTest");
+        Path ashlib = optional(game.resolve("mods/Ashlib/jars/ashlib.jar"), "ASHLIB_JAR");
+        if (ashlib == null) skip("ashlib-ship-variants.txt", "AshLib absent");
+        else test(nativeTests.with(ALL), "ashlib-ship-variants.txt", A + "AshLibShipVariantsTest", ashlib);
         Path graphics = optional(game.resolve("mods/GraphicsLib/jars/Graphics.jar"), "GRAPHICSLIB_JAR");
         Path alternate = env("GRAPHICSLIB_ALT_JAR");
         if (graphics != null || alternate != null)
@@ -281,6 +285,17 @@ class Verify {
         test(nativeTests, "binding-cache.txt", A + "BindingCacheTest", nativeGameJar, agent, aggressive);
         test(nativeTests, "starfield-binding.txt", A + "StarfieldBindingTest", nativeGameJar);
         test(nativeTests, "native-loading-text-reader.txt", A + "LoadingTextReaderTest", nativeGameJar);
+        test(nativeTests.with(ALL), "blueprint-package-filtering.txt", A + "BlueprintPackageFilteringTest",
+                nativeCore.resolve("starfarer.api.jar"), nativeGameJar);
+        test(nativeTests.with(ALL), "startup-json-documents.txt", A + "StartupJsonDocumentsTest", nativeGameJar);
+        test(nativeTests.with(ALL), "csv-row-diagnostic.txt", A + "CsvRowDiagnosticTest", nativeGameJar);
+        test(nativeTests.with(ALL), "startup-indexes.txt", A + "StartupIndexesTest", nativeGameJar);
+        test(nativeTests.with(ALL), "normal-inputs.txt", A + "NormalTextureCaptureTest");
+        // The native settings class contains obfuscated identifiers rejected by the stock verifier.
+        test(nativeTests.with(NONE, "-Dcom.fs.starfarer.settings.paths.logs=" + work),
+                prefix + "normal-png-recheck.txt", API + "NormalPngRecheckTest", work);
+        test(nativeTests.with(ALL), "issued-normal-selection.txt", A + "IssuedNormalSelectionTest");
+        test(nativeTests.with(ALL, "-Xcheck:jni"), "graphicslib-bc7.txt", A + "Bc7EncoderTest", work, root);
         test(nativeTests, "native-trade-mutation.txt", A + "TradeMarketMutationTransformerTest", "--trade-only", nativeGameJar);
         test(nativeTests, "ui-role-bindings.txt", A + "UiRoleBindingsTest", config, nex);
         Jvm canonical = linux() ? structural.with(NONE) : structural;
@@ -299,6 +314,7 @@ class Verify {
         contracts();
         runtimeTests();
         actualAgent();
+        fasterRenderingStartup();
         test(nativeTests.with(NONE), "native-namespace-pipeline.txt", A + "NativeNamespaceCompatibilityTest",
                 config, coreJars.stream().map(nativeCore::resolve).toList());
         if (linux()) test(platformVm, "linux-native-pipeline.txt", A + "NativeNamespaceCompatibilityTest",
@@ -313,6 +329,27 @@ class Verify {
         System.out.println("Verification passed: " + nativeCore + suffix + ". Reports: " + reports);
     }
 
+    void fasterRenderingStartup() throws Exception {
+        String report = "java27-fr-agent-startup.txt";
+        if (modern == null || fr == null) {
+            skip(report, modern == null ? "Java 27+ absent" : "merged FR jar absent");
+            return;
+        }
+        String smoke = R + "FasterRenderingStartupTest";
+        Path capture = work.resolve("fr-inputs.jar"), mf = work.resolve("fr-inputs.mf");
+        Path inputs = Files.createDirectory(work.resolve("fr-inputs"));
+        Files.writeString(mf, "Manifest-Version: 1.0\nPremain-Class: " + smoke + "\n\n");
+        run(root, null, args(jdk.resolve(executable("jar")), "--create", "--file", capture, "--manifest", mf,
+                "-C", tests, smoke.replace('.', '/') + ".class"));
+        var chain = new Jvm(modern, cp(fr, nativeCore.resolve("log4j-1.2.9.jar"), runtimeCp), ALL,
+                "-javaagent:" + fr, "-javaagent:" + capture + "=" + inputs, attach(aggressive));
+        contains(run(nativeCore, report, chain.command(smoke)), "Java compatibility route: FR_AGENT_CHAIN",
+                "OK Faster Rendering startup composition");
+        var mutations = new Jvm(modern, cp(inputs, nativeTests.cp), ALL);
+        test(mutations, report, A + "IssuedNormalMapsTest", isolated("issued-off"), inputs.resolve("catalog.class"));
+        test(mutations, report, A + "NormalTextureCaptureTest", inputs.resolve("texture.class"));
+    }
+
     void optionalFork(Jvm vm) throws Exception {
         for (String[] row : rows("""
                 market-share-aotd-fork.txt MarketShareAoTDForkCompatibilityTest
@@ -320,6 +357,7 @@ class Verify {
                 aotd-fork-owned-transformer.txt AoTDForkCompatibilityTransformerTest
                 aotd-scheduler-bridge.txt AoTDSchedulerBridgeTransformerTest
                 aotd-ui-economy-behavior.txt AoTDUIEconomyBehaviorCompatibilityTest
+                aotd-production-variants.txt AoTDProductionVariantsTest
                 aotd-marker-scanner.txt AoTDForkMarkerScannerTest
                 """)) {
             if (aotd == null) skip(row[0], "AoTD fork absent");
@@ -527,7 +565,8 @@ class Verify {
     }
 
     static List<String> shellScripts() throws IOException {
-        var scripts = new ArrayList<>(List.of("build-agent.sh", "release.sh", "StarsectorPrepatcher.sh"));
+        var scripts = new ArrayList<>(List.of("build-agent.sh", "release.sh", "StarsectorPrepatcher.sh",
+                "source/native/bc7/build.sh"));
         for (Path path : children(root.resolve("scripts")))
             if (path.toString().endsWith(".sh")) scripts.add("scripts/" + path.getFileName());
         return scripts;

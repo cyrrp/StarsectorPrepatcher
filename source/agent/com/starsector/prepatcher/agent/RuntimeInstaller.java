@@ -34,7 +34,13 @@ final class RuntimeInstaller {
   private static final String DISTANT_CONTACTS_CLASS =
       "com.fs.starfarer.api.StarsectorPrepatcherDistantContacts";
   private static final Set<String> REQUIRED_CLASSES =
-      Set.of("com.fs.starfarer.api.StarsectorPrepatcherAudio", "com.fs.starfarer.api.StarsectorPrepatcherNormalCache",
+      Set.of("com.fs.starfarer.api.StarsectorPrepatcherDocuments",
+          "com.fs.starfarer.api.StarsectorPrepatcherFactionTagIndex",
+          "com.fs.starfarer.api.StarsectorPrepatcherRuleIdIndex", "com.fs.starfarer.api.StarsectorPrepatcherPreload",
+          "com.fs.starfarer.api.StarsectorPrepatcherNormalCache$Issued",
+          "com.fs.starfarer.api.StarsectorPrepatcherShipVariants",
+          "com.fs.starfarer.api.StarsectorPrepatcherTextureSources",
+          "com.fs.starfarer.api.StarsectorPrepatcherAudio", "com.fs.starfarer.api.StarsectorPrepatcherNormalCache",
           "com.fs.starfarer.api.StarsectorPrepatcherSaveStreams", HOOKS_CLASS, HYPERSPACE_HOOKS_CLASS, BRIDGE_CLASS, CORE_WORLDS_RUNTIME_CLASS, TEMP_MOD_HOOKS_CLASS,
           PRESENTATION_HOOKS_CLASS, STRATEGIC_JUMP_INDEX_CLASS, MARKET_SHARE_RUNTIME_CLASS, DISTANT_CONTACTS_CLASS,
           "com.fs.starfarer.api.StarsectorPrepatcherPointUpdates", "com.fs.starfarer.api.StarsectorPrepatcherPointSleep",

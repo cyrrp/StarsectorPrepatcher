@@ -71,10 +71,10 @@ public final class Mutations {
   public static void appendInitializedLocalToExpandedFrames(MethodNode method, int localSlot, String localType) {
     for (AbstractInsnNode insn : method.instructions.toArray()) {
       if (!(insn instanceof FrameNode frame)) continue;
-      if (frame.type != Opcodes.F_NEW) { throw mismatch("punitive frame expansion did not produce full frames"); }
+      if (frame.type != Opcodes.F_NEW) { throw mismatch("frame expansion did not produce full frames"); }
       if (frame.local == null) frame.local = new ArrayList<>();
       int slots = frameLocalSlots(frame.local);
-      if (slots > localSlot) { throw mismatch("punitive frame already extends beyond new cache local"); }
+      if (slots > localSlot) { throw mismatch("frame already extends beyond new cache local"); }
       while (slots < localSlot) {
         frame.local.add(Opcodes.TOP);
         slots++;

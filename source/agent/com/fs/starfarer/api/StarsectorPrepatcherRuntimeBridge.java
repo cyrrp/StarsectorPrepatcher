@@ -1,6 +1,7 @@
 package com.fs.starfarer.api;
 
 import com.starsector.prepatcher.agent.PrepatcherConfig;
+import com.starsector.prepatcher.agent.Bc7Encoder;
 
 import java.nio.file.Path;
 
@@ -58,6 +59,7 @@ public final class StarsectorPrepatcherRuntimeBridge {
     StarsectorPrepatcherAotdContract.configure(config);
     StarsectorPrepatcherUiEconomyRuntime.configure(config);
     StarsectorPrepatcherHooks.configure(config, modRoot);
+    Bc7Encoder.configure(config.graphicsLibNormalMapBC7 ? modRoot : null);
     if (config.followDefaultAudioDevice) StarsectorPrepatcherAudio.configure(modRoot);
     StarsectorPrepatcherCoreWorldsRuntime.configure(config);
     StarsectorPrepatcherHyperspaceHooks.configure(config);

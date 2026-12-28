@@ -29,7 +29,7 @@ public final class NativeRuntimeLinkageSmokeTest {
         Class<?> bridge=Class.forName("com.fs.starfarer.api.StarsectorPrepatcherPresentationHooks$SelectionIndicatorBridge",true,loader);
         Field advance=bridge.getDeclaredField("ADVANCE"); advance.setAccessible(true);
         if(!(advance.get(null) instanceof MethodHandle)) throw new AssertionError("selection indicator MethodHandle unresolved");
-        if(count!=146) throw new AssertionError("payload inventory changed: "+count);
+        if(count!=166) throw new AssertionError("payload inventory changed: "+count);
         if (args[1].equals("--missing-sensor")) {
             verifyMissingSensor(loader, hooks, args[2]);
             return;
@@ -58,7 +58,14 @@ public final class NativeRuntimeLinkageSmokeTest {
             type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();
             nativeTargets++;
         }
-        if(nativeTargets!=83) throw new AssertionError("native target inventory changed: "+nativeTargets);
+        if(nativeTargets!=85) throw new AssertionError("native target inventory changed: "+nativeTargets);
+        for (String site : List.of("loading.LoadingUtils.startupJsonDocuments",
+                "loading.ResourceLoaderState.startupScope", "loading.SpecStore.factionTagIndex",
+                "campaign.rules.Rules.ruleIdIndex", "graphics.TextureLoader.graphicsLibPerSpriteNormalCache")) {
+            String base = site.startsWith("graphics.") ? "com.fs." : "com.fs.starfarer.";
+            String status = System.getProperty("starsector.prepatcher.patchStatus." + base + site);
+            if (!"APPLIED".equals(status)) throw new AssertionError("native startup status " + site + " = " + status);
+        }
         for (String site : List.of("StarSystem$UpdateFromSystemLocationOrbit.orbitProjectionCache",
                 "StarSystem$UpdateFromSystemLocationOrbit.distantOrbitCadence",
                 "BaseCampaignEntity.distantIdleContacts", "BaseLocation.distantPointUpdates",

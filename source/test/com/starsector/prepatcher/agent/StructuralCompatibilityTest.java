@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.agent;
 
+import com.starsector.prepatcher.agent.startup.BlueprintPackageFiltering;
 import com.starsector.prepatcher.agent.campaign.CampaignSnapshotReuse;
 import com.starsector.prepatcher.agent.mapintel.MapRenderReconciliation;
 import com.starsector.prepatcher.agent.patch.StructuralMismatchException;
@@ -57,6 +58,7 @@ import com.starsector.prepatcher.agent.hyperspace.HyperspaceViewportBounds;
 /** In-memory regression harness; it never writes modified game classes. */
 public final class StructuralCompatibilityTest {
   private static final String HOOKS = "com/fs/starfarer/api/StarsectorPrepatcherHooks";
+  private static final String DOCUMENTS = "com/fs/starfarer/api/StarsectorPrepatcherDocuments";
   private static final String POINT_GROUPS = "com/fs/starfarer/api/StarsectorPrepatcherPointGroups";
   private static final String CURSOR_RADAR = "com/fs/starfarer/api/StarsectorPrepatcherCursorRadar";
   private static final String MARKET_ITERATION = "com/fs/starfarer/api/StarsectorPrepatcherMarketIteration";
@@ -2814,11 +2816,30 @@ public final class StructuralCompatibilityTest {
         expected.put("borrowParticleRemovalList", 1);
         expected.put("removeExpiredParticles", 1);
       }
+      case BlueprintPackageFiltering.TARGET -> {
+        var node = read(bytes);
+        require(hasOwnershipMarker(node, BlueprintPackageFiltering.ID), "blueprint filter ownership");
+        for (String name : List.of("getWeaponIds", "getShipIds", "getWingIds")) {
+          var method = method(node, name, "(Ljava/util/Set;)Ljava/util/List;");
+          require(countCalls(method, Opcodes.INVOKEINTERFACE, "java/util/Iterator", "remove", "()V") == 0
+                  && countCalls(method, Opcodes.INVOKEINTERFACE, "java/util/List", "add", "(Ljava/lang/Object;)Z") == 2,
+              name + " must collect survivors and project ids");
+        }
+      }
+      case "com/fs/starfarer/loading/ResourceLoaderState" -> {
+        assertHookCount(bytes, DOCUMENTS, "begin", 1);
+        assertHookCount(bytes, DOCUMENTS, "end", 2);
+      }
       case PrepatcherTransformer.LOADING_UTILS -> {
+        assertHookCount(bytes, DOCUMENTS, "lookup", 1);
+        assertHookCount(bytes, DOCUMENTS, "parse", 1);
         require(countHook(bytes, HOOKS, "readUtf8NormalizedWithoutBom") == 1, "text reader must contain exactly one normalization hook");
         expected.put("startupLogSuppressed", 5);
       }
       case PrepatcherTransformer.RULES -> {
+        assertHookCount(bytes, "com/fs/starfarer/api/StarsectorPrepatcherRuleIdIndex", "previous", 1);
+        require(com.starsector.prepatcher.agent.bytecode.Queries.countCalls(read(bytes), Opcodes.INVOKEVIRTUAL,
+            "com/fs/starfarer/api/StarsectorPrepatcherRuleIdIndex", "published", "()V") == 1, "rule publication");
         expected.put("startupLogSuppressed", 1);
         expected.put("removeCarriageReturns", 3);
         expected.put("replaceNewlinesWithSpace", 1);
@@ -2826,7 +2847,11 @@ public final class StructuralCompatibilityTest {
         expected.put("splitOrBlocks", 1);
         expected.put("splitColon", 1);
       }
-      case PrepatcherTransformer.SPEC_STORE -> expected.put("suppressStartupInfo", 53);
+      case PrepatcherTransformer.SPEC_STORE -> {
+        assertHookCount(bytes, "com/fs/starfarer/api/StarsectorPrepatcherFactionTagIndex", "select", 1);
+        assertHookCount(bytes, "com/fs/starfarer/api/StarsectorPrepatcherFactionTagIndex", "frequency", 1);
+        expected.put("suppressStartupInfo", 53);
+      }
       case PrepatcherTransformer.TEXTURE_LOADER -> expected.put("startupLogSuppressed", 1);
       case PrepatcherTransformer.SOUND -> {
         ClassNode sound = read(bytes);

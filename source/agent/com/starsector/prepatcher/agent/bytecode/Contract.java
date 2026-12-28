@@ -32,6 +32,14 @@ import com.starsector.prepatcher.agent.patch.StructuralMismatchException;
 import com.starsector.prepatcher.agent.patch.CompositionMismatchException;
 
 public final class Contract {
+  // The matcher already checks the instructions and incoming edges. Debug labels are harmless,
+  // but a frame between two rewritten instructions can still describe the old operand stack.
+  public static void requireNoStackMapFrame(AbstractInsnNode start, AbstractInsnNode end, String label) {
+    for (var n = start; n != end; n = n.getNext()) {
+      if (n == null || n instanceof FrameNode) throw mismatch(label + " must occupy one stack map interval");
+    }
+  }
+
   public static void requireNoControlBoundary(AbstractInsnNode start, AbstractInsnNode end, String label) {
     for (AbstractInsnNode cursor = start; cursor != null; cursor = cursor.getNext()) {
       if (cursor instanceof LabelNode || cursor instanceof FrameNode || cursor instanceof JumpInsnNode) {
@@ -153,7 +161,8 @@ public final class Contract {
     requireCount(label, matches, 1);
   }
 
-  static void requireIteratorLifetime(String owner, MethodNode method, MethodInsnNode iteratorCall, String label) {
+  static void requireIteratorLifetime(Frame<SourceValue>[] frames, MethodNode method, MethodInsnNode iteratorCall,
+      String label) {
     AbstractInsnNode stored = nextMeaningful(iteratorCall);
     if (!(stored instanceof VarInsnNode store) || store.getOpcode() != Opcodes.ASTORE) {
       throw mismatch(label + " iterator is not stored directly in a local");
@@ -166,7 +175,6 @@ public final class Contract {
         break;
       }
     }
-    Frame<SourceValue>[] frames = sourceFrames(owner, method);
     Map<String, Integer> observed = new LinkedHashMap<>();
     Set<AbstractInsnNode> accounted = new HashSet<>();
     for (AbstractInsnNode insn = store.getNext(); insn != null && insn != boundary; insn = insn.getNext()) {

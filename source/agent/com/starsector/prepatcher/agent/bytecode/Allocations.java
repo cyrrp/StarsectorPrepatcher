@@ -215,15 +215,16 @@ public final class Allocations {
    */
   public static int replaceSnapshotAllocationGroup(String owner, MethodNode method, AllocationSpec spec,
       boolean scopeInstalled, String label) {
-    List<SnapshotAllocationPlan> original = snapshotAllocationPlans(owner, method, spec);
+    var frames = sourceFrames(owner, method);
+    List<SnapshotAllocationPlan> original = snapshotAllocationPlans(frames, method, spec);
     List<SnapshotHookPlan> patched = snapshotHookPlans(method, spec);
     boolean originalState = original.size() == spec.expected() && patched.isEmpty();
     boolean patchedState = original.isEmpty() && patched.size() == spec.expected();
     if (patchedState) {
       if (scopeInstalled) { throw mismatch(label + " hooks exist without their required scratch scope"); }
       for (int i = 0; i < patched.size(); i++) {
-        requireSnapshotUseContract(owner, method, patched.get(i).store(), expectedSnapshotIterators(spec.hookName(), i),
-            label);
+        requireSnapshotUseContract(frames, method, patched.get(i).store(),
+            expectedSnapshotIterators(spec.hookName(), i), label);
       }
       throw already(label + " hooks and assignment-scoped non-escape contracts are already present");
     }
@@ -231,7 +232,8 @@ public final class Allocations {
 
     for (int i = 0; i < original.size(); i++) {
       SnapshotAllocationPlan plan = original.get(i);
-      requireSnapshotUseContract(owner, method, plan.store(), expectedSnapshotIterators(spec.hookName(), i), label);
+      if (i > 0) frames = sourceFrames(owner, method);
+      requireSnapshotUseContract(frames, method, plan.store(), expectedSnapshotIterators(spec.hookName(), i), label);
       method.instructions.remove(plan.allocation());
       method.instructions.remove(plan.duplicate());
       makeStatic(plan.constructor(), HOOKS, spec.hookName(), spec.hookDesc());
@@ -249,21 +251,22 @@ public final class Allocations {
    */
   public static PatchState snapshotAllocationGroupState(String owner, MethodNode method, AllocationSpec spec,
       boolean scopeInstalled, String label) {
-    List<SnapshotAllocationPlan> original = snapshotAllocationPlans(owner, method, spec);
+    var frames = sourceFrames(owner, method);
+    List<SnapshotAllocationPlan> original = snapshotAllocationPlans(frames, method, spec);
     List<SnapshotHookPlan> patched = snapshotHookPlans(method, spec);
     boolean originalState = original.size() == spec.expected() && patched.isEmpty();
     boolean patchedState = original.isEmpty() && patched.size() == spec.expected();
     if (patchedState) {
       if (scopeInstalled) { throw mismatch(label + " hooks exist without their required scratch scope"); }
       for (int i = 0; i < patched.size(); i++) {
-        requireSnapshotUseContract(owner, method, patched.get(i).store(), expectedSnapshotIterators(spec.hookName(), i),
-            label);
+        requireSnapshotUseContract(frames, method, patched.get(i).store(),
+            expectedSnapshotIterators(spec.hookName(), i), label);
       }
       return PatchState.PATCHED;
     }
     if (!originalState) { throw mismatch(label + " has mixed, missing, or ambiguous allocation/hook sites"); }
     for (int i = 0; i < original.size(); i++) {
-      requireSnapshotUseContract(owner, method, original.get(i).store(), expectedSnapshotIterators(spec.hookName(), i),
+      requireSnapshotUseContract(frames, method, original.get(i).store(), expectedSnapshotIterators(spec.hookName(), i),
           label);
     }
     return PatchState.ORIGINAL;
@@ -271,7 +274,11 @@ public final class Allocations {
 
   public static List<SnapshotAllocationPlan> snapshotAllocationPlans(String owner, MethodNode method,
       AllocationSpec spec) {
-    Frame<SourceValue>[] frames = sourceFrames(owner, method);
+    return snapshotAllocationPlans(sourceFrames(owner, method), method, spec);
+  }
+
+  public static List<SnapshotAllocationPlan> snapshotAllocationPlans(Frame<SourceValue>[] frames, MethodNode method,
+      AllocationSpec spec) {
     List<SnapshotAllocationPlan> result = new ArrayList<>();
     int rawConstructors = 0;
     for (AbstractInsnNode insn : method.instructions.toArray()) {
@@ -329,8 +336,12 @@ public final class Allocations {
 
   public static void requireSnapshotUseContract(String owner, MethodNode method, VarInsnNode assignment,
       int expectedIterators, String label) {
+    requireSnapshotUseContract(sourceFrames(owner, method), method, assignment, expectedIterators, label);
+  }
+
+  public static void requireSnapshotUseContract(Frame<SourceValue>[] frames, MethodNode method, VarInsnNode assignment,
+      int expectedIterators, String label) {
     int local = assignment.var;
-    Frame<SourceValue>[] frames = sourceFrames(owner, method);
     Set<AbstractInsnNode> accountedLoads = new HashSet<>();
     List<MethodInsnNode> iterators = new ArrayList<>();
     Map<String, Integer> observed = new LinkedHashMap<>();
@@ -377,7 +388,7 @@ public final class Allocations {
       }
     }
     for (MethodInsnNode iterator : iterators) {
-      requireIteratorLifetime(owner, method, iterator, label + " assignment to local " + local);
+      requireIteratorLifetime(frames, method, iterator, label + " assignment to local " + local);
     }
   }
 
@@ -400,12 +411,13 @@ public final class Allocations {
 
   public static PatchState scratchAllocationGroupState(String owner, MethodNode method, List<AllocationSpec> specs,
       String label) {
+    var frames = specs.isEmpty() ? null : sourceFrames(owner, method);
     boolean allOriginal = true;
     boolean allPatched = true;
     List<List<AllocationPlan>> plans = new ArrayList<>();
     List<List<Integer>> hookedLocals = new ArrayList<>();
     for (AllocationSpec spec : specs) {
-      List<AllocationPlan> found = allocationPlans(owner, method, spec);
+      List<AllocationPlan> found = allocationPlans(frames, method, spec);
       List<Integer> locals = storedHookResultLocals(method, spec);
       allOriginal &= found.size() == spec.expected() && locals.isEmpty();
       allPatched &= found.isEmpty() && locals.size() == spec.expected();
@@ -419,11 +431,11 @@ public final class Allocations {
       AllocationSpec spec = specs.get(i);
       if (allOriginal) {
         for (int j = 0; j < plans.get(i).size(); j++) {
-          requireScratchUseContract(owner, method, plans.get(i).get(j).local(), spec, j, label);
+          requireScratchUseContract(owner, method, plans.get(i).get(j).local(), spec, j, label, frames);
         }
       } else {
         for (int j = 0; j < hookedLocals.get(i).size(); j++) {
-          requireScratchUseContract(owner, method, hookedLocals.get(i).get(j), spec, j, label);
+          requireScratchUseContract(owner, method, hookedLocals.get(i).get(j), spec, j, label, frames);
         }
       }
     }
@@ -432,12 +444,13 @@ public final class Allocations {
 
   public static int replaceAllocationGroup(String owner, MethodNode method, List<AllocationSpec> specs,
       boolean scopeInstalled, String label) {
+    var frames = specs.isEmpty() ? null : sourceFrames(owner, method);
     boolean allOriginal = true;
     boolean allPatched = true;
     List<List<AllocationPlan>> plans = new ArrayList<>();
     List<List<Integer>> hookedLocals = new ArrayList<>();
     for (AllocationSpec spec : specs) {
-      List<AllocationPlan> found = allocationPlans(owner, method, spec);
+      List<AllocationPlan> found = allocationPlans(frames, method, spec);
       List<Integer> locals = storedHookResultLocals(method, spec);
       boolean originalState = found.size() == spec.expected() && locals.isEmpty();
       boolean patchedState = found.isEmpty() && locals.size() == spec.expected();
@@ -450,7 +463,7 @@ public final class Allocations {
       if (scopeInstalled) { throw mismatch(label + " hooks exist without their required scratch scope"); }
       for (int i = 0; i < specs.size(); i++) {
         for (int j = 0; j < hookedLocals.get(i).size(); j++) {
-          requireScratchUseContract(owner, method, hookedLocals.get(i).get(j), specs.get(i), j, label);
+          requireScratchUseContract(owner, method, hookedLocals.get(i).get(j), specs.get(i), j, label, frames);
         }
       }
       throw already(label + " hooks and non-escape contracts are already present");
@@ -462,7 +475,8 @@ public final class Allocations {
       AllocationSpec spec = specs.get(i);
       for (int j = 0; j < plans.get(i).size(); j++) {
         AllocationPlan plan = plans.get(i).get(j);
-        requireScratchUseContract(owner, method, plan.local(), spec, j, label);
+        if (changed > 0) frames = sourceFrames(owner, method);
+        requireScratchUseContract(owner, method, plan.local(), spec, j, label, frames);
         method.instructions.remove(plan.allocation());
         method.instructions.remove(plan.duplicate());
         makeStatic(plan.constructor(), HOOKS, spec.hookName(), spec.hookDesc());
@@ -476,8 +490,8 @@ public final class Allocations {
     return changed;
   }
 
-  private static List<AllocationPlan> allocationPlans(String owner, MethodNode method, AllocationSpec spec) {
-    Frame<SourceValue>[] frames = sourceFrames(owner, method);
+  private static List<AllocationPlan> allocationPlans(Frame<SourceValue>[] frames, MethodNode method,
+      AllocationSpec spec) {
     List<AllocationPlan> result = new ArrayList<>();
     int rawConstructors = 0;
     for (AbstractInsnNode insn : method.instructions.toArray()) {
@@ -562,7 +576,11 @@ public final class Allocations {
 
   public static void requireScratchUseContract(String owner, MethodNode method, int local, AllocationSpec spec,
       int ordinal, String label) {
-    Frame<SourceValue>[] frames = sourceFrames(owner, method);
+    requireScratchUseContract(owner, method, local, spec, ordinal, label, sourceFrames(owner, method));
+  }
+
+  public static void requireScratchUseContract(String owner, MethodNode method, int local, AllocationSpec spec,
+      int ordinal, String label, Frame<SourceValue>[] frames) {
     Map<String, Integer> observed = new LinkedHashMap<>();
     Set<AbstractInsnNode> accountedLoads = new HashSet<>();
     List<MethodInsnNode> iterators = new ArrayList<>();
@@ -599,7 +617,7 @@ public final class Allocations {
       }
     }
     for (MethodInsnNode iterator : iterators) {
-      requireIteratorLifetime(owner, method, iterator, label + " local " + local);
+      requireIteratorLifetime(frames, method, iterator, label + " local " + local);
     }
     if (spec.hookName().equals("borrowRenderEntityList")) {
       requireRenderListLifetime(owner, method, local, frames, (VarInsnNode) nextMeaningful(iterators.get(0)));

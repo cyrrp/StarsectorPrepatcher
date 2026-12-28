@@ -46,20 +46,20 @@ public final class EntityScriptSnapshotReuse implements StructuredPatch<EntitySc
     List<MethodInsnNode> empties = calls(runScripts, Opcodes.INVOKEINTERFACE, "java/util/List", "isEmpty", "()Z");
     AllocationSpec spec = new AllocationSpec("java/util/ArrayList", "(Ljava/util/Collection;)V",
         "borrowEntityScriptSnapshot", "(Ljava/util/Collection;)Ljava/util/List;", 1);
-    List<SnapshotAllocationPlan> plans = snapshotAllocationPlans(node.name, runScripts, spec);
+    Frame<SourceValue>[] frames = sourceFrames(node.name, runScripts);
+    List<SnapshotAllocationPlan> plans = snapshotAllocationPlans(frames, runScripts, spec);
     requireCount("BaseCampaignEntity.runScripts defensive snapshot", plans.size(), 1);
     requireCount("BaseCampaignEntity.runScripts retired snapshot hook",
         countCalls(runScripts, Opcodes.INVOKESTATIC, HOOKS, spec.hookName(), spec.hookDesc()), 0);
 
     SnapshotAllocationPlan snapshot = plans.get(0);
     MethodInsnNode constructor = snapshot.constructor();
-    Frame<SourceValue>[] frames = sourceFrames(node.name, runScripts);
     FieldInsnNode scriptsField = requireSourceField(argumentSource(runScripts, constructor, frames, 0),
         Opcodes.GETFIELD, node.name, LIST_DESC, "BaseCampaignEntity.runScripts scripts field");
     if (!scriptsField.name.equals("scripts")) {
       return Match.incompatible("BaseCampaignEntity.runScripts snapshot no longer reads scripts");
     }
-    requireSnapshotUseContract(node.name, runScripts, snapshot.store(), 1,
+    requireSnapshotUseContract(frames, runScripts, snapshot.store(), 1,
         "BaseCampaignEntity.runScripts defensive snapshot");
 
     boolean guarded = empties.size() == 1 && hasEntityScriptEmptyGuard(node.name, runScripts, scriptsField.name);

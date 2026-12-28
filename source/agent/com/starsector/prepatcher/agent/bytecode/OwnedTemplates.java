@@ -54,6 +54,7 @@ public final class OwnedTemplates {
       else if (n instanceof TypeInsnNode t) result.add(t.desc);
       else if (n instanceof VarInsnNode v) result.add(v.var);
       else if (n instanceof IntInsnNode i) result.add(i.operand);
+      else if (n instanceof org.objectweb.asm.tree.IincInsnNode i) result.add(List.of(i.var, i.incr));
       else if (n instanceof LdcInsnNode l) result.add(l.cst);
       else if (n instanceof JumpInsnNode j) result.add(code.indexOf(nextMeaningful(j.label)));
       else if (!(n instanceof InsnNode)) throw mismatch("unexpected template instruction");

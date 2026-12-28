@@ -53,7 +53,7 @@ foreach ($gameJar in @('starfarer_obf.jar','fs.common_obf.jar','fs.sound_obf.jar
     if ($LASTEXITCODE -ne 0) { throw "Cannot prepare compile-time game classes: $gameJar" }
 }
 $zstd = Join-Path $modRoot 'lib/zstd-jni-1.5.7-4-x64.jar'
-$agentCp = @($zstd,(Join-Path $compileCore 'starfarer.api.jar'),(Join-Path $compileCore 'starfarer_obf.jar'),(Join-Path $compileCore 'fs.common_obf.jar'),(Join-Path $compileCore 'fs.sound_obf.jar'),(Join-Path $core 'lwjgl.jar'),(Join-Path $core 'lwjgl_util.jar'),$buildCp) -join ';'
+$agentCp = @($zstd,(Join-Path $compileCore 'starfarer.api.jar'),(Join-Path $compileCore 'starfarer_obf.jar'),(Join-Path $compileCore 'fs.common_obf.jar'),(Join-Path $compileCore 'fs.sound_obf.jar'),(Join-Path $core 'lwjgl.jar'),(Join-Path $core 'lwjgl_util.jar'),(Join-Path $core 'json.jar'),$buildCp) -join ';'
 $bootstrapCp = @((Join-Path $core 'starfarer.api.jar'),(Join-Path $core 'starfarer_obf.jar'),(Join-Path $core 'log4j-1.2.9.jar')) -join ';'
 # A full checkout path for each source can exceed Windows' command line limit.
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -99,8 +99,8 @@ foreach ($classFile in Get-ChildItem -LiteralPath $agentClasses -Filter *.class 
 }
 $agentManifest = Join-Path $build 'agent.mf'
 $bootstrapManifest = Join-Path $build 'bootstrap.mf'
-[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.24.3`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
-[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.24.3`n`n", $utf8)
+[IO.File]::WriteAllText($agentManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Agent`nImplementation-Version: 0.25.0`nPremain-Class: com.starsector.prepatcher.agent.PrepatcherAgent`nCan-Redefine-Classes: false`nCan-Retransform-Classes: false`n`n", $utf8)
+[IO.File]::WriteAllText($bootstrapManifest, "Manifest-Version: 1.0`nImplementation-Title: StarsectorPrepatcher Bootstrap`nImplementation-Version: 0.25.0`n`n", $utf8)
 $agentJar = Join-Path $modRoot 'agent\StarsectorPrepatcherAgent.jar'
 & jar --create --file $agentJar --manifest $agentManifest --date=2026-01-01T00:00:00Z -C $agentClasses .
 if ($LASTEXITCODE -ne 0) { throw 'Agent JAR creation failed.' }
@@ -113,6 +113,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Bootstrap JAR creation failed.' }
 $requiredRuntimePayload = @(
     'com/fs/starfarer/api/StarsectorPrepatcherAudio.class',
     'com/fs/starfarer/api/StarsectorPrepatcherNormalCache.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherPreload.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherNormalCache$Issued.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherShipVariants.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherTextureSources.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherDocuments.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherFactionTagIndex.class',
+    'com/fs/starfarer/api/StarsectorPrepatcherRuleIdIndex.class',
     'com/fs/starfarer/api/StarsectorPrepatcherSaveStreams.class',
     'com/fs/starfarer/api/StarsectorPrepatcherHooks.class',
     'com/fs/starfarer/api/StarsectorPrepatcherHyperspaceHooks.class',
@@ -138,7 +145,7 @@ foreach ($entry in $requiredRuntimePayload) {
         throw "Required target-loader runtime payload is missing from the agent JAR: $entry"
     }
 }
-$expectedRuntimePayloadCount = 146
+$expectedRuntimePayloadCount = 166
 $runtimePayloadEntries = @($agentEntries | Where-Object {
     $_ -cmatch '^com/fs/starfarer/api/StarsectorPrepatcher[^/]*\.class$'
 })

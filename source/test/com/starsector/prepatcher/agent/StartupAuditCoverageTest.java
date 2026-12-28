@@ -93,6 +93,15 @@ public final class StartupAuditCoverageTest {
         PrepatcherAgent.findLoadedTarget(instrumentation(unrelatedNexTarget), auditedUniverse, runtimeParent) == null,
         "startup audit accepted an unrelated-loader Nex target");
 
+    for (String target : java.util.List.of(com.starsector.prepatcher.agent.startup.AoTDProductionVariants.TARGET,
+        com.starsector.prepatcher.agent.startup.AshLibShipVariants.TARGET)) {
+      Class<?> repo = nexChildLoader.define(target, minimalClass(target));
+      require(PrepatcherAgent.findLoadedTarget(instrumentation(repo), auditedUniverse, runtimeParent) == repo,
+          "startup audit missed child loader for " + target);
+      Class<?> isolated = unrelatedNexLoader.define(target, minimalClass(target));
+      require(PrepatcherAgent.findLoadedTarget(instrumentation(isolated), auditedUniverse, runtimeParent) == null,
+          "startup audit accepted unrelated loader for " + target);
+    }
     String graphics = GraphicsLibPerSpriteNormalCache.TARGET;
     Class<?> texture = nexChildLoader.define(graphics, minimalClass(graphics));
     require(PrepatcherAgent.findLoadedTarget(instrumentation(texture), auditedUniverse, runtimeParent) == texture,

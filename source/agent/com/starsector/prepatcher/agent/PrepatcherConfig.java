@@ -12,6 +12,7 @@ public final class PrepatcherConfig {
 
   public final boolean enabled;
   public final boolean graphicsLibPerSpriteNormalCache;
+  public final boolean graphicsLibNormalMapBC7;
   public final boolean followDefaultAudioDevice;
   public final boolean mapRenderStuff;
   public final boolean mapHitTest;
@@ -93,6 +94,13 @@ public final class PrepatcherConfig {
   public final boolean commRelaySystemIndex;
   public final boolean shipAdvanceScratch;
   public final boolean particleCleanup;
+  public final boolean ashLibShipVariants;
+  public final boolean aotdProductionVariants;
+  public final boolean blueprintPackageFiltering;
+  public final boolean ruleIdIndex;
+  public final boolean factionTagIndex;
+  public final boolean startupJsonDocuments;
+  public final boolean csvRowDiagnostic;
   public final boolean loadingTextReader;
   public final boolean startupLogAggregation;
   public final boolean rulesLiteralParser;
@@ -178,6 +186,7 @@ public final class PrepatcherConfig {
     properties.putAll(p);
     enabled = bool("enabled", true);
     graphicsLibPerSpriteNormalCache = bool("patch.graphicsLibPerSpriteNormalCache", true);
+    graphicsLibNormalMapBC7 = graphicsLibPerSpriteNormalCache && bool("graphicsLib.normalMapBC7", true);
     followDefaultAudioDevice = bool("patch.followDefaultAudioDevice", true)
         && System.getProperty("os.name", "").startsWith("Windows")
         && "amd64".equalsIgnoreCase(System.getProperty("os.arch"));
@@ -275,6 +284,13 @@ public final class PrepatcherConfig {
     commRelaySystemIndex = bool("patch.commRelaySystemIndex", true);
     shipAdvanceScratch = bool("patch.shipAdvanceScratch", true);
     particleCleanup = bool("patch.particleCleanup", true);
+    ashLibShipVariants = bool("patch.ashLibShipVariants", true);
+    aotdProductionVariants = bool("patch.aotdProductionVariants", true);
+    blueprintPackageFiltering = bool("patch.blueprintPackageFiltering", true);
+    ruleIdIndex = bool("patch.ruleIdIndex", true);
+    factionTagIndex = bool("patch.factionTagIndex", true);
+    startupJsonDocuments = bool("patch.startupJsonDocuments", true);
+    csvRowDiagnostic = bool("patch.csvRowDiagnostic", true);
     loadingTextReader = bool("patch.loadingTextReader", false);
     startupLogAggregation = bool("patch.startupLogAggregation", false);
     rulesLiteralParser = bool("patch.rulesLiteralParser", true);

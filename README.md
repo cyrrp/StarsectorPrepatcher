@@ -2,11 +2,13 @@
 
 [English](README.md) | [Русский](README_RU.md)
 
-Current version: **0.24.3** for **Starsector 0.98.5a-RC10** (Windows/Linux).
+Current version: **0.25.0** for **Starsector 0.98.5a-RC10** (Windows/Linux).
 
-If you use **AoTD — Theory of Toolbox** on RC10, install and enable [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork) before launching. Prepatcher 0.24.3 requires this fork for its AoTD market optimizations.
+The faster production lookup works with standard **AoTD — Theory of Toolbox 2.0.2**. For the additional market optimizations, install and enable [Scheduler Fork `2.0.2-spp3`](https://github.com/cyrrp/AoTD-ToolboxTheory-Scheduler-Fork) in place of standard AoTD.
 
-If you use Faster Rendering, install v1.0.8 with the merged `fr.jar`. Regenerate your Mikohime configuration after updating.
+If you use Fast Rendering, keep its merged agent before Prepatcher. Use [**Fast Rendering v1.0.10-cyrrp**](https://github.com/cyrrp/starsector-render/releases/tag/v1.0.10-cyrrp) for compressed GraphicsLib normal maps and deferred loading of DDS sprites. Replace the FR JAR your launcher uses, keeping the existing filename. If you regenerate your Mikohime configuration, check the FR version in the game log afterwards.
+
+Keep your GraphicsLib cache when updating. With this pair, the first launch on compatible hardware takes longer to prepare BC7 copies of generated normal maps in GraphicsLib's `cache/bc7`. They save video memory and can slightly change lighting. PNGs remain available if BC7 fails or a new map appears during play. To use PNGs only, set `graphicsLib.normalMapBC7=false` in `prepatcher.properties` and restart. This keeps the cached files. With AFAP and full map preloading, rebuild the snapshot to apply the change to textures already in it.
 
 ## Saves and removal
 
@@ -28,7 +30,7 @@ By default, the agent writes `campaign.xml` with Zstandard compression on Window
 
    Run the included `StarsectorPrepatcher.bat`, choose **Install javaagent**, and select the launch paths you use. It edits vanilla, the separate [Faster Rendering](https://github.com/Halke1986/starsector-render) launcher (`fr.vmparams`), and original Mikohime automatically with timestamped backups. Configure original Mikohime once before installing the agent.
 
-   [Gaius's modular Mikohime v0.8.3 configurator](https://github.com/GaiusCassiusL/Starsector_Mikohime-Unofficial-Java28-Configurator) has built-in Prepatcher support: enable **StarsectorPrepatcher** there, generate the configuration, and launch with `Miko_Rouge.bat` or `Miko_Silent.bat` if available. Our installer detects this integration and displays instructions without editing its files. Selecting **Mikohime** is sufficient when Faster Rendering runs through Mikohime; the separate **FasterRendering** target is not needed for that launch path.
+   [Gaius's modular Mikohime v0.8.3 configurator](https://github.com/GaiusCassiusL/Starsector_Mikohime-Unofficial-Java28-Configurator) has built-in Prepatcher support: enable **StarsectorPrepatcher** there, generate the configuration, and launch with `Miko_Rouge.bat` for live console output. `Miko_Silent.bat`, if available, starts the game without a console. Our installer detects this integration and displays instructions without editing its files. Selecting **Mikohime** is sufficient when Faster Rendering runs through Mikohime; the separate **FasterRendering** target is not needed for that launch path.
 4. Enable **StarsectorPrepatcher** in the launcher (recommended for patch status in the game log) and start the game.
 
 To remove: for Gaius's Mikohime with built-in integration, disable **StarsectorPrepatcher** in `Configure_Me.cmd` and regenerate the configuration before deleting the mod folder. For other launch paths, run `StarsectorPrepatcher.bat` and choose **Remove javaagent** (it backs up each changed file with a timestamp), or delete the `-javaagent` entry manually.
