@@ -22,6 +22,7 @@ import tecrys.svc.plugins.QuickStrafeWeaponEffect;
 final class ClockProbe {
   public static void premain(String args, Instrumentation inst) {
     InputClockHooks.register(inst);
+    if (Boolean.getBoolean("noStubs")) inst.addTransformer(new InputPolling(true), true);
   }
 }
 
@@ -166,12 +167,14 @@ public final class ClockCheck {
     }
   }
 
-  private static void replay(int gap, String second, boolean release) throws Exception {
+  private static void replay(int gap, String second, String between) throws Exception {
     data.clear();
     HeldInput.reset();
     speed.unmodify();
+    boolean compareX = gap == 17 && second.equals("W") && !between.contains("W");
+    var change = between.equals("W,X") ? "" : "2\t0\t0\t" + between + "\t-\n";
     var input = Files.writeString(Path.of("keys.tsv"),
-        "1\t0\t0\tW,X\t-\n" + (release ? "2\t0\t0\t-\t-\n" : "") + (1 + gap) + "\t0\t0\t" + second + ",X\t-\n");
+        "1\t0\t0\tW,X\t-\n" + change + (1 + gap) + "\t0\t0\t" + second + ",X\t-\n");
     var held = HeldInput.script(input, gap + 1);
     var cradle = new Tr_Cradle_Controlling();
     var module = state(cradle.getClass(), "ModuleJettisonData");
@@ -192,15 +195,18 @@ public final class ClockCheck {
       arma.isKeyPressed(ship);
       data.put("armaa_booster_data_ship", b);
       mist.isKeyPressed(ship);
-      boolean hit = tick == gap + 1 && gap < 18 && release;
-      boolean charge = hit && second.equals("W");
-      check(speed.getModifiedValue() == (hit ? 85 : 100), "cradle " + tick);
+      boolean hit = tick == gap + 1 && gap < 18;
+      boolean charge = hit && !between.contains("W") && second.equals("W");
+      check(speed.getModifiedValue() == (hit && !between.contains("X") ? 85 : 100), "cradle " + tick);
       check(drive.angles.equals(charge ? List.of(30f) : List.of()), "polar " + drive.angles);
       check((boolean) field(a, "assaultBoostCharging") == charge, "arma");
       check((boolean) field(b, "assaultBoostCharging") == charge, "mist");
       // This real pause must not turn a 17-tick double tap into two isolated taps.
-      if (tick == 1 && gap == 17 && release && second.equals("W")) Thread.sleep(320);
+      if (tick == 1 && compareX) Thread.sleep(320);
     }
+    if (compareX)
+      System.out.printf("RedStripe (%s) W,X -> %s -> W,X at tick 18, max speed %s%n",
+          Boolean.getBoolean("noStubs") ? "InputPolling" : "stubs", between, speed.getModifiedValue());
   }
 
   private static void purge(int first, int gap) throws Exception {
@@ -280,10 +286,12 @@ public final class ClockCheck {
     combat(() -> purge(18, 18));
     combat(() -> purge(19, 18));
     combat(() -> purge(19, 19));
-    combat(() -> replay(17, "W", true));
-    combat(() -> replay(18, "W", true));
-    combat(() -> replay(17, "W", false));
-    combat(() -> replay(17, "A", true));
+    // Same W double tap. Only re-pressing X should trigger RedStripe's speed modifier.
+    combat(() -> replay(17, "W", "X"));
+    combat(() -> replay(17, "W", "-"));
+    combat(() -> replay(18, "W", "-"));
+    combat(() -> replay(17, "W", "W,X"));
+    combat(() -> replay(17, "A", "-"));
     for (int gap : new int[]{3, 4, 15, 16}) {
       combat(() -> strafe(gap, false, true));
       combat(() -> strafe(gap, true, true));
@@ -299,6 +307,7 @@ public final class ClockCheck {
       }
     }
     InputClockHooks.report();
+    InputPolling.check();
     System.out.println("PASS input clock: RC10 seven sites, setup, thread isolation, tap thresholds and commands");
   }
 }
