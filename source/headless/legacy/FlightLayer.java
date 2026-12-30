@@ -13,11 +13,18 @@ import org.magiclib.bounty.ui.InteractiveUIPanelPlugin;
 /** Optional display process. All UI instances and all GL calls belong to this thread. */
 public final class FlightLayer implements LegacyLayer.Callback {
   private static final long GUIDE = 1L << 56, PAUSE = 1L << 57, MAP = 1L << 58;
-  private final Button guide = new Button(16, 16, 218, 24, GUIDE);
-  private final Button back = new Button(767, 117, 103, 26, GUIDE);
-  private final Button map = new Button(842, 16, 166, 200, MAP);
-  private final Button chart = new Button(16, 53, 117, 24, MAP);
-  private final Button resume = new Button(402, 542, 220, 82, PAUSE);
+  private final Button guide, map, chart, resume;
+  private final Button back = new Button(767, 117, 103, 26, GUIDE, null);
+
+  public FlightLayer() { this(false); }
+
+  FlightLayer(boolean hud) {
+    // The full-size Vulkan hit regions would hide parts of RC10's instruments.
+    guide = hud ? new Button(12, 5, 72, 22, GUIDE, "F1 help") : new Button(16, 16, 218, 24, GUIDE, null);
+    map = hud ? new Button(88, 5, 78, 22, MAP, "Tab map") : new Button(842, 16, 166, 200, MAP, null);
+    chart = hud ? new Button(88, 5, 78, 22, MAP, "Tab back") : new Button(16, 53, 117, 24, MAP, null);
+    resume = hud ? new Button(170, 5, 74, 22, PAUSE, "Resume") : new Button(402, 542, 220, 82, PAUSE, null);
+  }
   private float last;
   private long consumed;
 
@@ -26,12 +33,20 @@ public final class FlightLayer implements LegacyLayer.Callback {
     final long action;
     final OO0O box;
 
-    Button(int x, int top, int w, int h, long action) {
+    final com.fs.starfarer.ui.d label;
+
+    Button(int x, int top, int w, int h, long action, String text) {
       box = new OO0O(w, h);
       box.setLocation(x, 640 - top - h);
       panel.positionChanged(box);
       panel.setEatAllClicks(true);
       this.action = action;
+      label = text == null ? null : new com.fs.starfarer.ui.d(text, "graphics/fonts/victor14.fnt",
+          new java.awt.Color(160, 230, 245), true);
+      if (label != null) {
+        label.autoSize();
+        label.getPosition().setLocation(x + (w - label.getWidth()) / 2, box.getY() + (h - label.getHeight()) / 2);
+      }
     }
 
     void draw(List<InputEventAPI> events, float dt, float x, float y) {
@@ -42,6 +57,7 @@ public final class FlightLayer implements LegacyLayer.Callback {
       panel.advance(dt);
       panel.renderBelow(1);
       panel.render(1);
+      if (label != null) label.render(1);
     }
   }
 

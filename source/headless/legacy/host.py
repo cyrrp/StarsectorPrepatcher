@@ -38,7 +38,7 @@ def command(game, binary, device):
     """, "--", str(device)]
 
 
-def panels(game, root, mode, variants):
+def panels(game, root, mode, variants, legacy=False):
     """Run the same LWJGL 2 widgets as on Windows, isolated from the user's X server."""
     work, mounts, _ = launch.prepare(game, root, "core")
     deps = launch.select_mods(game / "mods", "core", ["MagicLib", "lw_lazylib"])
@@ -48,7 +48,8 @@ def panels(game, root, mode, variants):
                (deps["lw_lazylib"] / "jars/internal/Kotlin-Runtime.jar", "/Kotlin.jar"),
                (Path("/etc/X11"), "/etc/X11")]
     cmd = launch.sandbox(work, mounts, "core", launcher="/lab/ui/panel.sh")
-    cmd[-2:-2] = ["--dir", "/tmp/.X11-unix", "--setenv", "LIBGL_ALWAYS_SOFTWARE", "1",
+    cmd[-2:-2] = ["--setenv", "SSP_LEGACY_HUD", "1" if legacy else "0",
+                  "--dir", "/tmp/.X11-unix", "--setenv", "LIBGL_ALWAYS_SOFTWARE", "1",
                   "--setenv", "__GLX_VENDOR_LIBRARY_NAME", "mesa",
                   "--setenv", "__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
                   "--ro-bind-try", "/etc/alternatives/awk", "/etc/alternatives/awk",

@@ -60,7 +60,7 @@ public final class WindowsHost {
     if (seed <= 0 || !(distance > 0 && distance <= 7000) || player.isBlank() || enemy.isBlank())
       throw new IllegalArgumentException("Expected two variant IDs, a positive seed and a distance within 7000");
     if (record && out == null) throw new IllegalArgumentException("Use --record with a fresh --out directory");
-    if (refit && legacy || hud && (refit || legacy)) throw new IllegalArgumentException("Choose --refit, --hud or --legacy");
+    if (refit && hud) throw new IllegalArgumentException("Choose --refit or --hud");
   }
 
   private static String text(Path path) throws IOException {
@@ -315,6 +315,9 @@ public final class WindowsHost {
     cmd.addAll(List.of("-cp", String.join(";", cp)));
     var child = new ProcessBuilder(cmd).directory(core.toFile()).inheritIO();
     var env = child.environment();
+    // Both local children inherit the selection, including the Vulkan subprocess of Play.
+    if (legacy && (hud || refit)) env.put("SSP_LEGACY_HUD", "1");
+    else env.remove("SSP_LEGACY_HUD");
     for (String key : List.of("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH")) env.remove(key);
     for (String key : List.of("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME")) env.put(key, home);
     env.put("TMP", tmp); env.put("TEMP", tmp); env.put("ALSOFT_DRIVERS", "null");

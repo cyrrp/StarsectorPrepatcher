@@ -23,7 +23,7 @@ def client(opt, folder):
     output = folder / "client"
     options = ["--window"]
     env = os.environ.copy()
-    if opt.legacy:
+    if opt.legacy and not (opt.hud or opt.refit):
         options.append("--legacy")
         env["JAVA_HOME"] = str(opt.game.expanduser().resolve() / "jdk-28+13-linux")
     subprocess.run(["bash", HERE / "vulkan/build.sh", output, *options], env=env, check=True)
@@ -52,8 +52,9 @@ def display(opt, exe, endpoint, panels=None):
     if panels:
         mode, mapping = panels
         cmd.extend([mode, mapping])
-    if not opt.legacy:
-        with process(cmd, cwd=endpoint.parent) as window:
+    if panels or not opt.legacy:
+        env = dict(os.environ, SSP_LEGACY_HUD="1" if panels and opt.legacy else "0")
+        with process(cmd, cwd=endpoint.parent, env=env) as window:
             yield window
         return
     from legacy.host import command
@@ -93,7 +94,7 @@ def host(opt, folder, exe):
         from legacy.host import panels as panel_host
         mode = "--refit" if opt.refit else "--hud"
         variants = () if opt.refit else (opt.player, opt.enemy)
-        mapping, gl = panel_host(game, folder / "ui", mode, variants)
+        mapping, gl = panel_host(game, folder / "ui", mode, variants, opt.legacy)
         panels = mode, mapping
         argv.extend(["--local-ui", mode])
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
@@ -152,7 +153,7 @@ def main():
     adapter = parser.add_mutually_exclusive_group()
     adapter.add_argument("--hud", action="store_true", help="Draw the installed RC10 pilot and target panels")
     adapter.add_argument("--refit", action="store_true", help="Open the installed ship selection and refit UI, then fly with --hud")
-    adapter.add_argument("--legacy", action="store_true", help="Run the optional GL layer using the local game")
+    parser.add_argument("--legacy", action="store_true", help="Run the optional GL layer using the local game")
     parser.add_argument("--egl-device", type=int, default=0, help="Legacy layer EGL device index")
     parser.add_argument("--library", type=Path, help="Reuse a matching headless agent JAR")
     parser.add_argument("--profile", choices=["core", "mini", "pack"], default="mini")

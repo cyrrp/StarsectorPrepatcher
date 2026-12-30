@@ -66,8 +66,8 @@ public final class DisplayUI implements AutoCloseable {
         flight = new FlightLayer();
         refit = null;
       } else {
-        flight = null;
         resources.load(true);
+        flight = "1".equals(System.getenv("SSP_LEGACY_HUD")) ? new FlightLayer(true) : null;
         CampaignEngine.getInstance();
         GLListManager.suspend = true;
         // Register the transfer shuttle required by the detached ship preview.
@@ -124,16 +124,24 @@ public final class DisplayUI implements AutoCloseable {
     GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_MAX);
     int size = WIDTH * HEIGHT / rows, left = (WIDTH - size) / 2;
     long mask = 0;
-    if (inFlight) hud.draw(packet);
-    else mask = flight != null ? flight.draw(++sequence, WIDTH, HEIGHT, packet)
-        : refit.draw(packet, left, size);
+    int flags = packet.getInt(32);
+    int y = inFlight && (flags & 2) != 0 ? (logicalHeight - HEIGHT) / 2 : 0;
+    if (inFlight) {
+      // The guide is a Vulkan panel. The tactical map uses the middle 640 rows.
+      if (flight == null || (flags & 4) == 0) hud.draw(packet);
+      if (flight != null) {
+        glViewport(0, y, WIDTH, HEIGHT);
+        glDisable(GL_SCISSOR_TEST);
+        packet.rewind().limit(40 + packet.getInt(36) * 20);
+        mask = flight.draw(++sequence, WIDTH, HEIGHT, packet);
+      }
+    } else mask = refit != null ? refit.draw(packet, left, size)
+        : flight.draw(++sequence, WIDTH, HEIGHT, packet);
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pixels);
     glColorMask(true, true, true, true);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    // RC10's map resets the viewport to the physical 1024 x 768 device.
-    int y = inFlight && (packet.getInt(32) & 2) != 0 ? (logicalHeight - HEIGHT) / 2 : 0;
     glBlitFramebuffer(0, y, WIDTH, y + rows, left, HEIGHT, left + size, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pixels);
     glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, rgba);

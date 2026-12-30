@@ -414,13 +414,15 @@ struct Pilot {
         scene.flightAtlas(views);
         scene.resources(capacity);
         scene.graphics(shaders);
+        const auto* legacy=std::getenv("SSP_LEGACY_HUD");
+        bool panels=!nativeHud || (legacy && std::strcmp(legacy,"1")==0);
         std::cerr<<"Flight audio="<<sound.available()<<"\n";
         try {
             while (!input.quit) {
                 auto start=Clock::now();
                 bool wasRouting=input.route;
                 bool ready=scene.layer->running();
-                input.route=ready && (fitting || (!nativeHud && views.tick()>=0));
+                input.route=ready && (fitting || (panels && views.tick()>=0));
                 input.stock=ready && nativeHud && !fitting && !hudData.empty();
                 if (fitting && input.route && !wasRouting) {
                     input.blur();
