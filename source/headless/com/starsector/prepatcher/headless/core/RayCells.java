@@ -30,10 +30,14 @@ public final class RayCells {
     }
   }
   static final Stats rays = COUNT ? new Stats("RayCells") : null;
+  static final Stats pairs = COUNT ? new Stats("PairCells") : null;
   static final Stats defense = COUNT ? new Stats("DefenseCells") : null;
   static final Stats fire = COUNT ? new Stats("FireCells") : null;
 
-  private RayCells() {}
+  private RayCells(boolean cache) {
+    keys = cache ? new long[SIZE] : null;
+    values = cache ? new Object[SIZE][] : null;
+  }
 
   // Only for the private lists created by G.super. RC10 uses append and remove(Object).
   // After the first match at i (or a full miss), appends preserve the prefix without this ship.
@@ -138,13 +142,26 @@ public final class RayCells {
     String helper = DEFENSE.equals(name) ? "assess" : FIRE.equals(name) ? "target" : "query";
     // Only the contour plan checks the exact RC10 collision loop and projection routine.
     boolean filter = !ai && afterContours;
-    int[] edits = {0, 0};
-    var out = cf.transformClass(model, ClassTransform.transformingMethodBodies(
+    int[] edits = {0, 0, 0};
+    var plan = gridQuery(descriptor, helper, filter, edits, 0);
+    // The pair loop removes each body before querying. Each snapshot is used once.
+    if (!ai) plan = plan.andThen(gridQuery("(Ljava/util/List;F)V", "pairs", false, edits, 2));
+    var out = cf.transformClass(model, plan);
+    if (edits[0] != 1 || edits[1] != (filter ? 1 : 0) || edits[2] != (ai ? 0 : 1))
+      throw new IllegalStateException("RC10 grid site in " + name);
+    if (ai) return out;
+    if (afterContours) ContourFilter.requirePreserved(cf.parse(out));
+    raysInstalled = true;
+    return out;
+  }
+
+  private static ClassTransform gridQuery(String descriptor, String helper, boolean filter, int[] edits, int index) {
+    return ClassTransform.transformingMethodBodies(
         m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(descriptor), (b, e) -> {
           if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEVIRTUAL
               && i.owner().asInternalName().equals(GRID) && i.name().equalsString("getCheckIterator")
               && i.type().equalsString(QUERY)) {
-            edits[0]++;
+            edits[index]++;
             b.invokestatic(HERE, helper, MethodTypeDesc.ofDescriptor(HELPER));
           } else {
             b.with(e);
@@ -156,12 +173,7 @@ public final class RayCells {
                   .ifne(jump.target());
             }
           }
-        }));
-    if (edits[0] != 1 || edits[1] != (filter ? 1 : 0)) throw new IllegalStateException("RC10 grid site in " + name);
-    if (ai) return out;
-    if (afterContours) ContourFilter.requirePreserved(cf.parse(out));
-    raysInstalled = true;
-    return out;
+        });
   }
 
   // G's Java package conflicts with the obfuscated E class. Resolve once, after transformation.
@@ -188,8 +200,8 @@ public final class RayCells {
 
   private static final int SIZE = 256;
   private static final Object[] EMPTY = {};
-  private final long[] keys = new long[SIZE];
-  private final Object[][] values = new Object[SIZE][];
+  private final long[] keys;
+  private final Object[][] values;
   private List<?>[][] cells;
   private int x, y;
   private float step;
@@ -267,7 +279,7 @@ public final class RayCells {
     }
     long key = ((long) a << 48) | ((long) b << 32) | ((long) c << 16) | d;
     int slot = (int) ((key * 0x9E3779B97F4A7C15L) >>> 56);
-    if (keys[slot] == key && values[slot] != null) {
+    if (keys != null && keys[slot] == key && values[slot] != null) {
       if (COUNT) stats.hits++;
       return values[slot];
     }
@@ -278,6 +290,7 @@ public final class RayCells {
       Object[] result = collect(work, a, b, c, d);
       if (result == null) return null;
       if (COUNT) stats.misses++;
+      if (keys == null) return result;
       keys[slot] = key;
       return values[slot] = result;
     } finally {
@@ -306,25 +319,29 @@ public final class RayCells {
   }
 
   public static Iterator<Object> query(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
-    return query(grid, p, w, h, rays);
+    return query(grid, p, w, h, rays, true);
+  }
+
+  public static Iterator<Object> pairs(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
+    return query(grid, p, w, h, pairs, false);
   }
 
   public static Iterator<Object> assess(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
-    return query(grid, p, w, h, defense);
+    return query(grid, p, w, h, defense, true);
   }
 
   public static Iterator<Object> target(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
-    return query(grid, p, w, h, fire);
+    return query(grid, p, w, h, fire, true);
   }
 
-  private static Iterator<Object> query(CollisionGridAPI grid, Vector2f p, float w, float h, Stats stats)
-      throws Throwable {
+  private static Iterator<Object> query(CollisionGridAPI grid, Vector2f p, float w, float h, Stats stats,
+      boolean cacheable) throws Throwable {
     if (Thread.currentThread() != CollisionQueries.owner() || !gridInstalled || grid.getClass() != Access.G)
       return grid.getCheckIterator(p, w, h);
     if (COUNT) stats.calls++;
-    RayCells cache = (RayCells) Access.GET.invokeExact(grid);
+    RayCells cache = cacheable ? (RayCells) Access.GET.invokeExact(grid) : null;
     if (cache == null) {
-      cache = new RayCells();
+      cache = new RayCells(cacheable);
       cache.cells = (List<?>[][]) Access.CELLS.invoke(grid);
       if (cache.cells.length == 0 || cache.cells.length > 65536 || cache.cells[0].length > 65536) {
         if (COUNT) stats.fallback++;
@@ -333,7 +350,7 @@ public final class RayCells {
       cache.x = (int) Access.X.invoke(grid);
       cache.y = (int) Access.Y.invoke(grid);
       cache.step = (float) Access.STEP.invoke(grid);
-      Access.PUT.invokeExact(grid, cache);
+      if (cacheable) Access.PUT.invokeExact(grid, cache);
     }
     var data = cache.select(p, w, h, stats);
     if (data == null) {

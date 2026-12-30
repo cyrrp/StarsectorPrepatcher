@@ -25,6 +25,7 @@ public final class CollisionProbe {
 
   public static void rays() {
     report(RayCells.rays);
+    report(RayCells.pairs);
     if (AI) {
       report(RayCells.defense);
       report(RayCells.fire);

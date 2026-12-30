@@ -21,9 +21,13 @@ public final class CheckRay {
   }
   static void compare(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
     var actual = RayCells.query(grid, p, w, h);
+    var pairs = RayCells.pairs(grid, p, w, h);
     var baseline = grid.getCheckIterator(p, w, h);
-    while (baseline.hasNext()) check(actual.hasNext() && actual.next() == baseline.next());
-    check(!actual.hasNext());
+    while (baseline.hasNext()) {
+      var value = baseline.next();
+      check(actual.hasNext() && actual.next() == value && pairs.hasNext() && pairs.next() == value);
+    }
+    check(!actual.hasNext() && !pairs.hasNext());
   }
   static class Key {
     int calls;
@@ -51,11 +55,13 @@ public final class CheckRay {
     var first = RayCells.query(g, CENTER, 1000, 1000);
     check(first.next() == x);
     var before = RayCells.query(g, CENTER, 1000, 1000);
+    var pair = RayCells.pairs(g, CENTER, 1000, 1000);
     alias.removeObject(y, CENTER, 10, 10);
     alias.removeObject(y, CENTER, 10, 10);
     alias.addObject(z, CENTER, 300, 300);
     check(drain(first).equals(List.of(y)));
     check(drain(before).equals(List.of(x, y)));
+    check(drain(pair).equals(List.of(x, y)));
     check(drain(RayCells.query(g, CENTER, 1000, 1000)).equals(List.of(x, z)));
     var custom = new Key();
     g.addObject(custom, CENTER, 10, 10);
@@ -226,7 +232,7 @@ public final class CheckRay {
     if (Boolean.getBoolean("standalone")) {
       transfer();
       check(RayCells.gridInstalled && RayCells.raysInstalled && !RayCells.COUNT && !ContourFilter.COUNT);
-      check(RayCells.rays == null && RayCells.defense == null && RayCells.fire == null);
+      check(RayCells.rays == null && RayCells.pairs == null && RayCells.defense == null && RayCells.fire == null);
     } else CollisionProbe.rays();
     System.out
         .println("PASS sequential and nested mutations, aliasing, independent iterators, custom keys, ordered fuzz");

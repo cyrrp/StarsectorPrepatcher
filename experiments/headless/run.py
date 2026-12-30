@@ -112,7 +112,7 @@ def arguments(argv=None):
     parser.add_argument("--grid-snapshot", action="store_true", help="compact small combat grid query results")
     parser.add_argument("--ai-cells", action="store_true", help="reuse candidate snapshots for RC10 AI polls with --ray-cells")
     parser.add_argument("--ray-cells", choices=("off", "verify", "fast"), default="off",
-                        help="reuse ordered beam collision candidates until the grid changes")
+                        help="collect ordered collision pairs and reuse beam candidates until the grid changes")
     parser.add_argument("--identity-removal", action="store_true", help="scan for stock entities by identity in ObjectRepository.remove")
     parser.add_argument("--projectile-scan", action="store_true", help="skip proven no-match projectile loops in eleven handlers")
     parser.add_argument("--relation-keys", action="store_true", help="reuse faction lookup strings in campaign runs")
