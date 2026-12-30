@@ -9,12 +9,20 @@ export ALSOFT_DRIVERS=null
 lib=../nonexistent
 unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
 cp="classes:StarsectorPrepatcherHeadless.jar:$(cat cp)"
+host=Boot
+agents=(-javaagent:backend.jar)
 stubs=true
 for flag in "$@"; do
     if [[ "$flag" == -DnoStubs=true ]]; then stubs=false; fi
 done
 if [[ "$run" == prepared ]]; then
     run=simulation
+elif [[ "$run" == embedded ]]; then
+    stubs=false
+    host=Embedded
+    agents=(-javaagent:StarsectorPrepatcherHeadless.jar)
+    JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar core
+    /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/Embedded.java /lab/StateTrace.java
 else
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
     /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/src/*.java
@@ -50,9 +58,9 @@ flags+=(-Djava.awt.headless=true -Duser.home="$HOME" -Djava.util.prefs.userRoot=
 if "$stubs"; then
     flags+=(-DnativeGL=false -Darena.glEnableState=true)
 fi
-flags+=(-javaagent:backend.jar
+flags+=("${agents[@]}"
     -javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar)
 if [[ "$HEAP" != 3g ]]; then
     flags+=(-Djava.util.Arrays.useLegacyMergeSort=true -Djdk.xml.maxElementDepth=0)
 fi
-timeout -k 8s "$TIME_LIMIT" /jdk/bin/java "${flags[@]}" "$@" -cp "$cp" Boot >"../$run.log" 2>&1
+timeout -k 8s "$TIME_LIMIT" /jdk/bin/java "${flags[@]}" "$@" -cp "$cp" "$host" >"../$run.log" 2>&1

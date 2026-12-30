@@ -2,6 +2,8 @@
 """Fresh sandboxed JVMs to exercise the simulation with and without a scene subscriber."""
 import argparse
 import filecmp
+import shutil
+import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import sys
@@ -13,6 +15,34 @@ from sector import validate as validate_sector
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from run import main as simulate
+from stage import prepare, sandbox, verify_devices
+
+
+def embedded(game, out):
+    """Boot the core without the diagnostic agent, its Java sources or replacements for LWJGL."""
+    out.mkdir()
+    with tempfile.TemporaryDirectory(dir=out) as folder:
+        work, mounts, _, _ = prepare(game, Path(folder), "core", no_stubs=True)
+        mounts = [(source, dest) for source, dest in mounts if dest != "/lab/src"]
+        mounts.extend([(ROOT / "tests/Embedded.java", "/lab/Embedded.java"),
+                       (ROOT / "src/StateTrace.java", "/lab/StateTrace.java")])
+        with (out / "build.log").open("w") as log:
+            result = subprocess.run([*sandbox(work, mounts, "core"), "embedded"], stdout=log, stderr=subprocess.STDOUT)
+        for name in ("embedded.log", "original.log"):
+            if (work / name).is_file():
+                shutil.copyfile(work / name, out / name)
+        result.check_returncode()
+        events = (out / "original.log").read_text()
+        require("Initializing 'Embedded'" in events and "Initializing 'org/lwjgl/util/vector/Vector2f'" in events
+                and "Loaded library /jdk/lib/libinstrument.so" in events, "Missing class or library audit")
+        verify_devices(events)
+        for trace in work.glob("**/state.tsv"):
+            dest = out / trace.relative_to(work)
+            dest.parent.mkdir(exist_ok=True)
+            shutil.copyfile(trace, dest)
+    require(filecmp.cmp(out / "state.tsv", out / "battle-3/state.tsv", shallow=False), "Embedded repeat differs")
+    require(not filecmp.cmp(out / "state.tsv", out / "battle-2/state.tsv", shallow=False), "Embedded seed ignored")
+    print("Embedded core passed", flush=True)
 
 
 def smoke(game, out):
@@ -46,6 +76,10 @@ def smoke(game, out):
     validate(series)
     require(not filecmp.cmp(series / "state.tsv", series / "battle-2/state.tsv", shallow=False),
             "The second engine ignored its new seed")
+    embedded(game, out / "embedded")
+    for battle in (".", "battle-2", "battle-3"):
+        require(filecmp.cmp(series / battle / "state.tsv", out / "embedded" / battle / "state.tsv", shallow=False),
+                f"Embedded and instrumented combat differ in {battle}")
 
     splinter = run("splinter", "--profile", "mini", "--scenario", "splinter", "--steps", "180",
                    "--trace-state", "--scene", "--strict-tick")
@@ -133,6 +167,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, help="new directory outside the game")
+    cli.add_argument("--embedded-only", action="store_true", help="only run the standalone core JAR")
     args = cli.parse_args()
     base = args.game.expanduser().resolve(strict=True)
     if args.out:
@@ -143,4 +178,7 @@ if __name__ == "__main__":
         folder = ROOT / ".build"
         folder.mkdir(exist_ok=True)
         dest = Path(tempfile.mkdtemp(prefix="smoke-", dir=folder))
-    smoke(base, dest)
+    if args.embedded_only:
+        embedded(base, dest / "embedded")
+    else:
+        smoke(base, dest)

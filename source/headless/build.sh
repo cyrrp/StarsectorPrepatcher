@@ -23,6 +23,11 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 "$jdk/javac" --release 28 -encoding UTF-8 -proc:none -Xlint:all -Werror -sourcepath "$tmp" -cp "${cp:-$tmp}" \
     -d "$tmp/classes" "${sources[@]}"
-"$jdk/jar" --create --file "$tmp/session.jar" --date=2026-01-01T00:00:00Z -C "$tmp/classes" .
+manifest=()
+if [[ "${3:-all}" != client ]]; then
+    printf 'Premain-Class: com.starsector.prepatcher.headless.core.HeadlessAgent\nCan-Retransform-Classes: true\n' > "$tmp/agent.mf"
+    manifest=(--manifest "$tmp/agent.mf")
+fi
+"$jdk/jar" --create --file "$tmp/session.jar" --date=2026-01-01T00:00:00Z "${manifest[@]}" -C "$tmp/classes" .
 # Publish only a complete artifact. An existing output belongs to the caller.
 ln -T "$tmp/session.jar" "$output"

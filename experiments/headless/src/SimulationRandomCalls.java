@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.Rc10RandomCalls;
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.lang.classfile.*;
 import java.lang.classfile.constantpool.Utf8Entry;
@@ -13,26 +14,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Select specific game and mod consumers at definition time. Never transform library RNG implementations. */
 final class SimulationRandomCalls implements ClassFileTransformer {
   private static final boolean TRACE_SITES = Boolean.getBoolean("traceRngSites");
-  private static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
-  private static final String UTILS = "com/fs/starfarer/prototype/Utils";
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
   private static final String QUEUE = "arc/plugin/RunnableQueuePlugin";
   private static final String SURROUND = "data/combat/AI/FSD_SurroundAI";
-  private static final String SHARDS = "com/fs/starfarer/api/impl/hullmods/ShardSpawner";
-  private static final String TESSELATOR = "com/fs/starfarer/util/Tesselator";
-  private static final String RIFT = "com/fs/starfarer/api/impl/combat/RiftBeamEffect";
-  private static final String SHOCK = "com/fs/starfarer/api/impl/combat/ShockRepeaterOnFireEffect";
-  private static final String DISRUPTOR = "com/fs/starfarer/api/impl/combat/RealityDisruptorChargeGlow";
-  // RC10 EmpArcVisual.graphic. Segment count depends on the arc length.
-  private static final String ARC_GRAPHIC = "com/fs/starfarer/combat/systems/O0" + "O".repeat(254) + "$oo";
   private static final String ADVANCE = "(FLjava/util/List;)V";
-  private static final String EXPLOSION = "com/fs/starfarer/api/loading/DamagingExplosionSpec";
-  private static final String SHIP_SPEC = "(Lcom/fs/starfarer/api/combat/ShipAPI;)L" + EXPLOSION + ";";
-  private static final String MISSILE_FACTORY = "com/fs/starfarer/loading/specs/ifsuper";
-  private static final String MAKE_MISSILE = "(L" + SHIP + ";Lcom/fs/starfarer/combat/systems/Q;"
-      + "Lcom/fs/starfarer/loading/specs/h;Lorg/lwjgl/util/vector/Vector2f;FLorg/lwjgl/util/vector/Vector2f;)"
-      + "Lcom/fs/starfarer/combat/entities/Missile;";
-  private static volatile boolean shipDamage, randomSign, explosionDamage;
   private static final String MISC = "com/fs/starfarer/api/util/Misc";
   private static final String LAZY = "org/lazywizard/lazylib/MathUtils";
   private static final String EXCELSIOR = "data/scripts/hullmods/SWP_ExcelsiorReactor";
@@ -48,20 +33,11 @@ final class SimulationRandomCalls implements ClassFileTransformer {
   static final AtomicInteger classes = new AtomicInteger();
   private static volatile Throwable failure;
 
+  private static final GameCalls GAME = new GameCalls();
+
   static void resources(List<String> jars) throws IOException {
-    ScriptHierarchy.resources(jars);
-    // RC10 can otherwise define Ship recursively during another transformation, bypassing
-    // this transformer. Define these classes on the normal load path without initializing them.
-    try {
-      for (String target : List.of(SHIP, UTILS, EXPLOSION))
-        Class.forName(target.replace('/', '.'), false, ClassLoader.getSystemClassLoader());
-    } catch (ClassNotFoundException e) {
-      throw new IOException("Missing RC10 RNG target", e);
-    }
+    GAME.resources(jars);
     check();
-    if (!shipDamage || !randomSign || !explosionDamage)
-      throw new IllegalStateException("Incomplete RC10 RNG hooks: Ship.applyDamageInner=" + shipDamage + ", Utils sign="
-          + randomSign + ", explosionSpecForShip=" + explosionDamage);
   }
 
   static void check() {
@@ -70,19 +46,10 @@ final class SimulationRandomCalls implements ClassFileTransformer {
 
   private static SimulationRandom.Domain domain(String name) {
     return switch (name) {
-      case UTILS -> SimulationRandom.Domain.SIGN;
-      case EXPLOSION -> SimulationRandom.Domain.SHIP_EXPLOSION;
-      case MISSILE_FACTORY -> SimulationRandom.Domain.BOMB_DRIFT;
-      case INTERVAL -> SimulationRandom.Domain.TIMER;
-      case "com/fs/starfarer/api/util/WeightedRandomPicker" -> SimulationRandom.Domain.PICKER;
       case "org/histidine/chatter/combat/ChatterCombatPlugin" -> SimulationRandom.Domain.CHATTER;
       case "org/dark/graphics/plugins/ArcEffectOnOverload" -> SimulationRandom.Domain.ARC;
       case "org/dark/graphics/plugins/WeaponDamageSmoke" -> SimulationRandom.Domain.SMOKE;
       case "org/dark/graphics/plugins/ShipDestructionEffects" -> SimulationRandom.Domain.DESTRUCTION;
-      case "com/fs/starfarer/api/impl/hullmods/StealthMinefield" -> SimulationRandom.Domain.MINE;
-      case SHARDS, SHARDS + "$ShardSpawnerData", SHARDS + "$ShardFadeInPlugin" -> SimulationRandom.Domain.SHARD;
-      // Particle draws must not affect shard timing, composition or initial facing.
-      case SHARDS + "$1" -> SimulationRandom.Domain.SHARD_FX;
       case "org/magiclib/plugins/MagicTrailPlugin", "org/magiclib/plugins/MagicAutoTrails",
           "data/scripts/plugins/MagicTrailPlugin", "data/scripts/plugins/MagicAutoTrails" ->
         SimulationRandom.Domain.TRAIL;
@@ -103,14 +70,6 @@ final class SimulationRandomCalls implements ClassFileTransformer {
   }
 
   private static SimulationRandom.Domain group(String name) {
-    if (name.startsWith("com/fs/graphics/") || name.startsWith("com/fs/starfarer/renderers/"))
-      return SimulationRandom.Domain.RENDER;
-    if (name.startsWith("com/fs/starfarer/combat/ai/")) return SimulationRandom.Domain.AI;
-    if (name.startsWith("com/fs/starfarer/combat/systems/") || name.startsWith("com/fs/starfarer/api/impl/combat/"))
-      return SimulationRandom.Domain.WEAPON;
-    if (name.startsWith("com/fs/starfarer/combat/") || name.startsWith("com/fs/starfarer/api/util/")
-        || name.startsWith("com/fs/starfarer/util/") || name.startsWith("com/fs/util/"))
-      return SimulationRandom.Domain.ENGINE;
     if (name.startsWith(AI) || name.startsWith("data/scripts/ai/")) return SimulationRandom.Domain.MOD_AI;
     if (name.startsWith("org/dark/graphics/") || name.startsWith("org/magiclib/plugins/MagicTrail")
         || name.startsWith("data/scripts/combat/hydrofoil/rendering/"))
@@ -157,7 +116,7 @@ final class SimulationRandomCalls implements ClassFileTransformer {
         builder.withMethod(routedName(method, domain), m.methodTypeSymbol(),
             ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC | ClassFile.ACC_SYNTHETIC,
             mb -> mb.transformCode(m.code().orElseThrow(), (b, e) -> {
-              if (!patch(b, e, domain, LAZY, method)) b.with(e);
+              if (!modCall(b, e, domain, LAZY, method)) b.with(e);
             }));
         added++;
       }
@@ -165,40 +124,31 @@ final class SimulationRandomCalls implements ClassFileTransformer {
     if (added != 5) throw new IllegalStateException("Unsupported LazyLib random helpers");
   }
 
-  private static void draw(CodeBuilder b, SimulationRandom.Domain domain, String owner, String method) {
-    if (SimulationRandom.TRACE_LIMIT > 0 && domain == SimulationRandom.Domain.WEAPON)
-      b.ldc(owner + "." + method).invokestatic(HERE, "weaponDraw", sig("(Ljava/lang/String;)V"));
-    if (SimulationRandom.TRACE_TIMERS > 0 && owner.equals(INTERVAL)) {
-      for (String field : List.of("minInterval", "maxInterval", "currInterval", "elapsed"))
-        b.aload(0).getfield(ClassDesc.ofInternalName(INTERVAL), field, java.lang.constant.ConstantDescs.CD_float);
-      b.ldc(method).invokestatic(HERE, "intervalDraw", sig("(FFFFLjava/lang/String;)V"));
-    }
-    b.ldc(domain.ordinal()).invokestatic(HERE, "draw", sig("(I)D"));
+  private static CodeTransform timers(String name, CodeModel body, CodeTransform code, boolean[] edited) {
+    String method = body.parent().orElseThrow().methodName().stringValue();
+    return new CodeTransform() {
+      int intervalSite;
+
+      @Override
+      public void accept(CodeBuilder b, CodeElement e) {
+        if (e instanceof InvokeInstruction timer && timer.owner().asInternalName().equals(INTERVAL)
+            && switch (timer.name().stringValue()) {
+              case "<init>", "advance", "nextInterval", "randomize", "setInterval" -> true;
+              default -> false;
+            }) {
+          var site = name + "." + method + body.parent().orElseThrow().methodType().stringValue() + "@"
+              + (++intervalSite) + "/" + timer.name().stringValue();
+          var descriptor = sig("(Ljava/lang/String;)V");
+          b.ldc(site).invokestatic(HERE, "intervalCaller", descriptor);
+          code.accept(b, e);
+          b.aconst_null().invokestatic(HERE, "intervalCaller", descriptor);
+          edited[0] = true;
+        } else code.accept(b, e);
+      }
+    };
   }
 
-  // CampaignRandomCalls already handled the shared sites. Retain its exact call and
-  // consumer key outside battle. The constructor still has a vanilla inactive branch,
-  // and both LazyLib and Misc.genRandomSeed still expose the original source.
-  private static boolean shared(CodeBuilder b, InvokeInstruction i, SimulationRandom.Domain domain, String owner,
-      String method) {
-    if ((i.name().equalsString("draw") || i.name().equalsString("libraryDraw"))
-        && i.type().equalsString("(Ljava/lang/String;)D")) {
-      b.invokestatic(HERE, "active", sig("()Z")).ifThenElse(yes -> draw(yes.pop(), domain, owner, method),
-          no -> no.with(i));
-    } else if (i.name().equalsString("shuffle") && i.type().equalsString("(Ljava/util/List;Ljava/lang/String;)V")) {
-      b.invokestatic(HERE, "active", sig("()Z")).ifThenElse(
-          yes -> yes.pop().ldc(domain.ordinal()).invokestatic(HERE, "shuffle", sig("(Ljava/util/List;I)V")),
-          no -> no.with(i));
-    } else if (owner.equals(MISC) && method.equals("genUID") && i.name().equalsString("gameId")
-        && i.type().equalsString("()Ljava/util/UUID;")) {
-          b.invokestatic(HERE, "active", sig("()Z")).ifThenElse(yes -> yes.invokestatic(HERE, "gameId", i.typeSymbol()),
-              no -> no.with(i));
-        } else
-      return false;
-    return true;
-  }
-
-  private static boolean patch(CodeBuilder b, CodeElement e, SimulationRandom.Domain domain, String owner,
+  private static boolean modCall(CodeBuilder b, CodeElement e, SimulationRandom.Domain domain, String owner,
       String method) {
     if (e instanceof FieldInstruction f && f.opcode() == Opcode.GETSTATIC) {
       if (owner.equals(LAZY) && f.owner().asInternalName().equals(LAZY) && f.name().equalsString("rng")
@@ -221,54 +171,11 @@ final class SimulationRandomCalls implements ClassFileTransformer {
     if (!(e instanceof InvokeInstruction i)) return false;
     String target = i.owner().asInternalName();
     if (i.opcode() == Opcode.INVOKESTATIC) {
-      if (SimulationRandom.ENCOUNTER && target.equals("CampaignRandom")) return shared(b, i, domain, owner, method);
-      // These points feed spawnMine (Rift) or spawnEmpArcVisual (Shock, Disruptor).
-      // Select RC10's explicit-Random overload, leaving the shared Misc.random alone.
-      if ((owner.equals(RIFT) || owner.equals(SHOCK) || owner.equals(DISRUPTOR)) && method.equals("pickNoTargetDest")
-          && target.equals(MISC) && i.name().equalsString("getPointWithinRadius")
-          && i.type().equalsString("(Lorg/lwjgl/util/vector/Vector2f;F)Lorg/lwjgl/util/vector/Vector2f;")) {
-        var which = owner.equals(RIFT) ? SimulationRandom.Domain.RIFT_OFFSET : SimulationRandom.Domain.ARC_ENDPOINT;
-        b.invokestatic(HERE, "active", sig("()Z")).ifThenElse(
-            yes -> yes.ldc(which.ordinal()).invokestatic(HERE, "stream", sig("(I)Ljava/util/Random;")).invokestatic(
-                ClassDesc.ofInternalName(MISC), "getPointWithinRadius", i.typeSymbol().insertParameterTypes(2, RANDOM)),
-            no -> no.with(i));
-        return true;
-      }
-      if (target.equals(MISC) && i.name().equalsString("genRandomSeed") && i.type().equalsString("()J")) {
-        b.with(i);
-        if (SimulationRandom.TRACE_STREAMS && domain == SimulationRandom.Domain.MOD)
-          b.ldc(owner + "." + method + "/genRandomSeed").invokestatic(HERE, "traceModSeed",
-              sig("(Ljava/lang/String;)V"));
-        b.ldc(domain.ordinal()).invokestatic(HERE, "gameSeed", sig("(JI)J"));
-        return true;
-      }
       if (target.equals(LAZY) && lazyMethod(i.name().stringValue(), i.type().stringValue())
           && route(domain, i.name().stringValue())) {
         b.invokestatic(ClassDesc.ofInternalName(LAZY), routedName(i.name().stringValue(), domain), i.typeSymbol());
         return true;
       }
-      if (target.equals("java/lang/Math") && i.name().equalsString("random") && i.type().equalsString("()D")) {
-        draw(b, domain, owner, method);
-        return true;
-      }
-      if (target.equals("java/util/Collections") && i.name().equalsString("shuffle")
-          && i.type().equalsString("(Ljava/util/List;)V")) {
-        b.ldc(domain.ordinal()).invokestatic(HERE, "shuffle", sig("(Ljava/util/List;I)V"));
-        return true;
-      }
-      if (owner.equals(MISC) && method.equals("genUID") && target.equals("java/util/UUID")
-          && i.name().equalsString("randomUUID") && i.type().equalsString("()Ljava/util/UUID;")) {
-        b.invokestatic(HERE, "gameId", sig("()Ljava/util/UUID;"));
-        return true;
-      }
-    }
-    if (!method.equals("<clinit>") && i.opcode() == Opcode.INVOKESPECIAL && target.equals("java/util/Random")
-        && i.name().equalsString("<init>") && i.type().equalsString("()V")) {
-      if (SimulationRandom.TRACE_STREAMS && domain == SimulationRandom.Domain.MOD)
-        b.ldc(owner + "." + method + "/new").invokestatic(HERE, "traceModSeed", sig("(Ljava/lang/String;)V"));
-      b.invokestatic(HERE, "active", sig("()Z")).ifThenElse(yes -> yes.ldc(domain.ordinal())
-          .invokestatic(HERE, "nextSeed", sig("(I)J")).invokespecial(RANDOM, "<init>", sig("(J)V")), no -> no.with(i));
-      return true;
     }
     if (((domain == SimulationRandom.Domain.VENT && method.equals("advance"))
         || (domain == SimulationRandom.Domain.STEERING && method.equals("shouldAccelerate")))
@@ -279,7 +186,7 @@ final class SimulationRandomCalls implements ClassFileTransformer {
           no -> no.with(i));
       return true;
     }
-    return false;
+    return GAME.patch(b, i, domain.ordinal(), owner, method);
   }
 
   private static boolean calls(CodeElement e, String owner, String name, String descriptor) {
@@ -333,39 +240,109 @@ final class SimulationRandomCalls implements ClassFileTransformer {
     if (name.contains("AL_ApproLightFluxStats") || name.contains("StingerOnHitEffect")
         || name.equals("com/fs/starfarer/renderers/damage/DebrisParticleSystem"))
       return null;
-    var domain = domain(name);
-    boolean trace = SimulationRandom.TRACE_TIMERS > 0 && !name.equals(INTERVAL)
-        && (domain != null || name.startsWith("com/genir/aitweaks/") || name.startsWith("data/")
-            || name.equals("com/fs/starfarer/api/impl/hullmods/MissileAutoloader$MissileAutoloaderData")
-            || name.equals("com/fs/starfarer/api/impl/hullmods/PeriodicMissileReload$PeriodicMissileReloadData")
-            || loader != ClassLoader.getSystemClassLoader() && loader != ClassLoader.getPlatformClassLoader());
-    boolean rig = name.equals(SimulationRandomVisuals.RIG) || name.equals(SimulationRandomVisuals.LINE);
-    if (domain == null && !trace && !rig) return null;
     try {
+      var result = GAME.rewrite(loader, name, input);
+      if (result != null) {
+        if (TRACE_SITES && !name.equals(SimulationRandomVisuals.RIG) && !name.equals(SimulationRandomVisuals.LINE))
+          traceSites(name, ClassFile.of().parse(result));
+        classes.incrementAndGet();
+      }
+      return result;
+    } catch (RuntimeException | LinkageError problem) {
+      failure = new IllegalStateException(name, problem);
+      failure.printStackTrace();
+      return null;
+    }
+  }
+
+  // The host keeps its v16 slots, diagnostics and the campaign's inactive branch.
+  private static final class GameCalls extends Rc10RandomCalls {
+    GameCalls() {
+      super(HERE, SimulationRandom.Domain.class);
+    }
+
+    @Override
+    protected boolean relevant(Utf8Entry u) {
+      return super.relevant(u) || SimulationRandom.ENCOUNTER && u.equalsString("CampaignRandom")
+          || SimulationRandom.TRACE_TIMERS > 0 && u.equalsString(INTERVAL);
+    }
+
+    @Override
+    protected void draw(CodeBuilder b, int slot, String owner, String method) {
+      if (SimulationRandom.TRACE_LIMIT > 0 && slot == SimulationRandom.Domain.WEAPON.ordinal())
+        b.ldc(owner + "." + method).invokestatic(HERE, "weaponDraw", sig("(Ljava/lang/String;)V"));
+      if (SimulationRandom.TRACE_TIMERS > 0 && owner.equals(INTERVAL)) {
+        for (String field : List.of("minInterval", "maxInterval", "currInterval", "elapsed"))
+          b.aload(0).getfield(ClassDesc.ofInternalName(INTERVAL), field, java.lang.constant.ConstantDescs.CD_float);
+        b.ldc(method).invokestatic(HERE, "intervalDraw", sig("(FFFFLjava/lang/String;)V"));
+      }
+      super.draw(b, slot, owner, method);
+    }
+
+    @Override
+    protected void beforeSeed(CodeBuilder b, int slot, String owner, String method, String source) {
+      if (SimulationRandom.TRACE_STREAMS && slot == SimulationRandom.Domain.MOD.ordinal())
+        b.ldc(owner + "." + method + "/" + source).invokestatic(HERE, "traceModSeed", sig("(Ljava/lang/String;)V"));
+    }
+
+    @Override
+    protected CodeTransform wrap(String owner, CodeModel body, CodeTransform code, boolean[] edited) {
+      if (SimulationRandom.TRACE_TIMERS <= 0 || owner.equals(INTERVAL)) return code;
+      return timers(owner, body, code, edited);
+    }
+
+    // CampaignRandomCalls already handled the shared sites. Retain its exact call and
+    // consumer key outside battle. The constructor still has a vanilla inactive branch,
+    // and both LazyLib and Misc.genRandomSeed still expose the original source.
+    @Override
+    protected boolean patch(CodeBuilder b, InvokeInstruction i, int slot, String owner, String method) {
+      if (!SimulationRandom.ENCOUNTER || i.opcode() != Opcode.INVOKESTATIC
+          || !i.owner().name().equalsString("CampaignRandom"))
+        return super.patch(b, i, slot, owner, method);
+      if ((i.name().equalsString("draw") || i.name().equalsString("libraryDraw"))
+          && i.type().equalsString("(Ljava/lang/String;)D")) {
+        b.invokestatic(HERE, "active", sig("()Z")).ifThenElse(yes -> draw(yes.pop(), slot, owner, method),
+            no -> no.with(i));
+      } else if (i.name().equalsString("shuffle") && i.type().equalsString("(Ljava/util/List;Ljava/lang/String;)V")) {
+        b.invokestatic(HERE, "active", sig("()Z")).ifThenElse(
+            yes -> yes.pop().ldc(slot).invokestatic(HERE, "shuffle", sig("(Ljava/util/List;I)V")),
+            no -> no.with(i));
+      } else if (owner.equals(MISC) && method.equals("genUID") && i.name().equalsString("gameId")
+          && i.type().equalsString("()Ljava/util/UUID;")) {
+        b.invokestatic(HERE, "active", sig("()Z")).ifThenElse(yes -> yes.invokestatic(HERE, "gameId", i.typeSymbol()),
+            no -> no.with(i));
+      } else return false;
+      return true;
+    }
+
+    byte[] rewrite(ClassLoader loader, String name, byte[] input) {
+      var channel = gameDomain(name);
+      if (channel != null) return apply(loader, name, input, channel);
+      var domain = SimulationRandomCalls.domain(name);
+      boolean trace = SimulationRandom.TRACE_TIMERS > 0 && !name.equals(INTERVAL)
+          && (domain != null || name.startsWith("com/genir/aitweaks/") || name.startsWith("data/")
+              || name.equals("com/fs/starfarer/api/impl/hullmods/MissileAutoloader$MissileAutoloaderData")
+              || name.equals("com/fs/starfarer/api/impl/hullmods/PeriodicMissileReload$PeriodicMissileReloadData")
+              || loader != ClassLoader.getSystemClassLoader() && loader != ClassLoader.getPlatformClassLoader());
+      boolean rig = name.equals(SimulationRandomVisuals.RIG) || name.equals(SimulationRandomVisuals.LINE);
+      if (domain == null && !trace && !rig) return null;
       var cf = ScriptHierarchy.reader(loader);
       var model = cf.parse(input);
-      if (rig) {
-        var result = SimulationRandomVisuals.rig(cf, model, name);
-        classes.incrementAndGet();
-        return result;
-      }
-      boolean relevant = QUEUE.equals(name) || SHOCK.equals(name);
+      if (rig) return SimulationRandomVisuals.rig(cf, model, name);
+      boolean relevant = QUEUE.equals(name);
       for (var entry : model.constantPool()) {
         if (entry instanceof Utf8Entry u && ((trace && u.equalsString(INTERVAL))
-            || domain != null && (SimulationRandom.ENCOUNTER && u.equalsString("CampaignRandom")
-                || u.equalsString("random") || u.equalsString("shuffle") || u.equalsString("java/util/Random")
+            || domain != null && (relevant(u)
                 || u.equalsString("kotlin/random/Random") || u.equalsString("kotlin/random/Random$Default")
-                || u.equalsString("genRandomSeed") || u.equalsString("randomUUID") || u.equalsString(LAZY)))) {
+                || u.equalsString(LAZY)))) {
           relevant = true;
           break;
         }
       }
       if (!relevant) return null;
       boolean[] edited = {false};
-      int[] glow = name.equals("com/fs/starfarer/combat/entities/G$Oo") ? new int[1] : null;
       int[] queueReads = {0};
       int[] surround = SURROUND.equals(name) ? new int[2] : null;
-      int[] splitReads = {0};
       int[] coordsSeeds = COORDS.equals(name) ? new int[1] : null;
       int[] explosionSeeds = PROJECTILE_FX.equals(name) ? new int[1] : null;
       var plan = ClassTransform.transformingMethods((mb, element) -> {
@@ -374,15 +351,12 @@ final class SimulationRandomCalls implements ClassFileTransformer {
           return;
         }
         String method = body.parent().orElseThrow().methodName().stringValue();
-        // MissileAI.updateCourseOffset uses a separate random sign after the AI draw.
-        if (!targetMethod(domain, method, body)) {
+        if (!SimulationRandomCalls.targetMethod(domain, method, body)) {
           mb.with(element);
           return;
         }
-        var lane = methodDomain(name, method, body, domain);
+        var lane = SimulationRandomCalls.methodDomain(name, method, body, domain);
         boolean excelsior = excelsiorPick(name, method, body);
-        boolean engineGlow = glow != null && method.equals("<init>")
-            && body.parent().orElseThrow().methodType().equalsString("(Lcom/fs/starfarer/combat/entities/G;)V");
         boolean coords = coordsSeeds != null && method.equals("<init>")
             && body.parent().orElseThrow().methodType().equalsString("(IFFFF)V");
         boolean explosion = explosionSeeds != null && method.equals("<init>") && body.parent().orElseThrow()
@@ -394,17 +368,10 @@ final class SimulationRandomCalls implements ClassFileTransformer {
         boolean target = surround != null && method.equals("setTarget") && body.parent().orElseThrow().methodType()
             .equalsString("(Lcom/fs/starfarer/api/combat/CombatEntityAPI;)V");
         if (launch || target) verifySurroundKey(body, launch);
-        mb.transformCode(body, new CodeTransform() {
+        CodeTransform code = new CodeTransform() {
           boolean direct;
-          int intervalSite;
           @Override
           public void accept(CodeBuilder b, CodeElement e) {
-            if (engineGlow && calls(e, "java/lang/Math", "random", "()D")) {
-              glow[0]++;
-              b.invokestatic(HERE, "engineGlowPhase", sig("()D"));
-              edited[0] = true;
-              return;
-            }
             if ((launch || target) && calls(e, "java/lang/Object", "hashCode", "()I")) {
               if (launch) b.aload(2).invokestatic(HERE, "surroundMissile",
                   sig("(Ljava/lang/Object;Lcom/fs/starfarer/api/combat/ShipAPI;)I"));
@@ -435,36 +402,11 @@ final class SimulationRandomCalls implements ClassFileTransformer {
               edited[0] = true;
               return;
             }
-            // The normal RC10 split path shares a static Random between the cutting
-            // line, edge offsets and midpoint displacement. Never replace the field.
-            if (TESSELATOR.equals(name) && method.equals("super") && e instanceof FieldInstruction f
-                && f.opcode() == Opcode.GETSTATIC && f.owner().asInternalName().equals(TESSELATOR)
-                && f.name().equalsString("class") && f.type().equalsString("Ljava/util/Random;")) {
-              b.with(f).invokestatic(HERE, "splitSource", sig("(Ljava/util/Random;)Ljava/util/Random;"));
-              splitReads[0]++;
-              edited[0] = true;
-              direct = false;
-              return;
-            }
             if (queue && e instanceof FieldInstruction f && f.opcode() == Opcode.GETSTATIC
                 && f.owner().asInternalName().equals(QUEUE) && f.name().equalsString("interval")
                 && f.type().equalsString("L" + INTERVAL + ";")) {
               b.with(f).invokestatic(HERE, "queueClock", sig("(L" + INTERVAL + ";)L" + INTERVAL + ";"));
               queueReads[0]++;
-              edited[0] = true;
-              direct = false;
-              return;
-            }
-            if (trace && e instanceof InvokeInstruction timer && timer.owner().asInternalName().equals(INTERVAL)
-                && switch (timer.name().stringValue()) {
-                  case "<init>", "advance", "nextInterval", "randomize", "setInterval" -> true;
-                  default -> false;
-                }) {
-              var site = name + "." + method + body.parent().orElseThrow().methodType().stringValue() + "@"
-                  + (++intervalSite) + "/" + timer.name().stringValue();
-              var descriptor = sig("(Ljava/lang/String;)V");
-              b.ldc(site).invokestatic(HERE, "intervalCaller", descriptor).with(e).aconst_null().invokestatic(HERE,
-                  "intervalCaller", descriptor);
               edited[0] = true;
               direct = false;
               return;
@@ -481,16 +423,14 @@ final class SimulationRandomCalls implements ClassFileTransformer {
                 && e instanceof InvokeInstruction call && call.opcode() == Opcode.INVOKESTATIC
                 && call.owner().asInternalName().equals(LAZY) && call.name().equalsString("getRandom")
                 && call.type().equalsString("()Ljava/util/Random;");
-            if (lane != null && patch(b, e, lane, name, method)) edited[0] = true;
+            if (lane != null && modCall(b, e, lane, name, method)) edited[0] = true;
             else b.with(e);
           }
-        });
+        };
+        mb.transformCode(body, trace ? timers(name, body, code, edited) : code);
       });
       if (name.equals(LAZY)) plan = plan.andThen(ClassTransform.endHandler(b -> routeLibrary(b, model)));
       byte[] result = cf.transformClass(model, plan);
-      if (MISSILE_FACTORY.equals(name) && draws(cf.parse(result), "super", MAKE_MISSILE) != 1)
-        throw new IllegalStateException("Expected one RC10 bomb launch direction");
-      if (glow != null && glow[0] != 1) throw new IllegalStateException("Expected one RC10 engine glow phase");
       if (coordsSeeds != null && coordsSeeds[0] != 1)
         throw new IllegalStateException("Expected one Hydrofoil coordinate table RNG, got " + coordsSeeds[0]);
       if (explosionSeeds != null && explosionSeeds[0] != 1)
@@ -499,23 +439,7 @@ final class SimulationRandomCalls implements ClassFileTransformer {
         throw new IllegalStateException("Expected both ARC clock reads in advance, got " + queueReads[0]);
       if (surround != null && (surround[0] != 1 || surround[1] != 1))
         throw new IllegalStateException("Expected Farsight warhead and target identity reads");
-      if (TESSELATOR.equals(name) && splitReads[0] != 3)
-        throw new IllegalStateException("Expected three RC10 Tesselator random reads, got " + splitReads[0]);
-      if (!edited[0]) return null;
-      if (loader == ClassLoader.getSystemClassLoader()) {
-        if (name.equals(SHIP)) shipDamage = draws(cf.parse(result), "applyDamageInner",
-            "(Lorg/lwjgl/util/vector/Vector2f;Lcom/fs/starfarer/combat/E/F;ZZFLjava/lang/Object;)"
-                + "Lcom/fs/starfarer/combat/entities/ship/oOoO;") == 4;
-        if (name.equals(UTILS)) randomSign = draws(cf.parse(result), "Ò00000", "()F") == 1;
-        if (name.equals(EXPLOSION)) explosionDamage = draws(cf.parse(result), "explosionSpecForShip", SHIP_SPEC) == 1;
-      }
-      if (TRACE_SITES) traceSites(name, cf.parse(result));
-      classes.incrementAndGet();
-      return result;
-    } catch (RuntimeException | LinkageError problem) {
-      failure = new IllegalStateException(name, problem);
-      failure.printStackTrace();
-      return null;
+      return edited[0] ? result : null;
     }
   }
 
@@ -543,10 +467,6 @@ final class SimulationRandomCalls implements ClassFileTransformer {
 
   private static SimulationRandom.Domain methodDomain(String name, String method, CodeModel body,
       SimulationRandom.Domain domain) {
-    if (ARC_GRAPHIC.equals(name) && method.equals("super")
-        && body.parent().orElseThrow().methodType().equalsString("(Ljava/util/List;Z)V"))
-      return SimulationRandom.Domain.ARC_GEOMETRY;
-    if (DISRUPTOR.equals(name) && method.equals("pickNoTargetDest")) return SimulationRandom.Domain.ARC_ENDPOINT;
     if (STAKE.equals(name) && method.equals("emitArcs")
         && body.parent().orElseThrow().methodType().equalsString("(Lcom/fs/starfarer/api/combat/ShipAPI;)V"))
       return SimulationRandom.Domain.STAKE_ARC;
@@ -564,10 +484,6 @@ final class SimulationRandomCalls implements ClassFileTransformer {
   private static boolean targetMethod(SimulationRandom.Domain domain, String method, CodeModel body) {
     var type = body.parent().orElseThrow().methodType();
     return switch (domain) {
-      case SIGN -> method.equals("Ò00000") && type.equalsString("()F");
-      case SHIP_EXPLOSION -> method.equals("explosionSpecForShip") && type.equalsString(SHIP_SPEC);
-      // BOMB and BOMB_WITH_SLOW add a random vector only when no mod overrides missile AI.
-      case BOMB_DRIFT -> method.equals("super") && type.equalsString(MAKE_MISSILE);
       // The same Talc Lance roll triggers jitter and changes the target's angular velocity.
       case JADEITE_SLIP -> method.equals("advance") && type
           .equalsString("(FLcom/fs/starfarer/api/combat/CombatEngineAPI;Lcom/fs/starfarer/api/combat/BeamAPI;)V");
@@ -584,19 +500,5 @@ final class SimulationRandomCalls implements ClassFileTransformer {
               + "Lcom/fs/starfarer/api/plugins/ShipSystemStatsScript$State;F)V");
       case null, default -> true;
     };
-  }
-
-  private static int draws(ClassModel model, String method, String descriptor) {
-    int calls = 0;
-    for (var m : model.methods()) {
-      if (!m.methodName().equalsString(method) || !m.methodType().equalsString(descriptor) || m.code().isEmpty())
-        continue;
-      for (var e : m.code().get()) {
-        if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC && i.owner().asSymbol().equals(HERE)
-            && i.name().equalsString("draw") && i.type().equalsString("(I)D"))
-          calls++;
-      }
-    }
-    return calls;
   }
 }

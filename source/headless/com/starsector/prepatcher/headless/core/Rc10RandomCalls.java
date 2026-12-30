@@ -1,0 +1,282 @@
+package com.starsector.prepatcher.headless.core;
+
+import com.starsector.prepatcher.headless.core.CombatRandom.Domain;
+import java.lang.classfile.*;
+import java.lang.classfile.constantpool.Utf8Entry;
+import java.lang.classfile.instruction.*;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.instrument.ClassFileTransformer;
+import java.io.IOException;
+import java.security.ProtectionDomain;
+import java.util.List;
+
+/** Select RC10 combat consumers at definition time. Leave explicit sources and library RNGs alone. */
+public class Rc10RandomCalls implements ClassFileTransformer {
+  private static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
+  private static final String UTILS = "com/fs/starfarer/prototype/Utils";
+  private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
+  private static final String SHARDS = "com/fs/starfarer/api/impl/hullmods/ShardSpawner";
+  private static final String TESSELATOR = "com/fs/starfarer/util/Tesselator";
+  private static final String RIFT = "com/fs/starfarer/api/impl/combat/RiftBeamEffect";
+  private static final String SHOCK = "com/fs/starfarer/api/impl/combat/ShockRepeaterOnFireEffect";
+  private static final String DISRUPTOR = "com/fs/starfarer/api/impl/combat/RealityDisruptorChargeGlow";
+  // RC10 EmpArcVisual.graphic. Segment count depends on the arc length.
+  private static final String ARC_GRAPHIC = "com/fs/starfarer/combat/systems/O0" + "O".repeat(254) + "$oo";
+  private static final String EXPLOSION = "com/fs/starfarer/api/loading/DamagingExplosionSpec";
+  private static final String SHIP_SPEC = "(Lcom/fs/starfarer/api/combat/ShipAPI;)L" + EXPLOSION + ";";
+  private static final String MISSILE_FACTORY = "com/fs/starfarer/loading/specs/ifsuper";
+  private static final String MAKE_MISSILE = "(L" + SHIP + ";Lcom/fs/starfarer/combat/systems/Q;"
+      + "Lcom/fs/starfarer/loading/specs/h;Lorg/lwjgl/util/vector/Vector2f;FLorg/lwjgl/util/vector/Vector2f;)"
+      + "Lcom/fs/starfarer/combat/entities/Missile;";
+  private static final String MISC = "com/fs/starfarer/api/util/Misc";
+  private static final ClassDesc RANDOM = ClassDesc.of("java.util.Random");
+
+  private final ClassDesc runtime;
+  private final int[] slots = new int[Domain.values().length];
+  private volatile boolean shipDamage, randomSign, explosionDamage;
+  private volatile Throwable failure;
+
+  public Rc10RandomCalls() {
+    this(ClassDesc.of(CombatRandom.class.getName()), Domain.class);
+  }
+
+  /** A host may route the same instructions to its own runtime with additional named streams. */
+  protected <D extends Enum<D>> Rc10RandomCalls(ClassDesc runtime, Class<D> channels) {
+    this.runtime = runtime;
+    for (var domain : Domain.values()) slots[domain.ordinal()] = Enum.valueOf(channels, domain.name()).ordinal();
+  }
+
+  /** Call after transformer registration and before loading scripts. */
+  public final void resources(List<String> jars) throws IOException {
+    ScriptHierarchy.resources(jars);
+    // RC10 can otherwise define Ship recursively during another transformation, bypassing
+    // this transformer. Define these classes on the normal load path without initializing them.
+    try {
+      for (String target : List.of(SHIP, UTILS, EXPLOSION))
+        Class.forName(target.replace('/', '.'), false, ClassLoader.getSystemClassLoader());
+    } catch (ClassNotFoundException e) {
+      throw new IOException("Missing RC10 RNG target", e);
+    }
+    check();
+    if (!shipDamage || !randomSign || !explosionDamage)
+      throw new IllegalStateException("Incomplete RC10 RNG hooks: Ship.applyDamageInner=" + shipDamage + ", Utils sign="
+          + randomSign + ", explosionSpecForShip=" + explosionDamage);
+  }
+
+  /** Surface errors that Instrumentation otherwise discards during class definition. */
+  public final void check() {
+    if (failure != null) throw new IllegalStateException("Simulation RNG instrumentation failed", failure);
+  }
+
+  protected static Domain gameDomain(String name) {
+    if (name.equals("com/fs/starfarer/renderers/damage/DebrisParticleSystem")) return null;
+    return switch (name) {
+      case UTILS -> Domain.SIGN;
+      case EXPLOSION -> Domain.SHIP_EXPLOSION;
+      case MISSILE_FACTORY -> Domain.BOMB_DRIFT;
+      case INTERVAL -> Domain.TIMER;
+      case "com/fs/starfarer/api/util/WeightedRandomPicker" -> Domain.PICKER;
+      case "com/fs/starfarer/api/impl/hullmods/StealthMinefield" -> Domain.MINE;
+      case SHARDS, SHARDS + "$ShardSpawnerData", SHARDS + "$ShardFadeInPlugin" -> Domain.SHARD;
+      // Particle draws must not affect shard timing, composition or initial facing.
+      case SHARDS + "$1" -> Domain.SHARD_FX;
+      default -> group(name);
+    };
+  }
+
+  private static Domain group(String name) {
+    if (name.startsWith("com/fs/graphics/") || name.startsWith("com/fs/starfarer/renderers/"))
+      return Domain.RENDER;
+    if (name.startsWith("com/fs/starfarer/combat/ai/")) return Domain.AI;
+    if (name.startsWith("com/fs/starfarer/combat/systems/") || name.startsWith("com/fs/starfarer/api/impl/combat/"))
+      return Domain.WEAPON;
+    if (name.startsWith("com/fs/starfarer/combat/") || name.startsWith("com/fs/starfarer/api/util/")
+        || name.startsWith("com/fs/starfarer/util/") || name.startsWith("com/fs/util/"))
+      return Domain.ENGINE;
+    return null;
+  }
+
+  private static MethodTypeDesc sig(String desc) {
+    return MethodTypeDesc.ofDescriptor(desc);
+  }
+
+  protected boolean relevant(Utf8Entry u) {
+    return u.equalsString("random") || u.equalsString("shuffle") || u.equalsString("java/util/Random")
+        || u.equalsString("genRandomSeed") || u.equalsString("randomUUID");
+  }
+
+  protected void draw(CodeBuilder b, int slot, String owner, String method) {
+    b.ldc(slot).invokestatic(runtime, "draw", sig("(I)D"));
+  }
+
+  protected void beforeSeed(CodeBuilder b, int slot, String owner, String method, String source) {}
+
+  protected boolean patch(CodeBuilder b, InvokeInstruction i, int slot, String owner, String method) {
+    String target = i.owner().asInternalName();
+    if (i.opcode() == Opcode.INVOKESTATIC) {
+      // These points feed spawnMine (Rift) or spawnEmpArcVisual (Shock, Disruptor).
+      // Select RC10's explicit-Random overload, leaving the shared Misc.random alone.
+      if ((owner.equals(RIFT) || owner.equals(SHOCK) || owner.equals(DISRUPTOR)) && method.equals("pickNoTargetDest")
+          && target.equals(MISC) && i.name().equalsString("getPointWithinRadius")
+          && i.type().equalsString("(Lorg/lwjgl/util/vector/Vector2f;F)Lorg/lwjgl/util/vector/Vector2f;")) {
+        var which = owner.equals(RIFT) ? Domain.RIFT_OFFSET : Domain.ARC_ENDPOINT;
+        b.invokestatic(runtime, "active", sig("()Z")).ifThenElse(
+            yes -> yes.ldc(slots[which.ordinal()]).invokestatic(runtime, "stream", sig("(I)Ljava/util/Random;"))
+                .invokestatic(ClassDesc.ofInternalName(MISC), "getPointWithinRadius",
+                    i.typeSymbol().insertParameterTypes(2, RANDOM)),
+            no -> no.with(i));
+        return true;
+      }
+      if (target.equals(MISC) && i.name().equalsString("genRandomSeed") && i.type().equalsString("()J")) {
+        b.with(i);
+        beforeSeed(b, slot, owner, method, "genRandomSeed");
+        b.ldc(slot).invokestatic(runtime, "gameSeed", sig("(JI)J"));
+        return true;
+      }
+      if (target.equals("java/lang/Math") && i.name().equalsString("random") && i.type().equalsString("()D")) {
+        draw(b, slot, owner, method);
+        return true;
+      }
+      if (target.equals("java/util/Collections") && i.name().equalsString("shuffle")
+          && i.type().equalsString("(Ljava/util/List;)V")) {
+        b.ldc(slot).invokestatic(runtime, "shuffle", sig("(Ljava/util/List;I)V"));
+        return true;
+      }
+      if (owner.equals(MISC) && method.equals("genUID") && target.equals("java/util/UUID")
+          && i.name().equalsString("randomUUID") && i.type().equalsString("()Ljava/util/UUID;")) {
+        b.invokestatic(runtime, "gameId", sig("()Ljava/util/UUID;"));
+        return true;
+      }
+    }
+    if (!method.equals("<clinit>") && i.opcode() == Opcode.INVOKESPECIAL && target.equals("java/util/Random")
+        && i.name().equalsString("<init>") && i.type().equalsString("()V")) {
+      beforeSeed(b, slot, owner, method, "new");
+      b.invokestatic(runtime, "active", sig("()Z")).ifThenElse(yes -> yes.ldc(slot)
+          .invokestatic(runtime, "nextSeed", sig("(I)J")).invokespecial(RANDOM, "<init>", sig("(J)V")), no -> no.with(i));
+      return true;
+    }
+    return false;
+  }
+
+  private static boolean calls(CodeElement e, String owner, String name, String descriptor) {
+    return e instanceof InvokeInstruction i && i.owner().asInternalName().equals(owner) && i.name().equalsString(name)
+        && i.type().equalsString(descriptor);
+  }
+
+  /** A wrapper inserting its own instructions must set edited[0] even when the method has no draw. */
+  protected CodeTransform wrap(String owner, CodeModel body, CodeTransform code, boolean[] edited) {
+    return code;
+  }
+
+  @Override
+  public final byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
+    if (name == null || loader == null || previous != null) return null;
+    try {
+      return apply(loader, name, input, gameDomain(name));
+    } catch (RuntimeException | LinkageError problem) {
+      failure = new IllegalStateException(name, problem);
+      return null;
+    }
+  }
+
+  protected final byte[] apply(ClassLoader loader, String name, byte[] input, Domain domain) {
+    if (domain == null) return null;
+    var cf = ScriptHierarchy.reader(loader);
+    var model = cf.parse(input);
+    boolean found = SHOCK.equals(name);
+    for (var entry : model.constantPool()) {
+      if (entry instanceof Utf8Entry u && relevant(u)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return null;
+    boolean[] edited = {false};
+    int[] glow = name.equals("com/fs/starfarer/combat/entities/G$Oo") ? new int[1] : null;
+    int[] splitReads = {0};
+    var plan = ClassTransform.transformingMethods((mb, element) -> {
+      if (!(element instanceof CodeModel body)) {
+        mb.with(element);
+        return;
+      }
+      String method = body.parent().orElseThrow().methodName().stringValue();
+      // MissileAI.updateCourseOffset uses a separate random sign after the AI draw.
+      if (!targetMethod(domain, method, body)) {
+        mb.with(element);
+        return;
+      }
+      int slot = slots[methodDomain(name, method, body, domain).ordinal()];
+      boolean engineGlow = glow != null && method.equals("<init>")
+          && body.parent().orElseThrow().methodType().equalsString("(Lcom/fs/starfarer/combat/entities/G;)V");
+      mb.transformCode(body, wrap(name, body, (b, e) -> {
+        if (engineGlow && calls(e, "java/lang/Math", "random", "()D")) {
+          glow[0]++;
+          b.invokestatic(runtime, "engineGlowPhase", sig("()D"));
+          edited[0] = true;
+          return;
+        }
+        // The normal RC10 split path shares a static Random between the cutting
+        // line, edge offsets and midpoint displacement. Never replace the field.
+        if (TESSELATOR.equals(name) && method.equals("super") && e instanceof FieldInstruction f
+            && f.opcode() == Opcode.GETSTATIC && f.owner().asInternalName().equals(TESSELATOR)
+            && f.name().equalsString("class") && f.type().equalsString("Ljava/util/Random;")) {
+          b.with(f).invokestatic(runtime, "splitSource", sig("(Ljava/util/Random;)Ljava/util/Random;"));
+          splitReads[0]++;
+          edited[0] = true;
+          return;
+        }
+        if (e instanceof InvokeInstruction i && patch(b, i, slot, name, method)) edited[0] = true;
+        else b.with(e);
+      }, edited));
+    });
+    byte[] result = cf.transformClass(model, plan);
+    if (MISSILE_FACTORY.equals(name) && draws(cf.parse(result), "super", MAKE_MISSILE) != 1)
+      throw new IllegalStateException("Expected one RC10 bomb launch direction");
+    if (glow != null && glow[0] != 1) throw new IllegalStateException("Expected one RC10 engine glow phase");
+    if (TESSELATOR.equals(name) && splitReads[0] != 3)
+      throw new IllegalStateException("Expected three RC10 Tesselator random reads, got " + splitReads[0]);
+    if (!edited[0]) return null;
+    if (loader == ClassLoader.getSystemClassLoader()) {
+      if (name.equals(SHIP)) shipDamage = draws(cf.parse(result), "applyDamageInner",
+          "(Lorg/lwjgl/util/vector/Vector2f;Lcom/fs/starfarer/combat/E/F;ZZFLjava/lang/Object;)"
+              + "Lcom/fs/starfarer/combat/entities/ship/oOoO;") == 4;
+      if (name.equals(UTILS)) randomSign = draws(cf.parse(result), "Ò00000", "()F") == 1;
+      if (name.equals(EXPLOSION)) explosionDamage = draws(cf.parse(result), "explosionSpecForShip", SHIP_SPEC) == 1;
+    }
+    return result;
+  }
+
+  private static Domain methodDomain(String name, String method, CodeModel body, Domain domain) {
+    if (ARC_GRAPHIC.equals(name) && method.equals("super")
+        && body.parent().orElseThrow().methodType().equalsString("(Ljava/util/List;Z)V"))
+      return Domain.ARC_GEOMETRY;
+    if (DISRUPTOR.equals(name) && method.equals("pickNoTargetDest")) return Domain.ARC_ENDPOINT;
+    return domain;
+  }
+
+  private static boolean targetMethod(Domain domain, String method, CodeModel body) {
+    var type = body.parent().orElseThrow().methodType();
+    return switch (domain) {
+      case SIGN -> method.equals("Ò00000") && type.equalsString("()F");
+      case SHIP_EXPLOSION -> method.equals("explosionSpecForShip") && type.equalsString(SHIP_SPEC);
+      // BOMB and BOMB_WITH_SLOW add a random vector only when no mod overrides missile AI.
+      case BOMB_DRIFT -> method.equals("super") && type.equalsString(MAKE_MISSILE);
+      default -> true;
+    };
+  }
+
+  private int draws(ClassModel model, String method, String descriptor) {
+    int calls = 0;
+    for (var m : model.methods()) {
+      if (!m.methodName().equalsString(method) || !m.methodType().equalsString(descriptor) || m.code().isEmpty())
+        continue;
+      for (var e : m.code().get()) {
+        if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC && i.owner().asSymbol().equals(runtime)
+            && i.name().equalsString("draw") && i.type().equalsString("(I)D"))
+          calls++;
+      }
+    }
+    return calls;
+  }
+}

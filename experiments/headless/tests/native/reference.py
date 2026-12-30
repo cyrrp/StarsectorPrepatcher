@@ -23,10 +23,10 @@ def launcher(script, fr):
             'lib=../mikohime/linux\n[[ -n "$DISPLAY" && -n "$XAUTHORITY" ]]\nexport LP_NUM_THREADS=2',
         'agent=StubBackend': 'agent=NativeAgent',
         '-DnativeGL=false': '-DnativeGL=true',
-        '-cp "$cp" Boot': '-cp "$cp" NativeTest',
+        'host=Boot': 'host=NativeTest',
     }
     if fr:
-        patches['flags+=(-javaagent:backend.jar'] = 'flags+=(-javaagent:backend.jar -javaagent:fr-linux.jar'
+        patches['agents=(-javaagent:backend.jar)'] = 'agents=(-javaagent:backend.jar -javaagent:fr-linux.jar)'
     for old, new in patches.items():
         if text.count(old) != 1:
             raise RuntimeError(f"Unknown test launcher at {old!r}")

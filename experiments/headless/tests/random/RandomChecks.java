@@ -1,4 +1,6 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
+import com.starsector.prepatcher.headless.core.CombatRandom;
+import com.starsector.prepatcher.headless.core.Rc10RandomCalls;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.fs.starfarer.api.util.IntervalUtil;
 import com.fs.starfarer.api.Global;
@@ -20,6 +22,9 @@ import data.scripts.combat.RandomConsumer;
 import com.fs.starfarer.renderers.VisualConsumer;
 import org.lwjgl.util.vector.Vector2f;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.Instruction;
+import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.instrument.Instrumentation;
@@ -271,6 +276,29 @@ public final class RandomChecks {
     }
   }
 
+  // Compare named channels, including streams whose slots in the extended host differ.
+  private static List<String> routes(ClassModel model, Class<?> runtime, Enum<?>[] channels) {
+    var sites = new ArrayList<String>();
+    var target = runtime.describeConstable().orElseThrow();
+    for (var method : model.methods()) {
+      if (method.code().isEmpty()) continue;
+      Instruction prior = null;
+      for (var e : method.code().get()) {
+        if (e instanceof InvokeInstruction i && i.owner().asSymbol().equals(target)) {
+          String site = i.name().stringValue();
+          var args = i.typeSymbol().parameterList();
+          if (!args.isEmpty() && args.getLast().equals(java.lang.constant.ConstantDescs.CD_int)) {
+            int slot = (Integer) ((ConstantInstruction) prior).constantValue();
+            site += "/" + channels[slot].name();
+          }
+          sites.add(method.methodName().stringValue() + method.methodType().stringValue() + "/" + site);
+        }
+        if (e instanceof Instruction op) prior = op;
+      }
+    }
+    return sites;
+  }
+
   static int inspect(String name, String... hooks) throws Exception {
     var loader = RandomChecks.class.getClassLoader();
     byte[] raw;
@@ -284,6 +312,16 @@ public final class RandomChecks {
     var errors = cf.verify(transformed);
     if (!errors.isEmpty()) throw new AssertionError(errors.getFirst());
     Set<String> requested = Set.of(hooks);
+    var standalone = new Rc10RandomCalls();
+    var reduced = standalone.transform(loader, name, null, null, raw);
+    standalone.check();
+    if (name.startsWith("com/fs/") && !requested.contains("intervalCaller")) {
+      require(reduced != null && cf.verify(reduced).isEmpty());
+      var sites = routes(cf.parse(reduced), CombatRandom.class, CombatRandom.Domain.values());
+      require(!sites.isEmpty());
+      if (SimulationRandom.TRACE_LIMIT == 0)
+        require(sites.equals(routes(cf.parse(transformed), SimulationRandom.class, SimulationRandom.Domain.values())));
+    } else require(reduced == null);
     Set<String> missing = new HashSet<>(requested);
     int sites = 0;
     for (var m : cf.parse(transformed).methods()) if (m.code().isPresent()) {
@@ -404,6 +442,7 @@ public final class RandomChecks {
     require(inspect("com/fs/starfarer/combat/entities/G$Oo", "engineGlowPhase") == 1);
     engineGlow();
     inspect("com/fs/starfarer/api/util/Misc", "gameId");
+    inspect(ArcGeometry.GRAPHIC, "draw");
     inspect("com/fs/starfarer/renderers/JitterRenderer", "gameSeed");
     inspect("com/fs/starfarer/renderers/damage/ExplosionParticleSystem", "nextSeed");
     inspect("com/fs/starfarer/api/impl/hullmods/StealthMinefield", "draw", "nextSeed");

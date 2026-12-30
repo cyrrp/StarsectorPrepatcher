@@ -210,6 +210,10 @@ def verify_original(text, events):
             or "Loaded library /jdk/lib/libinstrument.so" not in events
             or events.count("Initializing 'OriginalClasses$Checked'") != 1):
         raise ValueError("Missing HotSpot class initialization or library audit")
+    verify_devices(events)
+
+
+def verify_devices(events):
     forbidden = re.compile(
         r"Initializing 'org/lwjgl/(?:Sys|opengl/(?:GLContext|Display|GlobalLock)|input/OpenGLPackageAccess|openal/AL|system/Library|glfw/GLFW)'"
         r"|Loaded library [^,\n]*lib(?:lwjgl|glfw|GLX|OpenGL|GL\.so|EGL|OSMesa|GLdispatch|openal)"
