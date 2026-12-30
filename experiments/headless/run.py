@@ -337,7 +337,7 @@ def run(opt, out):
                 raise ValueError("Unexpected texture directory")
             for src in (work / "textures").iterdir():
                 if (src.is_symlink() or not src.is_file() or src.resolve().parent != work / "textures"
-                        or not re.fullmatch(r"[1-9]\d*\.txr|(?:live-)?index\.tsv|missing\.txt", src.name)):
+                        or not re.fullmatch(r"[1-9]\d*\.txr|(?:(?:live|late)-)?index\.tsv|missing\.txt", src.name)):
                     raise ValueError(f"Unexpected texture artifact {src.name}")
             (work / "textures").rename(out / "textures")
         for index in range(2, 2 + len(opt.next_seed)):

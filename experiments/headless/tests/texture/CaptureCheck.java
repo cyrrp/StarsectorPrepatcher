@@ -111,12 +111,20 @@ final class CaptureCheck {
     CpuTextureStore.delete(id);
     loader.o00000((com.fs.graphics.I) null);
     var second = load(null, NAME, original);
+    var index = OUTPUT.resolve("late-index.tsv");
+    TextureCapture.publishPending();
+    var live = List.of(second.getTextureID() + "\t1025\t7\t" + NAME);
+    if (!Files.readAllLines(index).equals(live)) throw new AssertionError("Missing late material");
+    var inode = Files.getAttribute(index, "basic:fileKey");
+    TextureCapture.publishPending();
+    if (!Objects.equals(inode, Files.getAttribute(index, "basic:fileKey"))) throw new AssertionError("Rewrote index");
     load(null, "unrequested", original);
     var astral = ImageIO.read(Path.of("/astral.png").toFile());
     var real = load(null, "astral", astral);
     TextureCapture.export(OUTPUT);
-    if (!Files.readAllLines(OUTPUT.resolve("live-index.tsv")).equals(boot) || !Objects.equals(key,
-        Files.readAttributes(OUTPUT.resolve(id + ".txr"), java.nio.file.attribute.BasicFileAttributes.class).fileKey()))
+    if (!Files.readAllLines(OUTPUT.resolve("live-index.tsv")).equals(boot) || !Files.readAllLines(index).equals(live)
+        || !Objects.equals(key, Files
+            .readAttributes(OUTPUT.resolve(id + ".txr"), java.nio.file.attribute.BasicFileAttributes.class).fileKey()))
       throw new AssertionError();
     if (!Files.readAllLines(OUTPUT.resolve("missing.txt")).equals(List.of("missing"))) throw new AssertionError();
     if (!Files.readAllLines(OUTPUT.resolve("index.tsv"))

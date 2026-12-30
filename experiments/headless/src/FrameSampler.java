@@ -18,7 +18,17 @@ final class FrameSampler implements AutoCloseable {
   private long events;
   private boolean complete;
 
+  interface Materials {
+    void publish() throws IOException;
+  }
+  private final Materials materials;
+
   FrameSampler(Path path, int intervalMs) {
+    this(path, intervalMs, null);
+  }
+
+  FrameSampler(Path path, int intervalMs, Materials materials) {
+    this.materials = materials;
     if (intervalMs < 1) throw new IllegalArgumentException("Positive sample interval required");
     index = path;
     partial = path.resolveSibling(path.getFileName() + ".part");
@@ -67,6 +77,7 @@ final class FrameSampler implements AutoCloseable {
             n += frame.events().size();
             received++;
           }
+          if (live != null && materials != null) materials.publish();
           if (effects) live.publish(batch, signals + lost, signals + lost + n);
           else if (live != null) live.publish(last);
           samples++;

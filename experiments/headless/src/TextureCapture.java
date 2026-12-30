@@ -13,6 +13,8 @@ public final class TextureCapture {
   private static final Map<Integer, Snapshot> images = new LinkedHashMap<>();
   private static Set<String> requested;
   private static Path published;
+  private static volatile int ready;
+  private static int startupCount, written;
   private static long decodedBytes, encodedBytes;
   private static Exception failure;
 
@@ -107,6 +109,7 @@ public final class TextureCapture {
         return;
       }
       encodedBytes += size;
+      ready++;
     }
     snapshot.pending = false;
     snapshot.storage = storage;
@@ -115,9 +118,16 @@ public final class TextureCapture {
   /** Publish the load-time material set before any reader can see a live frame. */
   public static synchronized void publishLive(Path directory) throws IOException {
     if (Boolean.getBoolean("liveView") && Boolean.getBoolean("captureTextures")) {
+      if (published != null) throw new IllegalStateException("Materials already published");
       write(directory, true);
+      startupCount = written;
       published = directory;
     }
+  }
+
+  // Only the sampler writes live updates. Submission and final export are separated by its join.
+  public static void publishPending() throws IOException {
+    if (ready != written) write(published, true);
   }
 
   /** The final recording also contains requested assets decoded after boot. */
@@ -127,40 +137,54 @@ public final class TextureCapture {
     images.clear();
   }
 
-  private static void write(Path directory, boolean startup) throws IOException {
-    if (failure != null) throw new IOException("Texture capture failed", failure);
-    var missing = new LinkedHashSet<>(requests());
+  private record Upload(int id, Snapshot snapshot, CpuTextureStore.Image storage) {
+  }
+
+  private static void write(Path directory, boolean live) throws IOException {
+    boolean update = live && published != null;
+    var uploads = new ArrayList<Upload>();
     var index = new ArrayList<String>();
-    for (var entry : images.entrySet()) {
-      int id = entry.getKey();
-      var s = entry.getValue();
-      var current = CpuTextureStore.image(id);
-      if (s.pending || s.storage == null || current != null && current != s.storage)
-        throw new IOException("Incomplete or replaced texture " + id + " for " + s.resource);
-      missing.remove(s.resource);
-      index.add(id + "\t" + s.pixels.getWidth() + "\t" + s.pixels.getHeight() + "\t" + s.resource);
+    Set<String> missing = null;
+    synchronized (TextureCapture.class) {
+      if (failure != null) throw new IOException("Texture capture failed", failure);
+      if (!update) missing = new LinkedHashSet<>(requests());
+      for (var entry : images.entrySet()) {
+        int id = entry.getKey();
+        var s = entry.getValue();
+        // Another tick may be loading a sprite. It has no immutable storage to publish yet.
+        if (update) {
+          if (s.storage == null) continue;
+        } else {
+          var current = CpuTextureStore.image(id);
+          if (s.pending || s.storage == null || current != null && current != s.storage)
+            throw new IOException("Incomplete or replaced texture " + id + " for " + s.resource);
+        }
+        if (missing != null) missing.remove(s.resource);
+        index.add(id + "\t" + s.pixels.getWidth() + "\t" + s.pixels.getHeight() + "\t" + s.resource);
+        if (!s.written) uploads.add(new Upload(id, s, s.storage));
+      }
     }
+    // The pixel copies are immutable. Never hold the capture lock for encoding or file I/O on the sampler.
     if (published == null) Files.createDirectory(directory);
-    else if (startup || !published.equals(directory))
-      throw new IllegalStateException("The startup material set is already published at " + published);
-    for (var entry : images.entrySet()) {
-      int id = entry.getKey();
-      var s = entry.getValue();
-      // Both indices refer to the same immutable bytes. Repeated decodes
-      // were checked against this snapshot before its storage was accepted.
-      if (s.written) continue;
-      var data = TextureExport.rgba8(id, s.pixels, s.storage);
-      try (var file =
-          FileChannel.open(directory.resolve(id + ".txr"), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+    else if (!published.equals(directory)) throw new IllegalStateException("Unexpected material directory");
+    for (var item : uploads) {
+      var data = TextureExport.rgba8(item.id(), item.snapshot().pixels, item.storage());
+      try (var file = FileChannel.open(directory.resolve(item.id() + ".txr"), StandardOpenOption.CREATE_NEW,
+          StandardOpenOption.WRITE)) {
         while (data.hasRemaining()) file.write(data);
       }
-      s.written = true;
+      item.snapshot().written = true;
     }
-    if (!startup) Files.write(directory.resolve("missing.txt"), missing, StandardOpenOption.CREATE_NEW);
+    if (!live) Files.write(directory.resolve("missing.txt"), missing, StandardOpenOption.CREATE_NEW);
     var partial = directory.resolve("index.part");
-    Files.write(partial, index, StandardOpenOption.CREATE_NEW);
-    Files.move(partial, directory.resolve(startup ? "live-index.tsv" : "index.tsv"), StandardCopyOption.ATOMIC_MOVE);
-    System.out.printf("[Probe] texture %s requested=%d images=%d missing=%d bytes=%d%n",
-        startup ? "startup" : "capture", requested.size(), images.size(), missing.size(), encodedBytes);
+    // Keep the exact startup atlas reproducible even after the last live update.
+    // All startup snapshots have completed and form the first entries of the linked map.
+    String name = update ? "late-index.tsv" : live ? "live-index.tsv" : "index.tsv";
+    Files.write(partial, update ? index.subList(startupCount, index.size()) : index, StandardOpenOption.CREATE_NEW);
+    Files.move(partial, directory.resolve(name), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    written = index.size();
+    if (update) return;
+    System.out.printf("[Probe] texture %s requested=%d images=%d missing=%d bytes=%d%n", live ? "startup" : "capture",
+        requested.size(), images.size(), missing.size(), encodedBytes);
   }
 }

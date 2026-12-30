@@ -5,10 +5,11 @@ from pathlib import Path
 import select
 import signal
 import subprocess
+import struct
 import tempfile
 import time
 
-from views_checks import CapturedAtlas, HEADER, atlas_header, reference, require, run
+from views_checks import BINDING, SHIP, encode, CapturedAtlas, HEADER, atlas_header, reference, require, run
 
 CAMERA = (0, 0, 5000)
 
@@ -156,6 +157,86 @@ def check(renderer, data, *, closed=True, atlas=None, error=None):
             require(not result.stdout, "Malformed frame committed")
 
 
+def updates(renderer):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        stage = root / "stage-live/set"
+        tex = stage / "textures"
+        tex.mkdir(parents=True)
+        args = [renderer, "--views", "--follow", root, "--atlas", "--timeout-ms", "5000", "0", "0", "250"]
+        index = b""
+        commit(tex, "live-index.tsv", index)
+        initial = atlas_header(CapturedAtlas(tex, startup=True))
+        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pipe:
+            try:
+                pipe.stdin.write(initial)
+                pipe.stdin.close()
+                ships = b""
+                for key in range(1, 4):
+                    ship = SHIP.pack(key, 1, 50*key-100, 0, 90, 30, 30, 15, 15, 0, 0, 0, 0, 1, 0)
+                    ships += ship + BINDING.pack(key, .75, 0, -.75, 1)
+                    data = encode(key*2, ships, bound=True)
+                    index += f"{key}\t3\t2\tignored/path\n".encode()
+                    commit(tex, f"{key}.txr", struct.pack("<4sIII", b"TXR1", key, 4, 2)
+                           + bytes((20, 64*key, 0, 255))*8)
+                    commit(tex, "late-index.tsv", index)
+                    commit(tex, "index.tsv", index)
+                    current = atlas_header(CapturedAtlas(tex))
+                    expected, _ = run(renderer, current+data, (0,0,250), readback=True, textured=True)
+                    if key == 3:
+                        # Keep only new image files. No previous TXR1 can be reopened, even across a move.
+                        (tex / "1.txr").unlink()
+                        (tex / "2.txr").unlink()
+                        tex.rename(root / "textures")
+                    commit(stage, "view.hlv", data)
+                    require(select.select([pipe.stdout], [], [], 10)[0], "No material update")
+                    require(pipe.stdout.read(len(expected)) == expected, "Late atlas pixels")
+                commit(stage, "frames.tsv", b"ok")
+                require(pipe.wait(10) == 0 and not pipe.stdout.read(), "Incomplete material stream")
+            finally:
+                if pipe.poll() is None:
+                    pipe.kill()
+        tex = root / "textures"
+        commit(tex, "late-index.tsv", b"3\t3\t2\tbad\n")
+        commit(tex, "3.txr", b"TXR1")
+        result = subprocess.run(args, input=initial, capture_output=True, timeout=10)
+        require(result.returncode == 1 and not result.stdout and b"Invalid late TXR1" in result.stderr,
+                "Accepted partial TXR1")
+
+
+def repack(renderer, dimensions, start):
+    # A full capture fits, even if a partially built atlas has run out of shelves.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tex = root / "textures"
+        tex.mkdir()
+        index, ships = b"", b""
+        for key, (w,h) in enumerate(dimensions, 1):
+            if key == start+1:
+                commit(tex, "live-index.tsv", index)
+                initial_size = len(index)
+                initial = atlas_header(CapturedAtlas(tex, startup=True))
+            # Distinct half rows also check the source pitch and row offsets after relocation.
+            row = bytes((key*32, 99, 22, 255))*w
+            pixels = row*(h//2) + bytes((255, 190, key*22, 255))*w*(h-h//2)
+            commit(tex, f"{key}.txr", struct.pack("<4sIII", b"TXR1", key, w, h) + pixels)
+            index += f"{key}\t{w}\t{h}\t{key}\n".encode()
+            ship = SHIP.pack(key, 1, 50*key-150, 0, 90, 38, 38, 19, 19, 0, 0, 0, 0, 1, 0)
+            ships += ship + BINDING.pack(key, 0, 0, .5 if w == 1 else 1, 1)
+        commit(tex, "late-index.tsv", index[initial_size:])
+        commit(tex, "index.tsv", index)
+        full = atlas_header(CapturedAtlas(tex))
+        data = encode(5, ships, bound=True)
+        reference, _ = run(renderer, full+data, (0,0,250), readback=True, textured=True)
+        for key in range(1, start+1):
+            (tex / f"{key}.txr").unlink()
+        commit(root, "view.hlv", data)
+        commit(root, "frames.tsv", b"ok")
+        out = subprocess.run([renderer, "--views", "--follow", root, "--atlas", "0", "0", "250"],
+                             input=initial, capture_output=True, timeout=15)
+        require(out.returncode == 0 and out.stdout == reference, f"Late atlas repack {dimensions} {out.stderr}")
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ("renderer", "hlv1", "hlv2"):
@@ -174,6 +255,9 @@ if __name__ == "__main__":
     for success in (True, False):
         finish(args.renderer, last, success)
     incomplete(args.renderer, last)
+    updates(args.renderer)
+    repack(args.renderer, [(1024,1024)]*4 + [(8192,64)], 1)
+    repack(args.renderer, [(1,16384)], 0)
     check(args.renderer, b"", closed=False, error="No new view after tick -1")
     if args.textures:
         check(args.renderer, last, atlas=CapturedAtlas(args.textures))

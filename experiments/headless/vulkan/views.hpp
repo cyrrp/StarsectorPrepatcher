@@ -40,7 +40,9 @@ class Views {
     };
     struct Mount { uint32_t ship; float x, y, angle; };
     struct Binding { uint32_t id; float u, v, du, dv; };
+public:
     struct Rect { uint32_t id, x, y, w, h; };
+private:
     using UV = std::array<float, 4>;
     struct Textured { Instance item; UV uv; };
     struct Shot { uint64_t id; int32_t owner; uint32_t missile; float x, y, facing; uint32_t pad; };
@@ -76,9 +78,8 @@ class Views {
     static constexpr double radians = std::numbers::pi / 180;
 
     bool region(Binding b, UV& result) const {
-        auto it = std::lower_bound(textures.begin(), textures.end(), b.id,
-            [](const Rect& r, uint32_t id) { return r.id < id; });
-        if (it == textures.end() || it->id != b.id) return false;
+        auto it = material(b.id);
+        if (!it) return false;
         // RC10 computes UVs on power-of-two extents. Only the original rectangle
         // goes into the atlas. Keep the signs of both deltas for mirrored sprites.
         double tw = std::bit_ceil(std::max(2u, it->w)), th = std::bit_ceil(std::max(2u, it->h));
@@ -230,6 +231,65 @@ public:
                 throw std::runtime_error("Invalid live atlas rectangle");
             last = r.id;
         }
+    }
+
+    const Rect* material(uint32_t id) const {
+        auto it = std::lower_bound(textures.begin(), textures.end(), id,
+            [](const Rect& r, uint32_t key) { return r.id < key; });
+        return it == textures.end() || it->id != id ? nullptr : &*it;
+    }
+
+    bool emptyAtlas() const { return textures.empty(); }
+
+    // Same shelf order and width candidates as capture.py. Only needed when
+    // appending would exceed the limits. Return previous positions for the copy.
+    std::vector<Rect> repack(Rect extra, uint32_t limit, uint32_t& width, uint32_t& height) {
+        if (textures.size() >= 256) throw std::runtime_error("Too many live textures");
+        auto items = textures;
+        items.push_back(extra);
+        std::sort(items.begin(), items.end(), [](auto a, auto b) {
+            if (a.h != b.h) return a.h > b.h;
+            if (a.w != b.w) return a.w > b.w;
+            return a.id < b.id;
+        });
+        auto widest = std::max_element(items.begin(), items.end(), [](auto a, auto b){ return a.w < b.w; })->w;
+        std::vector<Rect> best;
+        auto score = [](uint32_t w, uint32_t h) { return std::array{w*h, std::max(w,h), w}; };
+        for (auto w = widest; w <= limit; w = std::bit_ceil(w+1)) {
+            struct Shelf { uint32_t used, y; };
+            std::vector<Shelf> rows;
+            uint32_t h = 0;
+            for (auto& r : items) {
+                auto p = std::find_if(rows.begin(), rows.end(), [&](auto row){ return row.used + r.w <= w; });
+                if (p == rows.end()) {
+                    rows.push_back({0,h});
+                    p = rows.end()-1;
+                    h += r.h;
+                }
+                r.x = p->used;
+                r.y = p->y;
+                p->used += r.w;
+            }
+            if (h <= limit && w*h <= (32u<<20) && (best.empty() || score(w,h) < score(width,height))) {
+                best = items;
+                width = w;
+                height = h;
+            }
+        }
+        if (best.empty()) throw std::runtime_error("Live atlas exceeds capacity");
+        std::sort(best.begin(), best.end(), [](auto a, auto b){ return a.id < b.id; });
+        textures.swap(best);
+        atlasW = width;
+        atlasH = height;
+        return best;
+    }
+
+    void append(Rect r, uint32_t width, uint32_t height) {
+        if (textures.size() >= 256) throw std::runtime_error("Too many live textures");
+        atlasW = width;
+        atlasH = height;
+        textures.insert(std::lower_bound(textures.begin(), textures.end(), r.id,
+            [](const Rect& r, uint32_t key) { return r.id < key; }), r);
     }
 
     int32_t tick() const { return lastTick; }

@@ -130,7 +130,10 @@ final class CombatRun {
     var seeds = new CombatSeeds(seed, 1);
     int traceRng = Boolean.getBoolean("traceStreams") ? Integer.MAX_VALUE : Integer.getInteger("traceRng", 0);
     ProjectileScan.start();
-    try (var reader = SAMPLE_MS == 0 ? null : new FrameSampler(folder.resolve("frames.tsv"), SAMPLE_MS)) {
+    try (var reader = SAMPLE_MS == 0 ? null
+        : new FrameSampler(folder.resolve("frames.tsv"), SAMPLE_MS,
+            Boolean.getBoolean("liveView") && Boolean.getBoolean("captureTextures") ? TextureCapture::publishPending
+                : null)) {
       int ticks;
       try (var effects = CombatEffects.open(seeds, SimulationRandom::stingerDraw);
           var archive =

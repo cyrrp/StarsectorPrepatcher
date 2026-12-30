@@ -60,6 +60,9 @@ struct Scene {
     VkImageView atlasView{};
     VkDeviceMemory staged{}, atlasMemory{};
     VkSampler sampler{};
+    bool dynamicAtlas{}, resized{};
+    uint32_t cursorX{}, cursorY{}, rowHeight{};
+    std::vector<VkBufferImageCopy> patches;
     VkDescriptorSetLayout bindings{};
     VkDescriptorPool descriptors{};
     VkDescriptorSet set{};
@@ -227,10 +230,92 @@ struct Scene {
         VkDescriptorSetAllocateInfo alloc{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
             .descriptorPool=descriptors, .descriptorSetCount=1, .pSetLayouts=&bindings};
         check(vkAllocateDescriptorSets(device, &alloc, &set));
+        bindAtlas();
+        cursorY = atlasSize.height;
+    }
+
+    void bindAtlas() {
+        constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         VkDescriptorImageInfo info{sampler, atlasView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet write{.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet=set,
             .descriptorCount=1, .descriptorType=type, .pImageInfo=&info};
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    }
+
+    // Append on shelves. Keep existing UV origins until a repack. Grow the staging area
+    // geometrically and only upload individual regions between growth steps.
+    void append(Views& views, uint32_t id, uint32_t w, uint32_t h, uint32_t pitch, const uint32_t* src) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(gpu, &props);
+        auto limit = std::min(16384u, props.limits.maxImageDimension2D);
+        // The 1x1 image for an empty capture is a placeholder, not a row.
+        if (views.emptyAtlas()) cursorY = 0;
+        auto wide = views.emptyAtlas() ? w : std::max({atlasSize.width, std::min(1024u, limit), std::bit_ceil(w)});
+        if (cursorX + w > wide) {
+            cursorY += rowHeight;
+            cursorX = rowHeight = 0;
+        }
+        auto high = std::max(atlasSize.height, std::bit_ceil(cursorY + h));
+        bool compact = wide > limit || high > limit || uint64_t(wide)*high > (32u<<20);
+        std::vector<Views::Rect> oldRegions;
+        if (compact) {
+            oldRegions = views.repack({id,0,0,w,h}, limit, wide, high);
+            auto pos = views.material(id);
+            cursorX = pos->x;
+            cursorY = pos->y;
+        }
+        void* dst;
+        if (compact || wide != atlasSize.width || high != atlasSize.height) {
+            // Previous draw already completed its fence. The initial upload may
+            // also still be pending when a newly attached viewer skips frames.
+            VkBuffer old = staging;
+            VkDeviceMemory memory = staged;
+            staging = VK_NULL_HANDLE;
+            staged = VK_NULL_HANDLE;
+            buffer(staging, staged, size_t(wide)*high*4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            void* from;
+            check(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &from));
+            check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
+            auto copy = [&](Views::Rect r, uint32_t x, uint32_t y) {
+                for (uint32_t i=0; i<r.h; ++i)
+                    std::memcpy(static_cast<uint32_t*>(dst) + (y+i)*wide+x,
+                                static_cast<uint32_t*>(from) + (r.y+i)*atlasSize.width+r.x, 4*r.w);
+            };
+            if (compact) {
+                for (auto r : oldRegions) {
+                    auto pos = views.material(r.id);
+                    copy(r,pos->x,pos->y);
+                }
+            } else copy({0,0,0,atlasSize.width,atlasSize.height},0,0);
+            vkUnmapMemory(device, memory);
+            vkDestroyBuffer(device, old, nullptr);
+            vkFreeMemory(device, memory, nullptr);
+            vkDestroyImageView(device, atlasView, nullptr);
+            vkDestroyImage(device, atlas, nullptr);
+            vkFreeMemory(device, atlasMemory, nullptr);
+            atlasView = VK_NULL_HANDLE;
+            atlas = VK_NULL_HANDLE;
+            atlasMemory = VK_NULL_HANDLE;
+            atlasSize = {wide, high, 1};
+            makeImage(atlasSize, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, atlas, atlasMemory, atlasView);
+            bindAtlas();
+            resized = true;
+        } else check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
+        size_t off = size_t(cursorY)*wide + cursorX;
+        for (size_t y=0; y<h; y++)
+            std::memcpy(static_cast<uint32_t*>(dst) + off + y*wide, src + y*pitch, w*4);
+        vkUnmapMemory(device, staged);
+        patches.push_back({.bufferOffset=4*off, .bufferRowLength=wide,
+            .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}, .imageOffset={int(cursorX),int(cursorY),0},
+            .imageExtent={w,h,1}});
+        if (compact) {
+            cursorX = rowHeight = 0;
+            cursorY = high;
+            return;
+        }
+        views.append({id,cursorX,cursorY,w,h}, wide, high);
+        cursorX += w;
+        rowHeight = std::max(rowHeight, h);
     }
 
     void resources(bool sampled) {
@@ -354,10 +439,15 @@ struct Scene {
             .newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED, .image=atlas,
             .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+        bool fresh = first || resized;
+        if (!fresh) barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              0, 0, nullptr, 0, nullptr, 1, &barrier);
         VkBufferImageCopy copy{.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}, .imageExtent=atlasSize};
-        vkCmdCopyBufferToImage(cmd, staging, atlas, barrier.newLayout, 1, &copy);
+        vkCmdCopyBufferToImage(cmd, staging, atlas, barrier.newLayout,
+                               fresh ? 1 : patches.size(), fresh ? &copy : patches.data());
+        patches.clear();
+        resized = false;
         barrier.oldLayout = barrier.newLayout;
         barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -388,7 +478,7 @@ struct Scene {
             vkCmdResetQueryPool(cmd, timestamps, 0, 3);
             vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0);
         }
-        if (atlas && first) sampleAtlas(cmd);
+        if (atlas && (first || !patches.empty())) sampleAtlas(cmd);
         VkImageMemoryBarrier barrier{.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, .oldLayout=VK_IMAGE_LAYOUT_UNDEFINED,
             .newLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
@@ -440,7 +530,7 @@ struct Scene {
             recordTime += submitting - start;
             submitTime += done - submitting;
         }
-        if (first && staging) {
+        if (first && staging && !dynamicAtlas) {
             vkDestroyBuffer(device, staging, nullptr);
             vkFreeMemory(device, staged, nullptr);
             staging = VK_NULL_HANDLE;
@@ -524,6 +614,7 @@ int main(int argc, char** argv) try {
 
     auto started = Clock::now();
     scene.open();
+    scene.dynamicAtlas = materials && latest.has_value();
     scene.resources(header == txr1);
     if (materials) snapshots.materials(std::cin, scene.atlasSize.width, scene.atlasSize.height);
     scene.graphics(std::filesystem::canonical(argv[0]).parent_path());
@@ -541,6 +632,7 @@ int main(int argc, char** argv) try {
         if (views) {
             if (latest) {
                 if (!latest->next(snapshots)) break;
+                if (materials) latest->materials(snapshots, scene);
             } else snapshots.read(std::cin);
             count = scene.snapshot(snapshots, preparation);
         } else {
