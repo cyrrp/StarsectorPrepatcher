@@ -1,4 +1,5 @@
 import static com.fs.starfarer.api.combat.ShipCommand.*;
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipCommand;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.CombatView;
@@ -36,6 +37,7 @@ public final class Play {
   private final int player;
   private final CombatSignals signals;
   private final PilotLink link;
+  private final float minZoom, maxZoom;
   private final BufferedWriter log;
   private CombatView view;
   private CombatView.Ship ship;
@@ -46,6 +48,10 @@ public final class Play {
     player = deployment.shipIds().getFirst();
     this.signals = signals;
     this.link = link;
+    var settings = Global.getSettings();
+    boolean devZoom = settings.isDevMode() && !settings.getBoolean("playtestingMode");
+    minZoom = devZoom ? .5f : settings.getFloat("minCombatZoom");
+    maxZoom = devZoom ? 4 : settings.getFloat("maxCombatZoom");
     this.log = log;
     battle.pilot(player);
     observe(0);
@@ -72,7 +78,7 @@ public final class Play {
   private byte[] console(int sequence) {
     int n = Math.min(10, deck.groups().size());
     var target = deck.target();
-    var b = ByteBuffer.allocate(68 + 44 * n + (target == null ? 4 : 52)).order(ByteOrder.LITTLE_ENDIAN);
+    var b = ByteBuffer.allocate(68 + 44 * n + (target == null ? 4 : 52) + 16).order(ByteOrder.LITTLE_ENDIAN);
     b.putInt(sequence).putInt(player).putFloat(deck.maxHP()).putFloat(deck.maxFlux()).putFloat(deck.hardFlux())
         .putFloat(deck.speed()).putFloat(ARENA).putInt(deck.selected()).putInt(n);
     label(b, deck.hull());
@@ -86,6 +92,7 @@ public final class Play {
           .putInt((target.overloaded() ? 1 : 0) | (target.venting() ? 2 : 0));
       label(b, target.hull());
     }
+    b.putInt(0x314d4143).putFloat(minZoom).putFloat(maxZoom).putInt(deck.largeHull() ? 1 : 0);
     return b.array();
   }
 

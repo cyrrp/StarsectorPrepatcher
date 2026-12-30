@@ -1,5 +1,6 @@
 #pragma once
 #include "pilot_audio.hpp"
+#include "pilot_camera.hpp"
 #include "pilot_hud.hpp"
 #include "pilot_stream.hpp"
 #include <thread>
@@ -13,6 +14,7 @@ struct Pilot {
     PilotInput input;
     PilotAudio sound;
     PilotHUD hud;
+    PilotCamera viewOffset;
     PilotHUD::State state{};
     Scene scene;
     Views views, previous;
@@ -23,7 +25,7 @@ struct Pilot {
     bool following = true, frozen = true, fitting{};
     float offsetX{}, offsetY{}, zoom=height;
     float playerBackX{}, playerBackY{};
-    Clock::time_point arrival{}, lastSend{};
+    Clock::time_point arrival{}, lastSend{}, lastDisplay{};
     uint64_t frames{}, received{};
     struct Controls {
         uint32_t type;
@@ -139,6 +141,12 @@ struct Pilot {
             if (target.id==state.player || target.maxHP<=0 || target.maxFlux<0 || target.radius<0 || target.flags>3)
                 throw std::runtime_error("Invalid pilot target");
         }
+        if (in.get<uint32_t>()!=0x314d4143) throw std::runtime_error("Missing pilot viewport");
+        viewOffset.minScale=in.number();
+        viewOffset.maxScale=in.number();
+        viewOffset.large=in.get<uint32_t>()!=0;
+        if (!(viewOffset.minScale>0 && viewOffset.maxScale>=viewOffset.minScale))
+            throw std::runtime_error("Invalid pilot zoom range");
         auto before=views.tick();
         if (before>=0) previous.retain(views);
         views.readPilot(in);
@@ -231,10 +239,7 @@ struct Pilot {
             input.center=false;
             offsetX=offsetY=0;
         }
-        if (input.scroll) {
-            zoom=std::clamp(zoom*std::pow(1.16f,-input.scroll),230.f,state.arena*1.1f);
-            input.scroll=0;
-        }
+        zoom=height*viewOffset.factor();
         if (input.dragX || input.dragY) {
             offsetX=state.cameraX-input.dragX*zoom/height;
             offsetY=state.cameraY+input.dragY*zoom/height;
@@ -245,26 +250,33 @@ struct Pilot {
             for (auto& s : state.ships) if (s.id==state.player) {
                 // Follow the displayed RC10 pivot, including its fractional tick.
                 // Turning in place must leave both the pivot and the aim point fixed.
-                offsetX=s.x+playerBackX*back;
-                offsetY=s.y+playerBackY*back;
+                offsetX=s.x+playerBackX*back+viewOffset.x;
+                offsetY=s.y+playerBackY*back+viewOffset.y;
             }
         }
-        float edge=state.arena*.5f;
-        state.cameraX=offsetX=std::clamp(offsetX,-edge,edge);
-        state.cameraY=offsetY=std::clamp(offsetY,-edge,edge);
+        state.cameraX=offsetX=PilotCamera::limit(offsetX,width*viewOffset.factor(),state.arena);
+        state.cameraY=offsetY=PilotCamera::limit(offsetY,zoom,state.arena);
         state.span=zoom;
         state.help=input.help;
         state.tactical=input.tactical;
         state.paused=input.paused || frozen;
         state.mouseX=input.mouseX;
         state.mouseY=input.mouseY;
+        auto now=Clock::now();
+        auto dt=frames ? std::chrono::duration<float>(now-lastDisplay).count() : 1.f/60;
+        lastDisplay=now;
+        // The current mouse target uses this frame's view. Movement towards
+        // the cursor and zoom changes appear on the next displayed frame.
+        if (!input.tactical && !input.help)
+            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,input.scroll,dt);
+        input.scroll=0;
     }
 
     void transmit(bool quit) {
         if (sent==sizeof(command)) {
             auto now=Clock::now();
             float x=state.cameraX+(input.mouseX-width*.5f)*zoom/height;
-            float y=state.cameraY-(input.mouseY-height*.5f)*zoom/height;
+            float y=state.cameraY+(height*.5f-1-input.mouseY)*zoom/height;
             bool moved=!input.paused && (command.x!=x || command.y!=y);
             if (!quit && !input.pressed && input.group<0 && input.held==command.held &&
                 input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(moved?8:100))
@@ -385,7 +397,7 @@ struct Pilot {
                 ++frames;
                 // Wake early for controls or an arriving state. Paused windows only need
                 // to repaint on demand and keep the host informed that the pilot is here.
-                int idle=state.paused ? 80 : 8;
+                int idle=state.paused && (!viewOffset.active() || input.tactical || input.help) ? 80 : 8;
                 int spent=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
                 if (spent<idle) {
                     stream.wait(*scene.window,sent<sizeof(command),idle-spent);
