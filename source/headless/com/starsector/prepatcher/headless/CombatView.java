@@ -49,4 +49,13 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
 
   public record Beam(long id, float x, float y, float toX, float toY, float width, float brightness) {
   }
+
+  /** Pilot-only, once per mission. Sprite positions are in the RC10 background projection. */
+  public record Star(int id, int argb, float x, float y, float size, float parallax) {}
+  public record Background(int id, int argb, float screenWidth, float screenHeight, float width, float height,
+      float offsetX, float offsetY, List<Star> stars) {
+    public Background {
+      stars = List.copyOf(stars);
+    }
+  }
 }

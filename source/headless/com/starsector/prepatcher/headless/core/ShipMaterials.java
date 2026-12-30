@@ -86,6 +86,14 @@ public final class ShipMaterials {
     TextureCapture.publishPending();
   }
 
+  public static void publish(CombatView.Background sky) throws IOException {
+    var entries = sources;
+    if (entries == null) throw new IllegalStateException("Select materials before publishing");
+    supply(entries, sky.id());
+    for (var star : sky.stars()) supply(entries, star.id());
+    TextureCapture.publishPending();
+  }
+
   private static void supply(ConcurrentHashMap<Integer, Source> entries, int id) throws IOException {
     var source = entries.get(id);
     if (source == CHANGED) throw new IOException("Reassigned live texture " + id);

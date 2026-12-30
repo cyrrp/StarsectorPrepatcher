@@ -198,6 +198,7 @@ struct Pilot {
         switch (prefix.type) {
         case 0x31584554: image(in,false); break; // TEX1
         case 0x315a4554: image(in,true); break;  // TEZ1
+        case 0x31474b42: scene.sky.read(in,views); break; // BKG1
         case 0x32534f50: frame(in); break;  // POS2
         case 0x314b4341:                   // ACK1
             acknowledged=in.get<int32_t>();
@@ -380,7 +381,7 @@ struct Pilot {
                 scene.snapshot(packet);
                 overlay.clear();
                 hud.draw(state,overlay,interpolate ? 1-t : 0);
-                scene.overlay(overlay,state.cameraX,state.cameraY,state.span);
+                scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views);
                 if (scene.layer.active())
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);

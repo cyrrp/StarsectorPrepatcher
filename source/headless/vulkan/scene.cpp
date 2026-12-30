@@ -9,7 +9,7 @@
 // --atlas prefixes HLV2 with TXR1 then count + sorted (id, x, y, w, h) rectangles.
 // --stream --no-readback: same input, one uint32 instance count after each completed frame.
 // --stream --profile: add warm-frame host and queue timings to stderr, with either output mode.
-// style.w is the shield arc for glyph 2, otherwise -1 selects additive blending.
+// style.w is the shield arc for glyph 2. In scene batches -1 selects additive blending.
 #if defined(VK_USE_PLATFORM_XCB_KHR) || defined(VK_USE_PLATFORM_WIN32_KHR)
 #define SCENE_WINDOW
 #endif
@@ -55,6 +55,8 @@ static void check(VkResult r) {
 #ifdef SCENE_WINDOW
 #include "window.hpp"
 #endif
+
+#include "background.hpp"
 
 struct Scene {
     struct Camera { float x, y, scaleX, scaleY, pixel; };
@@ -122,6 +124,7 @@ struct Scene {
             vkDestroyDescriptorPool(device, descriptors, nullptr);
             vkDestroyDescriptorSetLayout(device, bindings, nullptr);
             vkDestroySampler(device, sampler, nullptr);
+            vkDestroySampler(device, linear, nullptr);
             vkDestroyImageView(device, atlasView, nullptr);
             vkDestroyImage(device, atlas, nullptr);
             vkDestroyBuffer(device, staging, nullptr);
@@ -254,7 +257,7 @@ struct Scene {
         vkGetPhysicalDeviceProperties(gpu, &props);
         atlasSize.depth=1;
         views.repack({},props.limits.maxImageDimension2D,atlasSize.width,atlasSize.height);
-        createAtlas([](void* dst,size_t bytes) { std::memset(dst,0,bytes); });
+        createAtlas([](void* dst,size_t bytes) { std::memset(dst,0,bytes); }, true);
     }
 
 #ifndef VK_USE_PLATFORM_WIN32_KHR
@@ -297,7 +300,7 @@ struct Scene {
 #endif
 
     template<class Fill>
-    void createAtlas(Fill fill) {
+    void createAtlas(Fill fill, bool flight=false) {
         auto bytes = size_t(atlasSize.width) * atlasSize.height * 4;
         buffer(staging, staged, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         void* dst;
@@ -313,11 +316,16 @@ struct Scene {
             .addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
         check(vkCreateSampler(device, &si, nullptr, &sampler));
         constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        VkDescriptorSetLayoutBinding binding{0, type, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        if (flight) {
+            si.magFilter=si.minFilter=VK_FILTER_LINEAR;
+            check(vkCreateSampler(device, &si, nullptr, &linear));
+        }
+        VkDescriptorSetLayoutBinding binding[]={{0,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
+                                                {1,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}};
         VkDescriptorSetLayoutCreateInfo layoutInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount=1, .pBindings=&binding};
+            .bindingCount=flight ? 2u : 1u, .pBindings=binding};
         check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bindings));
-        VkDescriptorPoolSize size{type, 1};
+        VkDescriptorPoolSize size{type, layoutInfo.bindingCount};
         VkDescriptorPoolCreateInfo poolInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
             .maxSets=1, .poolSizeCount=1, .pPoolSizes=&size};
         check(vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptors));
@@ -330,9 +338,10 @@ struct Scene {
 
     void bindAtlas() {
         constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        VkDescriptorImageInfo info{sampler, atlasView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo info[]={{sampler, atlasView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                      {linear, atlasView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
         VkWriteDescriptorSet write{.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet=set,
-            .descriptorCount=1, .descriptorType=type, .pImageInfo=&info};
+            .descriptorCount=linear ? 2u : 1u, .descriptorType=type, .pImageInfo=info};
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
 
@@ -369,7 +378,11 @@ struct Scene {
             cursorY += rowHeight;
             cursorX = rowHeight = 0;
         }
-        auto high = std::max(atlasSize.height, std::bit_ceil(cursorY + h));
+        auto high = cursorY+h<=atlasSize.height ? atlasSize.height : std::bit_ceil(cursorY+h);
+        // Leave one shelf below a large first flight image. Otherwise a 17 px star
+        // immediately doubles both staging and device allocations for a 2K sky.
+        if (linear && views.emptyAtlas() && high>=1024 && high+256<=limit && uint64_t(wide)*(high+256)<=(32u<<20))
+            high+=256;
         bool compact = wide > limit || high > limit || uint64_t(wide)*high > (32u<<20);
         std::vector<Views::Rect> oldRegions;
         if (compact) {
@@ -432,10 +445,12 @@ struct Scene {
     }
 
     uint32_t overlayLimit{}, overlayCount{};
+    FlightBackground sky;
+    VkSampler linear{};
     void resources(uint32_t extra = 0) {
         overlayLimit = extra;
         if (atlas) stride += 4 * sizeof(float);
-        buffer(instances, upload, stride * (capacity + extra + (extra ? 1 : 0)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        buffer(instances, upload, stride * (capacity + extra + (extra ? FlightBackground::slots : 0)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         check(vkMapMemory(device, upload, 0, VK_WHOLE_SIZE, 0, &vertices));
         if (readback) {
             rgb.resize(width * height * 3);
@@ -497,7 +512,7 @@ struct Scene {
     }
 
     // The cockpit has its own screen-space camera, even at maximum scene capacity.
-    void overlay(std::span<const Instance> hud, float x, float y, float span) {
+    void overlay(std::span<const Instance> hud, float x, float y, float span, const Views* views=nullptr) {
         if (!overlayLimit || hud.size() > overlayLimit) throw std::runtime_error("Oversized HUD");
         overlayCount = hud.size();
         auto* dst = static_cast<std::byte*>(vertices) + stride * capacity;
@@ -506,10 +521,11 @@ struct Scene {
             std::memset(dst + sizeof(item), 0, stride - sizeof(item));
             dst += stride;
         }
-        Instance sky{{x,y,span*width/height,span},{1,0,8,0},{x,y,span,1}};
-        std::memcpy(dst, &sky, sizeof(sky));
-        std::memset(dst + sizeof(sky), 0, stride - sizeof(sky));
-        runs.insert(runs.begin(), {capacity+overlayCount, 1, false});
+        if (!views || !sky.id) return;
+        auto n=sky.draw(dst,*views,atlasSize.width,atlasSize.height,x,y,span);
+        auto start=capacity+overlayCount;
+        runs.insert(runs.begin(), {start,1,false});
+        if (n>1) runs.insert(runs.begin()+1, {start+1,n-1,true});
     }
 
     void shader(std::filesystem::path path, VkShaderModule& out) {
@@ -630,6 +646,7 @@ struct Scene {
         VkRenderingAttachmentInfo color{.sType=VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView=view,
             .imageLayout=barrier.newLayout, .loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp=VK_ATTACHMENT_STORE_OP_STORE,
             .clearValue={.color={{0.025f,0.043f,0.082f,1}}}};
+        if (overlayLimit) color.clearValue.color={{0,0,0,1}};
         VkRenderingInfo rendering{.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,
             .renderArea={{0,0},{width,height}}, .layerCount=1, .colorAttachmentCount=1, .pColorAttachments=&color};
         vkCmdBeginRendering(cmd, &rendering);

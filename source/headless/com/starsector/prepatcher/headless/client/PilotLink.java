@@ -84,6 +84,21 @@ public final class PilotLink implements AutoCloseable {
   private float elapsed;
   private long signals;
   private int nextTick;
+  private CombatView.Background background;
+  private SkyMaterials skyMaterials;
+
+  @FunctionalInterface
+  public interface SkyMaterials {
+    void publish(CombatView.Background sky) throws IOException;
+  }
+
+  /** Publish through the first queued sample, even if the sampler coalesces tick zero. */
+  public void background(CombatView.Background sky, SkyMaterials source) {
+    if (Thread.currentThread() != owner || nextTick != 0 || skyMaterials != null)
+      throw new IllegalStateException("Set background once before flight");
+    background = sky;
+    skyMaterials = source;
+  }
 
   public static PilotLink accept(Path endpoint, Path directory, Materials materials)
       throws IOException {
@@ -295,6 +310,38 @@ public final class PilotLink implements AutoCloseable {
     write(packet.flip());
   }
 
+  private boolean available(int id) {
+    return id > 0 && supplied.contains(directory == null ? id : -id);
+  }
+
+  private ByteBuffer backgroundPacket() throws IOException {
+    var sky = background;
+    if (sky == null) return null;
+    if (sky.stars().size() > 256) throw new IOException("Too many background stars");
+    skyMaterials.publish(sky);
+    if (directory != null) {
+      supplied.add(sky.id());
+      for (var star : sky.stars()) supplied.add(star.id());
+      files();
+    }
+    // A material without a backing file cannot be referenced. Keep a clean HUD in that case.
+    if (!available(sky.id())) {
+      System.err.println("Pilot background unavailable for texture " + sky.id());
+      return null;
+    }
+    var b = buffer(44 + sky.stars().size() * 24);
+    b.putInt(0x31474b42).putInt(0).putInt(sky.id()).putInt(sky.argb())
+        .putFloat(sky.screenWidth()).putFloat(sky.screenHeight()).putFloat(sky.width()).putFloat(sky.height())
+        .putFloat(sky.offsetX()).putFloat(sky.offsetY()).putInt(0);
+    for (var star : sky.stars()) {
+      if (available(star.id()))
+        b.putInt(star.id()).putInt(star.argb()).putFloat(star.x()).putFloat(star.y())
+            .putFloat(star.size()).putFloat(star.parallax());
+    }
+    b.putInt(4, b.position() - 8).putInt(40, (b.position() - 44) / 24);
+    return b.flip();
+  }
+
   private void textures(Sample sample) throws IOException {
     var view = sample.frame.view();
     materials.publish(view, sample.weapons);
@@ -306,7 +353,10 @@ public final class PilotLink implements AutoCloseable {
         fresh |= supplied.add(surface.id());
     }
     for (var part : sample.weapons) fresh |= supplied.add(part.surface().id());
-    if (!fresh) return;
+    if (fresh) files();
+  }
+
+  private void files() throws IOException {
     for (var name : new String[]{"live-index.tsv", "late-index.tsv"}) {
       var index = directory.resolve(name);
       if (!Files.exists(index)) continue;
@@ -335,9 +385,11 @@ public final class PilotLink implements AutoCloseable {
         var last = frames.getLast();
         var batch = new LatestFrames.Batch(frames.stream().map(Sample::frame).toList(),
             first.frame.view().tick() - tick - 1L, first.before - sent, first.previous);
+        var sky = tick < 0 ? backgroundPacket() : null;
         tick = last.frame.view().tick();
         sent = last.before + last.frame.events().size();
         textures(last);
+        if (sky != null) write(sky);
         var parts = weapons(last.weapons);
         var jets = engines(last.jets);
         var packet = codec.packet(batch, first.before, sent);

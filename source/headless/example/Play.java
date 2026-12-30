@@ -4,6 +4,7 @@ import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.client.CombatSignals;
 import com.starsector.prepatcher.headless.client.PilotLink;
 import com.starsector.prepatcher.headless.client.PilotLink.Control;
+import com.starsector.prepatcher.headless.core.CombatBackground;
 import com.starsector.prepatcher.headless.core.CombatMission.Placement;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.CombatSession;
@@ -180,6 +181,7 @@ public final class Play {
         try (var peer = window == null ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish) : null) {
           var link = window != null ? window : peer;
           if (textures == null) TextureCapture.stream(link::image);
+          link.background(CombatBackground.snapshot(), ShipMaterials::publish);
           new Play(deployment, signals, link, log).run();
         }
       }

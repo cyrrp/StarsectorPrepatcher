@@ -18,8 +18,9 @@ void main() {
     int kind = int(style.x);
     pixel = tint;
 #ifdef FLIGHT
+    if (kind == 0 && style.y == 1.0) return; // Flat HUD quad, straight RGBA.
     if (kind == 8) {
-        pixel = vec4(starfield(local, tint.xy, tint.z), 1.0);
+        pixel = backgroundPixel(uv, tint, style.y);
         return;
     }
     if (kind == 11) {
