@@ -295,7 +295,7 @@ struct Pilot {
                 auto bytes=loops ? in.get<uint32_t>() : in.remaining;
                 if (bytes<4 || bytes>in.remaining) throw std::runtime_error("Invalid sound size");
                 auto hz=in.get<uint32_t>();
-                sound.effect(id,hz,{in.data,bytes-4},pitch,gain,x-state.cameraX,y-state.cameraY,channel);
+                sound.effect(id,hz,{in.data,bytes-4},pitch,gain,x,y,channel);
                 in.data+=bytes-4;
                 in.remaining-=bytes-4;
             }
@@ -380,6 +380,7 @@ struct Pilot {
         }
         state.cameraX=offsetX=PilotCamera::limit(offsetX,width*viewOffset.factor(),state.arena);
         state.cameraY=offsetY=PilotCamera::limit(offsetY,zoom,state.arena);
+        sound.listener(state.cameraX,state.cameraY);
         state.span=zoom;
         state.help=input.help;
         state.tactical=input.tactical;

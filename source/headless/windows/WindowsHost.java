@@ -338,6 +338,9 @@ public final class WindowsHost {
   private void play(Path work, Path exe) throws Exception {
     var mods = mods();
     var child = prepare(work, mods, false);
+    // The pilot loads its mixer from the same Prepatcher installation as the agent.
+    child.environment().put("SSP_PILOT_OPENAL",
+        mods.get(PP).resolve("lib/windows/StarsectorPrepatcherOpenAL.dll").toAbsolutePath().toString());
     child.command().addAll(List.of("Play", Long.toString(seed), player, enemy, Float.toString(distance),
         Boolean.toString(record), "compact", exe.toString()));
     if (out != null) {
