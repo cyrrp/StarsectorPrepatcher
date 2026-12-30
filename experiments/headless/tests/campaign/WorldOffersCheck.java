@@ -1,6 +1,5 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.Global;
-import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.util.Misc;
 import data.kaysaar.aotd.tot.scripts.trade.contracts.AoTDTradeContract;
@@ -10,31 +9,24 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.*;
 
 /** Exercise the fork's actual offer seed and AI core reward rolls with no loaded sector. */
-public final class WorldOffersCheck extends ClassLoader {
+public final class WorldOffersCheck extends WorldLoader {
   private static final String CONTRACTS = "data/kaysaar/aotd/tot/scripts/trade/contracts/";
   private static final String CORE = "rewards/contract/AICoreReward";
   private static final String BROWSER = "AoTDTradeContractBrowserCreator";
 
   private Class<?> route(String path, Set<String> methods) throws Exception {
     String name = CONTRACTS + path;
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
-    var cf = ClassFile.of();
-    var out = CampaignRandomCalls.apply(this, name, source);
     if (methods.isEmpty()) {
-      if (out != null) throw new AssertionError("Unexpected UI path");
+      unchanged(name);
       return null;
     }
-    if (out == null || !cf.verify(out).isEmpty() || CampaignRandomCalls.apply(this, name, out) != null)
-      throw new AssertionError(name);
+    var cf = ClassFile.of();
+    var out = routed(name);
     var sites = new ArrayList<String>();
-    for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var op : m.code().get())
-      if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")) {
-        if (!i.name().equalsString("direct")) throw new AssertionError("Unexpected route " + i);
-        sites.add(m.methodName().stringValue());
-      }
+    for (var call : randomCalls(cf.parse(out))) {
+      if (!call.target().equals("direct")) throw new AssertionError("Unexpected route " + call);
+      sites.add(call.method());
+    }
     if (sites.size() != methods.size() || !methods.containsAll(sites)) throw new AssertionError(name + " " + sites);
     if (path.equals(BROWSER)) {
       var code =
@@ -48,7 +40,7 @@ public final class WorldOffersCheck extends ClassLoader {
           || !calls.contains("java/util/Collections.shuffle(Ljava/util/List;Ljava/util/Random;)V"))
         throw new AssertionError("Private offer source changed");
     }
-    return defineClass(null, out, 0, out.length);
+    return define(out);
   }
 
   private void run() throws Exception {
@@ -133,13 +125,7 @@ public final class WorldOffersCheck extends ClassLoader {
   }
 
   public static void main(String[] args) throws Exception {
-    Global.setSettings(WorldCheck.stub(SettingsAPI.class, (p, m, a) -> switch (m.getName()) {
-      case "getBoolean", "isDevMode" -> false;
-      case "getColor" -> java.awt.Color.WHITE;
-      case "getInt" -> 1;
-      case "getFloat" -> 1f;
-      default -> throw new AssertionError(m);
-    }));
+    WorldCheck.settings();
     var original = Misc.random;
     var sector = Global.getSector();
     try {

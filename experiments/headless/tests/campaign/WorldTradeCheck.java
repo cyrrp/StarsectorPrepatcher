@@ -1,27 +1,21 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
-import com.fs.starfarer.api.Global;
-import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.api.impl.campaign.fleets.RouteManager.RouteData;
 import com.fs.starfarer.api.util.Misc;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Random;
 
 /** AoTD's real cargo cap and spawnFleet prologue, stopping at the fleet factory. */
-public final class WorldTradeCheck extends ClassLoader {
+public final class WorldTradeCheck extends WorldLoader {
   private static final String OWNER = "data/kaysaar/aotd/tot/scripts/trade/route/AoTDEconomyRouteManager";
   private static final String ROUTE = "Lcom/fs/starfarer/api/impl/campaign/fleets/RouteManager$RouteData;";
 
   private Class<?> fixture(boolean routed) throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(OWNER + ".class")) {
-      source = file.readAllBytes();
-    }
+    var source = bytes(OWNER);
     var cf = ClassFile.of(ClassFile.DebugElementsOption.DROP_DEBUG, ClassFile.LineNumbersOption.DROP_LINE_NUMBERS);
     if (routed) {
       source = CampaignRandomCalls.apply(this, OWNER, source);
@@ -30,12 +24,8 @@ public final class WorldTradeCheck extends ClassLoader {
     }
     var model = cf.parse(source);
     var sites = new java.util.HashMap<String, Integer>();
-    for (var m : model.methods()) if (m.code().isPresent()) {
-      for (var op : m.code().get())
-        if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")
-            && !i.name().equalsString("active"))
-          sites.merge(m.methodName() + "/" + i.name(), 1, Integer::sum);
-    }
+    for (var call : randomCalls(model))
+      if (!call.target().equals("active")) sites.merge(call.key(), 1, Integer::sum);
     if (routed && !sites.equals(Map.of("addRouteFleetIfPossible/draw", 3, "createData/draw", 1,
         "setDelayAndSendMessage/draw", 1, "spawnFleet/nextSeed", 1, "capGeneratedCargoAmount/direct", 1)))
       throw new AssertionError(sites);
@@ -59,18 +49,11 @@ public final class WorldTradeCheck extends ClassLoader {
               }));
       }
     });
-    return defineClass(null, bytes, 0, bytes.length);
+    return define(bytes);
   }
 
   public static void main(String[] args) throws Exception {
-    Global.setSettings((SettingsAPI) Proxy.newProxyInstance(SettingsAPI.class.getClassLoader(),
-        new Class<?>[]{SettingsAPI.class}, (p, m, a) -> switch (m.getName()) {
-          case "getBoolean", "isDevMode" -> false;
-          case "getColor" -> java.awt.Color.WHITE;
-          case "getFloat" -> 1f;
-          case "getInt" -> 1;
-          default -> throw new AssertionError(m);
-        }));
+    WorldCheck.settings();
     var test = new WorldTradeCheck();
     var before = test.fixture(false);
     var after = test.fixture(true);

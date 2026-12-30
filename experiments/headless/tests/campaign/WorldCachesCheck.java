@@ -1,6 +1,5 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.Global;
-import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.api.campaign.StarSystemAPI;
 import com.fs.starfarer.api.util.Misc;
 import java.lang.classfile.ClassFile;
@@ -9,19 +8,13 @@ import java.util.*;
 import org.lwjgl.util.vector.Vector2f;
 
 /** Check default cache placement, supplied sources and re-entry after generation. */
-public final class WorldCachesCheck extends ClassLoader {
+public final class WorldCachesCheck extends WorldLoader {
   private static final String SPECIAL = "unthemedweapons/procgen/GenSpecialCaches";
   private static final String MATH = "unthemedweapons/util/MathUtils";
 
   private Class<?> route(String name, Map<String, Integer> expected) throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
     var cf = ClassFile.of();
-    var out = CampaignRandomCalls.apply(this, name, source);
-    if (out == null || !cf.verify(out).isEmpty() || CampaignRandomCalls.apply(this, name, out) != null)
-      throw new AssertionError(name);
+    var out = routed(name);
     if (!name.equals(MATH)) {
       out = CampaignRandomCalls.audit(this, name, out);
       if (out == null || !cf.verify(out).isEmpty() || CampaignRandomCalls.audit(this, name, out) != null)
@@ -30,15 +23,13 @@ public final class WorldCachesCheck extends ClassLoader {
           .filter(op -> op instanceof InvokeInstruction i && i.name().equalsString("traceCache")).count();
       if (slots != (name.equals(SPECIAL) ? 3 : 2)) throw new AssertionError("Cache observer count");
     }
+    var calls = randomCalls(cf.parse(out));
     for (String site : List.of("direct", "generating")) {
       var counts = new TreeMap<String, Integer>();
-      for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var op : m.code().get())
-        if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")
-            && i.name().equalsString(site))
-          counts.merge(m.methodName().stringValue(), 1, Integer::sum);
+      for (var call : calls) if (call.target().equals(site)) counts.merge(call.method(), 1, Integer::sum);
       if (!counts.equals(expected)) throw new AssertionError(name + " " + site + " " + counts);
     }
-    return defineClass(null, out, 0, out.length);
+    return define(out);
   }
 
   private static Random stream(long seed, String key) {
@@ -136,13 +127,7 @@ public final class WorldCachesCheck extends ClassLoader {
   }
 
   public static void main(String[] args) throws Exception {
-    Global.setSettings(WorldCheck.stub(SettingsAPI.class, (p, m, a) -> switch (m.getName()) {
-      case "getBoolean", "isDevMode" -> false;
-      case "getColor" -> java.awt.Color.WHITE;
-      case "getInt" -> 1;
-      case "getFloat" -> 1f;
-      default -> throw new AssertionError(m);
-    }));
+    WorldCheck.settings();
     System.setProperty("traceCallers", "true");
     System.setProperty("traceUidCallbacks", "1");
     var original = Misc.random;

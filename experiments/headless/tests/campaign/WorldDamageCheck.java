@@ -6,40 +6,24 @@ import com.fs.starfarer.api.fleet.FleetMemberAPI;
 import com.fs.starfarer.api.impl.campaign.DModManager;
 import com.fs.starfarer.api.loading.HullModSpecAPI;
 import java.awt.Color;
-import java.lang.classfile.ClassFile;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.util.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Real Starpocalypse plugin, ShipDamager, CargoUtils and RC10 DModManager, with synthetic fleet data. */
-public final class WorldDamageCheck extends ClassLoader {
+public final class WorldDamageCheck extends WorldLoader {
   private static final String SITE = "starpocalypse/helper/CargoUtils.damageShip("
       + "Ljava/lang/String;Lcom/fs/starfarer/api/fleet/FleetMemberAPI;II)V/new";
 
   private Class<?> define(String name) throws Exception {
     String path = name.replace('.', '/');
-    byte[] source;
-    try (var in = getResourceAsStream(path + ".class")) {
-      source = in.readAllBytes();
-    }
-    byte[] out = CampaignRandomCalls.apply(this, path, source);
-    if (name.endsWith(".CargoUtils")) {
-      if (out == null || !ClassFile.of().verify(out).isEmpty() || CampaignRandomCalls.apply(this, path, out) != null)
-        throw new AssertionError(path);
-      source = out;
-    } else if (out != null) throw new AssertionError(path);
+    var source = name.endsWith(".CargoUtils") ? routed(path) : unchanged(path);
     return defineClass(name, source, 0, source.length);
   }
 
-  private static <T> T stub(Class<T> type, InvocationHandler h) {
-    return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, h));
-  }
-
   private static ShipHullSpecAPI hull(String id) {
-    return stub(ShipHullSpecAPI.class, (p, m, a) -> switch (m.getName()) {
+    return WorldCheck.stub(ShipHullSpecAPI.class, (p, m, a) -> switch (m.getName()) {
       case "getHullName", "getHullId" -> id;
       case "isDefaultDHull" -> id.endsWith("_default_D");
       case "getHints" -> EnumSet.noneOf(ShipHullSpecAPI.ShipTypeHints.class);
@@ -54,7 +38,7 @@ public final class WorldDamageCheck extends ClassLoader {
   private static final class Ship {
     ShipHullSpecAPI hull = hull("lasher");
     final List<String> mods = new ArrayList<>();
-    final ShipVariantAPI variant = stub(ShipVariantAPI.class, (p, m, a) -> switch (m.getName()) {
+    final ShipVariantAPI variant = WorldCheck.stub(ShipVariantAPI.class, (p, m, a) -> switch (m.getName()) {
       case "getHullSpec" -> hull;
       case "setHullSpecAPI" -> hull = (ShipHullSpecAPI) a[0];
       case "setSource", "removeSuppressedMod" -> null;
@@ -64,7 +48,7 @@ public final class WorldDamageCheck extends ClassLoader {
       case "hasTag", "isCarrier" -> false;
       default -> throw new AssertionError(m);
     });
-    final FleetMemberAPI member = stub(FleetMemberAPI.class, (p, m, a) -> switch (m.getName()) {
+    final FleetMemberAPI member = WorldCheck.stub(FleetMemberAPI.class, (p, m, a) -> switch (m.getName()) {
       case "getHullSpec" -> hull;
       case "getVariant" -> variant;
       default -> throw new AssertionError(m);
@@ -76,7 +60,7 @@ public final class WorldDamageCheck extends ClassLoader {
   private void setup() throws Exception {
     var specs = new ArrayList<HullModSpecAPI>();
     for (String id : List.of("faulty_auto", "test1", "test2", "test3", "test4", "test5")) {
-      specs.add(stub(HullModSpecAPI.class, (p, m, a) -> switch (m.getName()) {
+      specs.add(WorldCheck.stub(HullModSpecAPI.class, (p, m, a) -> switch (m.getName()) {
         case "getId" -> id;
         case "equals" -> p == a[0];
         case "getTags" -> Set.of("damage", "dmod");
@@ -86,7 +70,7 @@ public final class WorldDamageCheck extends ClassLoader {
     }
     var config = new JSONObject().put("minimumDmods", 1).put("maximumDmods", 3).put("addDmodsToStartingFleet", true)
         .put("blueprintPackageNoDrop", false);
-    Global.setSettings(stub(SettingsAPI.class, (p, m, a) -> switch (m.getName()) {
+    Global.setSettings(WorldCheck.stub(SettingsAPI.class, (p, m, a) -> switch (m.getName()) {
       case "getBoolean" -> false;
       case "getFloat" -> 1f;
       case "setFloat" -> null;
@@ -98,10 +82,10 @@ public final class WorldDamageCheck extends ClassLoader {
       case "loadJSON" -> config;
       default -> throw new AssertionError(m);
     }));
-    var data = stub(FleetDataAPI.class, (p, m, a) -> List.copyOf(fleet));
-    var player = stub(CampaignFleetAPI.class, (p, m, a) -> data);
-    var plugins = stub(GenericPluginManagerAPI.class, (p, m, a) -> null);
-    Global.setSector(stub(SectorAPI.class, (p, m, a) -> switch (m.getName()) {
+    var data = WorldCheck.stub(FleetDataAPI.class, (p, m, a) -> List.copyOf(fleet));
+    var player = WorldCheck.stub(CampaignFleetAPI.class, (p, m, a) -> data);
+    var plugins = WorldCheck.stub(GenericPluginManagerAPI.class, (p, m, a) -> null);
+    Global.setSector(WorldCheck.stub(SectorAPI.class, (p, m, a) -> switch (m.getName()) {
       case "getGenericPlugins" -> plugins;
       case "getPlayerFleet" -> player;
       default -> throw new AssertionError(m);

@@ -10,7 +10,7 @@ import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.util.*;
 
-public final class WorldIndustryCheck extends ClassLoader {
+public final class WorldIndustryCheck extends WorldLoader {
   private static final String STATIONS = "indevo/exploration/stations/DerelictStationPlacer";
   private static final String ART = "indevo/industries/artillery/utils/ArtilleryStationPlacer";
   private static final String VISION = "placeVision(Lcom/fs/starfarer/api/campaign/StarSystemAPI;Ljava/lang/String;)V";
@@ -19,27 +19,16 @@ public final class WorldIndustryCheck extends ClassLoader {
   private static long remaining;
 
   private ClassModel route(String name, List<String> expected) throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
-    var result = CampaignRandomCalls.apply(this, name, source);
     if (expected.isEmpty()) {
-      if (result != null) throw new AssertionError(name);
+      unchanged(name);
       return null;
     }
-    var cf = ClassFile.of();
-    if (!cf.verify(result).isEmpty() || CampaignRandomCalls.apply(this, name, result) != null)
-      throw new AssertionError(name);
+    var model = ClassFile.of().parse(routed(name));
     var actual = new ArrayList<String>();
-    var model = cf.parse(result);
-    for (var m : model.methods()) if (m.code().isPresent()) {
-      for (var op : m.code().get())
-        if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")) {
-          if (i.name().equalsString(name.equals(STATIONS) ? "shuffle" : "nextSeed"))
-            actual.add(m.methodName().stringValue() + m.methodType().stringValue());
-          else if (!i.name().equalsString("active")) throw new AssertionError(i);
-        }
+    for (var call : randomCalls(model)) {
+      if (call.target().equals(name.equals(STATIONS) ? "shuffle" : "nextSeed"))
+        actual.add(call.method() + call.descriptor());
+      else if (!call.target().equals("active")) throw new AssertionError(call);
     }
     if (!actual.equals(expected)) throw new AssertionError(actual);
     return model;
@@ -61,7 +50,7 @@ public final class WorldIndustryCheck extends ClassLoader {
             else throw new AssertionError(i);
           } else b.with(op);
         }));
-    var type = defineClass(null, out, 0, out.length);
+    var type = define(out);
     var instance = type.getConstructor().newInstance();
     var field = type.getDeclaredField("random");
     field.setAccessible(true);
@@ -128,7 +117,7 @@ public final class WorldIndustryCheck extends ClassLoader {
               else b.with(op);
             }));
     var method =
-        loader.defineClass(null, out, 0, out.length).getMethod("placeVision", StarSystemAPI.class, String.class);
+        loader.define(out).getMethod("placeVision", StarSystemAPI.class, String.class);
     var choices = List.of(VisionType.LIGHTHOUSE, VisionType.DRONES, VisionType.SEARCHLIGHT);
     var source = SimulationRandomStream.named(SimulationRandomStream.mix(123456L), ART + "." + VISION + "/new");
     CampaignRandom.start(123456L);

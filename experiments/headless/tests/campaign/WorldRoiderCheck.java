@@ -10,26 +10,17 @@ import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.util.*;
 
-public final class WorldRoiderCheck extends ClassLoader {
+public final class WorldRoiderCheck extends WorldLoader {
   private static final String HELPER = "roiderUnion/helpers/Helper";
   private static final String NAMES = "roiderUnion/nomads/NomadsNameKeeper";
   private static final String SYSTEMS = "roiderUnion/nomads/NomadsHelper";
 
-  private byte[] bytes(String name) throws Exception {
-    try (var file = getResourceAsStream(name + ".class")) {
-      return file.readAllBytes();
-    }
-  }
-
   private Class<?> route(String name, String... sites) throws Exception {
     var cf = ClassFile.of();
-    var out = CampaignRandomCalls.apply(this, name, bytes(name));
-    if (!cf.verify(out).isEmpty() || CampaignRandomCalls.apply(this, name, out) != null) throw new AssertionError(name);
+    var out = routed(name);
     var left = new HashSet<>(List.of(sites));
-    for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var op : m.code().get())
-      if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")
-          && (!i.name().equalsString("direct") || !left.remove(m.methodName().stringValue())))
-        throw new AssertionError(m.methodName());
+    for (var call : randomCalls(cf.parse(out)))
+      if (!call.target().equals("direct") || !left.remove(call.method())) throw new AssertionError(call);
     if (!left.isEmpty()) throw new AssertionError(left);
     if (name.equals(SYSTEMS)) out = cf.transformClass(cf.parse(out), ClassTransform
         .transformingMethodBodies(m -> m.methodName().equalsString("pickSystemForRoiderBase"), (b, op) -> {
@@ -37,7 +28,7 @@ public final class WorldRoiderCheck extends ClassLoader {
             b.invokestatic(java.lang.constant.ClassDesc.of("WorldRoiderCheck"), "getLocations", i.typeSymbol());
           else b.with(op);
         }));
-    return defineClass(null, out, 0, out.length);
+    return define(out);
   }
 
   // Stop at the RC10 location finder. The real selection code must share one
@@ -127,7 +118,7 @@ public final class WorldRoiderCheck extends ClassLoader {
   static void check() throws Exception {
     var loader = new WorldRoiderCheck();
     loader.standalone();
-    if (CampaignRandomCalls.apply(loader, HELPER, loader.bytes(HELPER)) != null) throw new AssertionError();
+    loader.unchanged(HELPER);
     var names = loader.route(NAMES, "pickPrefix", "pickPostfix", "pickSuffixType", "pickSuffix");
     var systems = loader.route(SYSTEMS, "pickSystemForRoiderBase");
     var instance = names.getField("INSTANCE").get(null);

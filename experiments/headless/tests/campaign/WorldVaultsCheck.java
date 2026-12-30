@@ -9,26 +9,17 @@ import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.*;
 
-public final class WorldVaultsCheck extends ClassLoader {
+public final class WorldVaultsCheck extends WorldLoader {
   private static final String NAME = "data/kaysaar/aotd/vok/plugins/AoTDDataInserter";
   private static final String MEGA = "getMegastructureSystems(Ljava/util/List;)Ljava/util/List;";
   private static final List<String> TYPES = List.of("$aotd_pcf_cybermaze", "$aotd_pcf_tech_hunters",
       "$aotd_pcf_derelicts", "$aotd_pcf_mined_facility", "$aotd_pcf_void_signal");
 
   private Class<?> route() throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(NAME + ".class")) {
-      source = file.readAllBytes();
-    }
-    var result = CampaignRandomCalls.apply(this, NAME, source);
     var cf = ClassFile.of();
-    if (!cf.verify(result).isEmpty() || CampaignRandomCalls.apply(this, NAME, result) != null)
-      throw new AssertionError(NAME);
-    var model = cf.parse(result);
+    var model = cf.parse(routed(NAME));
     var calls = new HashMap<String, Integer>();
-    for (var m : model.methods()) if (m.code().isPresent()) for (var op : m.code().get())
-      if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom"))
-        calls.merge(m.methodName().stringValue() + "/" + i.name().stringValue(), 1, Integer::sum);
+    for (var call : randomCalls(model)) calls.merge(call.key(), 1, Integer::sum);
     if (!calls.equals(Map.of("generatePreCollapseFacilities/shuffle", 1, "spawnVeilPlanet/shuffle", 1,
         "setIndustriesOnModdedPlanets/shuffle", 1, "assignGenericFacilities/direct", 2,
         "getMegastructureSystems/direct", 1)))
@@ -40,7 +31,7 @@ public final class WorldVaultsCheck extends ClassLoader {
           if (op instanceof InvokeInstruction i && i.name().equalsString("getIntValue")) b.pop().iconst_0();
           else b.with(op);
         }));
-    return defineClass(null, out, 0, out.length);
+    return define(out);
   }
 
   private static void compare(List<?> items, List<?> shuffled, Random reference) {

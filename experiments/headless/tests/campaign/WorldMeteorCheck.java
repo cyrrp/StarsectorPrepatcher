@@ -4,29 +4,18 @@ import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.util.container.repo.ObjectRepository;
 import java.io.*;
 import java.lang.classfile.ClassFile;
-import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.*;
 
-public final class WorldMeteorCheck extends ClassLoader {
+public final class WorldMeteorCheck extends WorldLoader {
   private static final String MANAGER = "indevo/exploration/meteor/MeteorSwarmManager";
   private static final String SITE = MANAGER + ".getRandom()Ljava/util/Random;/new";
   private static final String KEY = "$IndEvo_MeteorRandom";
 
   private Class<?> route() throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(MANAGER + ".class")) {
-      source = file.readAllBytes();
-    }
-    var cf = ClassFile.of();
-    var out = CampaignRandomCalls.apply(this, MANAGER, source);
-    if (out == null || !cf.verify(out).isEmpty() || CampaignRandomCalls.apply(this, MANAGER, out) != null)
-      throw new AssertionError(MANAGER);
-    var calls = new ArrayList<String>();
-    for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var op : m.code().get())
-      if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom"))
-        calls.add(m.methodName().stringValue() + "/" + i.name().stringValue());
+    var out = routed(MANAGER);
+    var calls = randomCalls(ClassFile.of().parse(out)).stream().map(Site::key).toList();
     if (!calls.equals(List.of("getRandom/active", "getRandom/nextSeed"))) throw new AssertionError(calls);
-    return defineClass(null, out, 0, out.length);
+    return define(out);
   }
 
   private static Random restore(Random source) throws Exception {
@@ -103,7 +92,7 @@ public final class WorldMeteorCheck extends ClassLoader {
         c -> c.withMethodBody("<clinit>",
             java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void), ClassFile.ACC_STATIC,
             b -> b.aconst_null().athrow()));
-    new Repository().check(loader.defineClass(null, bytes, 0, bytes.length));
+    new Repository().check(loader.define(bytes));
     var sector = Global.getSector();
     try {
       loader.run();

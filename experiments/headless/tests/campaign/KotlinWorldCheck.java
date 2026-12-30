@@ -13,7 +13,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.*;
 
-public final class KotlinWorldCheck extends ClassLoader {
+public final class KotlinWorldCheck extends WorldLoader {
   private static final String MPC = "data/scripts/campaign/niko_MPC_specialProcGenHandler";
   private static final String RAT = "assortment_of_things/abyss/procgen/AbyssBiomeManager";
   private static final String CELL = "assortment_of_things/abyss/procgen/BiomeCellData";
@@ -21,21 +21,9 @@ public final class KotlinWorldCheck extends ClassLoader {
   private static final String BASE = PROCGEN + "biomes/BaseAbyssBiome";
   private static final long SEED = 71434L;
 
-  private byte[] original(String name) throws Exception {
-    try (var file = getResourceAsStream(name + ".class")) {
-      return file.readAllBytes();
-    }
-  }
-
-  private Class<?> define(byte[] code) {
-    return defineClass(null, code, 0, code.length);
-  }
-
   private byte[] route(String name, int defaults, int shuffles) throws Exception {
-    var routed = CampaignRandomCalls.apply(this, name, original(name));
+    var routed = routed(name);
     var cf = ClassFile.of();
-    if (routed == null || !cf.verify(routed).isEmpty() || CampaignRandomCalls.apply(this, name, routed) != null)
-      throw new AssertionError(name);
     for (var method : cf.parse(routed).methods())
       if (method.code().isPresent()) for (var e : method.code().get()) if (e instanceof InvokeInstruction i) {
         if (i.name().equalsString("asKotlinRandom")) defaults--;
@@ -110,9 +98,9 @@ public final class KotlinWorldCheck extends ClassLoader {
     var base = withoutSector(cf.parse(route(BASE, 10, 0)));
     var model = cf.parse(route(RAT, 3, 2));
     nullable(model);
-    define(original(RAT + "$Companion"));
+    define(bytes(RAT + "$Companion"));
     var type = withoutSector(model);
-    var cell = define(original(CELL)).getConstructor(type, int.class, int.class, float.class, float.class);
+    var cell = define(bytes(CELL)).getConstructor(type, int.class, int.class, float.class, float.class);
     var manager = type.getConstructor().newInstance();
     var field = type.getDeclaredField("cellList");
     field.setAccessible(true);

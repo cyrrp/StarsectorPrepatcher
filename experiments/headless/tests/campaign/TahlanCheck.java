@@ -10,7 +10,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.Proxy;
 import java.util.*;
 
-public final class TahlanCheck extends ClassLoader {
+public final class TahlanCheck extends WorldLoader {
   private static long first;
   private static boolean supplied;
   @SuppressWarnings("serial")
@@ -44,13 +44,8 @@ public final class TahlanCheck extends ClassLoader {
     String name = "org/niatahl/tahlan/campaign/" + kind + "SpawnScript";
     String method = "spawn" + kind;
     String key = name + "." + method + "(Lcom/fs/starfarer/api/campaign/SectorAPI;)V";
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
     var cf = ClassFile.of();
-    var routed = CampaignRandomCalls.apply(this, name, source);
-    if (routed == null || !cf.verify(routed).isEmpty()) throw new AssertionError(kind);
+    var routed = routed(name);
     var here = ClassDesc.of("TahlanCheck");
     var fixture = cf.transformClass(cf.parse(routed),
         ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString(method), (b, e) -> {
@@ -67,7 +62,7 @@ public final class TahlanCheck extends ClassLoader {
           }
           b.with(e);
         }));
-    var spawn = defineClass(null, fixture, 0, fixture.length).getMethod(method, SectorAPI.class);
+    var spawn = define(fixture).getMethod(method, SectorAPI.class);
     long phase = SimulationRandomStream.mix(123456L);
     var seeds = SimulationRandomStream.named(phase, key + "/new");
     var choices = SimulationRandomStream.named(phase, key + "/draw");

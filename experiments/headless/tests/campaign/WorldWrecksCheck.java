@@ -1,6 +1,5 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.Global;
-import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.api.campaign.*;
 import com.fs.starfarer.api.campaign.rules.MemoryAPI;
 import java.lang.classfile.*;
@@ -10,7 +9,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.*;
 
 /** Run the real placement code up to the first game mutation after choosing candidates. */
-public final class WorldWrecksCheck extends ClassLoader {
+public final class WorldWrecksCheck extends WorldLoader {
   private static final String ORK = "com/fs/starfarer/api/impl/campaign/bt_DerelictSpawner";
   private static final String MADOKA = "Jaydee8652/JaydeePiracy/campaign/world/jdp_MiscEventGenerator";
   private static class Observed extends RuntimeException {}
@@ -21,10 +20,7 @@ public final class WorldWrecksCheck extends ClassLoader {
   }
 
   private Class<?> route(String name, String method, int slot) throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
+    var source = bytes(name);
     var cf = ClassFile.of();
     if (name.equals(ORK)) {
       // Moving even the same RNG through a local makes it an alias we cannot own.
@@ -39,13 +35,8 @@ public final class WorldWrecksCheck extends ClassLoader {
       if (!cf.verify(alias).isEmpty() || CampaignRandomCalls.apply(this, name, alias) != null)
         throw new AssertionError("Unexpected alias interception");
     }
-    var out = CampaignRandomCalls.apply(this, name, source);
-    if (out == null || !cf.verify(out).isEmpty() || CampaignRandomCalls.apply(this, name, out) != null)
-      throw new AssertionError(name);
-    var calls = new ArrayList<String>();
-    for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var op : m.code().get())
-      if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom"))
-        calls.add(m.methodName().stringValue() + "/" + i.name().stringValue());
+    var out = routed(name, source);
+    var calls = randomCalls(ClassFile.of().parse(out)).stream().map(Site::key).toList();
     if (!calls.equals(List.of(method + (name.equals(ORK) ? "/direct" : "/shuffle")))) throw new AssertionError(calls);
     byte[] inspected = cf.transformClass(cf.parse(out), ClassTransform
         .transformingMethods(m -> m.methodName().equalsString(method), MethodTransform.transformingCode((b, e) -> {
@@ -54,7 +45,7 @@ public final class WorldWrecksCheck extends ClassLoader {
             b.aload(slot).invokestatic(ClassDesc.of("WorldWrecksCheck"), "capture",
                 MethodTypeDesc.ofDescriptor("(Ljava/util/List;)V"));
         })));
-    return defineClass(null, inspected, 0, inspected.length);
+    return define(inspected);
   }
 
   private static void observed(java.lang.reflect.Method method, Object target, List<?> control) throws Exception {
@@ -95,12 +86,8 @@ public final class WorldWrecksCheck extends ClassLoader {
       default -> throw new AssertionError(m);
     }));
     String lazy = "org/lazywizard/lazylib/MathUtils";
-    Random ambientSource;
-    try (var file = getResourceAsStream(lazy + ".class")) {
-      var bytes = CampaignRandomCalls.apply(this, lazy, file.readAllBytes());
-      var library = defineClass(null, bytes, 0, bytes.length);
-      ambientSource = (Random) library.getMethod("getRandom").invoke(null);
-    }
+    var library = define(routed(lazy));
+    var ambientSource = (Random) library.getMethod("getRandom").invoke(null);
     var ork = route(ORK, "spawnDerelicts", 0).getMethod("spawnDerelicts");
     var jaydee = route(MADOKA, "addMadokaBuffalo", 2);
     var plugin = jaydee.getConstructor().newInstance();
@@ -135,13 +122,7 @@ public final class WorldWrecksCheck extends ClassLoader {
   }
 
   public static void main(String[] args) throws Exception {
-    Global.setSettings(WorldCheck.stub(SettingsAPI.class, (p, m, a) -> switch (m.getName()) {
-      case "getBoolean", "isDevMode" -> false;
-      case "getColor" -> java.awt.Color.WHITE;
-      case "getInt" -> 1;
-      case "getFloat" -> 1f;
-      default -> throw new AssertionError(m);
-    }));
+    WorldCheck.settings();
     var sector = Global.getSector();
     try {
       new WorldWrecksCheck().run();

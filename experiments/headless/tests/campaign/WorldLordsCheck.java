@@ -5,8 +5,6 @@ import com.fs.starfarer.api.campaign.econ.MarketAPI;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.lang.classfile.ClassFile;
-import java.lang.classfile.instruction.InvokeInstruction;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -16,32 +14,16 @@ import java.util.Random;
 import org.codehaus.janino.SimpleCompiler;
 
 /** Verify the real fleet allocation sites and exercise the real Avali Janino script. */
-public final class WorldLordsCheck extends ClassLoader {
+public final class WorldLordsCheck extends WorldLoader {
   private void allocations(String name, Map<String, Integer> expected) throws Exception {
-    var counts = new java.util.TreeMap<String, Integer>();
-    byte[] raw;
-    try (var in = getResourceAsStream(name + ".class")) {
-      raw = in.readAllBytes();
-    }
-    var routed = CampaignRandomCalls.apply(this, name, raw);
     if (expected.isEmpty()) {
-      if (routed != null) throw new AssertionError(name);
+      unchanged(name);
       return;
     }
-    var cf = ClassFile.of();
-    if (routed == null || !cf.verify(routed).isEmpty() || CampaignRandomCalls.apply(this, name, routed) != null)
-      throw new AssertionError(name);
-    for (var m : cf.parse(routed).methods()) if (m.code().isPresent()) {
-      for (var op : m.code().get())
-        if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")
-            && !i.name().equalsString("active"))
-          counts.merge(m.methodName() + "/" + i.name(), 1, Integer::sum);
-    }
+    var counts = new java.util.TreeMap<String, Integer>();
+    for (var call : randomCalls(ClassFile.of().parse(routed(name))))
+      if (!call.target().equals("active")) counts.merge(call.key(), 1, Integer::sum);
     if (!counts.equals(expected)) throw new AssertionError(name + " " + counts);
-  }
-
-  private static <T> T stub(Class<T> type, java.lang.reflect.InvocationHandler body) {
-    return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, body));
   }
 
   private void avali(Path path) throws Exception {
@@ -58,8 +40,8 @@ public final class WorldLordsCheck extends ClassLoader {
     if (traced == null || CampaignRandomCalls.audit(loader, id, traced) != null)
       throw new AssertionError("Missing or repeated chance audit");
     var classes = List.of(loader.loadClass(name), defineClass(name, traced, 0, traced.length));
-    var faction = stub(FactionAPI.class, (p, m, a) -> "independent");
-    Global.setSector(stub(SectorAPI.class, (p, m, a) -> "sample"));
+    var faction = WorldCheck.stub(FactionAPI.class, (p, m, a) -> "independent");
+    Global.setSector(WorldCheck.stub(SectorAPI.class, (p, m, a) -> "sample"));
     var original = System.out;
     var log = new ByteArrayOutputStream();
     var actual = new ArrayList<String>();
@@ -73,7 +55,7 @@ public final class WorldLordsCheck extends ClassLoader {
         var events = new ArrayList<String>();
         for (int i = 0; i < 128; i++) {
           var market = "market_" + i;
-          add.invoke(target, stub(MarketAPI.class, (p, m, a) -> switch (m.getName()) {
+          add.invoke(target, WorldCheck.stub(MarketAPI.class, (p, m, a) -> switch (m.getName()) {
             case "getId" -> market;
             case "getFactionId" -> "independent";
             case "getFaction" -> faction;

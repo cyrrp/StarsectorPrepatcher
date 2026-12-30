@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Random;
 import org.lazywizard.lazylib.MathUtils;
 
-public final class WorldFleetCheck extends ClassLoader {
+public final class WorldFleetCheck extends WorldLoader {
   private static final String ZEA = "org/selkie/zea/";
   private static final String CAPTAINS = ZEA + "fleets/ZeaFleetManager";
   private static final String WEAVER = ZEA + "helpers/ZeaUtils";
@@ -25,21 +25,11 @@ public final class WorldFleetCheck extends ClassLoader {
   private static final List<Integer> sizes = new ArrayList<>();
 
   private byte[] route(String name, int draws, int direct, int constructors) throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
-    var result = CampaignRandomCalls.apply(this, name, source);
-    var cf = ClassFile.of();
-    if (result == null || !cf.verify(result).isEmpty() || CampaignRandomCalls.apply(this, name, result) != null)
-      throw new AssertionError(name);
-    for (var m : cf.parse(result).methods()) if (m.code().isPresent()) {
-      for (var op : m.code().get())
-        if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")) {
-          if (i.name().equalsString("nextSeed")) constructors--;
-          if (i.name().equalsString("direct")) direct--;
-          if (i.name().equalsString("draw")) draws--;
-        }
+    var result = routed(name);
+    for (var call : randomCalls(ClassFile.of().parse(result))) {
+      if (call.target().equals("nextSeed")) constructors--;
+      if (call.target().equals("direct")) direct--;
+      if (call.target().equals("draw")) draws--;
     }
     if (draws != 0 || direct != 0 || constructors != 0) throw new AssertionError(name);
     return result;
@@ -120,7 +110,7 @@ public final class WorldFleetCheck extends ClassLoader {
             b.invokestatic(ClassDesc.of("WorldFleetCheck"), "createOfficer", i.typeSymbol());
           else b.with(e);
         }));
-    var type = defineClass(null, out, 0, out.length);
+    var type = define(out);
     var method = java.util.Arrays.stream(type.getDeclaredMethods()).filter(m -> m.getName().equals("createCaptain"))
         .findFirst().orElseThrow();
     method.setAccessible(true);
@@ -189,7 +179,7 @@ public final class WorldFleetCheck extends ClassLoader {
             b.invokestatic(ClassDesc.of("WorldFleetCheck"), i.name().stringValue(), i.typeSymbol());
           else b.with(e);
         }));
-    var method = loader.defineClass(null, out, 0, out.length).getMethod("ZeaBossGenFleetWeaver", CampaignFleetAPI.class,
+    var method = loader.define(out).getMethod("ZeaBossGenFleetWeaver", CampaignFleetAPI.class,
         int.class);
     var owner = WorldCheck.stub(FactionAPI.class, (p, m, args) -> "boss");
     var fleet = WorldCheck.stub(CampaignFleetAPI.class, (p, m, args) -> switch (m.getName()) {

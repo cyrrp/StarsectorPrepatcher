@@ -11,29 +11,19 @@ import java.lang.reflect.Proxy;
 import java.util.*;
 import org.lwjgl.util.vector.Vector2f;
 
-final class TerrainCheck extends ClassLoader {
+final class TerrainCheck extends WorldLoader {
   private static final String CLOUD =
       "data/scripts/campaign/econ/conditions/terrain/hyperspace/niko_MPC_hyperspaceLinked";
   private static final String LAZY = "org/lazywizard/lazylib/MathUtils";
 
-  private byte[] route(String name) throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
-    var result = CampaignRandomCalls.apply(this, name, source);
-    if (result == null || !ClassFile.of().verify(result).isEmpty()) throw new AssertionError(name);
-    return result;
-  }
-
   // Keep the entire Kotlin sampling loop after setArc, supplying the initial cloud
   // and radii directly. Each tile mutation runs through RC10's real coordinate logic.
   private void run() throws Exception {
-    var math = route(LAZY);
-    var type = defineClass(null, math, 0, math.length);
+    var math = routed(LAZY);
+    var type = define(math);
     var source = (Random) type.getMethod("getRandom").invoke(null);
     var cf = ClassFile.of(ClassFile.DebugElementsOption.DROP_DEBUG, ClassFile.LineNumbersOption.DROP_LINE_NUMBERS);
-    var code = cf.parse(route(CLOUD)).methods().stream().filter(m -> m.methodName().equalsString("createArc"))
+    var code = cf.parse(routed(CLOUD)).methods().stream().filter(m -> m.methodName().equalsString("createArc"))
         .findFirst().orElseThrow().code().orElseThrow();
     var descriptor = MethodTypeDesc
         .ofDescriptor("(Lcom/fs/starfarer/api/impl/campaign/procgen/NebulaEditor;Lorg/lwjgl/util/vector/Vector2f;FF)V");
@@ -49,7 +39,7 @@ final class TerrainCheck extends ClassLoader {
             }
           }
         })));
-    var sample = defineClass(null, fixture, 0, fixture.length).getMethod("createArc", NebulaEditor.class,
+    var sample = define(fixture).getMethod("createArc", NebulaEditor.class,
         Vector2f.class, float.class, float.class);
     var center = new Vector2f(32.75f, -19.25f);
     var token = (SectorEntityToken) Proxy.newProxyInstance(this, new Class<?>[]{SectorEntityToken.class},

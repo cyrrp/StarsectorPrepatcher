@@ -9,28 +9,17 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.MethodTypeDesc;
 import java.util.*;
 
-public final class WorldFogCheck extends ClassLoader {
+public final class WorldFogCheck extends WorldLoader {
   private static final String FOG = "indevo/exploration/fog/FogWeatherManager";
   private static final String PETS = "indevo/industries/petshop/PetLongevity";
   private static final String SHIM = "indevo/industries/artillery/saveshim/ArtilleryTypeSaveShim";
 
-  private byte[] bytes(String name) throws Exception {
-    try (var file = getResourceAsStream(name + ".class")) {
-      return file.readAllBytes();
-    }
-  }
-
   private Class<?> route(String name) throws Exception {
-    var cf = ClassFile.of();
-    var out = CampaignRandomCalls.apply(this, name, bytes(name));
-    if (!cf.verify(out).isEmpty() || CampaignRandomCalls.apply(this, name, out) != null) throw new AssertionError(name);
-    var calls = new ArrayList<String>();
-    for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var op : m.code().get())
-      if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom"))
-        calls.add(m.methodName().stringValue() + "/" + i.name().stringValue());
+    var out = routed(name);
+    var calls = randomCalls(ClassFile.of().parse(out)).stream().map(Site::key).toList();
     if (!calls.equals(name.equals(FOG) ? List.of("<init>/active", "<init>/nextSeed") : List.of("entities/direct")))
       throw new AssertionError(calls);
-    return defineClass(null, out, 0, out.length);
+    return define(out);
   }
 
   static void check() throws Exception {

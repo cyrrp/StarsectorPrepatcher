@@ -11,7 +11,7 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 import org.lwjgl.util.vector.Vector2f;
 
-final class LostSectorCheck extends ClassLoader {
+final class LostSectorCheck extends WorldLoader {
   private static final String UTILS = "lostsector/util/MiscLS";
   private static final String ADD = UTILS + ".addDormant(Lcom/fs/starfarer/api/campaign/SectorEntityToken;"
       + "Ljava/lang/String;FFFFFFII)Lcom/fs/starfarer/api/campaign/SectorEntityToken;";
@@ -26,25 +26,15 @@ final class LostSectorCheck extends ClassLoader {
   }
 
   private byte[] route(String name, int draws, int seeds) throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
-    var out = CampaignRandomCalls.apply(this, name, source);
-    var cf = ClassFile.of();
-    if (out == null || !cf.verify(out).isEmpty()) throw new AssertionError(name);
+    var out = routed(name);
     int ranges = name.equals(LAZY) ? 3 : 0;
-    for (var m : cf.parse(out).methods()) {
-      if (m.code().isEmpty()) continue;
-      for (var e : m.code().get()) {
-        if (!(e instanceof InvokeInstruction i) || !i.owner().asInternalName().equals("CampaignRandom")) continue;
-        require(!m.methodName().equalsString("<clinit>"));
-        if (i.name().equalsString("nextSeed")) seeds--;
-        if (i.name().equalsString("draw")) draws--;
-        if (i.name().equalsString("lazy")) {
-          require(m.methodName().equalsString("getRandomNumberInRange"));
-          ranges--;
-        }
+    for (var call : randomCalls(ClassFile.of().parse(out))) {
+      require(!call.method().equals("<clinit>"));
+      if (call.target().equals("nextSeed")) seeds--;
+      if (call.target().equals("draw")) draws--;
+      if (call.target().equals("lazy")) {
+        require(call.method().equals("getRandomNumberInRange"));
+        ranges--;
       }
     }
     if (draws != 0 || seeds != 0 || ranges != 0)
@@ -83,7 +73,7 @@ final class LostSectorCheck extends ClassLoader {
     route("lostsector/campaign/procgen/DormantSpawner", 0, 4);
     route(STORY, 5, 10);
     var cacheBytes = route(CACHE, 1, 0);
-    var cache = defineClass(null, cacheBytes, 0, cacheBytes.length).getDeclaredMethod("createCacheLoc", float.class,
+    var cache = define(cacheBytes).getDeclaredMethod("createCacheLoc", float.class,
         float.class, float.class);
     cache.setAccessible(true);
     route("lostsector/world/systems/outpost/Outpost", 3, 0);
@@ -92,7 +82,7 @@ final class LostSectorCheck extends ClassLoader {
     var params = parameters(route(UTILS, 4, 1)).getDeclaredMethods()[0];
     var frost = route(FROST, 13, 3);
     var placement =
-        defineClass(null, frost, 0, frost.length).getMethod("pickLocation", SectorAPI.class, StarSystemAPI.class);
+        define(frost).getMethod("pickLocation", SectorAPI.class, StarSystemAPI.class);
     var origin = new Vector2f(56000f, 0f);
     var token = Proxy.newProxyInstance(this, new Class<?>[]{SectorEntityToken.class},
         (p, method, args) -> method.getName().equals("getLocationInHyperspace") ? origin : null);

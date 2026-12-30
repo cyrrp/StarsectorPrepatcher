@@ -28,21 +28,16 @@ import java.util.List;
 import java.util.Random;
 import org.lwjgl.util.vector.Vector2f;
 
-public final class WorldCheck extends ClassLoader {
+public final class WorldCheck extends WorldLoader {
   private static void require(boolean value) {
     if (!value) throw new AssertionError();
   }
 
   Class<?> route(String name) throws Exception {
     var local = name.replace('.', '/');
-    byte[] source;
-    try (var file = getResourceAsStream(local + ".class")) {
-      source = file.readAllBytes();
-    }
-    byte[] out = CampaignRandomCalls.apply(this, local, source);
-    require(out != null);
+    var source = bytes(local);
+    var out = routed(local, source);
     var cf = ClassFile.of();
-    require(cf.verify(out).isEmpty());
     int constructors = switch (name) {
       case "data.scripts.US_modPlugin" -> 26;
       case "data.scripts.util.US_utils" -> 6;
@@ -50,20 +45,18 @@ public final class WorldCheck extends ClassLoader {
       default -> 0;
     };
     if (constructors != 0) {
-      for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var e : m.code().get())
-        if (e instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")) {
-          if (i.name().equalsString("nextSeed")) constructors--;
-          else require(i.name().equalsString("active"));
-        }
+      for (var call : randomCalls(cf.parse(out))) {
+        if (call.target().equals("nextSeed")) constructors--;
+        else require(call.target().equals("active"));
+      }
       require(constructors == 0);
     }
     if (name.endsWith(".NAGen")) {
       int calls = 0, defaults = 0;
-      for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var e : m.code().get())
-        if (e instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")) {
-          if (i.name().equalsString("nebulaDefault")) defaults++;
-          if (i.name().equalsString("nebula")) calls++;
-        }
+      for (var call : randomCalls(cf.parse(out))) {
+        if (call.target().equals("nebulaDefault")) defaults++;
+        if (call.target().equals("nebula")) calls++;
+      }
       require(calls == 10 && defaults == 1);
     }
     if (name.endsWith("PrepareAbyss")) {
@@ -117,10 +110,8 @@ public final class WorldCheck extends ClassLoader {
   }
 
   private Class<?> original(String name) throws Exception {
-    try (var file = getResourceAsStream(name.replace('.', '/') + ".class")) {
-      byte[] source = file.readAllBytes();
-      return defineClass(name, source, 0, source.length);
-    }
+    var source = bytes(name.replace('.', '/'));
+    return defineClass(name, source, 0, source.length);
   }
 
   private static void weighted() throws Exception {
@@ -189,10 +180,7 @@ public final class WorldCheck extends ClassLoader {
     var counter = (java.util.concurrent.atomic.AtomicLong) field.get(null);
     String manager = "com.fs.starfarer.api.impl.campaign.ghosts.SensorGhostManager";
     String internal = manager.replace('.', '/');
-    byte[] source;
-    try (var file = loader.getResourceAsStream(internal + ".class")) {
-      source = file.readAllBytes();
-    }
+    var source = loader.bytes(internal);
     var routed = CampaignRandomCalls.apply(loader, internal, source);
     if (routed != null) source = routed;
     for (var method : ClassFile.of().parse(source).methods())
@@ -409,10 +397,7 @@ public final class WorldCheck extends ClassLoader {
   // Stop at the existing system's first tag or RC10's first request for a young star spec.
   private static void alkemia() throws Exception {
     var loader = new WorldCheck();
-    try (var file = loader.getResourceAsStream("data/scripts/tools/Helpers$1.class")) {
-      byte[] helper = file.readAllBytes();
-      loader.defineClass(null, helper, 0, helper.length);
-    }
+    loader.define(loader.bytes("data/scripts/tools/Helpers$1"));
     loader.route("data.scripts.tools.Helpers");
     var relic = loader.route("data.scripts.world.systems.Relic");
     var generate = relic.getMethod("generate", SectorAPI.class);
@@ -693,15 +678,18 @@ public final class WorldCheck extends ClassLoader {
     System.out.println("PASS: Known Skies star selection and rotation, Unknown Skies constructor sites");
   }
 
+  static void settings() {
+    Global.setSettings(stub(com.fs.starfarer.api.SettingsAPI.class, (p, m, a) -> switch (m.getName()) {
+      case "getBoolean", "isDevMode" -> false;
+      case "getColor" -> java.awt.Color.WHITE;
+      case "getInt" -> 1;
+      case "getFloat" -> 1f;
+      default -> throw new AssertionError(m);
+    }));
+  }
+
   public static void main(String[] args) throws Exception {
-    com.fs.starfarer.api.Global
-        .setSettings(stub(com.fs.starfarer.api.SettingsAPI.class, (p, method, params) -> switch (method.getName()) {
-          case "getBoolean", "isDevMode" -> false;
-          case "getColor" -> java.awt.Color.WHITE;
-          case "getInt" -> 1;
-          case "getFloat" -> 1f;
-          default -> throw new AssertionError(method);
-        }));
+    settings();
     Object[] reference = simulate(123456, false);
     require(Arrays.equals(reference, simulate(123456, true)));
     Object[] other = simulate(123457, true);

@@ -2,11 +2,10 @@ import com.fs.starfarer.api.campaign.listeners.EconomyTickListener;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.instruction.FieldInstruction;
-import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.util.Random;
 
-public final class WorldEconomyCheck extends ClassLoader {
+public final class WorldEconomyCheck extends WorldLoader {
   public static class Listener implements EconomyTickListener {
     public long result;
 
@@ -45,23 +44,17 @@ public final class WorldEconomyCheck extends ClassLoader {
   }
 
   private byte[] transform(String name, String callback, int count) throws Exception {
-    byte[] raw;
-    try (var in = getResourceAsStream(name + ".class")) {
-      raw = in.readAllBytes();
+    if (count == 0) {
+      unchanged(name);
+      return null;
     }
-    var out = CampaignRandomCalls.apply(this, name, raw);
-    if (out == null && count == 0) return null;
-    var cf = ClassFile.of();
-    if (out == null || count == 0 || !cf.verify(out).isEmpty() || CampaignRandomCalls.apply(this, name, out) != null)
-      throw new AssertionError(name);
+    var out = routed(name);
     int seeds = 0, guards = 0;
-    for (var m : cf.parse(out).methods()) if (m.code().isPresent()) for (var op : m.code().get()) {
-      if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")) {
-        if (!(m.methodName().stringValue() + m.methodType().stringValue()).equals(callback)) throw new AssertionError(m);
-        if (i.name().equalsString("nextSeed")) seeds++;
-        else if (i.name().equalsString("simulating")) guards++;
-        else throw new AssertionError(i);
-      }
+    for (var call : randomCalls(ClassFile.of().parse(out))) {
+      if (!(call.method() + call.descriptor()).equals(callback)) throw new AssertionError(call);
+      if (call.target().equals("nextSeed")) seeds++;
+      else if (call.target().equals("simulating")) guards++;
+      else throw new AssertionError(call);
     }
     if (seeds != count || guards != count) throw new AssertionError(name);
     return out;
@@ -118,7 +111,7 @@ public final class WorldEconomyCheck extends ClassLoader {
 
   private void replay(byte[] out) throws Exception {
     if (out == null) throw new AssertionError("Missing listener");
-    var listener = (EconomyTickListener) defineClass(null, out, 0, out.length).getConstructor().newInstance();
+    var listener = (EconomyTickListener) define(out).getConstructor().newInstance();
     long a = run(listener, 23);
     if (run(listener, 23) != a || run(listener, 24) == a) throw new AssertionError("simulation seed");
   }
@@ -126,7 +119,7 @@ public final class WorldEconomyCheck extends ClassLoader {
   private void mixed() throws Exception {
     var code = packaged(Mixed.class);
     if (code == null || !ClassFile.of().verify(code).isEmpty()) throw new AssertionError("Missing mixed draws");
-    var listener = (EconomyTickListener) defineClass(null, code, 0, code.length).getConstructor().newInstance();
+    var listener = (EconomyTickListener) define(code).getConstructor().newInstance();
     var result = listener.getClass().getField("result");
     long expected = 0;
     for (int pass = 0; pass < 2; pass++) {

@@ -15,23 +15,19 @@ import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.util.*;
 
-final class WorldOrbitCheck extends ClassLoader {
+final class WorldOrbitCheck extends WorldLoader {
   private static final String APEX = "world/ApexRelicPlacer";
   private static final String NAX = "auxiliagenome/novumagrum/world/systems/nax_koa";
   private static final String SECTOR = "(Lcom/fs/starfarer/api/campaign/SectorAPI;)V";
 
   private Class<?> route(String name, int direct, int draws) throws Exception {
-    byte[] source;
-    try (var file = getResourceAsStream(name + ".class")) {
-      source = file.readAllBytes();
-    }
-    var out = CampaignRandomCalls.apply(this, name, source);
     if (direct == 0) {
-      if (out != null) throw new AssertionError("Indirect receiver " + name);
+      unchanged(name);
       return null;
     }
     var cf = ClassFile.of();
-    if (!cf.verify(out).isEmpty() || CampaignRandomCalls.apply(this, name, out) != null) throw new AssertionError(name);
+    var source = bytes(name);
+    var out = routed(name, source);
     var model = cf.parse(out);
     if (name.equals(APEX)) {
       var seeded = cf.transformClass(cf.parse(source),
@@ -51,14 +47,10 @@ final class WorldOrbitCheck extends ClassLoader {
       if (CampaignRandomCalls.apply(this, name, seeded) != null)
         throw new AssertionError("Explicit Misc.random seed was bypassed");
     }
-    for (var m : model.methods()) {
-      if (m.code().isEmpty()) continue;
-      for (var op : m.code().get())
-        if (op instanceof InvokeInstruction i && i.owner().asInternalName().equals("CampaignRandom")) {
-          if (i.name().equalsString("direct")) direct--;
-          else if (i.name().equalsString("draw")) draws--;
-          else throw new AssertionError(i.name());
-        }
+    for (var call : randomCalls(model)) {
+      if (call.target().equals("direct")) direct--;
+      else if (call.target().equals("draw")) draws--;
+      else throw new AssertionError(call);
     }
     if (direct != 0 || draws != 0) throw new AssertionError(name);
     // Activate Apex generation in isolation and use the cache text key as the label.
@@ -66,7 +58,7 @@ final class WorldOrbitCheck extends ClassLoader {
       if (e instanceof FieldInstruction f && f.name().equalsString("GENERATE_RELICS")) b.iconst_1();
       else if (!(e instanceof InvokeInstruction i && i.name().equalsString("text"))) b.with(e);
     }));
-    return defineClass(null, out, 0, out.length);
+    return define(out);
   }
 
   static void check() throws Exception {
@@ -195,9 +187,7 @@ final class WorldOrbitCheck extends ClassLoader {
       }
       var world = new WorldCheck();
       String math = "originem/utils/al/MyMath";
-      try (var file = world.getResourceAsStream(math + ".class")) {
-        if (CampaignRandomCalls.apply(world, math, file.readAllBytes()) != null) throw new AssertionError(math);
-      }
+      world.unchanged(math);
       for (String plugin : List.of("originem.al.ApproLightModPlugin", "data.scripts.ApproLightPlusModPlugin")) {
         var type = world.route(plugin);
         var instance = type.getConstructor().newInstance();
