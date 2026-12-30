@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.ui.c;

@@ -1,5 +1,5 @@
 import com.fs.starfarer.api.combat.*;
-import com.starsector.prepatcher.headless.CombatRegistry;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.*;

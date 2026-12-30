@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.combat.ShipAPI;

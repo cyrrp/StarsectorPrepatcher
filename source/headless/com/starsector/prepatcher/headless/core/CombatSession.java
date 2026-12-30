@@ -1,9 +1,10 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import com.fs.graphics.anim.AnimationManager;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipCommand;
 import com.fs.starfarer.combat.CombatEngine;
+import com.starsector.prepatcher.headless.CombatView;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.Arrays;

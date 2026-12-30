@@ -27,8 +27,8 @@ bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv --
     --ro-bind "$game/starsector-core/graphics/ships/astral/astral.png" /astral.png \
     --ro-bind "$pp/agent/StarsectorPrepatcherAgent.jar" /pp.jar --ro-bind "$pp/prepatcher.properties" /pp.properties \
     --ro-bind "$lab/src" /src --ro-bind "$lab/tests/texture" /tests --ro-bind "$lab/tests/images/C.java" /C.java \
-    --ro-bind "$session/RasterStatistics.java" /RasterStatistics.java \
-    --ro-bind "$session/ImageDecodeQueue.java" /ImageDecodeQueue.java \
+    --ro-bind "$session/core/RasterStatistics.java" /RasterStatistics.java \
+    --ro-bind "$session/core/ImageDecodeQueue.java" /ImageDecodeQueue.java \
     --bind "$out" /output \
     --setenv LANG C.UTF-8 --chdir /output /bin/bash -euo pipefail <<'CHECK'
 /jdk/bin/javac --release 17 -proc:none -d stubs /src/{stubs/opengl/GL11,RunPhase,Counts,CpuTextureStore}.java

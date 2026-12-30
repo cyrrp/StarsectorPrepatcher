@@ -1,21 +1,21 @@
-import com.starsector.prepatcher.headless.client.FrameArchive;
-import com.starsector.prepatcher.headless.client.SceneWriter;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipCommand;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.state.AppDriver;
-import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.CombatSeeds;
-import com.starsector.prepatcher.headless.CombatSession;
-import com.starsector.prepatcher.headless.CombatSession.Order;
+import com.starsector.prepatcher.headless.client.FrameArchive;
+import com.starsector.prepatcher.headless.client.SceneWriter;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.compat.DivisionWaves;
-import com.starsector.prepatcher.headless.InputClock;
+import com.starsector.prepatcher.headless.core.CombatSession.Order;
+import com.starsector.prepatcher.headless.core.CombatSession;
+import com.starsector.prepatcher.headless.core.InputClock;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
-import probe.RunPhase;
 import probe.HeldInput;
+import probe.RunPhase;
 
 /** Drives the experimental RC10 scenarios. Input files and optional observers live outside the step. */
 final class CombatRun {

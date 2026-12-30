@@ -24,7 +24,7 @@ cp="$scratch/classes:$scratch/session.jar:$core/starfarer.api.jar:$core/lwjgl_ut
 "$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
     "$source_dir"/{SceneEvents,FirstHit,RunPhase,ArcGeometry,ContrailEvents,DebrisEvents,SplinterEvents,SplinterTick,MagicEvents,MagicWeave,SimulationRandom*,ScriptHierarchy}.java \
     "$tests"/{SeedCheck,ObserverCheck,CaptureCheck}.java
-for test in com.starsector.prepatcher.headless.SeedCheck ObserverCheck com.starsector.prepatcher.headless.CaptureCheck; do
+for test in com.starsector.prepatcher.headless.SeedCheck ObserverCheck com.starsector.prepatcher.headless.core.CaptureCheck; do
     "$JAVA_HOME/bin/java" -Xverify:all -Xmx256m -XX:ActiveProcessorCount=2 -cp "$cp" "$test"
 done
 for suite in autofit bridge campaign clock codex contours contrails debris demand device division dmods facing frame grid higgs hostility images input latest lookups magic monitor mounts movement orbit order presentation random \

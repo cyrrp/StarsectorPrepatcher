@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import com.starsector.prepatcher.headless.compat.CampaignDialogs;
 import ConfigMenu.ConfigPlugin;

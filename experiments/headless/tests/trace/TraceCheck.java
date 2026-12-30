@@ -1,5 +1,5 @@
 import com.fs.starfarer.api.combat.*;
-import com.starsector.prepatcher.headless.CombatRegistry;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import java.lang.reflect.Proxy;
 import java.nio.file.*;
 import java.util.*;

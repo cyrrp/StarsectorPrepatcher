@@ -9,7 +9,7 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cd "$out"
 # The decoder and raster calculation must compile and run with the JDK alone.
-"$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$session"/{RasterStatistics,ImageDecodeQueue}.java \
+"$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$session"/{core/RasterStatistics,core/ImageDecodeQueue}.java \
     "$lab"/tests/{RasterCheck,images/DecodeCheck}.java
 "$jdk/java" -Djava.awt.headless=true -Xverify:all -Xmx96m -cp classes RasterCheck
 "$jdk/java" -Djava.awt.headless=true -Xverify:all -Xmx96m -cp classes DecodeCheck

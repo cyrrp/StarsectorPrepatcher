@@ -1,5 +1,5 @@
-import com.starsector.prepatcher.headless.RasterStatistics;
-import com.starsector.prepatcher.headless.RasterStatistics.Prepared;
+import com.starsector.prepatcher.headless.core.RasterStatistics;
+import com.starsector.prepatcher.headless.core.RasterStatistics.Prepared;
 import java.awt.image.BufferedImage;
 import java.util.Arrays;
 import java.util.concurrent.atomic.LongAdder;

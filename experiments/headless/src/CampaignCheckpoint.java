@@ -6,7 +6,7 @@ import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.campaign.save.CampaignGameManager;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.state.AppDriver;
-import com.starsector.prepatcher.headless.CampaignSession;
+import com.starsector.prepatcher.headless.core.CampaignSession;
 import java.nio.file.Files;
 import java.nio.file.Path;
 

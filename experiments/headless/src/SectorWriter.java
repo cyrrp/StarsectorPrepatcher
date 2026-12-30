@@ -1,4 +1,4 @@
-import com.starsector.prepatcher.headless.CampaignView;
+import com.starsector.prepatcher.headless.core.CampaignView;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;

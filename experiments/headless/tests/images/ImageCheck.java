@@ -1,4 +1,4 @@
-import com.starsector.prepatcher.headless.ImageDecodeQueue;
+import com.starsector.prepatcher.headless.core.ImageDecodeQueue;
 import com.fs.graphics.L;
 import com.fs.util.C;
 import java.awt.image.BufferedImage;

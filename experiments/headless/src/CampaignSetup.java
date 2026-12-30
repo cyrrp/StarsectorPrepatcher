@@ -1,4 +1,4 @@
-import com.starsector.prepatcher.headless.CampaignRoster;
+import com.starsector.prepatcher.headless.core.CampaignRoster;
 import com.fs.starfarer.api.BaseModPlugin;
 import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.Global;
@@ -13,7 +13,7 @@ import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.starfarer.title.TitleScreenState;
 import com.fs.state.AppDriver;
 import com.fs.state.AppState;
-import com.starsector.prepatcher.headless.CampaignSession;
+import com.starsector.prepatcher.headless.core.CampaignSession;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;

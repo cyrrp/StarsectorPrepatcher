@@ -1,10 +1,11 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.combat.DamagingProjectileAPI;
 import com.fs.starfarer.api.combat.MissileAPI;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.starsector.prepatcher.headless.CombatView.*;
+import com.starsector.prepatcher.headless.CombatView;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;

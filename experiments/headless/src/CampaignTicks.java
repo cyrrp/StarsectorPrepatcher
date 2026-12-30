@@ -1,11 +1,11 @@
-import com.starsector.prepatcher.headless.CampaignSession;
+import com.starsector.prepatcher.headless.core.CampaignSession;
 import com.starsector.prepatcher.headless.compat.CampaignBudget;
 import com.starsector.prepatcher.headless.compat.CampaignDialogs;
-import com.starsector.prepatcher.headless.CampaignSession.Action;
-import com.starsector.prepatcher.headless.CampaignSession.Command;
-import com.starsector.prepatcher.headless.CampaignSession.Encounter;
-import com.starsector.prepatcher.headless.CampaignSession.Move;
-import com.starsector.prepatcher.headless.CampaignSession.Stop;
+import com.starsector.prepatcher.headless.core.CampaignSession.Action;
+import com.starsector.prepatcher.headless.core.CampaignSession.Command;
+import com.starsector.prepatcher.headless.core.CampaignSession.Encounter;
+import com.starsector.prepatcher.headless.core.CampaignSession.Move;
+import com.starsector.prepatcher.headless.core.CampaignSession.Stop;
 import java.lang.instrument.Instrumentation;
 import java.util.ArrayDeque;
 import java.util.Locale;

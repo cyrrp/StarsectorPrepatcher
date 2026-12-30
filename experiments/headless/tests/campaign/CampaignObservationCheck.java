@@ -1,4 +1,4 @@
-import com.starsector.prepatcher.headless.CampaignRoster;
+import com.starsector.prepatcher.headless.core.CampaignRoster;
 import com.fs.starfarer.api.campaign.CampaignFleetAPI;
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;

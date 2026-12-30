@@ -1,4 +1,4 @@
-import com.starsector.prepatcher.headless.ImageDecodeQueue;
+import com.starsector.prepatcher.headless.core.ImageDecodeQueue;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;

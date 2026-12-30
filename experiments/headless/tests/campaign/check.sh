@@ -59,7 +59,7 @@ done
 fox="$work/foxtwo.jar"
 cp "$game/mods/(TESTING)(ANNOYING) FoxTwo Ship Pack!/src/gcsJar.jar" "$fox"
 cd "$work"
-"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder,ScriptHierarchy}.java "$session"/{Campaign*,compat/CampaignBudget,compat/CampaignDialogs,SimulationRandomStream}.java \
+"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder,ScriptHierarchy}.java "$session"/{core/Campaign*,compat/CampaignBudget,compat/CampaignDialogs,SimulationRandomStream}.java \
     "$lab/src/EncounterDeployment.java" "$lab/tests/random/RepairFixture.java" "$lab/tests/campaign/"*.java
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" PromotionCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" CampaignBootCheck
@@ -88,7 +88,7 @@ python3 -B "$lab/tests/campaign/ObserveReloadCheck.py"
 echo 'Premain-Class: CampaignBootCheck' > manifest
 "$j/jar" --create --file actions.jar --manifest manifest -C classes .
 "$j/java" -Djava.awt.headless=true -Dlog4j.defaultInitOverride=true -Xverify:all -Xmx256m -javaagent:actions.jar \
-    -cp "$cp" com.starsector.prepatcher.headless.CampaignActionCheck
+    -cp "$cp" com.starsector.prepatcher.headless.core.CampaignActionCheck
 for encounter in false true; do
     "$j/java" -Djava.awt.headless=true -javaagent:actions.jar -Dencounter="$encounter" -Xverify:all -cp "$cp" CampaignEncounterCheck "$lab/../../prepatcher.properties"
 done
@@ -122,5 +122,5 @@ for flags in -DworldStreams=true -DtraceCallers=true '-DworldStreams=true -Dtrac
 done
 for streams in false true; do
     "$j/java" -Djava.awt.headless=true -DworldStreams="$streams" -Xverify:all -cp "$cp" \
-        com.starsector.prepatcher.headless.CampaignCheck "$lab/../../prepatcher.properties"
+        com.starsector.prepatcher.headless.core.CampaignCheck "$lab/../../prepatcher.properties"
 done

@@ -1,5 +1,5 @@
-import com.starsector.prepatcher.headless.CampaignRoster;
-import com.starsector.prepatcher.headless.CampaignView;
+import com.starsector.prepatcher.headless.core.CampaignRoster;
+import com.starsector.prepatcher.headless.core.CampaignView;
 import com.fs.starfarer.api.BaseModPlugin;
 import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.Global;

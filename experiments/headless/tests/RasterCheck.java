@@ -1,6 +1,6 @@
 import static java.awt.image.BufferedImage.*;
 
-import com.starsector.prepatcher.headless.RasterStatistics;
+import com.starsector.prepatcher.headless.core.RasterStatistics;
 import java.awt.image.BufferedImage;
 import java.util.Arrays;
 import java.util.Random;

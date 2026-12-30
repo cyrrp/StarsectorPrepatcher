@@ -5,7 +5,7 @@ import com.fs.starfarer.api.fleet.FleetMemberAPI;
 import com.fs.starfarer.api.fleet.FleetMemberType;
 import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatFleetManager.DeploymentSpec;
-import com.starsector.prepatcher.headless.CampaignRoster;
+import com.starsector.prepatcher.headless.core.CampaignRoster;
 import java.lang.reflect.Proxy;
 import java.util.List;
 

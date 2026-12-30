@@ -1,13 +1,13 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.StarsectorPrepatcherHooks;
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
-import com.starsector.prepatcher.headless.CampaignSession.Action;
-import com.starsector.prepatcher.headless.CampaignSession.Command;
+import com.starsector.prepatcher.headless.core.CampaignSession.Action;
+import com.starsector.prepatcher.headless.core.CampaignSession.Command;
 import com.starsector.prepatcher.headless.compat.CampaignDialogs;
-import com.starsector.prepatcher.headless.CampaignSession.Stop;
+import com.starsector.prepatcher.headless.core.CampaignSession.Stop;
 import com.fs.starfarer.api.ui.ButtonAPI;
 import com.fs.starfarer.ui.newui.O;
 import com.starsector.prepatcher.agent.PrepatcherConfig;

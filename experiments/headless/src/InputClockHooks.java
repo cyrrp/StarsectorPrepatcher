@@ -1,4 +1,4 @@
-import com.starsector.prepatcher.headless.InputClock;
+import com.starsector.prepatcher.headless.core.InputClock;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;

@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 /** Milliseconds on the local combat input timeline. Independent of game speed and rendering. */
 public final class InputClock {

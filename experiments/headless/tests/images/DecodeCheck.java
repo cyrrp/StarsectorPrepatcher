@@ -1,5 +1,5 @@
-import com.starsector.prepatcher.headless.ImageDecodeQueue;
-import com.starsector.prepatcher.headless.RasterStatistics.Prepared;
+import com.starsector.prepatcher.headless.core.ImageDecodeQueue;
+import com.starsector.prepatcher.headless.core.RasterStatistics.Prepared;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;

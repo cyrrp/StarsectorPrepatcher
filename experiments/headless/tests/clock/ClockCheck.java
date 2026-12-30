@@ -1,6 +1,6 @@
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.combat.*;
-import com.starsector.prepatcher.headless.InputClock;
+import com.starsector.prepatcher.headless.core.InputClock;
 import data.hullmods.PolariphaseDrive;
 import data.hullmods.Tr.Tr_Cradle_Controlling;
 import data.hullmods.armaa_himac;
@@ -77,7 +77,7 @@ public final class ClockCheck {
         if (Byte.toUnsignedInt(a[operand - 1]) != Opcode.INVOKESTATIC.bytecode()) operand--;
         check(Byte.toUnsignedInt(a[operand - 1]) == Opcode.INVOKESTATIC.bytecode(), owner);
         check(target(before, a, operand).equals("java/lang/System.currentTimeMillis()J"), owner);
-        check(target(after, b, operand).equals("com/starsector/prepatcher/headless/InputClock.millis()J"), owner);
+        check(target(after, b, operand).equals("com/starsector/prepatcher/headless/core/InputClock.millis()J"), owner);
         check(Arrays.equals(a, operand + 2, a.length, b, operand + 2, b.length), owner);
       }
       check(changed == 1, owner);

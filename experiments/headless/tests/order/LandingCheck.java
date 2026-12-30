@@ -1,6 +1,6 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.combat.ShipAPI;
-import com.starsector.prepatcher.headless.CombatRegistry;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import java.lang.classfile.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;

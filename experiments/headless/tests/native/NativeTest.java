@@ -1,15 +1,17 @@
-import com.starsector.prepatcher.headless.compat.CombatEffects;
-import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.GameState;
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.combat.CombatEngine;
-import java.util.Locale;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.state.AppDriver;
-import com.starsector.prepatcher.headless.*;
-import java.nio.file.*;
+import com.starsector.prepatcher.headless.CombatSeeds;
+import com.starsector.prepatcher.headless.SimulationRandomStream;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
+import com.starsector.prepatcher.headless.core.InputClock;
 import java.nio.ByteBuffer;
+import java.nio.file.*;
+import java.util.Locale;
 import org.lwjgl.opengl.*;
 import static org.lwjgl.opengl.GL11.*;
 

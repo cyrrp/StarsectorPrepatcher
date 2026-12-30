@@ -12,9 +12,9 @@ cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar"
 # so the real UI and campaign singletons are never initialized.
 cp+=":$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar"
 cp+=":$game/mods/zz AoTD - Theory of Toolbox - Scheduler Fork-2.0.2-spp2/jars/AoTDToolboxTheory.jar"
-"$j/javac" -proc:none -d "$classes" -cp "$cp" "$session"/Campaign*.java "$session"/compat/CampaignBudget.java
+"$j/javac" -proc:none -d "$classes" -cp "$cp" "$session"/core/Campaign*.java "$session"/compat/CampaignBudget.java
 "$j/javac" -proc:none -d "$classes" -cp "$classes:$cp" ./*.java
-"$j/java" -Xverify:all -cp "$classes" com.starsector.prepatcher.headless.FrameCheck "$core/starfarer_obf.jar"
+"$j/java" -Xverify:all -cp "$classes" com.starsector.prepatcher.headless.core.FrameCheck "$core/starfarer_obf.jar"
 test_class=com.starsector.prepatcher.headless.compat.BudgetCheck
 "$j/java" -Xverify:all -cp "$classes:$cp" "$test_class"
 "$j/java" -Xverify:all -cp "$classes:$cp" -DtraceMarketTasks=true "$test_class"

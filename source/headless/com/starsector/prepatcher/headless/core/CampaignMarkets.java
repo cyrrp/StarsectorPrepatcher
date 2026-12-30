@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;

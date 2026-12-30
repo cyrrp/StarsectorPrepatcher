@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.campaign.CampaignEngine;

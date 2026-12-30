@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;

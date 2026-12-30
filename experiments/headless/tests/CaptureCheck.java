@@ -1,9 +1,10 @@
-package com.starsector.prepatcher.headless;
-
-import com.starsector.prepatcher.headless.compat.CombatEffects;
+package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
+import com.starsector.prepatcher.headless.CombatSeeds;
+import com.starsector.prepatcher.headless.CombatView;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;

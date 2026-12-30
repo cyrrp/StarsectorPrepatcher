@@ -3,10 +3,10 @@ package com.starsector.prepatcher.headless.compat;
 import com.fs.starfarer.api.campaign.CustomUIPanelPlugin;
 import com.fs.starfarer.api.campaign.InteractionDialogAPI;
 import com.fs.starfarer.api.ui.ButtonAPI;
-import com.starsector.prepatcher.headless.CampaignCommands;
-import com.starsector.prepatcher.headless.CampaignSession.Action;
-import com.starsector.prepatcher.headless.CampaignSession.Command;
-import com.starsector.prepatcher.headless.CampaignSession.Interaction;
+import com.starsector.prepatcher.headless.core.CampaignCommands;
+import com.starsector.prepatcher.headless.core.CampaignSession.Action;
+import com.starsector.prepatcher.headless.core.CampaignSession.Command;
+import com.starsector.prepatcher.headless.core.CampaignSession.Interaction;
 
 /** Decisions for the two startup dialogs in the RC10 pack. */
 public final class CampaignDialogs {

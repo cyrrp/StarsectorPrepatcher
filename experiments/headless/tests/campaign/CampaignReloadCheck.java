@@ -65,10 +65,10 @@ public final class CampaignReloadCheck {
   }
 
   private static void movement() {
-    var empty = new com.starsector.prepatcher.headless.CampaignView.Member("id", "spec", "variant", .7f, null, "hull",
+    var empty = new com.starsector.prepatcher.headless.core.CampaignView.Member("id", "spec", "variant", .7f, null, "hull",
         List.of("test"));
     var full = CampaignReload.Active.restoredStatus(empty);
-    var damaged = new com.starsector.prepatcher.headless.CampaignView.Member("id", "spec", "variant", .7f,
+    var damaged = new com.starsector.prepatcher.headless.core.CampaignView.Member("id", "spec", "variant", .7f,
         Math.nextDown(1f), "hull", List.of("test"));
     if (full.firstHullFraction() != 1f || empty.firstHullFraction() != null
         || CampaignReload.Active.restoredStatus(damaged) != damaged

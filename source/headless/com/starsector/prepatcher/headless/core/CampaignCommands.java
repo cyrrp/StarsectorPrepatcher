@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.ui.ButtonAPI;
 import com.fs.starfarer.api.campaign.InteractionDialogAPI;
@@ -8,9 +8,9 @@ import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.campaign.ui.marketinfo.W;
 import com.fs.starfarer.ui.newui.Y;
 import com.fs.starfarer.ui.newui.O;
-import com.starsector.prepatcher.headless.CampaignSession.Action;
-import com.starsector.prepatcher.headless.CampaignSession.Command;
-import com.starsector.prepatcher.headless.CampaignSession.Interaction;
+import com.starsector.prepatcher.headless.core.CampaignSession.Action;
+import com.starsector.prepatcher.headless.core.CampaignSession.Command;
+import com.starsector.prepatcher.headless.core.CampaignSession.Interaction;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.List;

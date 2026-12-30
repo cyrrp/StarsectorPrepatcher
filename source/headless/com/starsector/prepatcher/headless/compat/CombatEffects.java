@@ -2,7 +2,7 @@ package com.starsector.prepatcher.headless.compat;
 
 import com.fs.starfarer.api.combat.*;
 import com.starsector.prepatcher.headless.CombatEvent.Effect;
-import com.starsector.prepatcher.headless.CombatRegistry;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import java.util.IdentityHashMap;
 import java.util.Random;
