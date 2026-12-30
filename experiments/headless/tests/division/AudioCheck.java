@@ -49,8 +49,10 @@ final class AudioCheck extends URLClassLoader {
     try (var control = new AudioCheck(jar, original)) {
       control.check(false);
     }
+    byte[] host = com.starsector.prepatcher.headless.compat.PackCompat.apply(PackCompat.DIVISION, original, true);
     System.setProperty("noStubs", "true");
     byte[] patched = PackCompat.apply(PackCompat.DIVISION, original);
+    if (!java.util.Arrays.equals(host, patched)) throw new AssertionError("CLI and standalone audio differ");
     try (var test = new AudioCheck(jar, patched)) {
       test.check(true);
     }

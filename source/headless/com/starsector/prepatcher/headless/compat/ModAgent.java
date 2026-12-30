@@ -33,6 +33,10 @@ public final class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected byte[] adapt(ClassLoader loader, String name, byte[] input) {
     if (name == null) return null;
+    var compat = PackCompat.apply(name, input, true);
+    if (compat != null) return compat;
+    var drawing = Presentation.apply(name, input);
+    if (drawing != null) return drawing;
     var resources = ModDevices.apply(name, input, true);
     if (resources != null) return resources;
     var magic = MagicWeave.apply(name, input);

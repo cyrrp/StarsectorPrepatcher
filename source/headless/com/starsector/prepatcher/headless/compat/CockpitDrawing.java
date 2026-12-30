@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.util.ArrayList;
@@ -6,13 +8,15 @@ import java.util.Map;
 import java.util.Set;
 
 /** These HUD paths run in advance() only when there is an actual player flagship. */
-final class CockpitDrawing {
-  static final String SYSTEM = "System_Marker/plugins/STM_EveryFramePlugin";
-  static final String ENGINE_REPAIR = "System_Marker/plugins/STM_EngineRepairMarkerPlugin";
-  static final String WEAPON_REPAIR = "System_Marker/plugins/STM_WeaponRepairMarkerPlugin";
-  static final String TORPEDO = "System_Marker/plugins/STM_TorpedoMarkerPlugin";
-  static final String ARMOR = "org/selkie/kol/plugins/KOL_ArmorPaperdolls";
-  static final String RADAR = "org/lazywizard/radar/plugins/CombatRadarPlugin";
+public final class CockpitDrawing {
+  private CockpitDrawing() {}
+
+  public static final String SYSTEM = "System_Marker/plugins/STM_EveryFramePlugin";
+  public static final String ENGINE_REPAIR = "System_Marker/plugins/STM_EngineRepairMarkerPlugin";
+  public static final String WEAPON_REPAIR = "System_Marker/plugins/STM_WeaponRepairMarkerPlugin";
+  public static final String TORPEDO = "System_Marker/plugins/STM_TorpedoMarkerPlugin";
+  public static final String ARMOR = "org/selkie/kol/plugins/KOL_ArmorPaperdolls";
+  public static final String RADAR = "org/lazywizard/radar/plugins/CombatRadarPlugin";
   private static final String VECTOR = "Lorg/lwjgl/util/vector/Vector2f;";
   private static final String ARC = "(Ljava/awt/Color;FF" + VECTOR;
   private static final String FONT = "org/lazywizard/lazylib/ui/LazyFont$DrawableString";

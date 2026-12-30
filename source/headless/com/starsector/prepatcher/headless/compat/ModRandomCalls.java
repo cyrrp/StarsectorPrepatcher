@@ -54,6 +54,7 @@ public class ModRandomCalls extends Rc10RandomCalls {
           "data/scripts/plugins/MagicTrailPlugin", "data/scripts/plugins/MagicAutoTrails" ->
         ModRandom.Domain.TRAIL;
       case "data/scripts/weapons/AL_OverloadCannonEveryFrameEffect" -> ModRandom.Domain.OVERLOAD;
+      case "originem/al/hullmods/AL_DeuStove" -> ModRandom.Domain.DEU_RING;
       case "data/weapons/Jadeite_slip_beam" -> ModRandom.Domain.JADEITE_SLIP;
       case "data/weapons/Jadeite_stone" -> ModRandom.Domain.JADEITE_STONE;
       case "data/hullmods/Jadeite_self_charge" -> ModRandom.Domain.JADEITE_CHARGE;
@@ -260,6 +261,7 @@ public class ModRandomCalls extends Rc10RandomCalls {
       }
     }
     if (!relevant) return null;
+    int[] ring = domain == ModRandom.Domain.DEU_RING ? new int[1] : null;
     boolean defaults = weaponScripts(name);
     boolean[] edited = {false};
     int[] queueReads = {0};
@@ -302,6 +304,29 @@ public class ModRandomCalls extends Rc10RandomCalls {
         boolean direct;
         @Override
         public void accept(CodeBuilder b, CodeElement e) {
+          if (ring != null) {
+            // Keep the shared MyMath sequence intact. Replace only the ring's flip, tint and angle.
+            b.with(e);
+            if (e instanceof ConstantInstruction k && "AL_ring0".equals(k.constantValue())) {
+              if (ring[0] != 0) throw new IllegalStateException("Duplicate reactor ring");
+              ring[0] = 1;
+            }
+            if (direct) {
+              boolean flip = ring[0] == 1;
+              if (!(e instanceof InvokeInstruction i) || i.opcode() != Opcode.INVOKEVIRTUAL
+                  || !calls(e, "java/util/Random", flip ? "nextBoolean" : "nextFloat", flip ? "()Z" : "()F"))
+                throw new IllegalStateException("Changed reactor ring draw");
+              b.invokestatic(runtime, "active", sig("()Z")).ifThen(yes -> yes.pop().ldc(lane.ordinal())
+                  .invokestatic(runtime, "stream", sig("(I)Ljava/util/Random;")).with(e));
+              ring[0]++;
+              edited[0] = true;
+            }
+            direct = ring[0] > 0 && e instanceof FieldInstruction f && f.opcode() == Opcode.GETSTATIC
+                && f.owner().asInternalName().equals("originem/utils/al/MyMath") && f.name().equalsString("RANDOM");
+            if (ring[0] == 4 && e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+                && i.owner().asInternalName().equals("org/magiclib/util/MagicRender") && i.name().equalsString("objectspace")) ring[0] = -1;
+            return;
+          }
           if (init) {
             if (defaultStore(model, e, allocation)) {
               b.dup().invokestatic(runtime, "registerDefault", sig("(Ljava/util/Random;)V"));
@@ -369,6 +394,7 @@ public class ModRandomCalls extends Rc10RandomCalls {
     });
     if (name.equals(LAZY)) plan = plan.andThen(ClassTransform.endHandler(b -> routeLibrary(b, model)));
     byte[] result = cf.transformClass(model, plan);
+    if (ring != null && ring[0] != -1) throw new IllegalStateException("Expected three reactor ring draws");
     if (coordsSeeds != null && coordsSeeds[0] != 1)
       throw new IllegalStateException("Expected one Hydrofoil coordinate table RNG, got " + coordsSeeds[0]);
     if (explosionSeeds != null && explosionSeeds[0] != 1)
@@ -404,7 +430,7 @@ public class ModRandomCalls extends Rc10RandomCalls {
       case JADEITE_STONE -> method.equals("onFire") && type
           .equalsString("(Lcom/fs/starfarer/api/combat/DamagingProjectileAPI;Lcom/fs/starfarer/api/combat/WeaponAPI;"
               + "Lcom/fs/starfarer/api/combat/CombatEngineAPI;)V");
-      case JADEITE_CHARGE, JADEITE_ARMOR, JADEITE_FIRE ->
+      case JADEITE_CHARGE, JADEITE_ARMOR, JADEITE_FIRE, DEU_RING ->
         method.equals("advanceInCombat") && type.equalsString("(Lcom/fs/starfarer/api/combat/ShipAPI;F)V");
       case JADEITE_PLATING -> method.equals("modifyDamageTaken") && type.equalsString(
           "(Ljava/lang/Object;Lcom/fs/starfarer/api/combat/CombatEntityAPI;Lcom/fs/starfarer/api/combat/DamageAPI;"

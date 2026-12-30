@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.CockpitDrawing;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
@@ -58,7 +59,7 @@ public class PresentationTest {
         Files.write(classFile, output);
       }
       try {
-        Presentation.apply(name, output);
+        com.starsector.prepatcher.headless.compat.Presentation.apply(name, output);
         throw new AssertionError("Unexpected second rewrite of " + name);
       } catch (IllegalStateException expected) {
         // Altered drawing sites must be rejected.
@@ -115,7 +116,7 @@ public class PresentationTest {
         Files.write(target, output);
       }
       try {
-        Presentation.apply(name, output);
+        com.starsector.prepatcher.headless.compat.Presentation.apply(name, output);
         throw new AssertionError("Unexpected second rewrite of " + name);
       } catch (IllegalStateException expected) {
         // All transformations require the precise original call sequence.

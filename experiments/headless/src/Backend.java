@@ -167,7 +167,6 @@ public final class Backend implements ClassFileTransformer {
         BootGraphics.boxInstalled();
         return out;
       }
-      if ("cmu/shaders/BaseRenderPlugin".equals(name)) return NoGpuCmu.apply(input);
       if (NO_STUBS) return CoreTimer.apply(name, input);
       return diagnostics.apply(name, input);
     } catch (RuntimeException | LinkageError problem) {
