@@ -154,6 +154,12 @@ public final class CampaignRandom {
     return scope != null && scope.owner == Thread.currentThread() && !scope.inEncounter;
   }
 
+  public static boolean simulating() {
+    var scope = current;
+    return scope != null && scope.owner == Thread.currentThread() && !scope.inEncounter
+        && scope.active == scope.simulation;
+  }
+
   public static boolean generating() {
     var scope = current;
     return scope != null && scope.owner == Thread.currentThread() && !scope.inEncounter

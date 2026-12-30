@@ -223,6 +223,12 @@ final class CampaignRandomCalls implements ClassFileTransformer {
         || name.startsWith("data/scripts/") && name.endsWith("ModPlugin");
   }
 
+  private static boolean economyListener(ClassModel model) {
+    for (var i : model.interfaces())
+      if (i.name().equalsString("com/fs/starfarer/api/campaign/listeners/EconomyTickListener")) return true;
+    return false;
+  }
+
   private static boolean hasCalls(ClassModel model) {
     for (var entry : model.constantPool()) {
       if (entry instanceof Utf8Entry u && (u.equalsString("random") || u.equalsString("shuffle")
@@ -692,18 +698,20 @@ final class CampaignRandomCalls implements ClassFileTransformer {
     }
     boolean known = eligible(name);
     boolean world = name.startsWith("world/") || name.contains("/world/") || name.contains("/procgen/");
-    if (!known && (name.contains("$") || !(world || name.startsWith("data/") || name.endsWith("Plugin")
-        || name.contains("/scripts/") || name.contains("/campaign/") || name.contains("/systems/"))))
-      return null;
+    boolean discover = !name.contains("$") && (world || name.startsWith("data/") || name.endsWith("Plugin")
+        || name.contains("/scripts/") || name.contains("/campaign/") || name.contains("/systems/"));
+    // Check direct listener interfaces without defining classes or walking their hierarchies.
+    var model = ClassFile.of().parse(input);
+    boolean economy = !known && !name.startsWith("com/fs/starfarer/") && economyListener(model);
+    if (!known && !discover && !economy) return null;
     var cf = ScriptHierarchy.reader(loader);
-    var model = cf.parse(input);
     if (name.equals(FREEHOLD) && !defaultFreeholdSource(model)) return null;
     boolean master = name.equals(APPRO) || name.equals(APPRO_PLUS);
     if (!master && !name.equals(EXECUTIVES) && !name.equals(ARK) && !name.equals(RO_NAMES) && !name.equals(RO_NOMADS)
         && !name.equals(RO_RESOURCES) && !name.startsWith(DEPTHS) && !hasCalls(model))
       return null;
-    var target = known ? GENERATORS.get(name) : generationMethods(model, world);
-    if (!known && target == null) return null;
+    var target = known ? GENERATORS.get(name) : discover ? generationMethods(model, world) : null;
+    if (!known && target == null && !economy) return null;
     boolean[] changed = {false};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
       if (!(element instanceof CodeModel body)) {
@@ -732,13 +740,29 @@ final class CampaignRandomCalls implements ClassFileTransformer {
       boolean threat = name.equals(WASTES) && method.equals("createThreatFleet")
           && owner.methodType().equalsString("(IIILcom/fs/starfarer/api/impl/combat/threat/"
               + "DisposableThreatFleetManager$FabricatorEscortStrength;Ljava/util/Random;)" + FLEET);
-      if (method.equals("<clinit>")
-          || !threat && target != null && !target.contains(method + owner.methodType().stringValue()) || routed(body)
+      String signature = method + owner.methodType().stringValue();
+      boolean selected = threat || (target == null ? known : target.contains(signature));
+      boolean listener = !selected && economy
+          && (signature.equals("reportEconomyMonthEnd()V") || signature.equals("reportEconomyTick(I)V"))
+          && body.elementStream().noneMatch(CampaignRandomCalls::hasExplicitSeedOrState);
+      if (method.equals("<clinit>") || !selected && !listener || routed(body)
           || (name.equals(FOG) || name.equals(YARDS)) && !defaultFieldSource(name, body)) {
         mb.with(element);
         return;
       }
-      String key = name + "." + method + owner.methodType().stringValue();
+      String key = name + "." + signature;
+      if (listener) {
+        mb.transformCode(body, (b, e) -> {
+          if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESPECIAL
+              && i.owner().asInternalName().equals(RANDOM) && i.name().equalsString("<init>")
+              && i.type().equalsString("()V")) {
+            b.invokestatic(HERE, "simulating", sig("()Z"));
+            seedConstructor(b, key, i);
+            changed[0] = true;
+          } else b.with(e);
+        });
+        return;
+      }
       if (name.equals(FOG) || name.equals(YARDS)) {
         mb.transformCode(body, (b, e) -> {
           if (e instanceof InvokeInstruction i && i.owner().asInternalName().equals(RANDOM)
