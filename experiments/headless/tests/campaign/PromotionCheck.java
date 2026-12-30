@@ -49,6 +49,17 @@ public final class PromotionCheck extends ClassLoader {
     var original = new PromotionCheck().extract(raw);
     var routed = CampaignRandomCalls.apply(this, TYPE, raw);
     if (CampaignRandomCalls.apply(this, TYPE, routed) != null) throw new AssertionError("Repeated encounter routes");
+    var runtime = ClassDesc.of("com.starsector.prepatcher.headless.core.CampaignRandom");
+    var core = new com.starsector.prepatcher.headless.core.CampaignRandomCalls(runtime);
+    var hosted = core.transform(this, TYPE, null, null, raw);
+    core.check();
+    if (hosted == null || core.transform(this, TYPE, null, null, hosted) != null)
+      throw new AssertionError("Missing or repeated standalone campaign routes");
+    core.check();
+    var code = CF.parse(hosted).methods().stream().filter(m -> m.methodName().equalsString(METHOD)).findFirst()
+        .orElseThrow().code().orElseThrow();
+    if (code.elementStream().filter(e -> e instanceof InvokeInstruction i && i.name().equalsString("direct")
+        && i.owner().asSymbol().equals(runtime)).count() != 1) throw new AssertionError("Wrong promotion runtime");
     var draw = extract(routed);
     misc = new Random(11);
     var control = new Random(11);
@@ -76,6 +87,13 @@ public final class PromotionCheck extends ClassLoader {
           if (e instanceof BranchInstruction i && i.opcode() == Opcode.IFNULL) b.ifnonnull(i.target());
           else b.with(e);
         }));
+    if (core.transform(this, TYPE, null, null, altered) != null) throw new AssertionError("Partial transformation");
+    try {
+      core.check();
+      throw new AssertionError("Standalone transformer failure was lost");
+    } catch (IllegalStateException expectedFailure) {
+      if (!TYPE.equals(expectedFailure.getCause().getMessage())) throw expectedFailure;
+    }
     try {
       CampaignRandomCalls.apply(this, TYPE, altered);
       throw new AssertionError("Changed override test was accepted");

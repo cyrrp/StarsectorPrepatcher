@@ -1,0 +1,254 @@
+package com.starsector.prepatcher.headless.core;
+
+import java.lang.classfile.*;
+import java.lang.classfile.constantpool.Utf8Entry;
+import java.lang.classfile.instruction.*;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.instrument.ClassFileTransformer;
+import java.security.ProtectionDomain;
+
+/** RC10 campaign sources. Explicit seeds and passed generators retain their original semantics. */
+public class CampaignRandomCalls implements ClassFileTransformer {
+  protected static final String MISC = "com/fs/starfarer/api/util/Misc";
+  private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
+  protected static final String PICKER = "com/fs/starfarer/api/util/WeightedRandomPicker";
+  protected static final String RANDOM = "java/util/Random";
+  protected static final ClassDesc RNG = ClassDesc.ofInternalName(RANDOM);
+
+  private final ClassDesc runtime;
+  private volatile Throwable failure;
+
+  public CampaignRandomCalls(ClassDesc owner) {
+    runtime = java.util.Objects.requireNonNull(owner);
+  }
+
+  public final void check() {
+    if (failure != null) throw new IllegalStateException("World RNG transform failed", failure);
+  }
+
+  @Override
+  public final byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
+    if (loader == null || name == null) return null;
+    try {
+      return rewrite(loader, name, input);
+    } catch (RuntimeException | LinkageError error) {
+      failure = new IllegalStateException(name, error);
+      return null;
+    }
+  }
+
+  protected static boolean eligible(String name) {
+    return name.startsWith("com/fs/starfarer/campaign/") || name.startsWith("com/fs/starfarer/api/impl/campaign/")
+        || name.startsWith("com/fs/starfarer/api/util/") || name.startsWith("com/fs/starfarer/util/");
+  }
+
+  protected static boolean hasCalls(ClassModel model) {
+    for (var entry : model.constantPool()) {
+      if (entry instanceof Utf8Entry u && (u.equalsString("random") || u.equalsString("shuffle")
+          || u.equalsString(RANDOM) || u.equalsString("genRandomSeed") || u.equalsString("randomUUID")))
+        return true;
+    }
+    return false;
+  }
+
+  protected static MethodTypeDesc sig(String desc) {
+    return MethodTypeDesc.ofDescriptor(desc);
+  }
+
+  // A retransform normally provides fresh bytes. A redefine may supply an already routed
+  // method, including the original Random() call in its inactive branch.
+  protected final boolean routed(CodeModel body) {
+    for (var e : body) if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+        && i.owner().asSymbol().equals(runtime))
+      return true;
+    return false;
+  }
+
+  protected static boolean miscRandom(FieldInstruction f) {
+    return f.opcode() == Opcode.GETSTATIC && f.owner().asInternalName().equals(MISC) && f.name().equalsString("random")
+        && f.type().equalsString("Ljava/util/Random;");
+  }
+
+  protected boolean directSource(String caller, FieldInstruction field) {
+    return miscRandom(field);
+  }
+
+  protected final boolean route(CodeBuilder b, String name, String method, String key, InvokeInstruction call) {
+    var owner = call.owner().asInternalName();
+    if (call.opcode() == Opcode.INVOKESTATIC) {
+      if (owner.equals("java/lang/Math") && call.name().equalsString("random") && call.type().equalsString("()D")) {
+        boolean shared = name.equals(INTERVAL) && (method.equals("nextInterval") || method.equals("randomize"))
+            || name.equals(PICKER) && method.equals("pick");
+        b.ldc(key + "/draw").invokestatic(runtime, shared ? "libraryDraw" : "draw", sig("(Ljava/lang/String;)D"));
+        return true;
+      }
+      if (owner.equals("java/util/Collections") && call.name().equalsString("shuffle")
+          && call.type().equalsString("(Ljava/util/List;)V")) {
+        b.ldc(key + "/shuffle").invokestatic(runtime, "shuffle", sig("(Ljava/util/List;Ljava/lang/String;)V"));
+        return true;
+      }
+      if (name.equals(MISC) && method.equals("genUID") && owner.equals("java/util/UUID")
+          && call.name().equalsString("randomUUID") && call.type().equalsString("()Ljava/util/UUID;")) {
+        b.invokestatic(runtime, "gameId", call.typeSymbol());
+        return true;
+      }
+    }
+    if (call.opcode() == Opcode.INVOKESPECIAL && owner.equals(RANDOM) && call.name().equalsString("<init>")
+        && call.type().equalsString("()V")) {
+      b.invokestatic(runtime, "active", sig("()Z"));
+      seedConstructor(b, key, call);
+      return true;
+    }
+    return false;
+  }
+
+  protected final void seedConstructor(CodeBuilder b, String key, InvokeInstruction call) {
+    b.ifThenElse(yes -> yes.ldc(key + "/new").invokestatic(runtime, "nextSeed", sig("(Ljava/lang/String;)J"))
+        .invokespecial(RNG, "<init>", sig("(J)V")), no -> no.with(call));
+  }
+
+  /** Shared instruction walk. A branch target, a line marker or a local store breaks adjacency. */
+  protected class Choices implements CodeTransform {
+    private final String caller, member;
+    protected final String key;
+    protected CodeElement previous;
+    protected boolean miscBound;
+    private final boolean[] changed;
+
+    protected Choices(String name, String method, String key, boolean[] changed) {
+      caller = name;
+      member = method;
+      this.key = key;
+      this.changed = changed;
+    }
+
+    protected String direct(InvokeInstruction call) {
+      return previous instanceof FieldInstruction f && directSource(caller, f) && draw(call) ? "direct" : null;
+    }
+
+    private static boolean draw(InvokeInstruction call) {
+      return call.opcode() == Opcode.INVOKEVIRTUAL && call.owner().asInternalName().equals(RANDOM)
+          && call.name().stringValue().startsWith("next") && call.type().stringValue().startsWith("()");
+    }
+
+    protected boolean replace(CodeBuilder b, InvokeInstruction call) {
+      return route(b, caller, member, key, call);
+    }
+
+    @Override
+    public void accept(CodeBuilder b, CodeElement e) {
+      if (e instanceof InvokeInstruction call) {
+        if (miscBound && call.opcode() == Opcode.INVOKEVIRTUAL && call.owner().asInternalName().equals(RANDOM)
+            && call.name().equalsString("nextInt") && call.type().equalsString("(I)I")) {
+          // Keep the literal and the original nextInt, including invalid-bound exceptions.
+          b.swap().ldc(key + "/direct")
+              .invokestatic(runtime, "direct", sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;")).swap();
+          changed[0] = true;
+        } else {
+          String source = direct(call);
+          if (source != null) {
+            b.ldc(key + "/direct")
+                .invokestatic(runtime, source, sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"));
+            changed[0] = true;
+          }
+        }
+        miscBound = false;
+        previous = call;
+        if (replace(b, call)) {
+          changed[0] = true;
+          return;
+        }
+      } else {
+        miscBound = previous instanceof FieldInstruction f && miscRandom(f) && e instanceof ConstantInstruction k
+            && k.constantValue() instanceof Integer;
+        previous = e instanceof FieldInstruction f ? f : null;
+      }
+      b.with(e);
+    }
+  }
+
+  protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
+    if (!eligible(name)) return null;
+    var model = ClassFile.of().parse(input);
+    if (!hasCalls(model)) return null;
+    boolean[] changed = {false};
+    byte[] out = ScriptHierarchy.reader(loader).transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
+      if (!(element instanceof CodeModel body)) {
+        mb.with(element);
+        return;
+      }
+      var owner = body.parent().orElseThrow();
+      String method = owner.methodName().stringValue();
+      if (method.equals("<clinit>") || routed(body)) {
+        mb.with(element);
+        return;
+      }
+      String key = name + "." + method + owner.methodType().stringValue();
+      if (name.equals(MISC) && method.equals("genRandomSeed") && owner.methodType().equalsString("()J")) {
+        var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
+        if (ops.size() != 4 || !longCall(ops.get(0), MISC, "seedUniquifier")
+            || !longCall(ops.get(1), "java/lang/System", "nanoTime") || ops.get(2).opcode() != Opcode.LXOR
+            || ops.get(3).opcode() != Opcode.LRETURN)
+          throw new IllegalStateException("Unknown Misc.genRandomSeed source");
+        mb.transformCode(body, (b, e) -> {
+          if (e instanceof ReturnInstruction) b.invokestatic(runtime, "gameSeed", sig("(J)J"));
+          b.with(e);
+        });
+        changed[0] = true;
+        return;
+      }
+      if (name.equals("com/fs/starfarer/api/impl/campaign/FleetEncounterContext")
+          && method.equals("addPotentialOfficer") && owner.methodType().equalsString("()V")) {
+        verifyPromotion(body, name);
+        mb.transformCode(body, (b, e) -> {
+          b.with(e);
+          if (e instanceof FieldInstruction f && miscRandom(f)) b.ldc(key + "/direct").invokestatic(runtime, "direct",
+              sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"));
+        });
+        changed[0] = true;
+        return;
+      }
+      mb.transformCode(body, new Choices(name, method, key, changed));
+    }));
+    return changed[0] ? out : null;
+  }
+
+  // RC10 selects the fallback before testing salvageRandom. Only replace the fallback
+  // reference, leaving the explicit override, tutorial gate, probability and draw intact.
+  private static void verifyPromotion(CodeModel body, String owner) {
+    var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
+    int sources = 0;
+    for (int j = 0; j < ops.size(); j++) {
+      if (!(ops.get(j) instanceof FieldInstruction f && miscRandom(f))) continue;
+      sources++;
+      if (j + 13 >= ops.size() || !(ops.get(j + 1) instanceof StoreInstruction slot && slot.opcode() == Opcode.ASTORE)
+          || ops.get(j + 2).opcode() != Opcode.ALOAD_0 || !salvage(ops.get(j + 3), owner)
+          || ops.get(j + 4).opcode() != Opcode.IFNULL || ops.get(j + 5).opcode() != Opcode.ALOAD_0
+          || !salvage(ops.get(j + 6), owner)
+          || !(ops.get(j + 7) instanceof StoreInstruction use && use.slot() == slot.slot())
+          || !(ops.get(j + 8) instanceof InvokeInstruction test
+              && test.owner().asInternalName()
+                  .equals("com/fs/starfarer/api/impl/campaign/tutorial/TutorialMissionIntel")
+              && test.name().equalsString("isTutorialInProgress") && test.type().equalsString("()Z"))
+          || ops.get(j + 9).opcode() != Opcode.IFEQ || ops.get(j + 10).opcode() != Opcode.FCONST_0
+          || ops.get(j + 11).opcode() != Opcode.FSTORE
+          || !(ops.get(j + 12) instanceof LoadInstruction load && load.slot() == slot.slot())
+          || !(ops.get(j + 13) instanceof InvokeInstruction draw && draw.owner().asInternalName().equals(RANDOM)
+              && draw.name().equalsString("nextFloat") && draw.type().equalsString("()F")))
+        throw new IllegalStateException("Unknown officer promotion RNG");
+    }
+    if (sources != 1) throw new IllegalStateException("Expected one officer promotion RNG");
+  }
+
+  private static boolean salvage(Instruction instruction, String owner) {
+    return instruction instanceof FieldInstruction f && f.opcode() == Opcode.GETFIELD
+        && f.owner().asInternalName().equals(owner) && f.name().equalsString("salvageRandom")
+        && f.type().equalsString("Ljava/util/Random;");
+  }
+
+  private static boolean longCall(Instruction op, String owner, String name) {
+    return op instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+        && i.owner().asInternalName().equals(owner) && i.name().equalsString(name) && i.type().equalsString("()J");
+  }
+}

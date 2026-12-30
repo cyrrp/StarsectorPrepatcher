@@ -1,6 +1,5 @@
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.lang.classfile.*;
-import java.lang.classfile.constantpool.Utf8Entry;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -13,7 +12,45 @@ import static java.util.Map.entry;
 /** Route only implicit random choices in campaign and world-generation code.
  * The launcher's PRNGs, explicit Random(long), passed Random objects and JDK classes are untouched. */
 final class CampaignRandomCalls implements ClassFileTransformer {
-  private static final String MISC = "com/fs/starfarer/api/util/Misc";
+  private static final CampaignRoutes RULES = new CampaignRoutes();
+  private static volatile Throwable failure;
+
+  static void check() {
+    if (failure != null) throw new IllegalStateException("World RNG transform failed", failure);
+  }
+
+  static byte[] apply(ClassLoader loader, String name, byte[] input) {
+    return RULES.rewrite(loader, name, input);
+  }
+
+  static byte[] audit(ClassLoader loader, String name, byte[] input) {
+    return CampaignRoutes.audit(loader, name, input);
+  }
+
+  @Override
+  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
+    if (loader == null || name == null) return null;
+    try {
+      var routed = apply(loader, name, input);
+      if (CampaignRoutes.TRACE) {
+        var traced = audit(loader, name, routed == null ? input : routed);
+        if (traced != null) return traced;
+      }
+      return routed;
+    } catch (RuntimeException | LinkageError error) {
+      failure = new IllegalStateException(name, error);
+      failure.printStackTrace();
+      return null;
+    }
+  }
+}
+
+/** CLI extensions, including scripts packaged in an RC10 namespace. */
+final class CampaignRoutes extends com.starsector.prepatcher.headless.core.CampaignRandomCalls {
+  CampaignRoutes() {
+    super(HERE);
+  }
+
   private static final String LAZY = "org/lazywizard/lazylib/MathUtils";
   private static final String ARK = "data/scripts/al_ArkgneisisModPlugin";
   private static final String ABYSS = "org/selkie/zea/world/PrepareAbyss";
@@ -31,8 +68,6 @@ final class CampaignRandomCalls implements ClassFileTransformer {
   private static final String WASTES = DEPTHS + "biomes/AbyssalWastes";
   private static final String RO_RESOURCES = "roiderUnion/world/SectorGenHelper";
   private static final String NEBULA = "data/scripts/world/nightcross/NAGen";
-  private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
-  private static final String PICKER = "com/fs/starfarer/api/util/WeightedRandomPicker";
   private static final String RO_HELPER = "roiderUnion/helpers/Helper";
   private static final String RO_NOMADS = "roiderUnion/nomads/NomadsHelper";
   private static final String RO_NAMES = "roiderUnion/nomads/NomadsNameKeeper";
@@ -203,21 +238,12 @@ final class CampaignRandomCalls implements ClassFileTransformer {
       entry("lostsector/campaign/fleets/bounties/MothershipSpawner",
           Set.of("getMothershipBaseLocation()" + TOKEN, "getRandomSystemWithBlacklist(Ljava/util/Random;)" + SYSTEM)),
       entry("lostsector/world/systems/cache/Cache", Set.of("createCacheLoc(FFF)Lorg/lwjgl/util/vector/Vector2f;")));
-  private static final String RANDOM = "java/util/Random";
-  private static final ClassDesc RNG = ClassDesc.ofInternalName(RANDOM);
   private static final ClassDesc HERE = ClassDesc.of("CampaignRandom");
-  private static final boolean TRACE = Boolean.getBoolean("traceCallers");
+  static final boolean TRACE = Boolean.getBoolean("traceCallers");
   private static final ClassDesc GENERATION = ClassDesc.of("CampaignGenerators");
-  private static volatile Throwable failure;
 
-  static void check() {
-    if (failure != null) throw new IllegalStateException("World RNG transform failed", failure);
-  }
-
-  private static boolean eligible(String name) {
-    return name.startsWith("com/fs/starfarer/campaign/") || name.startsWith("com/fs/starfarer/api/impl/campaign/")
-        || name.startsWith("com/fs/starfarer/api/util/") || name.startsWith("com/fs/starfarer/util/")
-        || name.equals(LAZY) || GENERATORS.containsKey(name) || name.startsWith("org/magiclib/util/")
+  private static boolean mod(String name) {
+    return name.equals(LAZY) || GENERATORS.containsKey(name) || name.startsWith("org/magiclib/util/")
         || name.startsWith("data/world/") || name.startsWith("data/campaign/") || name.startsWith("data/scripts/world/")
         || name.startsWith("data/scripts/campaign/") || name.startsWith("exerelin/world/")
         || name.startsWith("exerelin/campaign/") || name.startsWith("org/widehorizons/campaign/")
@@ -228,33 +254,6 @@ final class CampaignRandomCalls implements ClassFileTransformer {
     for (var i : model.interfaces())
       if (i.name().equalsString("com/fs/starfarer/api/campaign/listeners/EconomyTickListener")) return true;
     return false;
-  }
-
-  private static boolean hasCalls(ClassModel model) {
-    for (var entry : model.constantPool()) {
-      if (entry instanceof Utf8Entry u && (u.equalsString("random") || u.equalsString("shuffle")
-          || u.equalsString(RANDOM) || u.equalsString("genRandomSeed") || u.equalsString("randomUUID")))
-        return true;
-    }
-    return false;
-  }
-
-  private static MethodTypeDesc sig(String desc) {
-    return MethodTypeDesc.ofDescriptor(desc);
-  }
-
-  // A retransform normally provides fresh bytes. A redefine may supply an already routed
-  // method, including the original Random() call in its inactive branch.
-  private static boolean routed(CodeModel body) {
-    for (var e : body) if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
-        && i.owner().asInternalName().equals("CampaignRandom"))
-      return true;
-    return false;
-  }
-
-  private static boolean miscRandom(FieldInstruction f) {
-    return f.opcode() == Opcode.GETSTATIC && f.owner().asInternalName().equals(MISC) && f.name().equalsString("random")
-        && f.type().equalsString("Ljava/util/Random;");
   }
 
   // Only shuffle(list, Misc.random) and the Vaults encounter type
@@ -355,7 +354,7 @@ final class CampaignRandomCalls implements ClassFileTransformer {
         && f.type().equalsString("Ljava/util/Random;");
   }
 
-  private static boolean defaultFreeholdSource(ClassModel model) {
+  private boolean defaultFreeholdSource(ClassModel model) {
     if (model.fields().stream()
         .noneMatch(f -> f.fieldName().equalsString("random")
             && f.flags().flagsMask() == (ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL)
@@ -417,15 +416,13 @@ final class CampaignRandomCalls implements ClassFileTransformer {
             + "$SkillPickPreference;Z" + FLEET + "ZZILjava/util/Random;)" + PERSON);
   }
 
-  private static boolean direct(String caller, FieldInstruction field, InvokeInstruction invoke) {
+  @Override
+  protected boolean directSource(String caller, FieldInstruction field) {
+    if (super.directSource(caller, field)) return true;
     String holder = field.owner().asInternalName();
     return field.opcode() == Opcode.GETSTATIC && field.type().equalsString("Ljava/util/Random;")
-        && ((holder.equals(MISC) && field.name().equalsString("random"))
-            || (caller.equals("originem/al/scripts/world/systems/Agustin") && holder.equals(APPRO_MATH)
-                && field.name().equalsString("RANDOM"))
-            || (holder.equals(LAZY) && field.name().equalsString("rng")))
-        && invoke.opcode() == Opcode.INVOKEVIRTUAL && invoke.owner().asInternalName().equals(RANDOM)
-        && invoke.name().stringValue().startsWith("next") && invoke.type().stringValue().startsWith("()");
+        && (caller.equals("originem/al/scripts/world/systems/Agustin") && holder.equals(APPRO_MATH)
+            && field.name().equalsString("RANDOM") || holder.equals(LAZY) && field.name().equalsString("rng"));
   }
 
   // Follow generation callbacks and their same-class helpers. Package membership
@@ -468,7 +465,7 @@ final class CampaignRandomCalls implements ClassFileTransformer {
       var m = methods.remove(signature);
       if (m == null) continue;
       var body = m.code().orElseThrow();
-      if (body.elementStream().anyMatch(CampaignRandomCalls::hasExplicitSeedOrState)
+      if (body.elementStream().anyMatch(CampaignRoutes::hasExplicitSeedOrState)
           && !localDefenseFleet(owner, signature, body))
         continue;
       result.add(signature);
@@ -508,40 +505,6 @@ final class CampaignRandomCalls implements ClassFileTransformer {
         || f.opcode() == Opcode.PUTFIELD && f.type().equalsString("Ljava/util/Random;");
     return e instanceof InvokeInstruction i && i.owner().asInternalName().equals(RANDOM)
         && (i.name().equalsString("setSeed") || i.name().equalsString("<init>") && !i.type().equalsString("()V"));
-  }
-
-  private static boolean route(CodeBuilder b, String name, String method, String key, InvokeInstruction call) {
-    var owner = call.owner().asInternalName();
-    if (call.opcode() == Opcode.INVOKESTATIC) {
-      if (owner.equals("java/lang/Math") && call.name().equalsString("random") && call.type().equalsString("()D")) {
-        boolean shared = name.equals(INTERVAL) && (method.equals("nextInterval") || method.equals("randomize"))
-            || name.equals(PICKER) && method.equals("pick");
-        b.ldc(key + "/draw").invokestatic(HERE, shared ? "libraryDraw" : "draw", sig("(Ljava/lang/String;)D"));
-        return true;
-      }
-      if (owner.equals("java/util/Collections") && call.name().equalsString("shuffle")
-          && call.type().equalsString("(Ljava/util/List;)V")) {
-        b.ldc(key + "/shuffle").invokestatic(HERE, "shuffle", sig("(Ljava/util/List;Ljava/lang/String;)V"));
-        return true;
-      }
-      if (name.equals(MISC) && method.equals("genUID") && owner.equals("java/util/UUID")
-          && call.name().equalsString("randomUUID") && call.type().equalsString("()Ljava/util/UUID;")) {
-        b.invokestatic(HERE, "gameId", call.typeSymbol());
-        return true;
-      }
-    }
-    if (call.opcode() == Opcode.INVOKESPECIAL && owner.equals(RANDOM) && call.name().equalsString("<init>")
-        && call.type().equalsString("()V")) {
-      b.invokestatic(HERE, "active", sig("()Z"));
-      seedConstructor(b, key, call);
-      return true;
-    }
-    return false;
-  }
-
-  private static void seedConstructor(CodeBuilder b, String key, InvokeInstruction call) {
-    b.ifThenElse(yes -> yes.ldc(key + "/new").invokestatic(HERE, "nextSeed", sig("(Ljava/lang/String;)J"))
-        .invokespecial(RNG, "<init>", sig("(J)V")), no -> no.with(call));
   }
 
   // Helper.getRandom() returns Misc.random ?: Random(). Verify the actual loaded
@@ -637,7 +600,7 @@ final class CampaignRandomCalls implements ClassFileTransformer {
   }
 
   // The same local generator controls both the count and RC10's weighted picks.
-  private static byte[] startingDamage(ClassFile cf, ClassModel model) {
+  private byte[] startingDamage(ClassFile cf, ClassModel model) {
     String desc = "(Ljava/lang/String;Lcom/fs/starfarer/api/fleet/FleetMemberAPI;II)V";
     var method =
         model
@@ -671,7 +634,10 @@ final class CampaignRandomCalls implements ClassFileTransformer {
     }));
   }
 
-  static byte[] apply(ClassLoader loader, String name, byte[] input) {
+  @Override
+  protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
+    // A named generator in the game's package still requires its narrower method selection.
+    if (eligible(name) && !GENERATORS.containsKey(name)) return super.rewrite(loader, name, input);
     if (name.equals(STARPOCALYPSE)) {
       var cf = ScriptHierarchy.reader(loader);
       return startingDamage(cf, cf.parse(input));
@@ -697,7 +663,7 @@ final class CampaignRandomCalls implements ClassFileTransformer {
       verifyRoiderSource(ClassFile.of().parse(input));
       return null;
     }
-    boolean known = eligible(name);
+    boolean known = mod(name);
     boolean world = name.startsWith("world/") || name.contains("/world/") || name.contains("/procgen/");
     boolean discover = !name.contains("$") && (world || name.startsWith("data/") || name.endsWith("Plugin")
         || name.contains("/scripts/") || name.contains("/campaign/") || name.contains("/systems/"));
@@ -745,7 +711,7 @@ final class CampaignRandomCalls implements ClassFileTransformer {
       boolean selected = threat || (target == null ? known : target.contains(signature));
       boolean listener = !selected && economy
           && (signature.equals("reportEconomyMonthEnd()V") || signature.equals("reportEconomyTick(I)V"))
-          && body.elementStream().noneMatch(CampaignRandomCalls::hasExplicitSeedOrState);
+          && body.elementStream().noneMatch(CampaignRoutes::hasExplicitSeedOrState);
       if (method.equals("<clinit>") || !selected && !listener || routed(body)
           || (name.equals(FOG) || name.equals(YARDS)) && !defaultFieldSource(name, body)) {
         mb.with(element);
@@ -799,8 +765,6 @@ final class CampaignRandomCalls implements ClassFileTransformer {
         changed[0] = true;
         return;
       }
-      boolean promotion = name.equals("com/fs/starfarer/api/impl/campaign/FleetEncounterContext")
-          && method.equals("addPotentialOfficer") && owner.methodType().equalsString("()V");
       // The browser seeds its private Random(long) from Misc.random.nextLong().
       // Route only the ambient source, including the four reward draws. Keep
       // the private RNG, all explicit arguments, shuffle order and flavour UI.
@@ -826,10 +790,9 @@ final class CampaignRandomCalls implements ClassFileTransformer {
         });
         return;
       }
-      if (promotion || name.equals(PETS) || name.equals(VAULTS)
+      if (name.equals(PETS) || name.equals(VAULTS)
           && (method.equals("assignGenericFacilities") || method.equals("getMegastructureSystems"))) {
-        if (promotion) verifyPromotion(body, name);
-        else verifyListChoices(body, method);
+        verifyListChoices(body, method);
         mb.transformCode(body, (b, e) -> {
           b.with(e);
           if (e instanceof FieldInstruction f && miscRandom(f)) b.ldc(key + "/direct").invokestatic(HERE, "direct",
@@ -854,19 +817,6 @@ final class CampaignRandomCalls implements ClassFileTransformer {
           name.equals(NEBULA) && (method.equals("genplanetarynebulas") && owner.methodType().equalsString(SECTOR)
               || method.equals("addSystemwideNebula")
                   && owner.methodType().equalsString("(" + SYSTEM + "FLjava/lang/String;)V"));
-      if (name.equals(MISC) && method.equals("genRandomSeed") && owner.methodType().equalsString("()J")) {
-        var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
-        if (ops.size() != 4 || !longCall(ops.get(0), MISC, "seedUniquifier")
-            || !longCall(ops.get(1), "java/lang/System", "nanoTime") || ops.get(2).opcode() != Opcode.LXOR
-            || ops.get(3).opcode() != Opcode.LRETURN)
-          throw new IllegalStateException("Unknown Misc.genRandomSeed source");
-        mb.transformCode(body, (b, e) -> {
-          if (e instanceof ReturnInstruction) b.invokestatic(HERE, "gameSeed", sig("(J)J"));
-          b.with(e);
-        });
-        changed[0] = true;
-        return;
-      }
       if (name.equals(ARK) && method.equals("onNewGame") && owner.methodType().equalsString("()V")) {
         mb.transformCode(body, new ArkSystems());
         changed[0] = true;
@@ -889,9 +839,30 @@ final class CampaignRandomCalls implements ClassFileTransformer {
             default -> false;
           };
       if (bounded) verifyBounds(body);
-      mb.transformCode(body, new CodeTransform() {
-        CodeElement previous;
-        boolean defaultRandom, miscBound;
+      mb.transformCode(body, new Choices(name, method, key, changed) {
+        boolean defaultRandom;
+
+        @Override
+        protected String direct(InvokeInstruction call) {
+          if (nebula && previous instanceof FieldInstruction f && nebulaField(f) && f.opcode() == Opcode.GETSTATIC
+              && call.opcode() == Opcode.INVOKEVIRTUAL && call.owner().asInternalName().equals(RANDOM)
+              && call.name().equalsString("nextFloat") && call.type().equalsString("()F")) return "nebula";
+          if (super.direct(call) != null || previous instanceof FieldInstruction f
+              && MAGIC_CAPTAINS.contains(name) && method.equals("createCaptain") && officer(f, call)
+              || lazyDraws && previous instanceof InvokeInstruction getter && lazyDraw(getter, call, name.equals(WEAVER))
+              || name.equals(BULTACH) && previous instanceof InvokeInstruction source && lazySource(source)
+                  && call.opcode() == Opcode.INVOKESTATIC && call.owner().asInternalName().equals("java/util/Collections")
+                  && call.name().equalsString("shuffle") && call.type().equalsString("(Ljava/util/List;Ljava/util/Random;)V"))
+            return floating ? "lazy" : "direct";
+          return null;
+        }
+
+        @Override
+        protected boolean replace(CodeBuilder b, InvokeInstruction call) {
+          boolean implicit = defaultRandom;
+          defaultRandom = false;
+          return kotlin && collection(b, key, call, implicit, name.equals(RAT_EXTENSIONS)) || super.replace(b, call);
+        }
 
         @Override
         public void accept(CodeBuilder b, CodeElement e) {
@@ -917,103 +888,21 @@ final class CampaignRandomCalls implements ClassFileTransformer {
             changed[0] = true;
             return;
           }
-          if (e instanceof InvokeInstruction call) {
-            if (nebula && previous instanceof FieldInstruction f && nebulaField(f) && f.opcode() == Opcode.GETSTATIC
-                && call.opcode() == Opcode.INVOKEVIRTUAL && call.owner().asInternalName().equals(RANDOM)
-                && call.name().equalsString("nextFloat") && call.type().equalsString("()F")) {
-              b.ldc(key + "/direct").invokestatic(HERE, "nebula",
-                  sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"));
-              changed[0] = true;
-            } else
-              if (miscBound && call.opcode() == Opcode.INVOKEVIRTUAL && call.owner().asInternalName().equals(RANDOM)
-                  && call.name().equalsString("nextInt") && call.type().equalsString("(I)I")) {
-                    // Keep the literal and the original nextInt, including invalid-bound exceptions.
-                    b.swap().ldc(key + "/direct")
-                        .invokestatic(HERE, "direct", sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"))
-                        .swap();
-                    changed[0] = true;
-                  } else
-                if (previous instanceof FieldInstruction f
-                    && (direct(name, f, call)
-                        || MAGIC_CAPTAINS.contains(name) && method.equals("createCaptain") && officer(f, call))
-                    || lazyDraws && previous instanceof InvokeInstruction getter
-                        && lazyDraw(getter, call, name.equals(WEAVER))
-                    || name.equals(BULTACH) && previous instanceof InvokeInstruction source && lazySource(source)
-                        && call.opcode() == Opcode.INVOKESTATIC
-                        && call.owner().asInternalName().equals("java/util/Collections")
-                        && call.name().equalsString("shuffle")
-                        && call.type().equalsString("(Ljava/util/List;Ljava/util/Random;)V")) {
-                          b.ldc(key + "/direct").invokestatic(HERE, floating ? "lazy" : "direct",
-                              sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"));
-                          changed[0] = true;
-                        }
-            boolean implicit = defaultRandom;
-            defaultRandom = false;
-            miscBound = false;
-            previous = call;
-            if (kotlin && collection(b, key, call, implicit, name.equals(RAT_EXTENSIONS))
-                || route(b, name, method, key, call)) {
-              changed[0] = true;
-              return;
-            }
-          } else {
-            // Require adjacency, including the absence of a branch target or a local variable store.
-            miscBound = previous instanceof FieldInstruction f && miscRandom(f) && e instanceof ConstantInstruction k
-                && k.constantValue() instanceof Integer;
+          if (!(e instanceof InvokeInstruction))
             defaultRandom = kotlin && previous instanceof FieldInstruction f && f.opcode() == Opcode.GETSTATIC
                 && f.owner().asInternalName().equals("kotlin/random/Random") && f.name().equalsString("Default")
                 && f.type().equalsString("Lkotlin/random/Random$Default;") && e instanceof TypeCheckInstruction cast
                 && cast.opcode() == Opcode.CHECKCAST && cast.type().asInternalName().equals("kotlin/random/Random");
-            previous = e instanceof FieldInstruction f ? f : null;
-          }
-          b.with(e);
+          super.accept(b, e);
         }
       });
     }));
     return changed[0] ? out : null;
   }
 
-  // RC10 selects the fallback before testing salvageRandom. Only replace the fallback
-  // reference, leaving the explicit override, tutorial gate, probability and draw intact.
-  private static void verifyPromotion(CodeModel body, String owner) {
-    var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
-    int sources = 0;
-    for (int j = 0; j < ops.size(); j++) {
-      if (!(ops.get(j) instanceof FieldInstruction f && miscRandom(f))) continue;
-      sources++;
-      if (j + 13 >= ops.size() || !(ops.get(j + 1) instanceof StoreInstruction slot && slot.opcode() == Opcode.ASTORE)
-          || ops.get(j + 2).opcode() != Opcode.ALOAD_0 || !salvage(ops.get(j + 3), owner)
-          || ops.get(j + 4).opcode() != Opcode.IFNULL || ops.get(j + 5).opcode() != Opcode.ALOAD_0
-          || !salvage(ops.get(j + 6), owner)
-          || !(ops.get(j + 7) instanceof StoreInstruction use && use.slot() == slot.slot())
-          || !(ops.get(j + 8) instanceof InvokeInstruction test
-              && test.owner().asInternalName()
-                  .equals("com/fs/starfarer/api/impl/campaign/tutorial/TutorialMissionIntel")
-              && test.name().equalsString("isTutorialInProgress") && test.type().equalsString("()Z"))
-          || ops.get(j + 9).opcode() != Opcode.IFEQ || ops.get(j + 10).opcode() != Opcode.FCONST_0
-          || ops.get(j + 11).opcode() != Opcode.FSTORE
-          || !(ops.get(j + 12) instanceof LoadInstruction load && load.slot() == slot.slot())
-          || !(ops.get(j + 13) instanceof InvokeInstruction draw && draw.owner().asInternalName().equals(RANDOM)
-              && draw.name().equalsString("nextFloat") && draw.type().equalsString("()F")))
-        throw new IllegalStateException("Unknown officer promotion RNG");
-    }
-    if (sources != 1) throw new IllegalStateException("Expected one officer promotion RNG");
-  }
-
-  private static boolean salvage(Instruction instruction, String owner) {
-    return instruction instanceof FieldInstruction f && f.opcode() == Opcode.GETFIELD
-        && f.owner().asInternalName().equals(owner) && f.name().equalsString("salvageRandom")
-        && f.type().equalsString("Ljava/util/Random;");
-  }
-
   private static boolean nebulaField(FieldInstruction f) {
     return f.owner().asInternalName().equals(NEBULA) && f.name().equalsString("random")
         && f.type().equalsString("Ljava/util/Random;");
-  }
-
-  private static boolean longCall(Instruction op, String owner, String name) {
-    return op instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
-        && i.owner().asInternalName().equals(owner) && i.name().equalsString(name) && i.type().equalsString("()J");
   }
 
   // Keep Kotlin's null, empty and bounds behavior. The installed shuffled overload
@@ -1344,22 +1233,5 @@ final class CampaignRandomCalls implements ClassFileTransformer {
       count++;
     }
     if (count != 2) throw new IllegalStateException("Expected two LazyLib inclusive ranges");
-  }
-
-  @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
-    if (loader == null || name == null) return null;
-    try {
-      var routed = apply(loader, name, input);
-      if (TRACE) {
-        var traced = audit(loader, name, routed == null ? input : routed);
-        if (traced != null) return traced;
-      }
-      return routed;
-    } catch (RuntimeException | LinkageError error) {
-      failure = new IllegalStateException(name, error);
-      failure.printStackTrace();
-      return null;
-    }
   }
 }
