@@ -3,7 +3,10 @@
 #include <xcb/xcb.h>
 #include <algorithm>
 #include <cstdint>
+#include <cmath>
 #include <cstdlib>
+#include <deque>
+#include <cstring>
 
 struct PilotInput {
     static constexpr uint32_t mask = XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
@@ -31,8 +34,47 @@ struct PilotInput {
 
     void sent() { pressed = 0; group = -1; }
 
-    void event(const xcb_generic_event_t& e) {
+    // Let old UI plugins consume input before applying it as a flight command. The first
+    // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
+    struct LegacyEvent { int32_t type, code, x, y, modifiers; };
+    bool route{};
+    std::deque<xcb_generic_event_t> queue;
+    size_t routed{};
+    size_t collect(LegacyEvent* dst) {
+        routed=std::min<size_t>(56,queue.size());
+        for (size_t i=0;i<routed;i++) {
+            // Button, motion and key events share this part of the X11 wire layout.
+            xcb_key_press_event_t k{};
+            std::memcpy(&k,&queue[i],sizeof k);
+            int x=k.event_x-viewport.x, y=k.event_y-viewport.y;
+            dst[i]={k.response_type&127,k.detail,int(std::floor(x*1024./viewport.w)),
+                    639-int(std::floor(y*640./viewport.h)),k.state};
+        }
+        return routed;
+    }
+
+    void resume(uint64_t mask) {
+        if (!routed) return;
+        for (size_t i=0;i<routed;i++) {
+            auto kind=queue.front().response_type&127;
+            if (!(mask & (1ull<<i)) || kind==XCB_KEY_RELEASE || kind==XCB_BUTTON_RELEASE)
+                event(queue.front(),true);
+            queue.pop_front();
+        }
+        routed=0;
+        if (mask & (1ull<<56)) help=!help;
+        if (mask & (1ull<<57)) toggle(true);
+        if (mask & (1ull<<58)) toggle(false);
+    }
+
+    void event(const xcb_generic_event_t& e, bool dispatch=false) {
         unsigned kind = e.response_type & 127;
+        if (route && !dispatch && kind>=XCB_KEY_PRESS && kind<=XCB_MOTION_NOTIFY) {
+            if (kind==XCB_MOTION_NOTIFY && queue.size()>routed &&
+                (queue.back().response_type&127)==XCB_MOTION_NOTIFY) queue.back()=e;
+            else queue.push_back(e);
+            return;
+        }
         if (kind == XCB_CONFIGURE_NOTIFY) {
             auto& size = reinterpret_cast<const xcb_configure_notify_event_t&>(e);
             if (size.window == id) resize(size.width, size.height);
@@ -45,6 +87,8 @@ struct PilotInput {
             for (int k = 8; k < 256; ++k) down[k] = (m.keys[k/8-1] >> (k%8)) & 1;
         } else if (kind == XCB_FOCUS_OUT) {
             if (reinterpret_cast<const xcb_focus_out_event_t&>(e).event != id) return;
+            routed=0;
+            queue.clear();
             paused = true;
             dragging = false;
             held = 0;
@@ -80,6 +124,15 @@ private:
     bool dragging{}, inside{}, positioned{}, syncKeys{};
     uint8_t down[256]{}, released{}, previous{};
     xcb_timestamp_t when{};
+
+    void toggle(bool pause) {
+        if (pause) paused = !paused;
+        else tactical = !tactical;
+        held = 0;
+        sent();
+        released = 0;
+        for (auto& state : down) if (state) state = 1;
+    }
 
     void resize(unsigned w, unsigned h) {
         if (!w || !h) return;
@@ -125,14 +178,7 @@ private:
             case 67: help = !help; return;
             case 58: muted = !muted; return;
             case 54: center = true; return;
-            case 65: case 23:
-                if (k == 65) paused = !paused;
-                else tactical = !tactical;
-                held = 0;
-                sent();
-                released = 0;
-                for (auto& state : down) if (state) state = 1;
-                return;
+            case 65: case 23: toggle(k==65); return;
         }
         if (paused || tactical) return;
         if (k >= 10 && k <= 19) group = k - 10;

@@ -646,6 +646,7 @@ public:
     }
 
     int32_t tick() const { return lastTick; }
+    float elapsed() const { return header.elapsed; }
     uint32_t size() const { return header.size; }
     template<typename Visitor>
     void contacts(Visitor visit) const {

@@ -11,6 +11,7 @@
 // --stream --profile: add warm-frame host and queue timings to stderr, with either output mode.
 // style.w is the shield arc for glyph 2, otherwise -1 selects additive blending.
 #include "latest.hpp"
+#include "gl_layer.hpp"
 #include <optional>
 #include <algorithm>
 #include <vulkan/vulkan.h>
@@ -45,6 +46,7 @@ struct Scene {
 #ifdef VK_USE_PLATFORM_XCB_KHR
     std::optional<Window> window;
 #endif
+    glbridge::Layer layer;
     VkInstance api{};
     VkPhysicalDevice gpu{};
     VkDevice device{};
@@ -86,6 +88,7 @@ struct Scene {
     ~Scene() {
         if (device) {
             vkDeviceWaitIdle(device);
+            layer.close();
 #ifdef VK_USE_PLATFORM_XCB_KHR
             if (window) {
                 vkDestroySemaphore(device, window->acquired, nullptr);
@@ -143,6 +146,7 @@ struct Scene {
             VkPhysicalDeviceProperties props;
             vkGetPhysicalDeviceProperties(candidate, &props);
             if (props.apiVersion < VK_API_VERSION_1_3) continue;
+            if (layer.active() && !layer.matches(candidate)) continue;
             VkPhysicalDeviceDynamicRenderingFeatures dyn{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
             VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &dyn};
             vkGetPhysicalDeviceFeatures2(candidate, &features);
@@ -161,15 +165,16 @@ struct Scene {
                     .queueFamilyIndex=i, .queueCount=1, .pQueuePriorities=&priority};
                 VkDeviceCreateInfo create{.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                     .pNext=&dyn, .queueCreateInfoCount=1, .pQueueCreateInfos=&q};
+                const char* names[3]{};
 #ifdef VK_USE_PLATFORM_XCB_KHR
-                const char* swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-                if (window) {
-                    create.enabledExtensionCount = 1;
-                    create.ppEnabledExtensionNames = &swapchain;
-                }
+                if (window) names[create.enabledExtensionCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 #endif
+                if (layer.active())
+                    for (auto name : glbridge::Layer::deviceExtensions) names[create.enabledExtensionCount++] = name;
+                create.ppEnabledExtensionNames = names;
                 check(vkCreateDevice(gpu, &create, nullptr, &device));
                 vkGetDeviceQueue(device, i, 0, &queue);
+                if (layer.active()) layer.open(gpu, device, i, outputFormat, {width, height});
                 VkCommandPoolCreateInfo commands{.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex=i};
                 check(vkCreateCommandPool(device, &commands, nullptr, &pool));
                 const auto bits = families[i].timestampValidBits;
@@ -184,6 +189,7 @@ struct Scene {
                 return;
             }
         }
+        if (layer.active()) throw std::runtime_error("No Vulkan GPU matching GL device, driver, FD and surface");
         throw std::runtime_error("Need Vulkan 1.3 graphics with dynamic rendering");
     }
 
@@ -527,6 +533,11 @@ struct Scene {
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &additive));
+        if (layer.active()) {
+            shader(dir / "gl_layer.vert.spv", layer.vert);
+            shader(dir / "gl_layer.frag.spv", layer.frag);
+            layer.graphics(info);
+        }
     }
 
     void sampleAtlas(VkCommandBuffer cmd) {
@@ -604,6 +615,8 @@ struct Scene {
             vkCmdDraw(cmd, 6, overlayCount, 0, capacity);
         }
         vkCmdEndRendering(cmd);
+        bool composite = layer.running();
+        if (composite) layer.draw(queue, pool, cmd, image, rendering);
         barrier.oldLayout = barrier.newLayout;
         barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -621,6 +634,7 @@ struct Scene {
 #ifdef VK_USE_PLATFORM_XCB_KHR
         if (window) window->blit(gpu, device, cmd, image, submit);
 #endif
+        if (composite && layer.active()) layer.sync(submit);
         check(vkEndCommandBuffer(cmd));
         auto submitting = Clock::now();
         check(vkQueueSubmit(queue, 1, &submit, ready));
@@ -683,8 +697,13 @@ int main(int argc, char** argv) try {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
 #ifdef VK_USE_PLATFORM_XCB_KHR
-    if (argc == 3 && std::string_view(argv[1]) == "--play")
-        return Pilot{}.run(argv[2], std::filesystem::canonical(argv[0]).parent_path());
+    if (argc >= 3 && std::string_view(argv[1]) == "--play") {
+        Pilot pilot;
+        if (argc == 5 && std::string_view(argv[3]) == "--layer")
+            pilot.scene.layer.connect(std::stoi(argv[4]));
+        else if (argc != 3) throw std::runtime_error("Expected --play SOCKET [--layer FD]");
+        return pilot.run(argv[2], std::filesystem::canonical(argv[0]).parent_path());
+    }
 #endif
     bool views = argc >= 2 && std::string_view(argv[1]) == "--views";
     bool atlas = false, materials = false;

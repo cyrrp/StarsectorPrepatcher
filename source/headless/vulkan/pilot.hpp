@@ -36,6 +36,27 @@ struct Pilot {
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
+    struct LayerFrame {
+        uint32_t type=0x31434c46, tick{};
+        float elapsed{},x{},y{},span{},mouseX{},mouseY{};
+        uint32_t flags{}, count{};
+        PilotInput::LegacyEvent events[56]{};
+    } layerFrame;
+
+    void submitLayer(float time) {
+        auto& f=layerFrame;
+        f.tick=state.tick;
+        f.elapsed=time;
+        f.x=state.cameraX;
+        f.y=state.cameraY;
+        f.span=state.span;
+        f.mouseX=state.mouseX;
+        f.mouseY=height-1-state.mouseY;
+        f.flags=state.paused | state.tactical<<1 | state.help<<2;
+        f.count=input.collect(f.events);
+        auto bytes=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
+        scene.layer.frame(std::as_bytes(std::span{&f,1}).first(bytes));
+    }
 
     ~Pilot() { if (fd >= 0) ::close(fd); }
 
@@ -255,6 +276,7 @@ struct Pilot {
         try {
             while (!input.quit) {
                 auto start=Clock::now();
+                input.route=scene.layer.running() && views.tick()>=0;
                 scene.window->events();
                 sound.mute(input.muted);
                 sound.pause(input.paused);
@@ -265,7 +287,7 @@ struct Pilot {
                     continue;
                 }
                 camera();
-                transmit(false);
+                if (!input.route) transmit(false);
                 sound.engine(std::clamp(state.speed/220.f+((input.held&15) ? .35f : .04f),0.f,1.f));
                 auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
                 bool interpolate=!state.paused && t<1 && previous.continuous(views);
@@ -276,7 +298,19 @@ struct Pilot {
                 overlay.clear();
                 hud.draw(state,overlay);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span);
+                if (scene.layer.active())
+                    submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);
+                if (input.route) {
+                    if (scene.layer.active()) input.resume(scene.layer.reply());
+                    else {
+                        input.queue.clear();
+                        input.routed=0;
+                        input.held=0;
+                        input.paused=true;
+                    }
+                    transmit(false);
+                }
                 ++frames;
                 // Wake early for controls or an arriving state. Paused windows only need
                 // to repaint on demand and keep the host informed that the pilot is here.

@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,12 @@ def client(opt, folder):
     if (HERE / "scene-vk").is_file():
         return HERE / "scene-vk"
     output = folder / "client"
-    subprocess.run(["bash", HERE / "vulkan/build.sh", output, "--window"], check=True)
+    options = ["--window"]
+    env = os.environ.copy()
+    if opt.legacy:
+        options.append("--legacy")
+        env["JAVA_HOME"] = str(opt.game.expanduser().resolve() / "jdk-28+13-linux")
+    subprocess.run(["bash", HERE / "vulkan/build.sh", output, *options], env=env, check=True)
     return output / "scene-vk"
 
 
@@ -39,9 +45,25 @@ def process(cmd, **kwargs):
                 child.wait()
 
 
-def join(exe, endpoint):
+@contextmanager
+def display(opt, exe, endpoint):
     # The relative address stays short even inside a deeply nested project.
-    return subprocess.run([exe, "--play", endpoint.name], cwd=endpoint.parent).returncode
+    cmd = [exe, "--play", endpoint.name]
+    if not opt.legacy:
+        with process(cmd, cwd=endpoint.parent) as window:
+            yield window
+        return
+    from legacy.host import command
+    gl = command(opt.game.expanduser().resolve(strict=True), exe, opt.egl_device)
+    vk_side, gl_side = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with vk_side, gl_side, process(gl, stdin=gl_side) as adapter:
+        gl_side.close()
+        fd = vk_side.fileno()
+        with process([*cmd, "--layer", str(fd)], cwd=endpoint.parent, pass_fds=(fd,)) as window:
+            vk_side.close()
+            yield window
+        if adapter.wait(timeout=5):
+            raise RuntimeError(f"Legacy display exited with status {adapter.returncode}")
 
 
 def host(opt, folder, exe):
@@ -73,7 +95,7 @@ def host(opt, folder, exe):
                 result = sim.wait()
             else:
                 print("Space to fly or pause, F1 for controls, Esc to exit", flush=True)
-                with process([exe, "--play", endpoint.name], cwd=out) as window:
+                with display(opt, exe, endpoint) as window:
                     while window.poll() is None and sim.poll() is None:
                         time.sleep(.05)
                     if sim.poll() is not None and sim.returncode:
@@ -100,6 +122,8 @@ def main():
     role.add_argument("--serve", type=Path, help="Host only, with a new session directory")
     role.add_argument("--join", type=Path, help="Client only, with a local or forwarded play.sock")
     parser.add_argument("--client", type=Path, help="Existing scene-vk executable built with --window")
+    parser.add_argument("--legacy", action="store_true", help="Run the optional GL layer using the local game")
+    parser.add_argument("--egl-device", type=int, default=0, help="Legacy layer EGL device index")
     parser.add_argument("--library", type=Path, help="Reuse a matching headless agent JAR")
     parser.add_argument("--profile", choices=["core", "mini", "pack"], default="mini")
     parser.add_argument("--with-mod", action="append", default=[], help="Additional enabled mod ID")
@@ -111,11 +135,13 @@ def main():
     parser.add_argument("--record", action="store_true", help="Log each applied pilot input and the resulting state")
     opt = parser.parse_args()
     if opt.join:
-        if opt.game or opt.out or opt.record or opt.library or opt.with_mod:
-            parser.error("--join only needs the socket path and optionally --client")
+        if (opt.game and not opt.legacy) or opt.out or opt.record or opt.library or opt.with_mod:
+            parser.error("--join needs a socket path. Provide a local game only with --legacy")
     elif not opt.game:
         parser.error("Provide the installed game's path or --join")
-    if opt.serve and (opt.out or opt.client):
+    if opt.legacy and not opt.game:
+        parser.error("--legacy needs a local game directory")
+    if opt.serve and (opt.out or opt.client or opt.legacy):
         parser.error("--serve uses its own directory and does not start a client")
     if opt.record and not (opt.serve or opt.out):
         parser.error("--record requires --out or --serve")
@@ -125,7 +151,8 @@ def main():
         folder = Path(name)
         exe = None if opt.serve else client(opt, folder)
         if opt.join:
-            return join(exe, opt.join.expanduser().resolve(strict=True))
+            with display(opt, exe, opt.join.expanduser().resolve(strict=True)) as window:
+                return window.wait()
         return host(opt, folder, exe)
 
 
