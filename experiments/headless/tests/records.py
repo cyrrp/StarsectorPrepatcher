@@ -35,6 +35,31 @@ def end(events=0):
 
 
 class Records(unittest.TestCase):
+    def test_graphics_reference_profile(self):
+        from runpy import run_path
+        root = Path(__file__).resolve().parents[1]
+        mini = run_path(str(root / "stage.py"))["MINI"]
+        check = run_path(str(root / "tests/native/match.py"))["check_profile"]
+        with TemporaryDirectory() as work:
+            path = Path(work)
+            table = path / "loaded-mods.tsv"
+            table.write_text("".join(f"{key}\t{key}\n" for key in sorted(mini)))
+            files = {"shaderLib/" + key: "a" * 64 for key in ("GRAPHICS_OPTIONS.ini", "data/config/LunaSettings.csv")}
+            sim = dict(profile="mini", mods=len(mini), hashes={"configured": files})
+            ref = dict(sim, hashes={"fr-linux.jar": "b" * 64, "configured": dict(files)}, options={"frTest": True})
+            check(path, sim, ref, True)
+            for other, original in [(ref, False), (dict(ref, profile="core"), True),
+                                    (dict(ref, options={"frTest": False}), True),
+                                    (dict(ref, hashes=sim["hashes"]), True)]:
+                with self.assertRaises(ValueError):
+                    check(path, sim, other, original)
+            ref["hashes"]["configured"].pop("shaderLib/GRAPHICS_OPTIONS.ini")
+            with self.assertRaises(ValueError):
+                check(path, sim, ref, True)
+            files.pop("shaderLib/GRAPHICS_OPTIONS.ini")
+            with self.assertRaises(ValueError):
+                check(path, sim, ref, True)
+
     def test_original_lwjgl(self):
         from runpy import run_path
         verify = run_path(str(Path(__file__).resolve().parents[1] / "stage.py"))["verify_original"]

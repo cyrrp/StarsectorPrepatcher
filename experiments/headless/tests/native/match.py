@@ -100,14 +100,33 @@ def verify_native(path, log, options):
         require(sum(rgb[i:i+3] != rgb[:3] for i in range(0, len(rgb), 3)) == varied, "Invalid RGB readback " + name)
 
 
+def check_profile(a, data, ref, original):
+    if data["profile"] != "mini":
+        require(data["profile"] == ref["profile"] == "core" and data["mods"] == ref["mods"] == 1, "Expected core")
+        return
+    from runpy import run_path
+    mini = run_path(str(Path(__file__).resolve().parents[2] / "stage.py"))["MINI"]
+    require(ref["profile"] == "mini" and data["mods"] == ref["mods"] == len(mini), "Expected mini")
+    require(original and ref["options"]["frTest"], "Mini requires original LWJGL and FR")
+    require(re.fullmatch(r"[a-f0-9]{64}", ref["hashes"].get("fr-linux.jar", "")), "Missing FR jar digest")
+    mods = {row[0]: row[1] for row in rows(a / "loaded-mods.tsv")}
+    require(set(mods) == mini, "Different mini mod set")
+    configured = data["hashes"]["configured"]
+    require(configured == ref["hashes"]["configured"], "Different staged mod settings")
+    for name in ("GRAPHICS_OPTIONS.ini", "data/config/LunaSettings.csv"):
+        key = mods["shaderLib"] + "/" + name
+        require(re.fullmatch(r"[a-f0-9]{64}", configured.get(key, "")), "Missing GraphicsLib configuration " + key)
+
+
 def compare(a, b, original=False):
     options = validate(a)
     data, ref = [json.loads((p / "run.json").read_text()) for p in (a, b)]
     other = ref["options"]
-    require(data["profile"] == ref["profile"] == "core" and data["mods"] == ref["mods"] == 1, "Expected core")
+    check_profile(a, data, ref, original)
     for key in ("mode", "scenario", "a", "b", "steps", "seed", "distance", "mapSize", "traceState",
                 "traceStreams", "traceRngSites", "noHudChecks", "deferArcs", "finalState"):
         require(options[key] == other[key], "Different option " + key)
+    require(options.get("traceRng", 0) == other.get("traceRng", 0), "Different RNG diagnostics")
     require(not options.get("nextSeeds"), "Expected one simulation")
     if original:
         # validate() also checked the byte audit, the VM library log and lack of stub counters.
@@ -122,13 +141,21 @@ def compare(a, b, original=False):
     print("Controls", {k: other[k] for k in ("split", "center", "frTest", "separateRender", "finalState")})
     reports = [summary(log, options["seed"]) for log in logs]
     require(reports[0][0] == reports[1][0], "Different RNG versions")
+    changed = []
     if options["traceRngSites"]:
         left, right = [sites(log, report[2]) for log, report in zip(logs, reports)]
         shared = left.keys() & right.keys()
         changed = sorted(k for k in shared if left[k] != right[k])
         print("Common RNG adapters", len(shared), "shared invocations", sum(len(left[k]) for k in shared))
         print("Headless only", sorted(left.keys() - shared), "native only", sorted(right.keys() - shared))
-        require(not changed, f"Changed RNG sites {changed}")
+        if data["profile"] == "core":
+            require(not changed, f"Changed RNG sites {changed}")
+        # A relocated call is still a mismatch. Show each changed sequence and
+        # complete the state comparison before rejecting a mini record.
+        for owner in changed:
+            print("Changed RNG sites in", owner)
+            print("  simulation", left[owner])
+            print("  native", right[owner])
     final = other["finalState"]
     require(other["traceStreams"] == other["traceState"] == (not final), "Ambiguous record format")
     fields, streams = {}, {}
@@ -145,6 +172,10 @@ def compare(a, b, original=False):
     if fields or streams:
         print("First differences by field", fields)
         print("First differences by stream", streams)
+    if changed:
+        print("Compared", 1 if final else options["steps"] + 1, "state projections", flush=True)
+        raise ValueError(f"Changed RNG sites {changed}")
+    if fields or streams:
         return 1
     print("Final state identical" if final else f"{options['steps'] + 1} state and RNG projections identical")
     return 0

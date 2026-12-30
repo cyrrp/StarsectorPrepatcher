@@ -1,6 +1,6 @@
 """Run RC10's real CombatState.traverse in an isolated software GL context.
 
-Use run.py --profile core for the headless side and match.py to compare.
+Use the same profile in run.py. Mini needs --no-stubs and match.py --original.
 Only this test launcher mounts graphics libraries and starts Xvfb.
 """
 from pathlib import Path
@@ -39,7 +39,7 @@ def run(opt):
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as folder:
         root = Path(folder)
-        work, mounts, hashes, mods = prepare(game, root, "core")
+        work, mounts, hashes, mods = prepare(game, root, opt.profile)
         for file in HERE.glob("*.java"):
             shutil.copyfile(file, root / "src" / file.name)
         launcher(root / "jvm.sh", opt.fr)
@@ -56,7 +56,7 @@ def run(opt):
             hashes["fr-linux.jar"] = digest(core / "fr-linux.jar")
             cp = core / "cp"
             cp.write_text("fr-linux.jar:" + cp.read_text())
-        cmd = sandbox(work, mounts, "core")
+        cmd = sandbox(work, mounts, opt.profile)
         if cmd[-2:] != ["/bin/bash", "/lab/jvm.sh"]:
             raise RuntimeError("Unknown stage command")
         cmd[-2:-2] = [
@@ -70,11 +70,13 @@ def run(opt):
                      mapSize=8000, a=opt.a, b=opt.b, traceStreams=not opt.final_state, traceState=not opt.final_state,
                      finalState=opt.final_state, frTest=opt.fr, split=opt.split, center=opt.center,
                      traceRngSites=opt.trace_rng_sites, separateRender=opt.jitter, noHudChecks=True, deferArcs=False)
+        if opt.trace_rng:
+            props["traceRng"] = opt.trace_rng
         files = [p for tree in ("src", "headless") for p in (root / tree).rglob("*") if p.is_file()]
         hashes["source"] = {str(f.relative_to(root)): digest(f) for f in sorted(files)}
         hashes["source"]["jvm.sh"] = digest(root / "jvm.sh")
         hashes["source"]["tests/native/reference.py"] = digest(Path(__file__))
-        record = dict(profile="core", mods=len(mods), options=props, hashes=hashes)
+        record = dict(profile=opt.profile, mods=len(mods), options=props, hashes=hashes)
         (out / "run.json").write_text(json.dumps(record, indent=2) + "\n")
         flags = [f"-D{k}={str(v).lower() if isinstance(v, bool) else v}" for k, v in props.items()]
         with (out / "build.log").open("w") as log:
@@ -93,12 +95,14 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, required=True, help="New directory outside the installation")
+    cli.add_argument("--profile", choices=("core", "mini"), default="core")
     cli.add_argument("--steps", type=int, default=360)
     cli.add_argument("--seed", type=int, default=42)
     cli.add_argument("--distance", type=int, default=600)
     cli.add_argument("--a", default="lasher_Standard")
     cli.add_argument("--b", default="hammerhead_Balanced")
     cli.add_argument("--fr", action=argparse.BooleanOptionalAction, default=True)
+    cli.add_argument("--trace-rng", type=int, default=0, metavar="N", help="same RNG diagnostics as run.py")
     cli.add_argument("--trace-rng-sites", action="store_true")
     cli.add_argument("--final-state", action="store_true", help="No state or RNG observations between steps")
     cli.add_argument("--split", action="store_true", help="Isolate starfield RNG after deployment")
@@ -109,4 +113,8 @@ if __name__ == "__main__":
     args.out = args.out.expanduser().resolve()
     if not 2 <= args.steps <= 2000 or args.distance <= 0 or args.out.is_relative_to(args.game):
         cli.error("Use a new directory outside the game, positive distance and 2..2000 steps")
+    if not 0 <= args.trace_rng <= args.steps or args.trace_rng and args.final_state:
+        cli.error("--trace-rng requires a per-step trace and a value in [0, steps]")
+    if args.profile == "mini" and not args.fr:
+        cli.error("--profile mini requires Faster Rendering")
     run(args)
