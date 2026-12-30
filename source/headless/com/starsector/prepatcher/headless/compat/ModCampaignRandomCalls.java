@@ -683,13 +683,23 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       boolean selected = threat || (target == null ? known : target.contains(signature));
       boolean listener = economy
           && (signature.equals("reportEconomyMonthEnd()V") || signature.equals("reportEconomyTick(I)V"));
-      if (method.equals("<clinit>") || !selected && !listener || routed(body)
-          || listener && body.elementStream().anyMatch(ModCampaignRandomCalls::hasExplicitSeedOrState)
+      boolean managed = listener && body.elementStream().anyMatch(ModCampaignRandomCalls::hasExplicitSeedOrState);
+      if (method.equals("<clinit>") || !selected && (!listener || managed) || routed(body)
           || (name.equals(FOG) || name.equals(YARDS)) && !defaultFieldSource(name, body)) {
         mb.with(element);
         return;
       }
       String key = name + "." + signature;
+      if (managed) {
+        // Keep the mod's Random objects intact, including a no-arg constructor followed by setSeed.
+        // Existing package rules still own unrelated Math.random() and Collections.shuffle(list).
+        mb.transformCode(body, (b, e) -> {
+          if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC && route(b, name, method, key, i))
+            changed[0] = true;
+          else b.with(e);
+        });
+        return;
+      }
       if (!selected) {
         // Outside a known route the listener interface selects only Random().
         mb.transformCode(body, (b, e) -> {

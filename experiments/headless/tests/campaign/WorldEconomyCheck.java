@@ -26,12 +26,14 @@ public final class WorldEconomyCheck extends ClassLoader {
   public static class Mixed implements EconomyTickListener {
     public long result;
     public void reportEconomyTick(int tick) {
-      result = new Random().nextLong() + new Random(tick).nextLong();
+      var explicit = new Random(tick);
+      result = explicit.nextLong() ^ (tick == 0 ? new Random().nextLong() : Double.doubleToRawLongBits(Math.random()));
     }
     public void reportEconomyMonthEnd() {
       var random = new Random();
       random.setSeed(42);
       result = random.nextLong();
+      Math.random();
     }
   }
 
@@ -121,6 +123,31 @@ public final class WorldEconomyCheck extends ClassLoader {
     if (run(listener, 23) != a || run(listener, 24) == a) throw new AssertionError("simulation seed");
   }
 
+  private void mixed() throws Exception {
+    var code = packaged(Mixed.class);
+    if (code == null || !ClassFile.of().verify(code).isEmpty()) throw new AssertionError("Missing mixed draws");
+    var listener = (EconomyTickListener) defineClass(null, code, 0, code.length).getConstructor().newInstance();
+    var result = listener.getClass().getField("result");
+    long expected = 0;
+    for (int pass = 0; pass < 2; pass++) {
+      CampaignRandom.start(23);
+      try {
+        CampaignRandom.enterSimulation();
+        listener.reportEconomyTick(0);
+        if (CampaignRandom.draws() != 0) throw new AssertionError("Seeded callback constructor");
+        listener.reportEconomyTick(17);
+        if (CampaignRandom.draws() != 2) throw new AssertionError("Independent draw");
+        if (pass == 0) expected = result.getLong(listener);
+        else if (result.getLong(listener) != expected) throw new AssertionError("Mixed replay");
+        listener.reportEconomyMonthEnd();
+        if (result.getLong(listener) != new Random(42).nextLong() || CampaignRandom.draws() != 4)
+          throw new AssertionError("Explicit reset and independent draw");
+      } finally {
+        CampaignRandom.finish(null);
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     var loader = new WorldEconomyCheck();
     loader.transform("second_in_command/scripts/ExecutiveOfficerCommAdder", "reportEconomyMonthEnd()V", 4);
@@ -128,6 +155,6 @@ public final class WorldEconomyCheck extends ClassLoader {
     loader.transform(Unrelated.class.getName(), null, 0);
     loader.replay(loader.transform(Listener.class.getName(), "reportEconomyTick(I)V", 1));
     loader.replay(loader.packaged(Listener.class));
-    if (loader.packaged(Mixed.class) != null) throw new AssertionError("Mixed explicit seeds");
+    loader.mixed();
   }
 }
