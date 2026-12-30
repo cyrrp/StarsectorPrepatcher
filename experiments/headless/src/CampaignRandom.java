@@ -1,6 +1,7 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.constant.ClassDesc;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,10 +17,8 @@ public final class CampaignRandom extends com.starsector.prepatcher.headless.com
   private long uidGapStart = -1;
   private Map<String, Integer> uidGapSites;
 
-  static void register(Instrumentation instrumentation) {
-    // The JVM orders transformer groups across agents, not by the time of this call. Let
-    // Prepatcher replace the existing seeded terrain sites before we route implicit seeds.
-    if (Boolean.getBoolean("worldStreams")) instrumentation.addTransformer(CampaignRandomCalls.INSTANCE, true);
+  static ClassDesc register(Instrumentation inst) {
+    return Boolean.getBoolean("worldStreams") ? CampaignRandomCalls.INSTANCE.register(inst) : null;
   }
 
   private CampaignRandom(long seed) {

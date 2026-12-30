@@ -7,6 +7,7 @@ import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
 import java.io.IOException;
 import java.security.ProtectionDomain;
 import java.util.List;
@@ -51,6 +52,12 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     if (campaign != null || !owner.isClassOrInterface()) throw new IllegalArgumentException("Expected one campaign owner");
     var descriptor = owner.descriptorString();
     campaign = descriptor.substring(1, descriptor.length() - 1);
+  }
+
+  /** In encounters join the preceding campaign transformer in the retransform-capable group. */
+  public final void register(Instrumentation inst, ClassDesc campaignOwner) {
+    if (campaignOwner != null) afterCampaign(campaignOwner);
+    inst.addTransformer(this, campaign != null);
   }
 
   /** Call after transformer registration and before loading scripts. */

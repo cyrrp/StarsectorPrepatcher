@@ -2,6 +2,7 @@ import com.starsector.prepatcher.headless.compat.ModRandom;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.util.IntervalUtil;
+import java.lang.constant.ClassDesc;
 import java.lang.instrument.Instrumentation;
 import java.util.List;
 import java.util.UUID;
@@ -28,8 +29,11 @@ public final class SimulationRandom extends ModRandom {
   }
 
   public static void register(Instrumentation inst) {
-    // In encounters instrument RNG and arc geometry together after CampaignRandom.
-    inst.addTransformer(SimulationRandomCalls.INSTANCE, ENCOUNTER);
+    register(inst, null);
+  }
+
+  static void register(Instrumentation inst, ClassDesc campaignOwner) {
+    SimulationRandomCalls.INSTANCE.register(inst, campaignOwner);
   }
 
   /** Called once with the ordered ScriptStore JARs, before loading their classes. */

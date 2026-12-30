@@ -20,7 +20,6 @@ final class SimulationRandomCalls extends ModRandomCalls {
 
   SimulationRandomCalls() {
     super(HERE);
-    if (SimulationRandom.ENCOUNTER) afterCampaign(ClassDesc.of("CampaignRandom"));
   }
 
   private static MethodTypeDesc sig(String desc) {

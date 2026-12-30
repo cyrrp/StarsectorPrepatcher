@@ -6,6 +6,7 @@ import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 
 /** RC10 campaign sources. Explicit seeds and passed generators retain their original semantics. */
@@ -22,6 +23,12 @@ public class CampaignRandomCalls implements ClassFileTransformer {
 
   public CampaignRandomCalls(ClassDesc owner) {
     runtime = java.util.Objects.requireNonNull(owner);
+  }
+
+  /** Run after Prepatcher's seeded terrain edits. Return the runtime used at shared encounter sites. */
+  public final ClassDesc register(Instrumentation inst) {
+    inst.addTransformer(this, true);
+    return runtime;
   }
 
   public final void check() {

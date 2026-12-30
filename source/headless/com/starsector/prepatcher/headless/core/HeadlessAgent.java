@@ -137,16 +137,14 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (calls != null || worldCalls != null) throw new IllegalStateException("Headless resources already started");
     if (campaignMode != (world != null)) throw new IllegalStateException("Wrong headless campaign option");
     if (!campaignMode || encounters) DebrisEvents.register(instrumentation, events);
+    ClassDesc owner = null;
     if (campaignMode) {
-      // Prepatcher selects seeded terrain paths first. Route only the remaining implicit choices.
       worldCalls = profile.worldCalls(world.getClass().describeConstable().orElseThrow());
-      instrumentation.addTransformer(worldCalls, true);
+      owner = worldCalls.register(instrumentation);
     }
     if (!campaignMode || encounters) {
       calls = profile.calls();
-      // The battle must see the campaign's replacements at sites shared by both modes.
-      if (encounters) calls.afterCampaign(world.getClass().describeConstable().orElseThrow());
-      instrumentation.addTransformer(calls, encounters);
+      calls.register(instrumentation, owner);
     }
     // See the current class after Prepatcher. No class in LWJGL itself is replaced.
     instrumentation.addTransformer(

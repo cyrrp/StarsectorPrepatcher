@@ -93,12 +93,9 @@ public class Boot {
       System.out.printf("[Probe] java=%s cpus=%d PP=%s route=%s%n", Runtime.version(),
           Runtime.getRuntime().availableProcessors(), System.getProperty("starsector.prepatcher.version"), route);
       DebrisEvents.register(Backend.inst);
-      if (scenario.equals("campaign")) {
-        CampaignRandom.register(Backend.inst);
-      }
-      if (!scenario.equals("campaign") || Boolean.getBoolean("encounter")) {
-        SimulationRandom.register(Backend.inst);
-      }
+      boolean campaign = scenario.equals("campaign");
+      var owner = campaign ? CampaignRandom.register(Backend.inst) : null;
+      if (!campaign || Boolean.getBoolean("encounter")) SimulationRandom.register(Backend.inst, owner);
       // The JVM invokes the retransform-capable group after all ordinary transformers.
       if (Backend.NO_STUBS) Backend.inst.addTransformer(new InputPolling(Boolean.getBoolean("heldInput")), true);
       // Guard the final callback bodies, including wrappers introduced by Prepatcher.
