@@ -93,22 +93,27 @@ public final class WorldFleetCheck extends ClassLoader {
     }
   }
 
-  private void captain(String name) throws Exception {
+  private void captain(String name, boolean hasFleetFactory) throws Exception {
     var cf = ClassFile.of();
     // An explicitly seeded variant must stay outside the implicit factory rule.
     try (var source = getResourceAsStream(name + ".class")) {
       var rng = ClassDesc.of("java.util.Random");
+      var seeded = java.lang.constant.MethodTypeDesc.ofDescriptor("(J)V");
       var explicit = cf.transformClass(cf.parse(source.readAllBytes()),
-          ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString("createCaptain"), (b, e) -> {
+          ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString("createCaptain")
+              || m.methodName().equalsString("createFleet"), (b, e) -> {
             if (e instanceof java.lang.classfile.instruction.FieldInstruction f && f.name().equalsString("random"))
-              b.new_(rng).dup().ldc(91L).invokespecial(rng, "<init>",
-                  java.lang.constant.MethodTypeDesc.ofDescriptor("(J)V"));
+              b.new_(rng).dup().ldc(91L).invokespecial(rng, "<init>", seeded);
+            else if (e instanceof InvokeInstruction i && i.owner().asSymbol().equals(rng)
+                && i.name().equalsString("<init>") && i.type().equalsString("()V"))
+              b.ldc(91L).invokespecial(rng, "<init>", seeded);
             else b.with(e);
           }));
       if (!cf.verify(explicit).isEmpty() || CampaignRandomCalls.apply(this, name, explicit) != null)
         throw new AssertionError("explicit captain seed");
     }
-    var model = cf.parse(route(name, 0, 2, 0));
+    var model = cf.parse(route(name, 0, 2, hasFleetFactory ? 2 : 0));
+    if (hasFleetFactory) commanderSources(model);
     var out = cf.transformClass(model,
         ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString("createCaptain"), (b, e) -> {
           if (e instanceof InvokeInstruction i && i.name().equalsString("createOfficer"))
@@ -149,16 +154,9 @@ public final class WorldFleetCheck extends ClassLoader {
     System.out.println("PASS: " + name + " first candidate, retries, ten-retry limit and inactive source");
   }
 
-  static void check() throws Exception {
-    var loader = new WorldFleetCheck();
-    loader.checkDemeter();
-    loader.captain("org/magiclib/campaign/MagicCaptainBuilder");
-    loader.route("org/magiclib/bounty/intel/BountyBoardIntelPlugin", 5, 0, 0);
-    loader.captain("data/scripts/util/MagicCampaign");
-    loader.route("neon/tll/data/scripts/tll_system2", 2, 0, 0);
-    var magic = loader.route("org/magiclib/campaign/MagicFleetBuilder", 0, 0, 2);
+  private static void commanderSources(ClassModel magic) {
     var consumers = new ArrayList<String>();
-    for (var m : ClassFile.of().parse(magic).methods()) if (m.code().isPresent()) {
+    for (var m : magic.methods()) if (m.code().isPresent()) {
       boolean awaitingCall = false;
       for (var op : m.code().get()) if (op instanceof InvokeInstruction i) {
         if (awaitingCall) {
@@ -171,6 +169,16 @@ public final class WorldFleetCheck extends ClassLoader {
     }
     if (!consumers.equals(List.of("addCommanderAndOfficersV2", "addCommanderSkills")))
       throw new AssertionError(consumers);
+  }
+
+  static void check() throws Exception {
+    var loader = new WorldFleetCheck();
+    loader.checkDemeter();
+    loader.captain("org/magiclib/campaign/MagicCaptainBuilder", false);
+    loader.route("org/magiclib/bounty/intel/BountyBoardIntelPlugin", 5, 0, 0);
+    loader.captain("data/scripts/util/MagicCampaign", true);
+    loader.route("neon/tll/data/scripts/tll_system2", 2, 0, 0);
+    commanderSources(ClassFile.of().parse(loader.route("org/magiclib/campaign/MagicFleetBuilder", 0, 0, 2)));
     loader.route(CAPTAINS, 1, 1, 0);
     loader.route(ZEA + "fleets/SpawnElysianHeart", 1, 0, 0);
     loader.route(ZEA + "world/PrepareDarkDeeds", 2, 0, 1);

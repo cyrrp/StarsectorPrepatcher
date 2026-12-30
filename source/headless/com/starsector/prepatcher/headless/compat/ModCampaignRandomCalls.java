@@ -46,8 +46,9 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
   private static final String YARDS = "indevo/industries/salvageyards/industry/SalvageYards";
   private static final String PETS = "indevo/industries/petshop/PetLongevity";
   private static final String VAULTS = "data/kaysaar/aotd/vok/plugins/AoTDDataInserter";
+  private static final String MAGIC_CAMPAIGN = "data/scripts/util/MagicCampaign";
   private static final Set<String> MAGIC_CAPTAINS =
-      Set.of("org/magiclib/campaign/MagicCaptainBuilder", "data/scripts/util/MagicCampaign");
+      Set.of("org/magiclib/campaign/MagicCaptainBuilder", MAGIC_CAMPAIGN);
   private static final String FREEHOLD = "TM_EF/modname/FreeholdBaseSpawner";
   private static final String STARPOCALYPSE = "starpocalypse/helper/CargoUtils";
   private static final String EXECUTIVES = "second_in_command/scripts/ExecutiveOfficerSalvageSpecialGenerator";
@@ -447,8 +448,9 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       methods.put(method + desc, m);
       boolean captain = MAGIC_CAPTAINS.contains(owner) && method.equals("createCaptain")
           && m.methodTypeSymbol().parameterCount() == 14 && desc.endsWith(")" + PERSON);
-      boolean commander = owner.equals("org/magiclib/campaign/MagicFleetBuilder") && method.equals("createFleet")
-          && m.methodTypeSymbol().parameterCount() == 21 && desc.endsWith(")" + FLEET);
+      boolean commander = method.equals("createFleet") && desc.endsWith(")" + FLEET)
+          && (owner.equals("org/magiclib/campaign/MagicFleetBuilder") && m.methodTypeSymbol().parameterCount() == 21
+              || owner.equals(MAGIC_CAMPAIGN) && m.methodTypeSymbol().parameterCount() == 19);
       // The abyss manager delegates cell claims and the distribution of
       // lightsources and wrecks to the biome implementations.
       boolean biome = owner.startsWith(DEPTHS + "biomes/")
