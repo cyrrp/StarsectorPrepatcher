@@ -258,7 +258,7 @@ def instances(snapshot, legacy=False, *, atlas=None, camera=(0, 0, 3000)):
                 overlays.extend(legacy_splinter(x, y, facing, mark) for mark in splinters.get(key, ()))
         else:
             length = 20 if tag == "MISSILE" else 10
-            yield sprite(x, y, length, length / 4, facing, (*rgb, 1))
+            yield sprite(x, y, length, length / 4, facing, (*rgb, 1), 7 if tag == "MISSILE" else 0)
     for age, event in effects:
         if event is magic or event is trails:
             continue

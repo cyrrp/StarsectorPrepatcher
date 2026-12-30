@@ -2,7 +2,7 @@
 layout(location=0) in vec4 rect;        // world x,y and full width,height
 layout(location=1) in vec4 orientation; // cos,sin, control sprite, shield arc in radians
 layout(location=2) in vec4 color;
-layout(push_constant) uniform View { vec2 center; vec2 scale; } camera;
+layout(push_constant) uniform View { vec2 center; vec2 scale; float pixel; } camera;
 layout(location=0) out vec2 local;
 layout(location=1) flat out vec2 style;
 layout(location=2) flat out vec4 tint;
@@ -18,7 +18,9 @@ void main() {
     local = corners[gl_VertexIndex];
     vec2 axis = orientation.xy;
     style = orientation.zw;
-    vec2 world = rect.xy + mat2(axis, vec2(-axis.y,axis.x)) * (0.5 * local * rect.zw);
+    // A missile is a directional symbol. Keep it legible at fleet scale.
+    vec2 size = orientation.z == 7.0 ? max(rect.zw, camera.pixel * vec2(7.0, 4.0)) : rect.zw;
+    vec2 world = rect.xy + mat2(axis, vec2(-axis.y,axis.x)) * (0.5 * local * size);
     if (orientation.z == 6.0) {
         // A contrail strip has world endpoints in rect and two full widths in orientation.xy.
         vec2 d = rect.zw - rect.xy;

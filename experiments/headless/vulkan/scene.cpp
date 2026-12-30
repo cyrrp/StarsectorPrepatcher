@@ -40,6 +40,7 @@ static void check(VkResult r) {
 #endif
 
 struct Scene {
+    struct Camera { float x, y, scaleX, scaleY, pixel; };
     VkFormat outputFormat = rgbaFormat;
 #ifdef VK_USE_PLATFORM_XCB_KHR
     std::optional<Window> window;
@@ -238,7 +239,11 @@ struct Scene {
         auto limit = props.limits.maxImageDimension2D;
         if (source) {
             atlasSize.depth = 1;
-            views.repack(source->index(true), std::min(limit,16384u), atlasSize.width, atlasSize.height);
+            // On-demand publication starts with an empty index. The first visible IDs
+            // are already committed together before the first snapshot we open.
+            auto initial = source->index(true);
+            if (initial.empty()) initial = source->index(false);
+            views.repack(std::move(initial), std::min(limit,16384u), atlasSize.width, atlasSize.height);
         } else {
             uint32_t id = word();
             atlasSize = {word(), word(), 1};
@@ -315,7 +320,9 @@ struct Scene {
         auto limit = std::min(16384u, props.limits.maxImageDimension2D);
         // The 1x1 image for an empty capture is a placeholder, not a row.
         if (views.emptyAtlas()) cursorY = 0;
-        auto wide = views.emptyAtlas() ? w : std::max({atlasSize.width, std::min(1024u, limit), std::bit_ceil(w)});
+        // Grow a partially filled row only as needed up to the usual shelf width.
+        auto shelf = std::min({1024u, limit, std::bit_ceil(cursorX + w)});
+        auto wide = views.emptyAtlas() ? w : std::max({atlasSize.width, shelf, std::bit_ceil(w)});
         if (cursorX + w > wide) {
             cursorY += rowHeight;
             cursorX = rowHeight = 0;
@@ -448,7 +455,7 @@ struct Scene {
     void graphics(std::filesystem::path dir) {
         shader(dir / (atlas ? "atlas.vert.spv" : "scene.vert.spv"), vert);
         shader(dir / (atlas ? "atlas.frag.spv" : "scene.frag.spv"), frag);
-        VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, 16};
+        VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Camera)};
         VkPipelineLayoutCreateInfo lc{.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .setLayoutCount=atlas ? 1u : 0u, .pSetLayouts=&bindings,
             .pushConstantRangeCount=1, .pPushConstantRanges=&camera};
@@ -553,8 +560,8 @@ struct Scene {
         if (atlas) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &instances, &offset);
-        const float camera[] = {x, y, 2 * height / (span * width), -2 / span};
-        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(camera), camera);
+        Camera camera{x, y, 2 * height / (span * width), -2 / span, span / height};
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(camera), &camera);
         for (auto run : runs) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, run.additive ? additive : pipeline);
             vkCmdDraw(cmd, 6, run.count, 0, run.first);

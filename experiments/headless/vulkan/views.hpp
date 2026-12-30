@@ -580,7 +580,7 @@ public:
             if (s.missile > 1 || s.pad) throw std::runtime_error("Invalid HLV1 shot");
             validate({s.facing});
             float length = s.missile ? 20 : 10;
-            sprite(s.x,s.y,length,length/4,s.facing*radians,team(s.owner),1);
+            sprite(s.x,s.y,length,length/4,s.facing*radians,team(s.owner),1,s.missile ? 7 : 0);
         }
         for (size_t i = beams; i < body.size(); i += sizeof(Beam)) {
             auto b = at<Beam>(i);

@@ -32,6 +32,13 @@ void main() {
         if (abs(x) < 0.22) pixel.rgb = vec3(1);
     } else if (kind == 4) {
         if (abs(x) + y > 1.0) discard;
+    } else if (kind == 7) {
+        // The nose points along the reported facing, even during sideways travel.
+        float side = 0.53 + 0.44 * smoothstep(0.35, 0.85, -x);
+        float edge = min(min(side - y, 0.8 * (1.0 - x) - y), x + 0.67 + 0.32 * y);
+        float aa = max(0.5 * fwidth(edge), 0.0001);
+        pixel.a *= smoothstep(-aa, aa, edge);
+        pixel.rgb = mix(tint.rgb, vec3(1), smoothstep(0.15, 0.42, x));
     } else if (kind == 6) {
         float left = mod(tint.a, 256.0), right = floor(tint.a / 256.0);
         float u = 0.5 * (x + 1.0);
