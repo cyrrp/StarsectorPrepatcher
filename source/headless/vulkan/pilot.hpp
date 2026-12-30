@@ -41,6 +41,7 @@ struct Pilot {
     size_t have{};
     std::vector<char> payload;
     std::vector<std::byte> hudData, layerBytes;
+    size_t hudBytes{};
     std::vector<PilotHUD::Line> lines;
     std::vector<Views::OverlaySprite> sprites;
     float mapInput[4]{};
@@ -68,10 +69,11 @@ struct Pilot {
         auto events=std::as_bytes(std::span{&f,1}).first(used);
         if (!input.stock || hudData.empty()) scene.layer->frame(events,fitting);
         else {
-            layerBytes.resize(used+hudData.size()+(state.tactical ? sizeof mapInput : 0));
+            auto n=state.tactical ? hudBytes : hudData.size();
+            layerBytes.resize(used+n+(state.tactical ? sizeof mapInput : 0));
             std::memcpy(layerBytes.data(),events.data(),used);
-            std::memcpy(layerBytes.data()+used,hudData.data(),hudData.size());
-            if (state.tactical) std::memcpy(layerBytes.data()+used+hudData.size(),mapInput,sizeof mapInput);
+            std::memcpy(layerBytes.data()+used,hudData.data(),n);
+            if (state.tactical) std::memcpy(layerBytes.data()+used+n,mapInput,sizeof mapInput);
             // Both stock panes construct RC10 widgets on their first request.
             bool& shown = state.tactical ? mapShown : cockpitShown;
             scene.layer->frame(layerBytes,!state.help && !std::exchange(shown,true));
@@ -225,10 +227,19 @@ struct Pilot {
             auto size=src.get<uint32_t>();
             if (!size || size>60*1024-8 || size>src.remaining)
                 throw std::runtime_error("Invalid HUD1 length");
-            hudData.resize(size+8);
-            std::memcpy(hudData.data(),start,hudData.size());
+            hudBytes=size+8;
             src.data+=size;
             src.remaining-=size;
+            if (src.startsWith("RPL1")) {
+                src.get<uint32_t>();
+                auto bytes=src.get<uint32_t>();
+                if (!bytes || bytes%64 || bytes>40*64 || bytes>src.remaining)
+                    throw std::runtime_error("Invalid RPL1 length");
+                src.data+=bytes;
+                src.remaining-=bytes;
+            }
+            hudData.resize(src.data-start);
+            std::memcpy(hudData.data(),start,hudData.size());
         });
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
         views.shieldImages([this](uint32_t id) { mipImage(id); });

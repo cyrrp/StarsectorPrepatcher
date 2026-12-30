@@ -12,6 +12,7 @@ import com.fs.starfarer.combat.systems.Q;
 import com.fs.starfarer.combat.systems.WeaponGroup;
 import com.fs.starfarer.renderers.P;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
+import com.starsector.prepatcher.headless.core.HudCommands.Ripple;
 import java.awt.Color;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -19,6 +20,7 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.List;
 import org.lwjgl.util.vector.Vector2f;
@@ -39,10 +41,13 @@ final class HudSnapshot {
     }
   }
 
-  private final ByteBuffer b = ByteBuffer.allocate(60 * 1024).order(ByteOrder.LITTLE_ENDIAN);
+  private static final int PANEL = 60 * 1024, RINGS = 40;
+  private final ByteBuffer b = ByteBuffer.allocate(PANEL + 8 + RINGS * 64).order(ByteOrder.LITTLE_ENDIAN);
+  private record Wave(float start, Ripple r) {}
+  private final ArrayDeque<Wave> waves = new ArrayDeque<>();
 
-  byte[] capture(float elapsed, ShipAPI pilot, ShipAPI enemy, int target) {
-    b.clear().putInt(0x31445548).putInt(0).putFloat(elapsed);
+  byte[] capture(float elapsed, ShipAPI pilot, ShipAPI enemy, int target, List<Ripple> arrivals) {
+    b.clear().limit(PANEL).putInt(0x31445548).putInt(0).putFloat(elapsed);
     var player = (Ship) pilot;
     // A wreck may split into smaller armor grids and lose its weapon groups in place.
     boolean controlled = player.isAlive();
@@ -65,7 +70,29 @@ final class HudSnapshot {
     }
     labels();
     b.putInt(4, b.position() - 8);
+    if (!waves.isEmpty() || !arrivals.isEmpty()) ripples(elapsed, arrivals);
     return Arrays.copyOf(b.array(), b.position());
+  }
+
+  // Repeat a complete list across dropped frames, including the 150 ms interpolation interval.
+  private void ripples(float elapsed, List<Ripple> arrivals) {
+    waves.removeIf(w -> {
+      float age = elapsed - w.start - .15f;
+      return w.r.frame() + age * w.r.rate() >= 60 || w.r.power() + age * w.r.slope() <= 0;
+    });
+    for (var r : arrivals) {
+      if (waves.size() == RINGS) waves.removeFirst();
+      waves.addLast(new Wave(elapsed, r));
+    }
+    if (waves.isEmpty()) return;
+    b.limit(b.capacity()).putInt(0x314c5052).putInt(waves.size() * 64);
+    for (var w : waves) {
+      var r = w.r;
+      b.putFloat(w.start).putFloat(r.x()).putFloat(r.y()).putFloat(r.vx()).putFloat(r.vy())
+          .putFloat(r.size()).putFloat(r.growth()).putFloat(r.limit()).putFloat(r.power()).putFloat(r.slope())
+          .putFloat(r.frame()).putFloat(r.rate()).putFloat(r.arcStart()).putFloat(r.arcEnd())
+          .putFloat(r.attenuation()).putInt(r.flipped() ? 1 : 0);
+    }
   }
 
   private static VarHandle read(Class<?> type, String field) {

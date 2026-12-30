@@ -12,6 +12,7 @@ import java.util.function.BiConsumer;
 
 /** Entry point of the all JAR when used as a standalone agent. */
 public class ModAgent extends HeadlessAgent.Profile {
+  private boolean ripples;
   private boolean efStation;
   private boolean patchlibClasses;
   protected boolean combat = true, series = true, omitHud = true;
@@ -26,6 +27,10 @@ public class ModAgent extends HeadlessAgent.Profile {
 
   @Override
   protected boolean option(String value) {
+    if (value.equals("ripples")) {
+      ripples = true;
+      return true;
+    }
     if (value.equals("patchlib-classes")) {
       if (System.getProperty("patchlib.bytebuddy.processor") != null)
         throw new IllegalArgumentException("PatchLib processor already specified");
@@ -106,6 +111,7 @@ public class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected final byte[] adapt(ClassLoader loader, String name, byte[] input) {
     if (name == null) return null;
+    if (ripples && name.equals(RippleCapture.TARGET)) return RippleCapture.apply(input);
     if (patchlibClasses && name.startsWith("patchlib/bytebuddy/utility/AsmClass"))
       return PatchLibClassFiles.apply(loader, name, input);
     if (efStation && CampaignEuropa.TARGET.equals(name)) return CampaignEuropa.apply(loader, input);

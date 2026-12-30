@@ -1,5 +1,5 @@
 #pragma once
-#include "gl_overlay.hpp"
+#include "gl_warp.hpp"
 #include <atomic>
 #include <cstdint>
 #include <thread>
@@ -17,7 +17,14 @@ namespace glbridge {
 // One local mapping shared by the Vulkan process and the LWJGL display JVM.
 // Reuse the slot only after its reply. The receiver can use a different physical GPU.
 class MappedLayer final : public Overlay {
-    static constexpr size_t header=64, limit=65536, pixels=1024*640*4, bytes=header+limit+pixels;
+    static constexpr size_t header=64, limit=65536, pixels=1024*640*4, baseBytes=header+limit+pixels;
+    size_t bytes{};
+    WarpPass field;
+    bool layoutSize(int64_t length) {
+        if (length!=baseBytes && length!=baseBytes+pixels) return false;
+        bytes=size_t(length);
+        return true;
+    }
     std::byte* slot{};
     int32_t sequence{};
     bool loading{};
@@ -92,7 +99,7 @@ public:
                               nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if (file==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open panel mapping");
         LARGE_INTEGER size{};
-        auto mapping=GetFileSizeEx(file,&size) && size.QuadPart==bytes ?
+        auto mapping=GetFileSizeEx(file,&size) && layoutSize(size.QuadPart) ?
                 CreateFileMappingW(file,nullptr,PAGE_READWRITE,0,0,nullptr) : nullptr;
         CloseHandle(file);
         if (!mapping) throw std::runtime_error("Invalid panel mapping");
@@ -103,7 +110,7 @@ public:
         int fd=::open(path,O_RDWR|O_CLOEXEC);
         if (fd<0) throw std::runtime_error("Cannot open panel mapping");
         struct stat st{};
-        void* addr= fstat(fd,&st)==0 && st.st_size==bytes ?
+        void* addr= fstat(fd,&st)==0 && layoutSize(st.st_size) ?
             mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0) : MAP_FAILED;
         ::close(fd);
         if (addr!=MAP_FAILED) slot=static_cast<std::byte*>(addr);
@@ -147,13 +154,24 @@ public:
         scene.buffer(stage,upload,pixels,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         checkVk(vkMapMemory(dev,upload,0,VK_WHOLE_SIZE,0,&cpu));
     }
-    void draw(VkQueue,VkCommandPool,VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) override {
+    template<class Scene,class Path>
+    void effects(Scene& scene,const Path& dir,VkGraphicsPipelineCreateInfo info) {
+        if (bytes>baseBytes) field.open(scene,dir,info);
+    }
+    bool receive() {
         mask=0;
-        if (!exchange()) {
-            std::cerr << "Panel stopped responding at frame " << sequence << '\n';
-            disconnect();
-            return;
-        }
+        if (exchange()) return true;
+        std::cerr << "Panel stopped responding at frame " << sequence << '\n';
+        disconnect();
+        return false;
+    }
+    bool distort(VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) {
+        if (bytes==baseBytes) return false;
+        float scale;
+        std::memcpy(&scale,slot+44,4);
+        return field.draw(cmd,source,rendering,scale,{slot+baseBytes,pixels});
+    }
+    void draw(VkQueue,VkCommandPool,VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) override {
         constexpr auto ignored=VK_QUEUE_FAMILY_IGNORED;
         constexpr auto from=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         constexpr auto color=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -180,6 +198,7 @@ public:
     void sync(VkSubmitInfo&) override {}
     void close() override {
         disconnect();
+        field.close();
         if (!dev) return;
         if (cpu) vkUnmapMemory(dev,upload);
         vkDestroyBuffer(dev,stage,nullptr);

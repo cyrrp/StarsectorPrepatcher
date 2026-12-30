@@ -38,7 +38,7 @@ def command(game, binary, device):
     """, "--", str(device)]
 
 
-def panels(game, root, mode, variants, legacy=False):
+def panels(game, root, mode, variants, legacy=False, graphics=None):
     """Run the same LWJGL 2 widgets as on Windows, isolated from the user's X server."""
     work, mounts, _ = launch.prepare(game, root, "core")
     deps = launch.select_mods(game / "mods", "core", ["MagicLib", "lw_lazylib"])
@@ -47,6 +47,9 @@ def panels(game, root, mode, variants, legacy=False):
                (deps["MagicLib"] / "jars/MagicLib.jar", "/MagicLib.jar"),
                (deps["lw_lazylib"] / "jars/internal/Kotlin-Runtime.jar", "/Kotlin.jar"),
                (Path("/etc/X11"), "/etc/X11")]
+    if graphics:
+        mounts += [(graphics / path, "/graphicslib/" + path) for path in
+                   ("jars/Graphics.jar", "data/shaders/distortion", "graphics/shaders/distortions/smallripple")]
     cmd = launch.sandbox(work, mounts, "core", launcher="/lab/ui/panel.sh")
     cmd[-2:-2] = ["--setenv", "SSP_LEGACY_HUD", "1" if legacy else "0",
                   "--dir", "/tmp/.X11-unix", "--setenv", "LIBGL_ALWAYS_SOFTWARE", "1",
@@ -56,5 +59,5 @@ def panels(game, root, mode, variants, legacy=False):
                   "xvfb-run", "-a", "-e", "/dev/stderr", "-s", "-screen 0 1280x1024x24 +extension GLX -nolisten tcp"]
     file = work / "panel.bin"
     with file.open("xb") as slot:
-        slot.truncate(64 + 65536 + 1024 * 640 * 4)
+        slot.truncate(64 + 65536 + 1024 * 640 * 4 * (2 if graphics else 1))
     return file, [*cmd, mode, *variants]

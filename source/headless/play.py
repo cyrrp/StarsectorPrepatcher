@@ -86,7 +86,7 @@ def host(opt, folder, exe):
     endpoint = out / "play.sock"
     log = destination / "host.log"
     print(f"Loading {opt.player} and {opt.enemy} ({opt.profile})", flush=True)
-    work, mounts, _ = launch.prepare(game, folder, opt.profile, extra=opt.with_mod)
+    work, mounts, selected = launch.prepare(game, folder, opt.profile, extra=opt.with_mod)
     options = ["indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs"]
     argv = [str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower(), "compact"]
     panels = None
@@ -94,7 +94,12 @@ def host(opt, folder, exe):
         from legacy.host import panels as panel_host
         mode = "--refit" if opt.refit else "--hud"
         variants = () if opt.refit else (opt.player, opt.enemy)
-        mapping, gl = panel_host(game, folder / "ui", mode, variants, opt.legacy)
+        if opt.ripples:
+            if "shaderLib" not in selected:
+                raise ValueError("--ripples needs GraphicsLib in the battle profile")
+            options.append("ripples")
+        mapping, gl = panel_host(game, folder / "ui", mode, variants, opt.legacy,
+                                 selected["shaderLib"] if opt.ripples else None)
         panels = mode, mapping
         argv.extend(["--local-ui", mode])
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
@@ -154,6 +159,7 @@ def main():
     adapter.add_argument("--hud", action="store_true", help="Draw the installed RC10 pilot and target panels")
     adapter.add_argument("--refit", action="store_true", help="Open the installed ship selection and refit UI, then fly with --hud")
     parser.add_argument("--legacy", action="store_true", help="Run the optional GL layer using the local game")
+    parser.add_argument("--ripples", action="store_true", help="Render finite GraphicsLib ripples under the stock panels")
     parser.add_argument("--egl-device", type=int, default=0, help="Legacy layer EGL device index")
     parser.add_argument("--library", type=Path, help="Reuse a matching headless agent JAR")
     parser.add_argument("--profile", choices=["core", "mini", "pack"], default="mini")
@@ -165,6 +171,8 @@ def main():
     parser.add_argument("--out", type=Path, help="Keep a local session in a new directory")
     parser.add_argument("--record", action="store_true", help="Log each applied pilot input and the resulting state")
     opt = parser.parse_args()
+    if opt.ripples and not (opt.hud or opt.refit):
+        parser.error("--ripples requires --hud or --refit")
     if (opt.refit or opt.hud) and (opt.serve or opt.join):
         parser.error("--refit and --hud use a local game and Vulkan window")
     if opt.join:

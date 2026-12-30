@@ -27,7 +27,7 @@ public final class WindowsHost {
   private String profile = "core", player = "hammerhead_Balanced", enemy = "lasher_Standard";
   private long seed = 42;
   private float distance = 880;
-  private boolean record, refit, hud, legacy;
+  private boolean record, refit, hud, legacy, ripples;
   private Path out;
 
   WindowsHost(String[] args) throws Exception {
@@ -40,6 +40,7 @@ public final class WindowsHost {
       if (key.equals("--refit")) { refit = true; continue; }
       if (key.equals("--hud")) { hud = true; continue; }
       if (key.equals("--legacy")) { legacy = true; continue; }
+      if (key.equals("--ripples")) { ripples = true; continue; }
       if (i == args.length) throw new IllegalArgumentException("Expected a value for " + key);
       String value = args[i++];
       switch (key) {
@@ -61,6 +62,7 @@ public final class WindowsHost {
       throw new IllegalArgumentException("Expected two variant IDs, a positive seed and a distance within 7000");
     if (record && out == null) throw new IllegalArgumentException("Use --record with a fresh --out directory");
     if (refit && hud) throw new IllegalArgumentException("Choose --refit or --hud");
+    if (ripples && !(refit || hud)) throw new IllegalArgumentException("--ripples requires --hud or --refit");
   }
 
   private static String text(Path path) throws IOException {
@@ -252,6 +254,9 @@ public final class WindowsHost {
   }
 
   private ProcessBuilder prepare(Path work, Map<String, Path> mods, boolean panel) throws Exception {
+    var graphics = ripples ? mods.get("shaderLib") : null;
+    if (ripples && graphics == null) throw new IllegalArgumentException("--ripples needs GraphicsLib in the battle profile");
+    if (panel) mods = Map.of(PP, mods.get(PP));
     boolean coreOnly = panel || profile.equals("core") && extra.isEmpty();
     var core = work.resolve("starsector-core");
     for (String name : List.of("starsector-core", "tmp", "home", "mods", "logs", "screenshots", "saves", "output"))
@@ -271,6 +276,11 @@ public final class WindowsHost {
         if (!Files.isRegularFile(path)) throw new NoSuchFileException(path.toString());
         cp.add(path.toString());
       }
+    }
+    if (panel && ripples) {
+      var file = graphics.resolve("jars/Graphics.jar");
+      if (!Files.isRegularFile(file)) throw new NoSuchFileException(file.toString());
+      cp.add(file.toString());
     }
     try (var quiet = WindowsHost.class.getResourceAsStream("/quiet.properties")) {
       Files.copy(Objects.requireNonNull(quiet), core.resolve("quiet.properties"));
@@ -307,9 +317,10 @@ public final class WindowsHost {
       cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=../" + name);
     if (fullSet()) cmd.addAll(List.of("-Djava.util.Arrays.useLegacyMergeSort=true", "-Djdk.xml.maxElementDepth=0"));
     if (panel) {
+      if (ripples) cmd.add("-Dheadless.graphics=" + graphics);
       cmd.add("-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar");
     } else {
-      cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS);
+      cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + (ripples ? ",ripples" : ""));
       cmd.addAll(agents(mods));
     }
     cmd.addAll(List.of("-cp", String.join(";", cp)));
@@ -338,9 +349,9 @@ public final class WindowsHost {
     var file = work.resolve("output/panel.bin");
     if (refit || legacy || hud) {
       try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-        data.write(java.nio.ByteBuffer.allocate(1), 64 + 65536 + 1024 * 640 * 4 - 1);
+        data.write(java.nio.ByteBuffer.allocate(1), 64 + 65536 + 1024 * 640 * 4 * (ripples ? 2 : 1) - 1);
       }
-      var panel = prepare(Files.createDirectory(work.resolve("ui")), Map.of(PP, mods.get(PP)), true);
+      var panel = prepare(Files.createDirectory(work.resolve("ui")), mods, true);
       var mode = refit ? "--refit" : hud ? "--hud" : "--panel";
       panel.command().addAll(List.of("Panel", file.toString(), mode));
       child.command().add(mode);

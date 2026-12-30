@@ -11,8 +11,12 @@ public final class HudCommands {
   /** World anchor, two pixel offsets (+Y up), pixel width and straight 0xRRGGBBAA. */
   public record Line(float x, float y, float dx1, float dy1, float dx2, float dy2, float width, int rgba) {}
 
-  public record Frame(List<Line> lines, List<OverlaySprite> sprites) {
-    public static final Frame EMPTY = new Frame(List.of(), List.of());
+  /** Initial world coordinates and linear rates per second. Arc angles are degrees. */
+  public record Ripple(float x, float y, float vx, float vy, float size, float growth, float limit, float power,
+      float slope, float frame, float rate, float arcStart, float arcEnd, float attenuation, boolean flipped) {}
+
+  public record Frame(List<Line> lines, List<OverlaySprite> sprites, List<Ripple> ripples) {
+    public static final Frame EMPTY = new Frame(List.of(), List.of(), List.of());
   }
 
   @FunctionalInterface
@@ -23,6 +27,7 @@ public final class HudCommands {
   private static final ScopedValue<HudCommands> CURRENT = ScopedValue.newInstance();
   private List<Line> lines;
   private List<OverlaySprite> sprites;
+  private List<Ripple> ripples;
   private float[] xs, ys;
   private float tx, ty, width;
   private int rgba, count;
@@ -44,10 +49,23 @@ public final class HudCommands {
     var frame = new HudCommands(left, bottom, zoom);
     return ScopedValue.where(CURRENT, frame).call(() -> {
       step.run();
-      if (frame.lines == null && frame.sprites == null) return Frame.EMPTY;
+      if (frame.lines == null && frame.sprites == null && frame.ripples == null) return Frame.EMPTY;
       return new Frame(frame.lines == null ? List.of() : List.copyOf(frame.lines),
-          frame.sprites == null ? List.of() : List.copyOf(frame.sprites));
+          frame.sprites == null ? List.of() : List.copyOf(frame.sprites),
+          frame.ripples == null ? List.of() : List.copyOf(frame.ripples));
     });
+  }
+
+  public static boolean acceptsRipple() {
+    var frame = current();
+    return frame != null && (frame.ripples == null || frame.ripples.size() < 40);
+  }
+
+  public static void ripple(Ripple ripple) {
+    if (!acceptsRipple()) return;
+    var frame = CURRENT.get();
+    if (frame.ripples == null) frame.ripples = new ArrayList<>();
+    frame.ripples.add(ripple);
   }
 
   /** Orthographic logical screen, bottom-left origin. Read only the stock RC10 wrapper. */

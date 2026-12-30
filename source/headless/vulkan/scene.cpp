@@ -619,6 +619,7 @@ struct Scene {
             shader(dir / "gl_layer.vert.spv", layer->vert);
             shader(dir / (layer==&panels ? "panel.frag.spv" : "gl_layer.frag.spv"), layer->frag);
             layer->graphics(info);
+            if (layer==&panels) panels.effects(*this,dir,info);
         }
     }
 
@@ -691,6 +692,13 @@ struct Scene {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, run.additive ? additive : pipeline);
             vkCmdDraw(cmd, 6, run.count, 0, run.first);
         }
+        // One panel reply can supply a distortion field below the reticle and the HUD above it.
+        bool composite = layer->pending() && layer->running();
+        if (composite && layer==&panels) {
+            composite=panels.receive();
+            if (composite && panels.distort(cmd,image,rendering) && overlayCount && atlas)
+                vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
+        }
         if (overlayCount) {
             Camera screen{width*.5f, height*.5f, 2.f/width, 2.f/height, 1};
             vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(screen), &screen);
@@ -698,8 +706,6 @@ struct Scene {
             vkCmdDraw(cmd, 6, overlayCount, 0, capacity);
         }
         vkCmdEndRendering(cmd);
-        // A ready display can precede the first FLC1 packet or be hidden by the tactical map.
-        bool composite = layer->pending() && layer->running();
         if (composite) layer->draw(queue, pool, cmd, image, rendering);
         // RC10's screen-projected mod sprites can cover the stock HUD. Load its finished colors.
         if (!foreground.empty()) {
