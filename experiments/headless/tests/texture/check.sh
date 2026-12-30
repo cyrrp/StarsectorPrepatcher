@@ -28,11 +28,12 @@ bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv --
     --ro-bind "$pp/agent/StarsectorPrepatcherAgent.jar" /pp.jar --ro-bind "$pp/prepatcher.properties" /pp.properties \
     --ro-bind "$lab/src" /src --ro-bind "$lab/tests/texture" /tests --ro-bind "$lab/tests/images/C.java" /C.java \
     --ro-bind "$session/RasterStatistics.java" /RasterStatistics.java \
+    --ro-bind "$session/ImageDecodeQueue.java" /ImageDecodeQueue.java \
     --bind "$out" /output \
     --setenv LANG C.UTF-8 --chdir /output /bin/bash -euo pipefail <<'CHECK'
 /jdk/bin/javac --release 17 -proc:none -d stubs /src/{stubs/opengl/GL11,Counts,CpuTextureStore}.java
 /jdk/bin/javac --release 17 -proc:none -d caps /src/stubs/opengl/ContextCapabilities.java
-/jdk/bin/javac -proc:none -cp "stubs:/libgame/*" -d classes /RasterStatistics.java /src/{CpuTexture*,DirectImages,ImagePrefetch,LoadTiming,TextureExport,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,Counts,StubSymbols}.java /tests/*.java
+/jdk/bin/javac -proc:none -cp "stubs:/libgame/*" -d classes /RasterStatistics.java /ImageDecodeQueue.java /src/{CpuTexture*,DirectImages,ImagePrefetch,LoadTiming,TextureExport,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,Counts,StubSymbols}.java /tests/*.java
 /jdk/bin/javac -proc:none -cp "classes:/libgame/*" -d fixture /C.java /tests/worker/WorkerCheck.java
 for mode in rows packed workers verify; do
     jvm=(/jdk/bin/java -Djava.awt.headless=true -DpixelScan="$mode" -DimageWorkers=2 -Xverify:all)

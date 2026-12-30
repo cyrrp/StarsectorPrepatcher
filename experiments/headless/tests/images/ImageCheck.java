@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.ImageDecodeQueue;
 import com.fs.graphics.L;
 import com.fs.util.C;
 import java.awt.image.BufferedImage;
@@ -72,7 +73,7 @@ public final class ImageCheck {
     C.files.put("unknown.png", new byte[]{12, 31, 5});
     C.files.put("renamed.bin", png(8, 92));
     var corrupt = png(42, 99);
-    check(ImagePrefetch.reservation(corrupt) > 0);
+    check(ImageDecodeQueue.reservation(corrupt, CpuTexturePixels.PREPARE) > 0);
     corrupt[41] = 0; // invalid zlib header in first IDAT, intact dimensions and chunk boundaries
     C.files.put("corrupt.png", corrupt);
     for (String name : new String[]{"a.png", "b.png", "a.png", "corrupt.png", "unknown.png", "missing.png",
@@ -112,7 +113,7 @@ public final class ImageCheck {
 
     // More retained rasters than the byte budget permits even though the compressed files are tiny.
     var large = png(1536, 12);
-    check(ImagePrefetch.reservation(large) * 4 > ImagePrefetch.BUDGET);
+    check(ImageDecodeQueue.reservation(large, CpuTexturePixels.PREPARE) * 4 > ImageDecodeQueue.BUDGET);
     for (int i = 0; i < 16; i++) {
       C.files.put("large" + i + ".png", large);
       L.Ó00000("large" + i + ".png");
@@ -159,7 +160,7 @@ public final class ImageCheck {
     // The RC10 samples include iTXt and iCCP chunks ignored by the same JDK reader.
     for (String file : args) {
       byte[] data = Files.readAllBytes(Path.of(file));
-      check(ImagePrefetch.reservation(data) > 0);
+      check(ImageDecodeQueue.reservation(data, CpuTexturePixels.PREPARE) > 0);
       C.files.put(file, data);
       L.Ó00000(file);
     }

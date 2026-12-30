@@ -1,4 +1,5 @@
 import com.starsector.prepatcher.headless.RasterStatistics;
+import com.starsector.prepatcher.headless.RasterStatistics.Prepared;
 import java.awt.image.BufferedImage;
 import java.util.Arrays;
 import java.util.concurrent.atomic.LongAdder;
@@ -15,8 +16,6 @@ public final class CpuTexturePixels {
   private static volatile AssertionError failure;
 
   /** A single invocation of TextureLoader's unfiltered file path can claim the result. */
-  record Prepared(BufferedImage image, float[] sums, float[] red, float[] green, float[] blue) {
-  }
   private static final Prepared READING = new Prepared(null, null, null, null, null);
   private static final ThreadLocal<Prepared> pending = new ThreadLocal<>();
 
@@ -26,17 +25,6 @@ public final class CpuTexturePixels {
 
   public static void discard() {
     pending.remove();
-  }
-
-  // Called on the image worker before publication. No mutable game handle or filter
-  // runs here. Unsupported layouts use the normal path on the loading thread.
-  static Prepared prepare(BufferedImage image) {
-    if (!PREPARE || image == null) return null;
-    var layout = RasterStatistics.packed(image);
-    if (layout == null) return null;
-    float[] hr = new float[256], hg = new float[256], hb = new float[256];
-    var sums = layout.scan(hr, hg, hb);
-    return new Prepared(image, sums, hr, hg, hb);
   }
 
   static void offer(Prepared computed) {
@@ -51,7 +39,7 @@ public final class CpuTexturePixels {
     Prepared prepared = PREPARE ? pending.get() : null;
     if (prepared != null) discard();
     if (MODE.equals("rows")) return RasterStatistics.rows(image, hr, hg, hb);
-    boolean available = prepared != null && prepared != READING && prepared.image == image;
+    boolean available = prepared != null && prepared != READING && prepared.image() == image;
     var layout = available ? null : RasterStatistics.packed(image);
     if (!available && layout == null) return RasterStatistics.rows(image, hr, hg, hb);
     var refR = VERIFY ? hr.clone() : null;
@@ -60,10 +48,10 @@ public final class CpuTexturePixels {
     float[] sums;
     if (available) {
       // The RC10 method allocates all three empty arrays immediately before this site.
-      System.arraycopy(prepared.red, 0, hr, 0, 256);
-      System.arraycopy(prepared.green, 0, hg, 0, 256);
-      System.arraycopy(prepared.blue, 0, hb, 0, 256);
-      sums = prepared.sums;
+      System.arraycopy(prepared.red(), 0, hr, 0, 256);
+      System.arraycopy(prepared.green(), 0, hg, 0, 256);
+      System.arraycopy(prepared.blue(), 0, hb, 0, 256);
+      sums = prepared.sums();
       reused.increment();
     } else {
       sums = layout.scan(hr, hg, hb);

@@ -23,6 +23,19 @@ public final class RasterStatistics {
     this.channels = channels;
   }
 
+  /** A scan of this exact image before any filtering. The consumer owns the arrays. */
+  public record Prepared(BufferedImage image, float[] sums, float[] red, float[] green, float[] blue) {
+  }
+
+  public static Prepared prepare(BufferedImage image) {
+    if (image == null) return null;
+    var layout = packed(image);
+    if (layout == null) return null;
+    float[] hr = new float[256], hg = new float[256], hb = new float[256];
+    var sums = layout.scan(hr, hg, hb);
+    return new Prepared(image, sums, hr, hg, hb);
+  }
+
   private static int channels(BufferedImage image, boolean bytesOnly) {
     if (image.getClass() != BufferedImage.class) return 0;
     int channels = switch (image.getType()) {

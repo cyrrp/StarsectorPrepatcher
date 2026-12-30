@@ -8,9 +8,11 @@ core="$game/starsector-core"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cd "$out"
-# The raster calculation and its oracle must compile and run with the JDK alone.
-"$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$session/RasterStatistics.java" "$lab/tests/RasterCheck.java"
+# The decoder and raster calculation must compile and run with the JDK alone.
+"$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$session"/{RasterStatistics,ImageDecodeQueue}.java \
+    "$lab"/tests/{RasterCheck,images/DecodeCheck}.java
 "$jdk/java" -Djava.awt.headless=true -Xverify:all -Xmx96m -cp classes RasterCheck
+"$jdk/java" -Djava.awt.headless=true -Xverify:all -Xmx96m -cp classes DecodeCheck
 cp="classes:$core/fs.common_obf.jar:$core/log4j-1.2.9.jar"
 # OrderCheck keeps the installed C. ImageCheck alone supplies an in-memory VFS.
 "$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/src/{DirectImages,ImagePrefetch,LoadTiming,CpuTexturePixels}.java "$lab"/tests/images/OrderCheck.java
