@@ -48,6 +48,7 @@ final class HudSnapshot {
     b.putInt(controlled ? 1 : 0);
     if (controlled) {
       ship(player);
+      b.putInt(player.isHoldFire() ? 1 : 0);
       b.putInt(enemy != null ? 1 : 0);
       if (enemy != null) {
         ship((Ship) enemy);

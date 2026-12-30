@@ -283,6 +283,7 @@ final class CombatHud {
     boolean controlled = flag(b), visible = false, targeted = false;
     if (controlled) {
       apply(b, player);
+      player.setHoldFire(flag(b));
       visible = flag(b);
       if (visible) apply(b, enemy);
       targeted = visible && flag(b);
