@@ -1,3 +1,6 @@
+import com.starsector.prepatcher.headless.compat.CampaignTrade;
+import com.starsector.prepatcher.headless.compat.ModCampaignRandom;
+import com.starsector.prepatcher.headless.compat.ModCampaignRandomCalls;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
 import com.fs.starfarer.api.util.WeightedRandomPicker;
@@ -22,25 +25,32 @@ import java.util.Random;
 public class CampaignTradeCheck {
   public static final class Agent implements ClassFileTransformer {
     static volatile boolean tested;
+    static final boolean TRACE = Boolean.getBoolean("traceCallers");
+    private static final CampaignTrade trade = TRACE ? new CampaignTradeInputs() : new CampaignTrade();
+    private static ModCampaignRandomCalls world;
 
     public static void premain(String args, Instrumentation inst) {
-      inst.addTransformer(new Agent());
-      CampaignRandom.register(inst);
+      inst.addTransformer(trade, true);
+      inst.addTransformer(new Agent(), true);
+      if (TRACE) CampaignRandom.register(inst);
+      else {
+        world = new ModCampaignRandomCalls(ModCampaignRandom.class.describeConstable().orElseThrow());
+        inst.addTransformer(world, true);
+      }
     }
 
     @Override
-    public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
+    public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] adapted) {
       if (CampaignTradeInputs.MANAGER.equals(name)) {
-        var out = new CampaignTrade().transform(loader, name, previous, domain, input);
-        if (out != null && (!ClassFile.of().verify(out).isEmpty() || CampaignTradeInputs.apply(loader, out) != null))
+        if (TRACE && (!ClassFile.of().verify(adapted).isEmpty() || CampaignTradeInputs.apply(loader, adapted) != null))
           throw new AssertionError("Trade manager");
-        return out;
+        return null;
       }
       if (!CampaignTrade.TARGET.equals(name)) return null;
       var cf = ClassFile.of();
-      var adapted = CampaignTrade.apply(loader, input);
-      if (adapted == null || !cf.verify(adapted).isEmpty() || CampaignTrade.apply(loader, adapted) != null)
+      if (!cf.verify(adapted).isEmpty() || trade.transform(loader, name, previous, domain, adapted) != null)
         throw new AssertionError("Invalid transformation");
+      CampaignTrade.check();
       var result = cf.transformClass(cf.parse(adapted), (b, e) -> {
         if (e instanceof MethodModel m && (m.methodName().equalsString("applyScavengerGuildIfNeeded")
             || m.methodName().equalsString("distributeHarvestOverflow")))
@@ -265,6 +275,18 @@ public class CampaignTradeCheck {
     var expected = session(0);
     if (!expected.equals(session(10)) || !expected.equals(session(125)))
       throw new AssertionError("Cross-commodity interference");
+    if (!Agent.TRACE) {
+      ModCampaignRandom.start(123456);
+      try {
+        ModCampaignRandom.enterSimulation();
+        if (!expected.equals(run("food", 28)) || ModCampaignRandom.draws("AoTD.trade/food") == 0)
+          throw new AssertionError("Standalone trade diverged");
+        Agent.world.check();
+        CampaignTrade.check();
+      } finally {
+        ModCampaignRandom.finish();
+      }
+    }
     System.out.println("PASS AoTD trade preserves sales after unrelated matches " + expected);
   }
 }

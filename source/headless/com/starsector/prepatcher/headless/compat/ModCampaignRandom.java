@@ -34,6 +34,10 @@ public class ModCampaignRandom extends CampaignRandom {
 
   protected void observeLazy(String key, SimulationRandomStream result) {}
 
+  public static Random commodity(String id) {
+    return active() ? stream("AoTD.trade/" + id) : null;
+  }
+
   // Stock picker.pick() multiplies a double by the float total before casting. Calling
   // picker.pick(Random) instead would change that calculation to Random.nextFloat().
   public static Object trade(com.fs.starfarer.api.util.WeightedRandomPicker<?> picker, Random source) {

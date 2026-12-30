@@ -1,6 +1,7 @@
 import com.starsector.prepatcher.headless.core.CampaignSession;
 import com.starsector.prepatcher.headless.compat.CampaignBudget;
 import com.starsector.prepatcher.headless.compat.CampaignDialogs;
+import com.starsector.prepatcher.headless.compat.CampaignTrade;
 import com.starsector.prepatcher.headless.core.CampaignSession.Action;
 import com.starsector.prepatcher.headless.core.CampaignSession.Command;
 import com.starsector.prepatcher.headless.core.CampaignSession.Encounter;
@@ -19,7 +20,9 @@ public final class CampaignTicks {
     instrumentation.addTransformer(new CampaignGuards());
     CampaignGenerators.register(instrumentation);
     CampaignChanges.register(instrumentation);
-    if (Boolean.getBoolean("worldStreams")) instrumentation.addTransformer(new CampaignTrade(), true);
+    if (Boolean.getBoolean("worldStreams"))
+      instrumentation.addTransformer(
+          Boolean.getBoolean("traceCallers") ? new CampaignTradeInputs() : new CampaignTrade(), true);
     CampaignBudget.register(instrumentation);
   }
 

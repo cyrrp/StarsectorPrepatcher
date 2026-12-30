@@ -41,6 +41,7 @@ public final class ModAgent extends HeadlessAgent.Profile {
 
   @Override
   protected void check(boolean indexedAssets) {
+    if (campaign()) CampaignTrade.check();
     if (indexedAssets) ScopedLookup.check();
     if (projectiles) ProjectileScan.check();
     DamageTrackers.check();
@@ -49,6 +50,10 @@ public final class ModAgent extends HeadlessAgent.Profile {
 
   @Override
   protected void install(Instrumentation inst) {
+    if (campaign()) {
+      inst.addTransformer(new CampaignTrade(), true);
+      CampaignBudget.register(inst);
+    }
     if (projectiles) ProjectileScan.register(inst);
     BattleStatics.register(inst);
     InputClockHooks.register(inst);

@@ -58,7 +58,7 @@ done
 fox="$work/foxtwo.jar"
 cp "$game/mods/(TESTING)(ANNOYING) FoxTwo Ship Pack!/src/gcsJar.jar" "$fox"
 cd "$work"
-"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder}.java "$session"/{core/Campaign*,core/NewCampaign,compat/NexCampaign,core/GameResources,core/StartupDevice,core/PluginOrder,core/ScriptHierarchy,compat/ModCampaignRandom*,compat/CampaignBudget,compat/CampaignDialogs,compat/CampaignModDevices,SimulationRandomStream}.java \
+"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder}.java "$session"/{core/Campaign*,core/NewCampaign,compat/NexCampaign,core/GameResources,core/StartupDevice,core/PluginOrder,core/ScriptHierarchy,compat/ModCampaignRandom*,compat/CampaignTrade,compat/CampaignBudget,compat/CampaignDialogs,compat/CampaignModDevices,SimulationRandomStream}.java \
     "$lab/src/EncounterDeployment.java" "$lab/tests/random/RepairFixture.java" "$lab/tests/campaign/"*.java
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" PromotionCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" CampaignBootCheck
@@ -111,7 +111,9 @@ done
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" WorldTradeCheck
 printf 'Premain-Class: CampaignTradeCheck$Agent\nCan-Retransform-Classes: true\n' > exchange-manifest
 "$j/jar" --create --file exchange.jar --manifest exchange-manifest -C classes .
-"$j/java" -Xverify:all -DworldStreams=true -DtraceCallers=true -javaagent:exchange.jar -cp "$cp" CampaignTradeCheck
+for trace in false true; do
+    "$j/java" -Xverify:all -DworldStreams=true -DtraceCallers="$trace" -javaagent:exchange.jar -cp "$cp" CampaignTradeCheck
+done
 "$j/java" -Djava.awt.headless=true -DtraceCallers=true -Xverify:all -cp "$cp" WorldLordsCheck \
     "$game"/mods/avali_explorer*/data/scripts/world/AvaliModMarketGen.java
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" EmptyStreamCheck

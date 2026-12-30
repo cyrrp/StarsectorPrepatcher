@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
+import com.starsector.prepatcher.headless.compat.CampaignTrade;
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
@@ -5,15 +7,27 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.Field;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Observe published AoTD rows before a batch refresh and after internal shipments.
  * No lookup through Global, market access, extra refresh or reference retained between rows. */
-public final class CampaignTradeInputs {
-  static final String MANAGER = CampaignTrade.TRADE + "manager/AoTDTradeManager";
-  private static final String MODEL = CampaignTrade.TRADE + "models/";
+public final class CampaignTradeInputs extends CampaignTrade {
+  static final String MANAGER = TRADE + "manager/AoTDTradeManager";
+  private static final String MODEL = TRADE + "models/";
   private static final ClassDesc HERE = ClassDesc.of("CampaignTradeInputs");
   private static final MethodTypeDesc OBSERVE = MethodTypeDesc.ofDescriptor("(Ljava/util/Map;Ljava/lang/String;)V");
+
+  @Override
+  protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
+    return MANAGER.equals(name) ? apply(loader, input) : super.rewrite(loader, name, input);
+  }
+
+  @Override
+  protected void beforePicker(CodeBuilder code) {
+    code.aload(2).aload(3).aload(4).invokestatic(HERE, "trace",
+        MethodTypeDesc.ofDescriptor("(Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V"));
+  }
 
   static byte[] apply(ClassLoader loader, byte[] input) {
     var cf = ScriptHierarchy.reader(loader);
@@ -131,5 +145,55 @@ public final class CampaignTradeInputs {
     log.append(name);
     for (var entry : ((LinkedHashMap<?, ?>) data).entrySet())
       log.append((String) entry.getKey()).append(':').append((int) entry.getValue()).append(',');
+  }
+
+  public static void trace(String commodity, List<?> exporters, List<?> importers) {
+    if (!CampaignRandom.active()) return;
+    var detail = new StringBuilder("[TradeOffers] id=").append(commodity).append(" supply=");
+    String supply = offers(exporters, detail);
+    String demand = offers(importers, detail.append(" demand="));
+    System.out.printf("[Trade] id=%s phase=%s supply=%s demand=%s%n%s%n", commodity, CampaignRandom.phase(), supply,
+        demand, detail);
+  }
+
+  // Hash only already assembled data. No re-entry into trade, settlement or the getters
+  // for quantities and market shares, which can run work on demand.
+  private static String offers(List<?> entries, StringBuilder detail) {
+    try {
+      Object first = null;
+      for (var entry : entries) if (entry != null) {
+        first = entry;
+        break;
+      }
+      if (first == null) return entries.size() + "/none";
+      Class<?> type = first.getClass();
+      Field amount = type.getField("amount"), weight = type.getField("weight"), data = type.getField("data");
+      Field marketId = data.getType().getField("marketId");
+      long ordered = 1, total = 0, unordered = 0, quantities = 1;
+      for (Object offer : entries) {
+        if (offer == null) {
+          ordered = 31 * ordered;
+          quantities = 31 * quantities;
+          continue;
+        }
+        var place = data.get(offer);
+        int units = amount.getInt(offer);
+        long bits = ((long) units << 32) ^ Float.floatToRawIntBits(weight.getFloat(offer));
+        quantities = 31 * quantities + bits;
+        String id = place == null ? null : (String) marketId.get(place);
+        detail.append(id).append(':').append(units).append(':').append(Integer.toHexString((int) bits)).append(',');
+        long item = SimulationRandomStream.mix(bits);
+        if (id != null) {
+          item = SimulationRandomStream.mix(item + id.length());
+          for (int i = 0; i < id.length(); i++) item = SimulationRandomStream.mix(item + id.charAt(i));
+        }
+        ordered = 31 * ordered + item;
+        unordered += item;
+        total += units;
+      }
+      return "%d/%d/%x/%x/%x".formatted(entries.size(), total, quantities, ordered, unordered);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Cannot trace AoTD offer", e);
+    }
   }
 }
