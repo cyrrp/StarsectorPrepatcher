@@ -202,10 +202,6 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (queries && !IdentityRemoval.installed()) throw new IllegalStateException("Missing ObjectRepository hook");
   }
 
-  static void missionThread(Thread thread) {
-    if (queries) CollisionQueries.mission(thread);
-  }
-
   static boolean recording() {
     return events;
   }

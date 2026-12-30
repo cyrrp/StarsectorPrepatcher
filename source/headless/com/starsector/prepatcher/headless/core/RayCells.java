@@ -136,12 +136,46 @@ public final class RayCells {
   private static final Object[] EMPTY = {};
   private final long[] keys = new long[SIZE];
   private final Object[][] values = new Object[SIZE][];
-  private final IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
-  private final ArrayList<Object> ordered = new ArrayList<>();
   private List<?>[][] cells;
   private int x, y;
   private float step;
   private Class<?> last;
+
+  // Only the owner thread enters select. Lend the buffer to one miss at a time.
+  private static Scratch scratch;
+
+  static void release() {
+    scratch = null;
+  }
+
+  private static final class Scratch {
+    final Object[] ordered = new Object[8192];
+    final int[] slots = new int[ordered.length * 2];
+    int base = 1, count;
+
+    // [base, base + count) indexes this query. Older entries never refer to live objects.
+    boolean add(Object value) {
+      int i = System.identityHashCode(value) & (slots.length - 1);
+      while (slots[i] >= base) {
+        if (ordered[slots[i] - base] == value) return true;
+        i = (i + 1) & (slots.length - 1);
+      }
+      if (count == ordered.length) return false; // Restart oversized rectangles with the RC10 iterator.
+      slots[i] = base + count;
+      ordered[count++] = value;
+      return true;
+    }
+
+    void clear() {
+      Arrays.fill(ordered, 0, count, null);
+      base += count;
+      count = 0;
+      if (base > Integer.MAX_VALUE - ordered.length) {
+        Arrays.fill(slots, 0);
+        base = 1;
+      }
+    }
+  }
 
   // Copy RC10's integer truncation exactly, including its rounding around a negative map origin.
   private Object[] select(Vector2f p, float w, float h, Stats stats) {
@@ -159,8 +193,22 @@ public final class RayCells {
       if (COUNT) stats.hits++;
       return values[slot];
     }
-    ordered.clear();
-    seen.clear();
+    Scratch work = scratch;
+    if (work == null) work = new Scratch();
+    scratch = null;
+    try {
+      Object[] result = collect(work, a, b, c, d);
+      if (result == null) return null;
+      if (COUNT) stats.misses++;
+      keys[slot] = key;
+      return values[slot] = result;
+    } finally {
+      work.clear();
+      scratch = work;
+    }
+  }
+
+  private Object[] collect(Scratch work, int a, int b, int c, int d) {
     for (int i = a; i <= b; i++) for (int j = c; j <= d; j++) {
       var list = cells[i][j];
       if (list == null) continue;
@@ -173,12 +221,10 @@ public final class RayCells {
           last = v.getClass();
         }
         // Also assigns the first identity hash in the same visit order as LinkedHashSet.
-        if (seen.put(v, Boolean.TRUE) == null) ordered.add(v);
+        if (!work.add(v)) return null;
       }
     }
-    if (COUNT) stats.misses++;
-    keys[slot] = key;
-    return values[slot] = ordered.isEmpty() ? EMPTY : ordered.toArray();
+    return work.count == 0 ? EMPTY : Arrays.copyOf(work.ordered, work.count);
   }
 
   public static Iterator<Object> query(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {

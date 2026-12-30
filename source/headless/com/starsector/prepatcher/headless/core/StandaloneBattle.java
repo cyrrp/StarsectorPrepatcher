@@ -42,7 +42,7 @@ public final class StandaloneBattle implements AutoCloseable {
   public static synchronized StandaloneBattle open(Consumer<CombatEngine> beforeInit, Runnable beforeDestroy) {
     if (active != null) throw new IllegalStateException("Another mission is active");
     active = new StandaloneBattle(beforeInit, beforeDestroy);
-    HeadlessAgent.missionThread(active.owner);
+    CollisionQueries.mission(active.owner);
     return active;
   }
 
@@ -167,7 +167,7 @@ public final class StandaloneBattle implements AutoCloseable {
       if (CombatEngine.hasInstance() || Global.getCombatEngine() != null || driver.getCurrentState() != previous)
         throw new IllegalStateException("Combat survived teardown");
     } finally {
-      HeadlessAgent.missionThread(null);
+      CollisionQueries.mission(null);
       active = null;
     }
   }

@@ -41,6 +41,9 @@ public final class CollisionQueries implements ClassFileTransformer {
 
   // StandaloneBattle serializes missions. The host may run one on a different thread from premain.
   static void mission(Thread thread) {
+    var config = installed;
+    if (config == null) return;
+    if (thread == null && config.rays) RayCells.release();
     owner = thread;
   }
 

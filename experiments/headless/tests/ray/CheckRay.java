@@ -84,6 +84,26 @@ public final class CheckRay {
     if (RayCells.COUNT) check(RayCells.rays.fallback == 3);
     check(!RayCells.query(grid(), CENTER, 700, 700).hasNext());
   }
+  static void dense() throws Throwable {
+    var g = grid();
+    var values = new Object[8192];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = new Object();
+      g.addObject(values[i], CENTER, 1, 1);
+    }
+    g.addObject(values[0], CENTER, 1, 1);
+    long before = RayCells.COUNT ? RayCells.rays.fallback : 0;
+    var snapshot = RayCells.query(g, CENTER, 1, 1);
+    if (RayCells.COUNT) check(RayCells.rays.fallback == before);
+    g.addObject(new Object(), CENTER, 1, 1);
+    compare(g, CENTER, 1, 1);
+    if (RayCells.COUNT) check(RayCells.rays.fallback == before + 1);
+    var other = grid();
+    other.addObject(values[0], CENTER, 1, 1);
+    compare(other, CENTER, 1, 1);
+    for (Object v : values) check(snapshot.next() == v);
+    check(!snapshot.hasNext());
+  }
   static void transfer() throws Throwable {
     Thread original = Thread.currentThread();
     var g = grid();
@@ -163,6 +183,7 @@ public final class CheckRay {
       check(custom.calls > 0 && (!RayCells.COUNT || RayCells.fire.fallback == 1));
     }
     mutations();
+    dense();
     fuzz();
     CollisionQueries.check();
     if (Boolean.getBoolean("standalone")) {
