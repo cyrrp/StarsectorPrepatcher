@@ -142,7 +142,7 @@ public class Boot {
       // The monitor never requests a retransformation.
       Backend.inst.addTransformer(new Monitor(), true);
       if (Backend.NO_STUBS) Backend.inst.addTransformer(new OriginalClasses(), true);
-      long start = System.nanoTime();
+      long start = LoadTiming.begin();
       Thread loading = Thread.currentThread();
       Thread.ofPlatform().daemon().name("Loader-probe").start(() -> {
         try {
@@ -160,7 +160,7 @@ public class Boot {
       boot();
       Backend.check();
       TextureCapture.publishLive(Path.of("../textures"));
-      System.out.printf(Locale.ROOT, "[Probe] startupMs=%.1f%n", (System.nanoTime() - start) / 1e6);
+      System.out.printf(Locale.ROOT, "[Probe] startupMs=%.1f%n", LoadTiming.mark("startup") / 1e6);
       if (scenario.equals("campaign")) {
         OrbitPlacement.prepare();
         int combatTicks = CampaignTicks.run(steps, Boolean.getBoolean("encounter") ? CombatEncounter::run : null);

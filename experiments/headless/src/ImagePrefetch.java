@@ -53,6 +53,7 @@ public final class ImagePrefetch {
     var batch = batch();
     if (batch.started) throw new IllegalStateException("Nested image load");
     batch.started = true;
+    LoadTiming.mark("imagesBegin");
     if (WORKERS == 0) return;
     var factory = Thread.ofPlatform().daemon().name("image-decode-", 1).inheritInheritableThreadLocals(false).factory();
     batch.pool = Executors.newFixedThreadPool(WORKERS, task -> {
@@ -259,6 +260,7 @@ public final class ImagePrefetch {
       }
       if (interrupted) Thread.currentThread().interrupt();
     }
+    if (batch.started) LoadTiming.mark("imagesEnd");
     System.out.printf(
         "[Probe] images workers=%d reads=%d hits=%d ready=%d submitted=%d peakBytes=%d flow=%016x colors=%016x%n",
         WORKERS, batch.reads, batch.hits, batch.ready, batch.submitted, batch.peak, batch.flow, batch.colors);
