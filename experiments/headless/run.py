@@ -87,6 +87,8 @@ def arguments():
     parser.add_argument("--defer-arcs", action="store_true", help="transfer EMP arc tessellation to the renderer")
     parser.add_argument("--mod-index", action="store_true", help="verify positive mod ID hints in combat runs")
     parser.add_argument("--grid-snapshot", action="store_true", help="compact small combat grid query results")
+    parser.add_argument("--ray-cells", choices=("off", "verify", "fast"), default="off",
+                        help="reuse ordered beam collision candidates until the grid changes")
     parser.add_argument("--identity-removal", action="store_true", help="scan for stock entities by identity in ObjectRepository.remove")
     parser.add_argument("--projectile-scan", action="store_true", help="skip five mod loops when no projectile ID matches")
     parser.add_argument("--relation-keys", action="store_true", help="reuse faction lookup strings in campaign runs")
@@ -128,6 +130,8 @@ def arguments():
         parser.error("--sample-frames requires combat and an interval in [0, 1000] ms (0 disables)")
     if opt.grid_snapshot and opt.scenario == "campaign":
         parser.error("--grid-snapshot requires a combat scenario")
+    if opt.ray_cells != "off" and opt.scenario == "campaign" and not opt.encounter:
+        parser.error("--ray-cells requires a combat scenario or an encounter")
     if opt.identity_removal and opt.scenario == "campaign":
         parser.error("--identity-removal requires a combat scenario")
     if opt.projectile_scan and (opt.profile != "pack" or opt.scenario == "campaign" and not opt.encounter):
@@ -233,6 +237,7 @@ def run(opt, out):
                  "codexLinks": opt.codex_links,
                  "hostility": opt.hostility, "dmodIndex": opt.dmod_index, "demandSources": opt.demand_sources,
                  "gridSnapshot": opt.grid_snapshot,
+                 "rayCells": opt.ray_cells != "off", "rayCellsVerify": opt.ray_cells == "verify",
                  "identityRemoval": opt.identity_removal,
                  "projectileScan": opt.projectile_scan,
                  "contrails": opt.contrails,

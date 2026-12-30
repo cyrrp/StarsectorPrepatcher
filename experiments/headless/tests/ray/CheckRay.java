@@ -1,0 +1,129 @@
+import com.fs.starfarer.api.combat.CollisionGridAPI;
+import java.util.*;
+import org.lwjgl.util.vector.Vector2f;
+
+public final class CheckRay {
+  static final Vector2f CENTER = new Vector2f();
+  static void check(boolean ok) {
+    if (!ok) throw new AssertionError();
+  }
+  static CollisionGridAPI grid() throws Exception {
+    return (CollisionGridAPI) Class.forName("com.fs.starfarer.combat.E.G")
+        .getConstructor(float.class, float.class, float.class, float.class, float.class)
+        .newInstance(-3000f, 3000f, -3000f, 3000f, 300f);
+  }
+  static List<Object> drain(Iterator<Object> it) {
+    var values = new ArrayList<>();
+    it.forEachRemaining(values::add);
+    return values;
+  }
+  static void compare(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
+    var actual = RayCells.query(grid, p, w, h);
+    var baseline = grid.getCheckIterator(p, w, h);
+    while (baseline.hasNext()) check(actual.hasNext() && actual.next() == baseline.next());
+    check(!actual.hasNext());
+  }
+  static class Key {
+    int calls;
+    public int hashCode() {
+      calls++;
+      return 17;
+    }
+    public boolean equals(Object other) {
+      calls++;
+      return other instanceof Key;
+    }
+  }
+  static class Ordered implements Comparable<Ordered> {
+    public int compareTo(Ordered other) {
+      return 0;
+    }
+  }
+  static void mutations() throws Throwable {
+    var g = grid();
+    var alias = g;
+    Object x = new Object(), y = new Object(), z = new Object();
+    g.addObject(x, CENTER, 700, 700);
+    g.addObject(y, CENTER, 10, 10);
+    g.addObject(y, CENTER, 10, 10);
+    var first = RayCells.query(g, CENTER, 1000, 1000);
+    check(first.next() == x);
+    var before = RayCells.query(g, CENTER, 1000, 1000);
+    alias.removeObject(y, CENTER, 10, 10);
+    alias.removeObject(y, CENTER, 10, 10);
+    alias.addObject(z, CENTER, 300, 300);
+    check(drain(first).equals(List.of(y)));
+    check(drain(before).equals(List.of(x, y)));
+    check(drain(RayCells.query(g, CENTER, 1000, 1000)).equals(List.of(x, z)));
+    var custom = new Key();
+    g.addObject(custom, CENTER, 10, 10);
+    g.addObject(new Key(), CENTER, 10, 10);
+    compare(g, CENTER, 700, 700);
+    int baseline = custom.calls;
+    compare(g, CENTER, 700, 700);
+    check(baseline > 0 && baseline * 2 == custom.calls && RayCells.fallback == 2);
+    alias.removeObject(custom, CENTER, 10, 10);
+    alias.removeObject(custom, CENTER, 10, 10);
+    Object remove = new Key() {
+      @Override
+      public boolean equals(Object value) {
+        try {
+          compare(g, CENTER, 700, 700);
+        } catch (Throwable ex) {
+          throw new AssertionError(ex);
+        }
+        return value == x;
+      }
+    };
+    g.removeObject(remove, CENTER, 700, 700);
+    check(drain(RayCells.query(g, CENTER, 700, 700)).equals(List.of(z)));
+    g.addObject(new Ordered(), CENTER, 1, 1);
+    compare(g, CENTER, 700, 700);
+    check(RayCells.fallback == 3);
+    check(!RayCells.query(grid(), CENTER, 700, 700).hasNext());
+  }
+  static void fuzz() throws Throwable {
+    var r = new Random(4096);
+    var g = grid();
+    var values = new Object[70];
+    for (int i = 0; i < values.length; i++) values[i] = new Object();
+    for (int i = 0; i < 10000; i++) {
+      var p = new Vector2f(r.nextFloat(-4200, 4200), r.nextFloat(-4200, 4200));
+      float w = r.nextFloat(1000), h = r.nextFloat(1000);
+      if (i % 30 == 0) g.addObject(values[r.nextInt(values.length)], p, w, h);
+      if (i % 70 == 0) g.removeObject(values[r.nextInt(values.length)], p, w, h);
+      compare(g, p, w, h);
+      compare(g, p, w, h);
+    }
+    for (float x : new float[]{-3300, -3000, -300, 0, 300, 3000, 3300, Float.NaN, Float.NEGATIVE_INFINITY,
+        Float.POSITIVE_INFINITY})
+      for (float delta : new float[]{0, Float.MIN_VALUE, -Float.MIN_VALUE, Math.ulp(x), -Math.ulp(x)})
+        compare(g, new Vector2f(x + delta, x - delta), 0, 1);
+  }
+  public static void main(String[] args) throws Throwable {
+    Class.forName("com.fs.starfarer.combat.E.A");
+    check(RayAgent.confirmed);
+    try (var vanilla = ClassLoader.getSystemResourceAsStream(RayCells.RAYS + ".class")) {
+      try {
+        ContourFilter.requirePreserved(java.lang.classfile.ClassFile.of().parse(vanilla.readAllBytes()));
+        throw new AssertionError("Unmodified collision method accepted after the contour pass");
+      } catch (IllegalStateException expected) {
+        check(expected.getMessage().contains("lost its contour filter"));
+      }
+    }
+    if (Boolean.getBoolean("rayCellsVerify")) {
+      try {
+        RayCells.query(grid(), CENTER, 0, 0);
+        RayCells.report();
+        throw new IllegalStateException("Verification passed without a cache hit");
+      } catch (AssertionError expected) {
+        check(expected.getMessage().contains("repeated query"));
+      }
+    }
+    mutations();
+    fuzz();
+    RayCells.report();
+    System.out
+        .println("PASS sequential and nested mutations, aliasing, independent iterators, custom keys, ordered fuzz");
+  }
+}

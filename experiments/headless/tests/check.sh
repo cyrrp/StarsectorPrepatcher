@@ -25,7 +25,7 @@ for test in com.starsector.prepatcher.headless.SeedCheck ObserverCheck com.stars
     "$JAVA_HOME/bin/java" -Xverify:all -Xmx256m -XX:ActiveProcessorCount=2 -cp "$cp" "$test"
 done
 for suite in autofit bridge campaign clock codex contours contrails debris demand device division dmods facing frame grid higgs hostility images input latest lookups magic monitor mounts movement orbit order presentation random \
-             projectiles removal scoped scratch sensors series solace splinter spreadsheet stake stinger swarm templars texture trace veritas; do
+             projectiles ray removal scoped scratch sensors series solace splinter spreadsheet stake stinger swarm templars texture trace veritas; do
     echo "Checking $suite"
     script="$tests/$suite/run.sh"
     [[ -f "$script" ]] || script="$tests/$suite/check.sh"

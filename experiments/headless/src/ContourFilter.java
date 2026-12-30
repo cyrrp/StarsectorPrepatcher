@@ -25,6 +25,7 @@ public final class ContourFilter implements ClassFileTransformer {
   static final boolean COMPARE = Boolean.getBoolean("contourCompare");
   public static final Object ORIGINAL = new Object();
   private static Thread owner;
+  private static volatile byte[] installedBody;
   private static volatile boolean mathReady, installed;
   private static volatile Throwable failure;
   static long queries, filtered, hits, skipped, pairs;
@@ -33,6 +34,19 @@ public final class ContourFilter implements ClassFileTransformer {
     if (VERIFY && COMPARE) throw new IllegalArgumentException("Verification and timing are separate runs");
     owner = Thread.currentThread();
     inst.addTransformer(new ContourFilter());
+  }
+
+  private static byte[] body(ClassModel model) {
+    return model.methods().stream()
+        .filter(m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(DESC)).findFirst()
+        .orElseThrow().findAttribute(Attributes.code()).orElseThrow().codeArray();
+  }
+
+  // Both edits use ClassFile's shared constant pool. The entire shape-query method
+  // (the rejection branch and the retained exact calculation) must remain intact.
+  static void requirePreserved(ClassModel current) {
+    if (!installed || !java.util.Arrays.equals(installedBody, body(current)))
+      throw new IllegalStateException("The collision query lost its contour filter");
   }
 
   public static void report() {
@@ -73,6 +87,7 @@ public final class ContourFilter implements ClassFileTransformer {
               b.with(e);
             }
           }));
+      installedBody = body(cf.parse(out));
       installed = true;
       System.out.println("[Probe] RC10 contour filter installed, verify=" + VERIFY);
       return out;

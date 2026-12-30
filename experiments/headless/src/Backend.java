@@ -11,6 +11,7 @@ public final class Backend implements ClassFileTransformer {
   private static final boolean COMBAT = "combat".equals(System.getProperty("mode")) || Boolean.getBoolean("encounter");
   private static final boolean MOD_INDEX = COMBAT && Boolean.getBoolean("modIndex");
   private static final boolean GRID = COMBAT && Boolean.getBoolean("gridSnapshot");
+  private static final boolean RAY_CELLS = COMBAT && Boolean.getBoolean("rayCells");
   private static final boolean IDENTITY_REMOVAL = COMBAT && Boolean.getBoolean("identityRemoval");
   private static final boolean RELATION_KEYS =
       "campaign".equals(System.getProperty("mode")) && Boolean.getBoolean("relationKeys");
@@ -68,7 +69,9 @@ public final class Backend implements ClassFileTransformer {
       CpuTexture.register(inst);
       BootGraphics.register(inst);
     }
-    if (Boolean.getBoolean("contours")) ContourFilter.register(inst);
+    boolean contours = Boolean.getBoolean("contours");
+    if (contours) ContourFilter.register(inst);
+    if (RAY_CELLS) RayCells.register(inst, contours);
   }
 
   // JVM class loading may proceed after a transformation exception. Never accept such a run.
@@ -77,6 +80,7 @@ public final class Backend implements ClassFileTransformer {
     if (MOD_INDEX && !EnabledModIndex.installed) throw new IllegalStateException("Missing ModManager lookup hook");
     if (GRID && "after".equals(Counts.phase) && !GridSnapshot.installed)
       throw new IllegalStateException("Missing grid snapshot hook");
+    if (RAY_CELLS && "after".equals(Counts.phase)) RayCells.report();
     if (IDENTITY_REMOVAL && "after".equals(Counts.phase) && !IdentityRemoval.installed)
       throw new IllegalStateException("Missing identity removal hook");
     if (RELATION_KEYS && "after".equals(Counts.phase) && !RelationKeys.installed)
