@@ -35,6 +35,27 @@ def end(events=0):
 
 
 class Records(unittest.TestCase):
+    def test_profile_subset(self):
+        from runpy import run_path
+        stage = run_path(str(Path(__file__).resolve().parents[1] / "stage.py"))
+        select = stage["select_mods"]
+        minimal = sorted(stage["MINI"])
+        ids = ["first", *minimal, "other", "last"]
+        (self.root / "enabled_mods.json").write_text(json.dumps({"enabledMods": ids}))
+        for mid in [*ids, "disabled"]:
+            folder = self.root / mid
+            folder.mkdir()
+            (folder / "mod_info.json").write_text(f'{{\n"id": "{mid}"\n}}')
+        extra = ["last", "first"]
+        self.assertEqual(list(select(self.root, "mini", extra)), ["first", *minimal, "last"])
+        core = select(self.root, "core", extra)
+        self.assertEqual(list(core), ["first", stage["PP"], "last"])
+        self.assertEqual(core[stage["PP"]], stage["PROJECT"])
+        self.assertEqual(list(select(self.root, "pack")), ids)
+        for profile, requested in (("pack", extra), ("mini", ["disabled"]), ("core", ["unknown"])):
+            with self.assertRaises(ValueError):
+                select(self.root, profile, requested)
+
     def test_slow_consumer(self):
         source = [(bits(float(i)), i, i + 1) for i in range(12)]
         header = "first\tlast\tlostTicks\tlostSignals\tsignals\tpreviousElapsed\telapsed\trng\n"

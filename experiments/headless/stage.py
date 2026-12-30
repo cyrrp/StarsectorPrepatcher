@@ -25,18 +25,22 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def select_mods(folder, profile):
-    if profile == "core":
+def select_mods(folder, profile, extra=()):
+    if profile == "core" and not extra:
         return {PP: PROJECT}
     enabled = json.loads((folder / "enabled_mods.json").read_text(encoding="utf-8-sig"))["enabledMods"]
     if not isinstance(enabled, list) or not all(isinstance(s, str) and s for s in enabled):
         raise ValueError("Invalid enabledMods")
     if len(set(enabled)) != len(enabled) or PP not in enabled:
         raise ValueError("Expected distinct enabled mod IDs including Prepatcher")
-    if profile == "mini":
-        enabled = [s for s in enabled if s in MINI]
-        if set(enabled) != MINI:
-            raise ValueError(f"Missing enabled mods for mini: {MINI.difference(enabled)}")
+    if profile in ("core", "mini"):
+        wanted = (MINI if profile == "mini" else {PP}).union(extra)
+        if missing := wanted.difference(enabled):
+            raise ValueError(f"Missing enabled mods for {profile}: {sorted(missing)}")
+        # A subset keeps the pack's order, even when --with-mod was specified in another order.
+        enabled = [s for s in enabled if s in wanted]
+    elif profile != "pack" or extra:
+        raise ValueError("Select extra mod IDs only with the core or mini profile")
     selected = {PP: PROJECT}
     for path in folder.glob("*/mod_info.json"):
         match = ID_LINE.search(path.read_text(encoding="utf-8-sig", errors="replace"))
@@ -98,7 +102,7 @@ def configure_mod(mid, source, root, campaign):
     return source
 
 
-def prepare(game, root, profile, campaign=False):
+def prepare(game, root, profile, campaign=False, extra=()):
     """Only this temporary directory is writable by the game process."""
     work = root / "set"
     core = work / "starsector-core"
@@ -146,7 +150,7 @@ def prepare(game, root, profile, campaign=False):
         (core / name).mkdir()
         mounts.append((game / "starsector-core" / name, "/lab/set/starsector-core/" + name))
 
-    selected = select_mods(game / "mods", profile)
+    selected = select_mods(game / "mods", profile, extra)
     for mid, original in selected.items():
         if mid == PP:
             continue

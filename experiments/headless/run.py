@@ -17,6 +17,8 @@ def arguments():
     parser.add_argument("game", type=Path, help="Starsector Linux install with its JDK 28")
     parser.add_argument("--out", type=Path, help="new directory for log and simulation output")
     parser.add_argument("--profile", choices=["core", "mini", "pack"], default="pack")
+    parser.add_argument("--with-mod", action="append", default=[], metavar="ID",
+                        help="include an enabled mod in core or mini, repeat for each required dependency")
     parser.add_argument("--steps", type=int, default=180)
     parser.add_argument("--seed", type=int, default=42, help="seed for separated simulation streams")
     parser.add_argument("--next-seed", type=int, action="append", default=[],
@@ -187,9 +189,11 @@ def arguments():
         parser.error("--market-tasks must be a non-negative Java int")
     if (opt.market_tasks or opt.trace_market_tasks) and (opt.scenario != "campaign" or opt.profile != "pack"):
         parser.error("AoTD scheduling requires --scenario campaign --profile pack")
+    if opt.with_mod and opt.profile == "pack":
+        parser.error("--with-mod requires --profile core or mini")
     if opt.scenario == "mixed":
-        if opt.profile != "pack":
-            parser.error("mixed requires ApproLight and Blackrock from --profile pack")
+        if opt.profile != "pack" and not {"ApproLight", "blackrock_driveyards"}.issubset(opt.with_mod):
+            parser.error("mixed requires the pack or --with-mod ApproLight --with-mod blackrock_driveyards")
         opt.a, opt.b, opt.distance = "AL_scholar_s_Standard", "hammerhead_Balanced", 2400
     if opt.scenario == "splinter":
         if opt.profile == "core" or opt.steps < 180:
@@ -212,7 +216,7 @@ def arguments():
 def run(opt, out):
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as tmp:
         campaign = opt.scenario == "campaign"
-        work, mounts, hashes, mods = prepare(opt.game, Path(tmp), opt.profile, campaign)
+        work, mounts, hashes, mods = prepare(opt.game, Path(tmp), opt.profile, campaign, opt.with_mod)
         props = {"mode": "campaign" if campaign else "combat", "steps": opt.steps, "seed": opt.seed, "a": opt.a, "b": opt.b,
                  "distance": opt.distance, "mapSize": opt.map_size, "scenario": opt.scenario,
                  "imageWorkers": opt.image_workers, "scopedLookup": not opt.control_lookup,
