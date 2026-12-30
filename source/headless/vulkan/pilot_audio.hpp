@@ -249,6 +249,17 @@ private:
         auto r=consumed.load(std::memory_order_relaxed), w=written.load(std::memory_order_acquire);
         unsigned current = gate.load();
         if (current != seen) {
+            // End the old waveform at zero, even for mute/unmute between two callbacks.
+            // The closed epoch cannot start a pending engine or consume a queued shot.
+            if (!(seen & 1u)) {
+                int n=std::min(frames,rate/400);
+                render(out,n,seen|1u);
+                for (int i=0; i<n; ++i) {
+                    float gain=float(n-i-1)/n;
+                    out[2*i]*=gain;
+                    out[2*i+1]*=gain;
+                }
+            }
             seen = current;
             voices.fill({});
             loops.fill({});
@@ -260,7 +271,10 @@ private:
             }
         }
         consumed.store(r,std::memory_order_release);
-        if (current & 1u) return;
+        if (!(current & 1u)) render(out,frames,current);
+    }
+
+    void render(float* out, int frames, unsigned current) {
         mixEngines(out,frames,current);
         for (auto& v : voices) if (v.p) {
             for (int i=0; i<frames; ++i) {
