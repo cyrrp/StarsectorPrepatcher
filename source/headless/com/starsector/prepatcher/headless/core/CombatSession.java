@@ -47,7 +47,7 @@ public final class CombatSession {
     this.registry = registry;
     this.textureBindings = textureBindings;
     checkBoundary();
-    registry.claim();
+    registry.claim(engine);
     // The RC10 map pre-step is named "new", and cannot be called directly from Java source.
     advance = Arrays.stream(CombatEngine.class.getMethods())
         .filter(

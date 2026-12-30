@@ -66,14 +66,14 @@ public final class CaptureCheck {
     CombatRegistry registry = effects;
     try (effects) {
       CompletableFuture.runAsync(() -> {
-        reject(registry::claim);
+        reject(() -> registry.claim(engine));
         reject(() -> effects.register(List.of(ship)));
         reject(() -> CombatEffects.added(ship));
         reject(() -> effects.observe(null));
         reject(effects::close);
       }).join();
-      registry.claim();
-      reject(registry::claim);
+      registry.claim(engine);
+      reject(() -> registry.claim(engine));
       reject(() -> CombatEffects.open(new CombatSeeds(42L, 8L)));
       effects.register(List.of(ship));
       CompletableFuture.runAsync(() -> {
@@ -122,7 +122,7 @@ public final class CaptureCheck {
       }).join();
       if (reads != finalReads) throw new AssertionError("Worker read the engine");
     }
-    reject(registry::claim);
+    reject(() -> registry.claim(engine));
     reject(effects::close);
     class BrokenRules extends CombatRegistry {
       BrokenRules(boolean fail) {
@@ -136,9 +136,18 @@ public final class CaptureCheck {
     }
     reject(() -> CombatRegistry.activate(new BrokenRules(true)));
     var broken = CombatRegistry.activate(new BrokenRules(false));
+    var other = mock(CombatEngineAPI.class, Map.of());
+    reject(() -> broken.claim(engine));
+    broken.claim(other);
     reject(broken::close);
+    CompletableFuture.runAsync(() -> {
+      try (var reopened = CombatRegistry.open()) {
+        reject(() -> reopened.claim(engine));
+        reject(() -> reopened.claim(other));
+      }
+    }).join();
     try (var next = CombatRegistry.open()) {
-      next.claim();
+      next.claim(mock(CombatEngineAPI.class, Map.of()));
       reject(() -> CombatEffects.chance(null));
     }
     System.out.println("PASS session ownership, immutable views, independent readers, dynamic UV and shot lifetime");

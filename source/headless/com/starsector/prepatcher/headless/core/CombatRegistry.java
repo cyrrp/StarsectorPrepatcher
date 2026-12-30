@@ -3,6 +3,7 @@ package com.starsector.prepatcher.headless.core;
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.starsector.prepatcher.headless.CombatEvent;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -11,6 +12,8 @@ import java.util.function.Consumer;
 /** Identity and exclusive access to one live combat. Optional rules share this lifetime. */
 public class CombatRegistry implements AutoCloseable {
   private static volatile CombatRegistry active;
+  // Only the active owner touches this list. Closing publishes it to the next owner through active.
+  private static final ArrayList<WeakReference<CombatEngineAPI>> claimedEngines = new ArrayList<>();
   private final Thread owner = Thread.currentThread();
   private boolean claimed;
   Runnable stopRecording;
@@ -45,9 +48,14 @@ public class CombatRegistry implements AutoCloseable {
   protected void onClose() {}
 
   /** One authority for this battle, even if preparing it fails partway through. */
-  void claim() {
+  void claim(CombatEngineAPI engine) {
     requireActive();
     if (claimed) throw new IllegalStateException("Combat session already claimed");
+    claimedEngines.removeIf(ref -> ref.refersTo(null));
+    for (var ref : claimedEngines) {
+      if (ref.refersTo(engine)) throw new IllegalStateException("Combat engine already claimed");
+    }
+    claimedEngines.add(new WeakReference<>(engine));
     claimed = true;
   }
 

@@ -143,7 +143,7 @@ public final class CampaignSession {
     priorInputs = previous == null ? 0 : previous.marketInputs();
     priorDeliveries = previous == null ? 0 : previous.marketDeliveries();
     start = engine.getClock().getTimestamp() - (previous == null ? 0 : previous.elapsedMs());
-    resolveFleet();
+    resolveFleet(stop());
   }
 
   private void boundary() {
@@ -166,8 +166,7 @@ public final class CampaignSession {
     return engine.isPaused() ? Stop.PAUSE : Stop.READY;
   }
 
-  private void resolveFleet() throws ReflectiveOperationException {
-    Stop reason = stop();
+  private void resolveFleet(Stop reason) throws ReflectiveOperationException {
     if (reason == Stop.READY || reason == Stop.PAUSE) frame.resolveFleet(state);
   }
 
@@ -217,7 +216,7 @@ public final class CampaignSession {
     busy = true;
     if (order != null) state.setMovementDestination(order.x, order.y);
     markets.advance(next - firstTick, this::advance);
-    resolveFleet();
+    resolveFleet(stop());
     long elapsed = engine.getClock().getTimestamp() - start;
     if (elapsed != 144000L * next)
       throw new IllegalStateException("Unexpected RC10 campaign time at tick " + next + ": " + elapsed);
@@ -236,7 +235,7 @@ public final class CampaignSession {
       throw new IllegalStateException("Cannot apply " + action.id() + " at " + before.stop + " dialog=" + before.dialog);
     busy = true;
     CampaignCommands.apply(state, engine, action);
-    resolveFleet();
+    resolveFleet(stop());
     if (engine.getClock().getTimestamp() - start != before.elapsedMs())
       throw new IllegalStateException("Campaign response advanced time");
     busy = false;
@@ -282,12 +281,16 @@ public final class CampaignSession {
     var before = snapshot();
     if (before.stop() != Stop.READY) throw new IllegalStateException("Cannot fight at " + before.stop());
     busy = true;
+    long campaignFrame = CampaignState.frame;
     var result = encounter.run();
     if (result.ticks() < 1 || result.callbacks() != 1 || result.timestamp() != start + before.elapsedMs())
       throw new IllegalStateException("Incomplete campaign battle");
+    Stop returned = stop();
+    if (returned == Stop.TRANSITION || CampaignState.frame != campaignFrame)
+      throw new IllegalStateException("Battle did not return to the original campaign frame");
     // A defeated player may need a replacement fleet and a dialog before the next
     // movement order or market tick. This applies even when the sector is paused.
-    resolveFleet();
+    resolveFleet(returned);
     markets.check(tick - firstTick);
     if (engine.getClock().getTimestamp() != result.timestamp()
         || markets.inputs() + priorInputs != before.marketInputs()

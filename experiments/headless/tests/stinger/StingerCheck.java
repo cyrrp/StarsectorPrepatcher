@@ -123,8 +123,12 @@ public final class StingerCheck extends ClassLoader {
       var draws = new ArrayList<Draw>();
       try (var battle = observe ? CombatEffects.open(seeds, (m, k, bits) -> draws.add(new Draw(m, k, bits)))
           : CombatEffects.open(seeds)) {
-        battle.register(List.of(source, target));
         if (observe) battle.observe(events::add);
+        // A mod can emit a trail before its ship has been added to the engine.
+        CombatEffects.trail(target, 1f);
+        if (observe && (events.size() != 1 || events.removeFirst().source() != 0))
+          throw new AssertionError("Unexpected identity before deployment");
+        battle.register(List.of(source, target));
         updated.onHit(shot, target, point, false, null, engine);
         if (observe && !draws.equals(List.of(new Draw(MOUNT, StingerDraw.CHANCE, Double.doubleToRawLongBits(chance)),
             new Draw(MOUNT, StingerDraw.DAMAGE, Float.floatToRawIntBits(raw)),

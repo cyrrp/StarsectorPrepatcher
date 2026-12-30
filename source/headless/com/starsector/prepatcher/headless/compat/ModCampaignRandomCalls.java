@@ -220,6 +220,14 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
     return false;
   }
 
+  private boolean economyConstructor(CodeBuilder b, String key, InvokeInstruction i) {
+    if (i.opcode() != Opcode.INVOKESPECIAL || !i.owner().asInternalName().equals(RANDOM)
+        || !i.name().equalsString("<init>") || !i.type().equalsString("()V")) return false;
+    b.invokestatic(runtime, "simulating", sig("()Z"));
+    seedConstructor(b, key, i);
+    return true;
+  }
+
   // Only shuffle(list, Misc.random) and the Vaults encounter type
   // selected by Misc.random.nextInt(types.size()). Do not redirect star seeds.
   private static void verifyListChoices(CodeModel body, String method) {
@@ -633,7 +641,7 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
         || name.contains("/scripts/") || name.contains("/campaign/") || name.contains("/systems/"));
     // Check direct listener interfaces without defining classes or walking their hierarchies.
     var model = ClassFile.of().parse(input);
-    boolean economy = !known && !name.startsWith("com/fs/starfarer/") && economyListener(model);
+    boolean economy = !name.startsWith("com/fs/starfarer/") && economyListener(model);
     if (!known && !discover && !economy) return null;
     var cf = ScriptHierarchy.reader(loader);
     if (name.equals(FREEHOLD) && !defaultFreeholdSource(model)) return null;
@@ -673,24 +681,20 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
               + "DisposableThreatFleetManager$FabricatorEscortStrength;Ljava/util/Random;)" + FLEET);
       String signature = method + owner.methodType().stringValue();
       boolean selected = threat || (target == null ? known : target.contains(signature));
-      boolean listener = !selected && economy
-          && (signature.equals("reportEconomyMonthEnd()V") || signature.equals("reportEconomyTick(I)V"))
-          && body.elementStream().noneMatch(ModCampaignRandomCalls::hasExplicitSeedOrState);
+      boolean listener = economy
+          && (signature.equals("reportEconomyMonthEnd()V") || signature.equals("reportEconomyTick(I)V"));
       if (method.equals("<clinit>") || !selected && !listener || routed(body)
+          || listener && body.elementStream().anyMatch(ModCampaignRandomCalls::hasExplicitSeedOrState)
           || (name.equals(FOG) || name.equals(YARDS)) && !defaultFieldSource(name, body)) {
         mb.with(element);
         return;
       }
       String key = name + "." + signature;
-      if (listener) {
+      if (!selected) {
+        // Outside a known route the listener interface selects only Random().
         mb.transformCode(body, (b, e) -> {
-          if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESPECIAL
-              && i.owner().asInternalName().equals(RANDOM) && i.name().equalsString("<init>")
-              && i.type().equalsString("()V")) {
-            b.invokestatic(runtime, "simulating", sig("()Z"));
-            seedConstructor(b, key, i);
-            changed[0] = true;
-          } else b.with(e);
+          if (e instanceof InvokeInstruction i && economyConstructor(b, key, i)) changed[0] = true;
+          else b.with(e);
         });
         return;
       }
@@ -824,6 +828,7 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
         protected boolean replace(CodeBuilder b, InvokeInstruction call) {
           boolean implicit = defaultRandom;
           defaultRandom = false;
+          if (listener && economyConstructor(b, key, call)) return true;
           return kotlin && collection(b, key, call, implicit, name.equals(RAT_EXTENSIONS)) || super.replace(b, call);
         }
 
