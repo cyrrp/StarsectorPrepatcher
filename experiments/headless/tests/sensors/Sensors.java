@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.CampaignModDevices;
 import com.fs.starfarer.api.EveryFrameScript;
 import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.Global;
@@ -39,7 +40,7 @@ public final class Sensors extends URLClassLoader {
   @Override
   protected Class<?> findClass(String name) throws ClassNotFoundException {
     String key = name.replace('.', '/');
-    if (!patch || !key.equals(CampaignGuards.SENSORS)) return super.findClass(name);
+    if (!patch || !key.equals(CampaignModDevices.SENSORS)) return super.findClass(name);
     try (var in = getResourceAsStream(key + ".class")) {
       var bytes = new CampaignGuards().transform(this, key, null, null, in.readAllBytes());
       return defineClass(name, bytes, 0, bytes.length);
@@ -132,7 +133,7 @@ public final class Sensors extends URLClassLoader {
 
   private List<String> run() throws Exception {
     setup();
-    var script = (EveryFrameScript) loadClass(CampaignGuards.SENSORS.replace('/', '.')).getConstructor().newInstance();
+    var script = (EveryFrameScript) loadClass(CampaignModDevices.SENSORS.replace('/', '.')).getConstructor().newInstance();
     scripts.add(script);
     var locs = script.getClass().getDeclaredField("locs");
     locs.setAccessible(true);

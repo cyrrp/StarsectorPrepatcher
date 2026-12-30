@@ -1,10 +1,12 @@
 import com.starsector.prepatcher.headless.core.PluginOrder;
+import com.starsector.prepatcher.headless.compat.CampaignModDevices;
 import com.starsector.prepatcher.headless.compat.CpuTextureHydro;
 import com.starsector.prepatcher.headless.compat.LazyFontBuffers;
 import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
+import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -247,6 +249,24 @@ public final class BootCheck extends ClassLoader {
         continue;
       }
       if (name.equals(BootGraphics.BATCH)) continue; // PP still has to normalize dotted names.
+      if (name.equals(ModDevices.CLOCK)) {
+        byte[] campaign = CampaignModDevices.apply(BootCheck.class.getClassLoader(), name, raw);
+        byte[] combined = ModDevices.apply(name, campaign, true);
+        var clock = cf.parse(combined);
+        var advance = clock.methods().stream()
+            .filter(m -> m.methodName().equalsString("advance") && m.methodType().equalsString("(F)V"))
+            .findFirst().orElseThrow().code().orElseThrow();
+        if (!advance.elementStream().filter(Instruction.class::isInstance).map(e -> ((Instruction) e).opcode())
+            .toList().equals(List.of(Opcode.RETURN))) throw new AssertionError("Campaign clock drawing restored");
+        var constructor = clock.methods().stream()
+            .filter(m -> m.methodName().equalsString("<init>") && m.methodType().equalsString("(Z)V"))
+            .findFirst().orElseThrow().code().orElseThrow();
+        if (constructor.elementStream().noneMatch(e -> e instanceof ConstantInstruction k
+            && Integer.valueOf(768).equals(k.constantValue())) || constructor.elementStream()
+            .anyMatch(e -> e instanceof InvokeInstruction i && i.owner().asInternalName().equals("org/lwjgl/opengl/Display")))
+          throw new AssertionError("Campaign clock constructor lost its virtual height");
+        new BootCheck().load(name, combined);
+      }
       if (name.equals(ModDevices.BOX)) {
         var code = model.methods().stream()
             .filter(m -> m.methodName().equalsString("globalInitLater") && m.methodType().equalsString("()V"))

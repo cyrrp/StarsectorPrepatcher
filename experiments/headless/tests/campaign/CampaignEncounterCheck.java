@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CampaignDevice;
 import com.starsector.prepatcher.headless.core.StartupDevice;
 import com.starsector.prepatcher.agent.CampaignPipelineCheck;
 import java.lang.classfile.*;
@@ -51,6 +52,23 @@ public final class CampaignEncounterCheck {
       throw new AssertionError("Lost autosave guards");
   }
 
+  private static void originalDevice() throws Exception {
+    for (String timer : StartupDevice.TIMERS)
+      if (CampaignDevice.apply(LOADER, timer, read(timer)) != null) throw new AssertionError("Duplicate timer " + timer);
+    String cursor = "com/fs/starfarer/F/B";
+    byte[] out = CampaignDevice.apply(LOADER, cursor, read(cursor));
+    var ops = CF.parse(out).methods().stream().filter(m -> m.methodName().equalsString("o00000")
+        && m.methodType().equalsString("(Lcom/fs/starfarer/F/B$o;)V")).findFirst().orElseThrow().code().orElseThrow()
+        .elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
+    int write = 0;
+    while (write < ops.size() && !(ops.get(write) instanceof FieldInstruction f && f.opcode() == Opcode.PUTSTATIC
+        && f.owner().asInternalName().equals(cursor) && f.name().equalsString("Ô00000"))) write++;
+    if (write < 3 || write + 1 >= ops.size() || ops.get(write - 3).opcode() != Opcode.ICONST_1
+        || ops.get(write - 2).opcode() != Opcode.IFEQ || ops.get(write - 1).opcode() != Opcode.ALOAD_0
+        || ops.get(write + 1).opcode() != Opcode.RETURN) throw new AssertionError("Software cursor");
+    prepare(CampaignDevice.apply(LOADER, CampaignDevice.STATE, read(CampaignDevice.STATE)));
+  }
+
   public static void main(String[] args) throws Exception {
     String resources = StartupDevice.RESOURCES;
     byte[] original = read(resources);
@@ -63,7 +81,7 @@ public final class CampaignEncounterCheck {
         throw new AssertionError("Lost loading screen suppression", Monitor.failure);
       if (!CF.verify(ordered).isEmpty()) throw new AssertionError("Invalid loader");
     }
-    for (var name : List.of(CampaignGuards.STATE, StartupDevice.GRID)) {
+    for (var name : List.of(CampaignDevice.STATE, StartupDevice.GRID)) {
       boolean grid = name.equals(StartupDevice.GRID);
       String method = grid ? "<clinit>" : "prepare";
       byte[] raw = read(name);
@@ -80,7 +98,7 @@ public final class CampaignEncounterCheck {
       if (!operations(out, method).equals(expected)) throw new AssertionError(method);
       try {
         if (grid) StartupDevice.apply(name, out);
-        else CampaignGuards.encounterCursor(LOADER, out);
+        else CampaignDevice.apply(LOADER, name, out);
         throw new AssertionError("Accepted missing operation");
       } catch (IllegalStateException expectedFailure) {
         if (!expectedFailure.getMessage().contains(grid ? "Unexpected RC10 device" : "Unknown encounter")) throw expectedFailure;
@@ -92,7 +110,7 @@ public final class CampaignEncounterCheck {
         // CampaignBootCheck.premain installs these guards before the namespace repair.
         var type = Class.forName(name.replace('/', '.'), true, LOADER);
         if (type.getField("ticksPS").getLong(null) != 1000L) throw new AssertionError("Wrong timer scale");
-        CampaignGuards.require(Class.forName(CampaignGuards.STATE.replace('/', '.'), false, LOADER));
+        CampaignGuards.require(Class.forName(CampaignDevice.STATE.replace('/', '.'), false, LOADER));
       } else {
         prepare(out);
         var patched = CampaignPipelineCheck.verify(name, out, Path.of(args[0]));
@@ -104,6 +122,7 @@ public final class CampaignEncounterCheck {
         prepare(guarded);
       }
     }
+    originalDevice();
     System.out.println("PASS campaign devices encounter=" + Boolean.getBoolean("encounter"));
   }
 }

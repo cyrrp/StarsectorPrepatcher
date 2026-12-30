@@ -1,4 +1,6 @@
 import com.starsector.prepatcher.headless.core.CampaignCreation;
+import com.starsector.prepatcher.headless.core.CampaignDevice;
+import com.starsector.prepatcher.headless.compat.CampaignModDevices;
 import com.fs.starfarer.api.characters.CharacterCreationData;
 import java.lang.classfile.*;
 import java.lang.classfile.attribute.CodeAttribute;
@@ -241,7 +243,7 @@ public final class CampaignBootCheck {
       ClassLoader loader = CampaignBootCheck.class.getClassLoader();
       byte[] before = in.readAllBytes();
       byte[] out = new CampaignGuards().transform(loader, name, null, null, before);
-      if (name.equals(CampaignGuards.STATE)) {
+      if (name.equals(CampaignDevice.STATE)) {
         var manual = ClassFile.of().parse(out).methods().stream()
             .filter(m -> m.code().stream().flatMap(CodeModel::elementStream)
                 .anyMatch(e -> e instanceof InvokeInstruction i && SAVE.equals(target(i))))
@@ -251,10 +253,10 @@ public final class CampaignBootCheck {
         if (new CampaignGenerators().transform(loader, name, null, null, out) != null)
           throw new AssertionError("Manager transformer changed CampaignState");
       }
-      if (name.equals(CampaignGuards.CLOCK) && (!calls(before).contains(name + ".openGL11ForText")
+      if (name.equals(CampaignModDevices.CLOCK) && (!calls(before).contains(name + ".openGL11ForText")
           || !calls(before).contains("java/util/Calendar.getInstance") || !calls(out).isEmpty()))
         throw new AssertionError("Unexpected HUD clock behavior");
-      if (name.equals(CampaignGuards.TRUCK)) {
+      if (name.equals(CampaignModDevices.TRUCK)) {
         String hook = "com/starsector/prepatcher/headless/compat/CampaignDialogs.truckingForm"
             + "(Lcom/fs/starfarer/api/campaign/InteractionDialogAPI;Lcom/fs/starfarer/api/campaign/CustomUIPanelPlugin;"
             + "Lcom/fs/starfarer/api/ui/ButtonAPI;)V";
@@ -263,7 +265,7 @@ public final class CampaignBootCheck {
             .filter(e -> e instanceof InvokeInstruction i && hook.equals(target(i))).count();
         if (hits != 1) throw new AssertionError("Campaign form callback");
       }
-      if (name.equals(CampaignGuards.SENSORS)) {
+      if (name.equals(CampaignModDevices.SENSORS)) {
         var previous = calls(before);
         var observed = calls(out);
         if (!previous.removeLast().equals(name + ".render") || !previous.equals(observed)
@@ -300,9 +302,9 @@ public final class CampaignBootCheck {
     var cf = ClassFile.of();
     try (var in = CampaignBootCheck.class.getResourceAsStream("/" + owner + ".class")) {
       var raw = in.readAllBytes();
-      byte[] updated = CampaignGuards.progressClock(raw);
+      byte[] updated = CampaignDevice.apply(CampaignBootCheck.class.getClassLoader(), owner, raw);
       try {
-        CampaignGuards.progressClock(updated);
+        CampaignDevice.apply(CampaignBootCheck.class.getClassLoader(), owner, updated);
         throw new AssertionError("Missing clock accepted");
       } catch (IllegalStateException expected) {
         if (!expected.getMessage().contains("clock changed")) throw expected;
@@ -325,15 +327,15 @@ public final class CampaignBootCheck {
 
   public static void main(String[] args) throws Exception {
     seed();
-    for (String stream : List.of(CampaignGuards.SAVE_PROGRESS, CampaignGuards.LOAD_PROGRESS))
+    for (String stream : List.of(CampaignDevice.SAVE_PROGRESS, CampaignDevice.LOAD_PROGRESS))
       progressClock(stream, args.length > 0 ? args[0] : null);
     gameManager(args.length > 0 ? args[0] : null);
-    guard(CampaignGuards.STATE);
-    guard(CampaignGuards.PROGRESS);
-    guard(CampaignGuards.SHADER);
-    guard(CampaignGuards.SENSORS);
-    guard(CampaignGuards.CLOCK);
-    guard(CampaignGuards.TRUCK);
-    for (String name : CampaignGuards.BUFFERS.keySet()) guard(name);
+    guard(CampaignDevice.STATE);
+    guard(CampaignDevice.PROGRESS);
+    guard(CampaignModDevices.SHADER);
+    guard(CampaignModDevices.SENSORS);
+    guard(CampaignModDevices.CLOCK);
+    guard(CampaignModDevices.TRUCK);
+    for (String name : CampaignModDevices.BUFFERS.keySet()) guard(name);
   }
 }
