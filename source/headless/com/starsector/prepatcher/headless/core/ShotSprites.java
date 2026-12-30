@@ -8,6 +8,8 @@ import com.fs.graphics.particle.GenericTextureParticle;
 import com.fs.graphics.particle.SmoothParticle;
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.combat.DamagingProjectileAPI;
+import com.fs.starfarer.api.combat.PhaseCloakSystemAPI;
+import com.fs.starfarer.api.combat.ShipSystemAPI.SystemState;
 import com.fs.starfarer.api.loading.ProjectileSpawnType;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.entities.BallisticProjectile;
@@ -35,7 +37,7 @@ import org.lwjgl.util.vector.Vector2f;
 /** Read the current RC10 animator and particle values without invoking a renderer or binding a texture. */
 final class ShotSprites {
   private static final int BODY = 0, ADD = 1, TRAIL = 2, BEAM = 3, TIP = 4, FLASH = 5, SCORCH = 6, HEAT = 7;
-  private static final int TRAIL_GLOW = 8, TRAIL_SMOKE = 9, SMOKE = 10, DARK = 11;
+  private static final int TRAIL_GLOW = 8, TRAIL_SMOKE = 9, SMOKE = 10, DARK = 11, PHASE = 12;
   private static VarHandle field(Class<?> owner, String name) {
     try {
       return MethodHandles.privateLookupIn(owner, MethodHandles.lookup()).unreflectVarHandle(owner.getDeclaredField(name));
@@ -78,9 +80,11 @@ final class ShotSprites {
     var capture = new ShotSprites();
     for (var pose : view.ships()) {
       var live = registry.ship(pose.id());
-      if (live.getClass() == Ship.class && !pose.phased()) {
+      if (live.getClass() == Ship.class) {
+        Ship ship = (Ship) live;
         capture.id = pose.id();
-        capture.damage((Ship)live);
+        capture.phase(ship);
+        if (!pose.phased()) capture.damage(ship);
       }
     }
     CombatEngineAPI api = engine;
@@ -124,6 +128,97 @@ final class ShotSprites {
     if (a == 0) return;
     var surface = new Surface(texture.getTextureID(), w, h, w/2, h/2, 0, 0, texture.getWidth(), texture.getHeight());
     out.add(new ShotSprite(id, kind, a << 24 | tint.getRGB() & 0xffffff, x, y, angle, cycles, offset, surface));
+  }
+
+  static boolean activeCloak(Ship ship) {
+    var system = ship.getPhaseCloak();
+    return system != null && system.getClass() == Cloak.TYPE && system.isActive();
+  }
+
+  private static final class Cloak {
+    static final Class<?> TYPE;
+    static final VarHandle DIFFUSE, HIGHLIGHT, TRAIL, LOCATION, FACING, JITTER, SEED;
+    static {
+      try {
+        TYPE = Class.forName("com.fs.starfarer.combat.systems.private");
+        var pose = Class.forName(TYPE.getName() + "$o");
+        DIFFUSE = field(TYPE, "ôÔ0000");
+        HIGHLIGHT = field(TYPE, "void_Object");
+        TRAIL = field(TYPE, "String_Object");
+        LOCATION = field(pose, "Ò00000");
+        FACING = field(pose, "o00000");
+        JITTER = field(TYPE, "OÔ0000");
+        SEED = field(JITTER.varType(), "seed");
+      } catch (ClassNotFoundException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+  }
+
+  // The phase system keeps its own pose history and refreshes the jitter seed during advance.
+  private void phase(Ship ship) {
+    var pc = ship.getPhaseCloak();
+    if (pc == null || pc.getClass() != Cloak.TYPE || ship.isHulk() || ship.isDoNotRenderSprite()
+        || ship.isDoNotRender() || ship.isPiece()) return;
+    var state = pc.getState();
+    float level = pc.getEffectLevel();
+    float min = ((PhaseCloakSystemAPI)pc).getMinCoilJitterLevel();
+    boolean leaving = state == SystemState.OUT;
+    float decay = leaving ? 1-level : 0;
+    if (state == SystemState.COOLDOWN) {
+      float duration = pc.getCooldown();
+      if (duration <= 0) return;
+      decay = (float)Math.sqrt(pc.getCooldownRemaining() / duration);
+    }
+    if (level <= 0 && decay <= 0 && min <= 0) return;
+    Sprite diffuse = (Sprite)Cloak.DIFFUSE.get(pc), highlight = (Sprite)Cloak.HIGHLIGHT.get(pc);
+    Color outer = pc.getSpec().getEffectColor2(), inner = pc.getSpec().getEffectColor1();
+    float hull = ship.getExtraAlphaMult() * ship.getExtraAlphaMult2();
+    float alpha = ship.getAlphaMult() * hull * Math.max(decay * .33f, min * .67f) * ship.getExtraAlphaMult2();
+    float jitter = Math.max(min, 1-decay);
+    if (jitter > 0 && alpha > 0) {
+      long seed = (long)Cloak.SEED.get(Cloak.JITTER.get(pc));
+      float range = leaving ? 0 : 20 * jitter;
+      // JitterRenderer restarts at the same seed for both passes. Never touch its Random.
+      var random = new java.util.Random(seed);
+      for (int i = 0; i < 15; i++)
+        glow(diffuse, outer, alpha, hull, random.nextFloat()*range-range/2, random.nextFloat()*range-range/2, ship.getFacing());
+      random.setSeed(seed);
+      for (int i = 0; i < 5; i++)
+        glow(highlight, inner, alpha, hull, random.nextFloat()*range-range/2, random.nextFloat()*range-range/2, ship.getFacing());
+    }
+    if (!pc.isActive() || level <= 0) return;
+    var trail = (List<?>)Cloak.TRAIL.get(pc);
+    float strength = ship.getAlphaMult() * (leaving ? Math.min(1, level/.25f) : level);
+    var origin = ship.getLocation();
+    boolean drone = ship.isDrone();
+    Vector2f last = null;
+    float x = 0, y = 0;
+    for (int i = 0; i < trail.size(); i++) {
+      var pose = trail.get(i);
+      var p = (Vector2f)Cloak.LOCATION.get(pose);
+      if (last == null || (p.x == last.x && p.y == last.y)) {
+        x = p.x;
+        y = p.y;
+      } else {
+        float dx = p.x-last.x, dy = p.y-last.y;
+        float scale = Math.min(drone ? 1 : 2, (drone ? 2 : 5)/(float)Math.sqrt(dx*dx+dy*dy));
+        x += scale*dx;
+        y += scale*dy;
+      }
+      last = p;
+      float a = strength * (i == 0 ? 1 : .2f * (1-(float)i/trail.size())) * ship.getExtraAlphaMult2();
+      float facing = (float)Cloak.FACING.get(pose);
+      glow(diffuse, outer, a, hull, x-origin.x, y-origin.y, facing);
+      glow(highlight, inner, a, hull, x-origin.x, y-origin.y, facing);
+    }
+  }
+
+  private void glow(Sprite sprite, Color color, float a, float hull, float x, float y, float facing) {
+    float w = sprite.getWidth(), h = sprite.getHeight(), dx = w/2-sprite.getCenterX(), dy = h/2-sprite.getCenterY();
+    double r = Math.toRadians(facing-90), c = Math.cos(r), s = Math.sin(r);
+    add(PHASE, sprite.getTexture(), color, a, x+(float)(dx*c-dy*s), y+(float)(dx*s+dy*c),
+        facing-90, w, h, Math.clamp(hull, 0, 1), 0);
   }
 
   // D renders two sheets clipped to the hull. Read existing cells only, never ask D to create one.

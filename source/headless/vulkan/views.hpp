@@ -778,7 +778,8 @@ public:
             for (const auto& r : ordnance) {
                 validate({r.x,r.y,r.angle,r.cycles,r.offset,r.w,r.h,r.u,r.v,r.du,r.dv});
                 mixed |= r.kind == 7 || r.kind == 10 || r.kind == 11;
-                if (r.kind > 11 || (r.kind == 5 || (r.kind >= 8 && r.kind <= 10)) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
+                if (r.kind > 12 || (r.kind == 12 && (r.cycles < 0 || r.cycles > 1)) ||
+                    (r.kind == 5 || (r.kind >= 8 && r.kind <= 10)) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
                     !r.du || !r.dv || !material(r.texture)) throw std::runtime_error("Invalid SHOT sprite");
             }
         }
@@ -884,6 +885,7 @@ public:
         size_t next = mounts;
         uint32_t part = 0, jet = 0, shield = 0;
         size_t round = 0;
+        lights.clear();
         plumes.clear();
         auto engines = [&](const auto& old, const auto& s, uint32_t key, uint32_t nextKey, uint32_t other) {
             if (pilot && jet < jets.size() && jets[jet].ship == key) {
@@ -952,12 +954,25 @@ public:
                 // Keep the earlier binding set even if a late upload repacked the atlas.
                 if (s.w && s.h) mapped = target ? material(b.id) && target->region(b, uv) : region(b, uv);
             }
+            // Phase coils glow above hulls and missiles. Their opacity for the hull continues through OUT.
+            float alpha = s.flags & 1 ? .36f : 1;
+            if (pilot && round < ordnance.size() && ordnance[round].id == s.id && ordnance[round].kind == 12) {
+                alpha = ordnance[round].cycles;
+                double a = (s.facing-old.facing)*radians, c = std::cos(a), sn = std::sin(a);
+                do {
+                    auto g = ordnance[round++];
+                    float x = g.x, y = g.y;
+                    g.x = s.x+x*c-y*sn;
+                    g.y = s.y+x*sn+y*c;
+                    g.angle += s.facing-old.facing;
+                    lights.push_back(g);
+                } while (round < ordnance.size() && ordnance[round].id == s.id && ordnance[round].kind == 12);
+            }
             const size_t hull = sampled.size();
             if (s.w && s.h) {
                 double a = (s.facing - 90.) * radians, dx = s.w * .5 - s.cx, dy = s.h * .5 - s.cy;
                 float x = s.x + (dx*std::cos(a) - dy*std::sin(a));
                 float y = s.y + (dx*std::sin(a) + dy*std::cos(a));
-                float alpha = s.flags & 1 ? .36f : 1;
                 if (mapped) sprite(x,y,s.w,s.h,a,{1,1,1},alpha,5,0,uv);
                 else sprite(x,y,s.h,s.w,s.facing*radians,color,alpha,1);
             }
@@ -1075,7 +1090,6 @@ public:
         std::sort(ids.begin(), ids.end());
         if (std::adjacent_find(ids.begin(), ids.end()) != ids.end())
             throw std::runtime_error("Duplicate HLV1 ship");
-        lights.clear();
         auto render = [&](const Round& r) {
             UV uv;
             if (!(target ? target : this)->region({r.texture,r.u,r.v,r.du,r.dv},uv))

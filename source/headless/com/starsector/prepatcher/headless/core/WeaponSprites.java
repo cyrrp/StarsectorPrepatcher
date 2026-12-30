@@ -95,8 +95,9 @@ final class WeaponSprites {
     var out = new ArrayList<WeaponSprite>();
     for (var pose : view.ships()) {
       var live = registry.ship(pose.id());
-      if (live.getClass() != Ship.class || pose.phased()) continue;
+      if (live.getClass() != Ship.class) continue;
       Ship ship = (Ship) live;
+      if (pose.phased() && !ShotSprites.activeCloak(ship)) continue;
       if (ship.isDoNotRender() || ship.isDoNotRenderWeapons() || ship.isStation() || ship.isStationModule()
           || ship.isPiece() || ship.isHulk() || ship.isLanding()
           || ship.isAnimatedLaunch() && ship.getSinceLaunch() < 4f) continue;
