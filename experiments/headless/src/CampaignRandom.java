@@ -11,6 +11,7 @@ import java.util.UUID;
 
 /** Command-line observation for the shared campaign streams. */
 public final class CampaignRandom extends com.starsector.prepatcher.headless.compat.ModCampaignRandom {
+  static final CampaignRandomCalls CALLS = new CampaignRandomCalls();
   private static final boolean TRACE_CALLERS = Boolean.getBoolean("traceCallers");
   private int uidCallback, uidCount;
   private final Map<String, Integer> uidSites = new java.util.LinkedHashMap<>();
@@ -18,7 +19,7 @@ public final class CampaignRandom extends com.starsector.prepatcher.headless.com
   private Map<String, Integer> uidGapSites;
 
   static ClassDesc register(Instrumentation inst) {
-    return Boolean.getBoolean("worldStreams") ? CampaignRandomCalls.INSTANCE.register(inst) : null;
+    return Boolean.getBoolean("worldStreams") ? CALLS.register(inst) : null;
   }
 
   private CampaignRandom(long seed) {
@@ -30,14 +31,14 @@ public final class CampaignRandom extends com.starsector.prepatcher.headless.com
   }
 
   public static void start(long seed) {
-    CampaignRandomCalls.INSTANCE.check();
+    CALLS.check();
     activate(new CampaignRandom(seed));
   }
 
   static void finish(Path table) {
     var scope = local();
     finish();
-    CampaignRandomCalls.INSTANCE.check();
+    CALLS.check();
     if (table == null) return;
     try (var writer = Files.newBufferedWriter(table)) {
       writer.write("phase\tmethod\tcalls\tdigest\n");

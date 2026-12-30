@@ -6,7 +6,6 @@ import java.lang.constant.ClassDesc;
 
 /** CLI diagnostics run on the current routed class. */
 final class CampaignRandomCalls extends ModCampaignRandomCalls {
-  static final CampaignRandomCalls INSTANCE = new CampaignRandomCalls();
 
   CampaignRandomCalls() {
     super(ClassDesc.of("CampaignRandom"));
@@ -19,7 +18,7 @@ final class CampaignRandomCalls extends ModCampaignRandomCalls {
   private static final ClassDesc GENERATION = ClassDesc.of("CampaignGenerators");
 
   static byte[] apply(ClassLoader loader, String name, byte[] input) {
-    return INSTANCE.route(loader, name, input);
+    return CampaignRandom.CALLS.route(loader, name, input);
   }
 
   private byte[] route(ClassLoader loader, String name, byte[] input) {

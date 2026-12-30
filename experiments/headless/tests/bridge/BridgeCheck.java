@@ -34,8 +34,9 @@ public final class BridgeCheck {
         return com.starsector.prepatcher.agent.RepairFixture.apply(name, input);
       }
     });
-    var owner = WORLD ? CampaignRandom.register(inst) : null;
-    if (!WORLD || BOTH) SimulationRandom.register(inst, owner);
+    new com.starsector.prepatcher.headless.core.SimulationHooks(
+        WORLD ? CampaignRandom.CALLS : null, !WORLD || BOTH ? SimulationRandom.CALLS : null)
+        .register(inst, false, null);
   }
 
   private static void require(boolean valid) {

@@ -10,27 +10,31 @@ import java.security.ProtectionDomain;
 import java.util.Arrays;
 
 /** Direct polling only. Keep the original Keyboard name table and all device classes intact. */
-public final class InputQueries {
+public final class InputQueries implements ClassFileTransformer {
   private static final byte[] PREFIX = "org/lwjgl/input/".getBytes(StandardCharsets.US_ASCII);
   private static final int CENTER_X = 512, CENTER_Y = 384, BUTTON_COUNT = 3;
 
   private static volatile IllegalStateException failure;
 
-  private InputQueries() {}
+  private final ClassDesc provider;
 
-  /** Register after Prepatcher and the RNG transformers, before loading game resources. */
+  /** A null provider uses the neutral logical device. */
+  public InputQueries(ClassDesc provider) {
+    this.provider = provider;
+  }
+
   public static void register(Instrumentation inst, ClassDesc provider) {
-    inst.addTransformer(new ClassFileTransformer() {
-      @Override
-      public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
-        try {
-          return apply(loader, name, input, provider);
-        } catch (RuntimeException | LinkageError error) {
-          if (failure == null) failure = new IllegalStateException("Logical input unavailable in " + name, error);
-          return null;
-        }
-      }
-    }, true);
+    inst.addTransformer(new InputQueries(provider), true);
+  }
+
+  @Override
+  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
+    try {
+      return apply(loader, name, input, provider);
+    } catch (RuntimeException | LinkageError error) {
+      if (failure == null) failure = new IllegalStateException("Logical input unavailable in " + name, error);
+      return null;
+    }
   }
 
   public static void check() {

@@ -2,13 +2,13 @@ import com.starsector.prepatcher.headless.compat.ModRandom;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.util.IntervalUtil;
-import java.lang.constant.ClassDesc;
 import java.lang.instrument.Instrumentation;
 import java.util.List;
 import java.util.UUID;
 
 /** One headless battle on its owning thread. No effect during loading or on background threads. */
 public final class SimulationRandom extends ModRandom {
+  static final SimulationRandomCalls CALLS = new SimulationRandomCalls();
   private static final Domain[] DOMAINS = Domain.values();
   private int traceTick;
   private String intervalCaller;
@@ -29,20 +29,16 @@ public final class SimulationRandom extends ModRandom {
   }
 
   public static void register(Instrumentation inst) {
-    register(inst, null);
-  }
-
-  static void register(Instrumentation inst, ClassDesc campaignOwner) {
-    SimulationRandomCalls.INSTANCE.register(inst, campaignOwner);
+    CALLS.register(inst, null);
   }
 
   /** Called once with the ordered ScriptStore JARs, before loading their classes. */
   public static void resources(List<String> jars) throws java.io.IOException {
-    SimulationRandomCalls.INSTANCE.resources(jars);
+    CALLS.resources(jars);
   }
 
   public static synchronized void start(long seed) {
-    SimulationRandomCalls.INSTANCE.check();
+    CALLS.check();
     var battle = new SimulationRandom(seed);
     begin(battle);
     if (DEFER_ARCS) deferArcs();
@@ -55,7 +51,7 @@ public final class SimulationRandom extends ModRandom {
   }
 
   static void reportArcs() {
-    SimulationRandomCalls.INSTANCE.check();
+    CALLS.check();
     if (SimulationRandomCalls.arcInstalled)
       System.out.printf("[Probe] arc geometry deferred=%s builds=%d%n", DEFER_ARCS, arcBuilds);
   }
@@ -160,7 +156,7 @@ public final class SimulationRandom extends ModRandom {
     var battle = requireOwner();
     try {
       if (!active()) return; // finish() rejects an unbalanced pause and releases the session.
-      SimulationRandomCalls.INSTANCE.check();
+      CALLS.check();
       var usage = new StringBuilder();
       for (int i = 0; i < battle.streams.length; i++) {
         SimulationRandomStream s = battle.streams[i];

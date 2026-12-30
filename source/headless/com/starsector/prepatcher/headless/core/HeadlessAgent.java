@@ -14,8 +14,7 @@ import java.util.function.Consumer;
 /** Entry point for an isolated combat or campaign host. Install before Prepatcher in a fresh RC10 process. */
 public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
-  private static Rc10RandomCalls calls;
-  private static CampaignRandomCalls worldCalls;
+  private static SimulationHooks runtime;
   private static boolean campaignMode, encounters;
   private static boolean codexLinks, relationKeys, hostility, checkpoints;
   private static NewCampaign campaign;
@@ -141,19 +140,12 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   private static synchronized void start(CampaignRandom world) {
     if (instrumentation == null) throw new IllegalStateException("Missing headless -javaagent");
-    if (calls != null || worldCalls != null) throw new IllegalStateException("Headless resources already started");
+    if (runtime != null) throw new IllegalStateException("Headless resources already started");
     if (campaignMode != (world != null)) throw new IllegalStateException("Wrong headless campaign option");
-    if (!campaignMode || encounters) DebrisEvents.register(instrumentation, events);
-    ClassDesc owner = null;
-    if (campaignMode) {
-      worldCalls = profile.worldCalls(world.getClass().describeConstable().orElseThrow());
-      owner = worldCalls.register(instrumentation);
-    }
-    if (!campaignMode || encounters) {
-      calls = profile.calls();
-      calls.register(instrumentation, owner);
-    }
-    InputQueries.register(instrumentation, null);
+    runtime = new SimulationHooks(
+        campaignMode ? profile.worldCalls(world.getClass().describeConstable().orElseThrow()) : null,
+        !campaignMode || encounters ? profile.calls() : null);
+    runtime.register(instrumentation, runtime.battle() != null && events, new InputQueries(null));
   }
 
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */
@@ -199,7 +191,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   }
 
   static void requireEncounters() {
-    if (!encounters || calls == null || worldCalls == null)
+    if (!encounters || runtime == null || runtime.battle() == null || runtime.sector() == null)
       throw new IllegalStateException("Load a campaign with the encounters option first");
   }
 
@@ -219,10 +211,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     start(world);
     try {
       if (campaignMode) CampaignMarkets.requireHooks();
-      var resources = GameResources.configure(expectedOrder, (mods, jars) -> {
-        if (calls == null) ScriptHierarchy.resources(jars);
-        else calls.resources(jars);
-      });
+      var resources = GameResources.configure(expectedOrder, (mods, jars) -> runtime.resources(jars));
       check();
       if (indexedAssets) InitPaths.requireInstalled();
       if (queries && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
@@ -245,8 +234,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     FacingGuard.check(false);
     profile.check(indexedAssets);
     if (queries) CollisionQueries.check();
-    if (calls != null) calls.check();
-    if (worldCalls != null) worldCalls.check();
+    if (runtime != null) runtime.check();
   }
 
   static void checkDeployment() {

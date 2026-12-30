@@ -146,7 +146,7 @@ public final class ProjectileCheck {
     live.set(12, prior);
     if (ProjectileFixture.APPLY) require(ProjectileScan.filtered(engine, live, 8).isEmpty());
     require(before == SimulationRandom.fingerprint());
-    SimulationRandomCalls.INSTANCE.check();
+    SimulationRandom.CALLS.check();
     ProjectileScan.finish();
     require(ProjectileScan.filtered(engine, live, 2) == live);
     SimulationRandom.report();

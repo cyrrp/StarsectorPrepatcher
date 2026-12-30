@@ -14,6 +14,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
     "$here"/../../src/{CampaignRandom,SimulationRandom,SimulationRandomCalls}.java "$here"/*.java \
+    "$session"/core/{SimulationHooks,DebrisEvents,InputQueries}.java \
     "$base"/src/CampaignRandomCalls.java "$session"/{core/ScriptHierarchy,core/ArcGeometry,core/*Random*,compat/ModCampaignRandom*,compat/ModRandom*,CombatEvent,SimulationRandomStream}.java \
     "$base"/tests/random/RepairFixture.java \
     "$base"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java

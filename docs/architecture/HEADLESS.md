@@ -57,9 +57,14 @@
 
 До загрузки игры агент устанавливает обработку графических зависимостей загрузчика,
 порядка обхода и регистрации кораблей. Из `main` хост однократно вызывает
-`HeadlessAgent.loadCombat` с ожидаемым порядком модов. После старта Prepatcher подключаются
-[источники случайности RC10](../../source/headless/com/starsector/prepatcher/headless/core/Rc10RandomCalls.java)
-и нейтральный ввод. Загрузка ресурсов общая для последующих боёв. Ошибки преобразования
+`HeadlessAgent.loadCombat` с ожидаемым порядком модов. После старта обоих агентов
+[общая регистрация](../../source/headless/com/starsector/prepatcher/headless/core/SimulationHooks.java)
+подключает [источники случайности RC10](../../source/headless/com/starsector/prepatcher/headless/core/Rc10RandomCalls.java)
+и ввод через `Instrumentation` первого агента. На JDK 28 обычные преобразователи обломков
+и RNG отдельного боя выполняются перед обычными преобразователями Prepatcher.
+В группе с поддержкой повторного преобразования за RNG сектора следует RNG встречи,
+затем опрос ввода. Хосты сами повторного преобразования не запрашивают.
+Загрузка ресурсов общая для последующих боёв. Ошибки преобразования
 при отложенной загрузке классов хост проверяет через `HeadlessAgent.check()`.
 В автономном хосте и на стенде [LazyFont](../../source/headless/com/starsector/prepatcher/headless/compat/LazyFontBuffers.java)
 при создании текста для LunaLib получает локальный ID вместо выделения видеобуфера.

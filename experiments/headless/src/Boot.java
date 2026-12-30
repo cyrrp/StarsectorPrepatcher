@@ -1,11 +1,10 @@
 import com.starsector.prepatcher.headless.core.InputQueries;
 import com.starsector.prepatcher.headless.compat.AutofitIndex;
-import com.starsector.prepatcher.headless.core.DebrisEvents;
+import com.starsector.prepatcher.headless.core.SimulationHooks;
 import com.starsector.prepatcher.headless.core.TextureCapture;
 import com.starsector.prepatcher.headless.compat.DamageProbe;
 import com.starsector.prepatcher.headless.compat.ScopedLookup;
 import com.starsector.prepatcher.headless.core.MountIndex;
-import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import probe.RunPhase;
 import com.starsector.prepatcher.headless.compat.InputClockHooks;
 import com.starsector.prepatcher.headless.core.GameResources;
@@ -19,6 +18,10 @@ import java.nio.file.*;
 /** Probe for the RC10 Linux installation. Runs in a disposable tree only. */
 public class Boot {
   static final String scenario = System.getProperty("scenario", "combat");
+  private static final boolean CAMPAIGN = scenario.equals("campaign");
+  private static final SimulationHooks runtime = new SimulationHooks(
+      CAMPAIGN && Boolean.getBoolean("worldStreams") ? CampaignRandom.CALLS : null,
+      !CAMPAIGN || Boolean.getBoolean("encounter") ? SimulationRandom.CALLS : null);
   static int steps = Integer.getInteger("steps", 180);
   static void boot() throws Exception {
     try (var catalog = ImagePrefetch.catalog()) {
@@ -47,13 +50,12 @@ public class Boot {
       }
     }
     recordJars(jars);
-    if (scenario.equals("campaign") && !Boolean.getBoolean("encounter")) ScriptHierarchy.resources(jars);
-    else SimulationRandom.resources(jars);
+    runtime.resources(jars);
   }
 
   static void load(GameResources resources) throws Exception {
     try {
-      resources.load(scenario.equals("campaign"));
+      resources.load(CAMPAIGN);
     } finally {
       // Failed startup may not reach L's normal end-of-queue call.
       ScopedLookup.finishLoading();
@@ -100,13 +102,8 @@ public class Boot {
         throw new AssertionError("Unexpected route " + route);
       System.out.printf("[Probe] java=%s cpus=%d PP=%s route=%s%n", Runtime.version(),
           Runtime.getRuntime().availableProcessors(), System.getProperty("starsector.prepatcher.version"), route);
-      DebrisEvents.register(Backend.inst);
-      boolean campaign = scenario.equals("campaign");
-      var owner = campaign ? CampaignRandom.register(Backend.inst) : null;
-      if (!campaign || Boolean.getBoolean("encounter")) SimulationRandom.register(Backend.inst, owner);
-      // The JVM invokes the retransform-capable group after all ordinary transformers.
-      if (Backend.NO_STUBS)
-        InputQueries.register(Backend.inst, Boolean.getBoolean("heldInput") ? java.lang.constant.ClassDesc.of("probe.HeldInput") : null);
+      var keys = Boolean.getBoolean("heldInput") ? java.lang.constant.ClassDesc.of("probe.HeldInput") : null;
+      runtime.register(Backend.inst, true, Backend.NO_STUBS ? new InputQueries(keys) : null);
       // Guard the final callback bodies, including wrappers introduced by Prepatcher.
       // The monitor never requests a retransformation.
       Backend.inst.addTransformer(new Monitor(), true);
@@ -131,7 +128,7 @@ public class Boot {
       if (Boolean.getBoolean("liveView") && Boolean.getBoolean("captureTextures"))
         TextureCapture.publishLive(Path.of("../textures"));
       System.out.printf(Locale.ROOT, "[Probe] startupMs=%.1f%n", LoadTiming.mark("startup") / 1e6);
-      if (scenario.equals("campaign")) {
+      if (CAMPAIGN) {
         OrbitPlacement.prepare();
         int combatTicks = CampaignTicks.run(steps, Boolean.getBoolean("encounter") ? CombatEncounter::run : null);
         CombatAdapters.reportDrawing();
@@ -144,7 +141,7 @@ public class Boot {
         CombatRun.series(steps, scenario, Long.getLong("seed", 42L));
       }
       if (Boolean.getBoolean("captureTextures")) TextureCapture.export(Path.of("../textures"));
-      if (!scenario.equals("campaign") || Boolean.getBoolean("encounter")) {
+      if (runtime.battle() != null) {
         SimulationRandom.reportArcs();
         InputClockHooks.report();
       }

@@ -16,7 +16,6 @@ final class SimulationRandomCalls extends ModRandomCalls {
   private static final ClassDesc RANDOM = ClassDesc.of("java.util.Random");
   static final AtomicInteger classes = new AtomicInteger();
   static volatile boolean arcInstalled;
-  static final SimulationRandomCalls INSTANCE = new SimulationRandomCalls();
 
   SimulationRandomCalls() {
     super(HERE);
