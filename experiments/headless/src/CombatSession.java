@@ -1,0 +1,130 @@
+package com.starsector.prepatcher.headless;
+
+import com.fs.graphics.anim.AnimationManager;
+import com.fs.starfarer.api.combat.ShipCommand;
+import com.fs.starfarer.combat.CombatEngine;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.List;
+import java.util.Objects;
+import org.lwjgl.util.vector.Vector2f;
+
+/** Drives a prepared RC10 battle on its owning thread. Commands use simulation IDs, never fleet sides. */
+public final class CombatSession {
+  public static final int TICKS_PER_SECOND = 60;
+  private static final float DT = 1f / TICKS_PER_SECOND;
+  private final Thread owner = Thread.currentThread();
+  private final CombatEngine engine;
+  private final Method advance;
+  private final Method before;
+  private final Constructor<?> inputs;
+  private final CombatEffects effects;
+  private final boolean textureBindings;
+  private final BitSet controlled = new BitSet();
+  private CombatCapture capture;
+  private int tick;
+  private boolean stepping;
+
+  public CombatSession(CombatEngine engine, CombatEffects effects) throws ReflectiveOperationException {
+    this(engine, effects, false);
+  }
+
+  public CombatSession(CombatEngine engine, CombatEffects effects, boolean textureBindings)
+      throws ReflectiveOperationException {
+    this.engine = engine;
+    this.effects = effects;
+    this.textureBindings = textureBindings;
+    checkBoundary();
+    // The RC10 map pre-step is named "new", and cannot be called directly from Java source.
+    advance = Arrays.stream(CombatEngine.class.getMethods())
+        .filter(
+            m -> m.getName().equals("advance") && m.getParameterCount() == 2 && m.getParameterTypes()[0] == float.class)
+        .findFirst().orElseThrow();
+    inputs = advance.getParameterTypes()[1].getConstructor();
+    before = engine.getCombatMap().getClass().getMethod("new", advance.getParameterTypes());
+    // RC10 ObjectRepository.getList installs absent lists on the first read. Do this at
+    // session setup so a subscriber cannot change which lists exist or when they appear.
+    effects.register(engine.getShips());
+    engine.getProjectiles();
+    engine.getMissiles();
+    engine.getBeams();
+  }
+
+  public record Order(int tick, int ship, ShipCommand command, float x, float y, int group) {
+    public Order {
+      Objects.requireNonNull(command);
+      if (tick < 1 || ship < 1 || group < 0 || !Float.isFinite(x) || !Float.isFinite(y))
+        throw new IllegalArgumentException("Invalid combat order");
+    }
+  }
+
+  private void checkBoundary() {
+    if (owner != Thread.currentThread()) throw new IllegalStateException("Combat thread required");
+    effects.requireActive();
+    if (stepping) throw new IllegalStateException("Combat tick already started");
+  }
+
+  /** The last committed step. A partially advanced world can never be stepped or published again. */
+  public int tick() {
+    checkBoundary();
+    return tick;
+  }
+
+  /** Capture once per requested tick. Consumers share only the returned values. */
+  public CombatView view() {
+    checkBoundary();
+    if (capture == null) capture = new CombatCapture(effects, textureBindings);
+    return capture.read(engine, tick);
+  }
+
+  /** Take control once, between steps. Ships that have not been claimed keep their existing AI. */
+  public void control(int id) {
+    checkBoundary();
+    var ship = effects.ship(id);
+    if (!controlled.get(id)) {
+      ship.setShipAI(null);
+      controlled.set(id);
+    }
+  }
+
+  /** Reject a malformed batch before handing any command to the engine. Preserve input order. */
+  public void step(List<Order> orders) throws ReflectiveOperationException {
+    checkBoundary();
+    var commands = List.copyOf(orders);
+    int next = Math.incrementExact(tick);
+    for (Order order : commands) {
+      if (order.tick != next) throw new IllegalArgumentException("Wrong tick " + order.tick);
+      if (!controlled.get(order.ship)) throw new IllegalArgumentException("Uncontrolled ship " + order.ship);
+    }
+
+    stepping = true;
+    InputClock.advance(next);
+    for (Order order : commands) {
+      var ship = effects.ship(order.ship);
+      if (!ship.isAlive() || !engine.isEntityInPlay(ship)) continue;
+      var target = switch (order.command) {
+        case FIRE, USE_SELECTED_GROUP, USE_SYSTEM, TOGGLE_SHIELD_OR_PHASE_CLOAK -> new Vector2f(order.x, order.y);
+        default -> null;
+      };
+      ship.giveCommand(order.command, target, order.group);
+    }
+    Object input = inputs.newInstance();
+    before.invoke(engine.getCombatMap(), DT, input);
+    // Some animation clocks are read by gameplay callbacks. No view or frame is needed.
+    AnimationManager.getInstance("CENonPauseanim").advanceAll(DT);
+    AnimationManager.getInstance("CEanim")
+        .advanceAll(engine.isPaused() ? 0f : DT * engine.getTimeMult().getModifiedValue());
+    float start = engine.getTotalElapsedTime(false);
+    advance.invoke(engine, DT, input);
+    float elapsed = engine.getTotalElapsedTime(false);
+    if (!(elapsed > start && Float.isFinite(elapsed)))
+      throw new IllegalStateException("Invalid simulation time on combat tick " + next);
+    DivisionWaves.afterAdvance(engine);
+    MagicMotion.afterAdvance(engine);
+    TemplarCooldown.afterAdvance(engine);
+    tick = next;
+    stepping = false;
+  }
+}

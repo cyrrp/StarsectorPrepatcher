@@ -1,0 +1,157 @@
+package com.starsector.prepatcher.headless;
+
+import com.starsector.prepatcher.headless.CombatEvent.Effect;
+import com.fs.starfarer.api.combat.*;
+import org.lwjgl.util.vector.Vector2f;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Random;
+import java.util.function.Consumer;
+
+/** One instance per combat. All game objects are confined to the simulation thread. */
+public final class CombatEffects implements AutoCloseable {
+  private static CombatEffects active;
+  public static final int TRAIL = Effect.TRAIL, JET = Effect.JET, IMPACT = Effect.IMPACT;
+
+  private record Streams(Random chance, Random damage) {
+  }
+  private final CombatSeeds seeds;
+  private final IdentityHashMap<ShipAPI, Integer> ships = new IdentityHashMap<>();
+  private final ArrayList<ShipAPI> registered = new ArrayList<>();
+  private final IdentityHashMap<WeaponAPI, Streams> weapons = new IdentityHashMap<>();
+  private final IdentityHashMap<ShipAPI, Streams> scripted = new IdentityHashMap<>();
+  private Consumer<Effect> sink;
+
+  public CombatEffects(CombatSeeds seeds) {
+    if (active != null) throw new IllegalStateException("Another combat is active");
+    this.seeds = seeds;
+    active = this;
+  }
+
+  /** Registration runs even in a battle with no observer. IDs never come from the client. */
+  public void register(List<ShipAPI> deployed) {
+    for (ShipAPI ship : deployed) registerShip(ship);
+  }
+
+  public static void added(ShipAPI ship) {
+    if (active != null) active.registerShip(ship);
+  }
+
+  private int registerShip(ShipAPI ship) {
+    if (ship == null) return 0;
+    Integer value = ships.get(ship);
+    if (value == null) {
+      value = ships.size() + 1;
+      ships.put(ship, value);
+      registered.add(ship);
+      MagicMotion.register(ship);
+    }
+    return value;
+  }
+
+  ShipAPI ship(int id) {
+    if (id <= 0 || id > registered.size()) throw new IllegalArgumentException("Unknown ship " + id);
+    return registered.get(id - 1);
+  }
+
+  void requireActive() {
+    if (active != this) throw new IllegalStateException("Inactive combat");
+  }
+
+  /** Snapshot readers may only look up identities assigned by the authority. */
+  public int id(ShipAPI ship) {
+    if (ship == null) return 0;
+    var value = ships.get(ship);
+    if (value == null) throw new IllegalStateException("Ship not registered by the simulation");
+    return value;
+  }
+
+  /** A detached emitter may be obsolete or still pending deployment. Never assign an ID while observing. */
+  public int knownId(ShipAPI ship) {
+    return ships.getOrDefault(ship, 0);
+  }
+
+  public static int registeredId(ShipAPI ship) {
+    return active == null ? 0 : active.knownId(ship);
+  }
+
+  private Streams streams(DamagingProjectileAPI shot) {
+    var weapon = shot.getWeapon();
+    var ship = shot.getSource();
+    if (weapon == null) {
+      // Scripted shots without a mount have one explicit stream per source.
+      return scripted.computeIfAbsent(ship, s -> create((long) id(s) << 32));
+    }
+    return weapons.computeIfAbsent(weapon, w -> {
+      var owner = w.getShip();
+      if (owner == null) owner = ship;
+      if (owner == null) throw new IllegalStateException("Stinger has a weapon without a ship");
+      var list = owner.getAllWeapons();
+      for (int i = 0; i < list.size(); i++) {
+        if (list.get(i) == w) return create(((long) id(owner) << 32) | (i + 1L));
+      }
+      throw new IllegalStateException("Stinger mount missing from ship");
+    });
+  }
+
+  private Streams create(long mount) {
+    return new Streams(seeds.chance(mount), seeds.damage(mount));
+  }
+
+  public static double chance(DamagingProjectileAPI shot) {
+    return active.streams(shot).chance.nextDouble();
+  }
+
+  /** Stinger narrows this roll to float before indexing its one-element ENERGY array.
+   * A double below 1 can round to 1f. Keep both draws and bound only the index roll. */
+  public static double damageTypeRoll(DamagingProjectileAPI shot) {
+    double roll = chance(shot);
+    return (float) roll == 1f ? Math.nextDown(1f) : roll;
+  }
+
+  public static float damage(float from, float to, DamagingProjectileAPI shot) {
+    return active.streams(shot).damage.nextFloat() * (to - from) + from;
+  }
+
+  public void observe(Consumer<Effect> sink) {
+    this.sink = sink;
+  }
+
+  public static void trail(ShipAPI ship, float level) {
+    emit(TRAIL, ship, level, 0, null, null);
+  }
+
+  public static void jet(ShipAPI ship, float level, float angle) {
+    emit(JET, ship, level, angle, null, null);
+  }
+
+  public static void hit(DamagingProjectileAPI shot, CombatEntityAPI target, Vector2f point) {
+    emit(IMPACT, target, 0, 0, shot, point);
+  }
+
+  private static void emit(int kind, CombatEntityAPI entity, float level, float heading, DamagingProjectileAPI shot,
+      Vector2f hit) {
+    var battle = active;
+    int source = entity instanceof ShipAPI ship ? battle.id(ship) : 0;
+    if (battle.sink == null) return;
+    var pos = entity.getLocation();
+    var vel = entity.getVelocity();
+    var speed = shot == null ? null : shot.getVelocity();
+    battle.sink.accept(new Effect(kind, source, pos.x, pos.y, vel.x, vel.y, entity.getFacing(),
+        entity.getCollisionRadius(), level, heading, hit == null ? 0 : hit.x, hit == null ? 0 : hit.y,
+        speed == null ? 0 : speed.x, speed == null ? 0 : speed.y, shot == null ? 0 : shot.getFacing()));
+  }
+
+  @Override
+  public void close() {
+    if (active != this) throw new IllegalStateException("Wrong combat");
+    active = null;
+    MagicMotion.reset();
+    sink = null;
+    ships.clear();
+    registered.clear();
+    weapons.clear();
+    scripted.clear();
+  }
+}

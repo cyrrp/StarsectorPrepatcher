@@ -1,0 +1,109 @@
+package com.starsector.prepatcher.headless;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+
+/** Entry points exist only in the temporary agent built by campaign/overlay.sh. */
+final class CampaignMarkets {
+  private final Method runGroup;
+  private final long token;
+  private final Number groups, ticks, fast, nested, failures, capture, inputs, full;
+  private final long initialGroups, initialTicks, initialInputs, initialFull, initialFast, initialNested;
+
+  CampaignMarkets(Object engine) throws ReflectiveOperationException {
+    var hooks = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherHooks");
+    runGroup = hooks.getMethod("runCampaignMarketGroup", long.class, int.class, Runnable.class);
+    token = (long) hooks.getMethod("claimCampaignMarketGroups", Object.class).invoke(null, engine);
+    groups = counter("RENDER_BATCHES");
+    ticks = counter("SIMULATION_TICKS");
+    fast = counter("FAST_FORWARD_TICKS");
+    nested = counter("NESTED_TICKS");
+    capture = counter("FRAME_CAPTURE_FAILURES");
+    failures = counter("ADVANCE_FAILURES");
+    inputs = counter("CALLS");
+    full = counter("FULL_ADVANCES");
+    initialGroups = groups.longValue();
+    initialTicks = ticks.longValue();
+    initialFast = fast.longValue();
+    initialNested = nested.longValue();
+    initialInputs = inputs.longValue();
+    initialFull = full.longValue();
+    check(0);
+  }
+
+  private static Number counter(String name) throws ReflectiveOperationException {
+    var metrics = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherMetrics");
+    var field = metrics.getDeclaredField("MARKET_SCHEDULER_" + name);
+    field.setAccessible(true);
+    return (Number) field.get(null);
+  }
+
+  void advance(int step, Runnable advance) throws Exception {
+    try {
+      runGroup.invoke(null, token, 1, advance);
+    } catch (InvocationTargetException e) {
+      if (e.getCause() instanceof Exception cause) throw cause;
+      if (e.getCause() instanceof Error cause) throw cause;
+      throw e;
+    }
+    check(step);
+  }
+
+  void check(int step) {
+    if (groups.longValue() - initialGroups != step || ticks.longValue() - initialTicks != step
+        || fast.longValue() != initialFast || nested.longValue() != initialNested || capture.longValue() != 0
+        || failures.longValue() != 0) {
+      throw new IllegalStateException("Unexpected campaign counters after step " + step + " " + this + " nested="
+          + (nested.longValue() - initialNested) + " captureFailures=" + capture + " advanceFailures=" + failures);
+    }
+  }
+
+  long inputs() {
+    return inputs.longValue() - initialInputs;
+  }
+
+  long deliveries() {
+    return full.longValue() - initialFull;
+  }
+
+  long generation() {
+    return token;
+  }
+
+  record Debt(long steps, long runs, long flushed, long errors) {
+    static Debt read() throws ReflectiveOperationException {
+      long failures = counter("STATE_FAILURES").longValue();
+      var scheduler = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherMarketScheduler");
+      var snapshot = scheduler.getDeclaredMethod("marketSchedulerGaugeSnapshot");
+      snapshot.setAccessible(true);
+      Object value = snapshot.invoke(null);
+      if (counter("STATE_FAILURES").longValue() != failures)
+        throw new IllegalStateException("Could not inspect deferred market work");
+      return new Debt(read(value, "pendingMarketStepsCurrent"), read(value, "pendingMarketRunsCurrent"),
+          counter("SAVE_FLUSHES").longValue(), counter("SAVE_FLUSH_FAILURES").longValue());
+    }
+
+    private static long read(Object value, String name) throws ReflectiveOperationException {
+      Method m = value.getClass().getDeclaredMethod(name);
+      m.setAccessible(true);
+      return (long) m.invoke(value);
+    }
+
+    void verify(Debt after) {
+      if (after.steps != 0 || after.runs != 0 || after.errors != errors || after.flushed < flushed)
+        throw new IllegalStateException("Incomplete market flush: " + this + " to " + after);
+      System.out.printf("[SaveMarkets] steps=%d runs=%d flushed=%d pending=%d errors=%d%n", steps, runs,
+          after.flushed - flushed, after.steps, after.errors - errors);
+    }
+  }
+
+  String totals(int priorTicks, long priorInputs, long priorDeliveries) {
+    return "generation=" + token + " groups=" + (priorTicks + groups.longValue() - initialGroups) + " ticks="
+        + (priorTicks + ticks.longValue() - initialTicks) + " inputs=" + (priorInputs + inputs()) + " full="
+        + (priorDeliveries + deliveries());
+  }
+
+  public String toString() {
+    return totals(0, 0, 0);
+  }
+}

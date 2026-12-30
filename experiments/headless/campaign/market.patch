@@ -1,0 +1,147 @@
+--- a/source/agent/com/fs/starfarer/api/StarsectorPrepatcherHooks.java
++++ b/source/agent/com/fs/starfarer/api/StarsectorPrepatcherHooks.java
+@@ -168,6 +168,14 @@
+   public static void registerMarketSchedulerComponent(int component) {
+     StarsectorPrepatcherMarketScheduler.registerMarketSchedulerComponent(component);
+   }
++  /** After generation/load on the campaign thread. Close only the outstanding startup group. */
++  public static long claimCampaignMarketGroups(Object engine) {
++    return StarsectorPrepatcherMarketScheduler.claimCampaignMarketGroups(engine);
++  }
++  /** Run exactly one group of engine calls, excluding cleanup, autosave, output and observation. */
++  public static void runCampaignMarketGroup(long generation, int ticks, Runnable advances) {
++    StarsectorPrepatcherMarketScheduler.runCampaignMarketGroup(generation, ticks, advances);
++  }
+   public static void beginMarketSchedulerTick() {
+     StarsectorPrepatcherMarketScheduler.beginMarketSchedulerTick();
+   }
+--- a/source/agent/com/fs/starfarer/api/StarsectorPrepatcherMarketScheduler.java
++++ b/source/agent/com/fs/starfarer/api/StarsectorPrepatcherMarketScheduler.java
+@@ -972,6 +972,72 @@
+           + " replay wrappers + BaseIndustry/ConstructionQueue mutation barriers");
+     }
+   }
++  // Opt-in runner. The existing engine hooks still own tick depth and context.
++  static long claimCampaignMarketGroups(Object engine) {
++    long generation = StarsectorPrepatcherCampaignCaches.campaignCacheGeneration;
++    SchedulerCampaign campaign = schedulerCampaign;
++    MarketSchedulerBatch batch = MARKET_SCHEDULER_BATCH.get();
++    if (engine == null || !StarsectorPrepatcherCampaignCaches.campaignCachesReady(generation, engine))
++      throw new IllegalStateException("Expected the active campaign engine");
++    checkMarketGroupBoundary(campaign, batch, generation);
++    synchronized (campaign) {
++      if (campaign.groupOwner != null) throw new IllegalStateException("Market groups already claimed");
++      campaign.groupOwner = Thread.currentThread();
++    }
++    // Same boundary as the first false after startup. Do not flush later deadlines.
++    if (batch.open) runMarketGroup(campaign, batch, generation, batch.simulationTicks, null);
++    return generation;
++  }
++
++  static void runCampaignMarketGroup(long generation, int ticks, Runnable advances) {
++    Objects.requireNonNull(advances);
++    if (ticks <= 0) throw new IllegalArgumentException("Expected a positive engine tick count");
++    SchedulerCampaign campaign = schedulerCampaign;
++    MarketSchedulerBatch batch = MARKET_SCHEDULER_BATCH.get();
++    synchronized (campaign) {
++      if (campaign.groupOwner != Thread.currentThread())
++        throw new IllegalStateException("Missing campaign ownership");
++    }
++    checkMarketGroupBoundary(campaign, batch, generation);
++    if (campaign.groupFailed || batch.explicitGroup || batch.open)
++      throw new IllegalStateException("Failed, nested or unfinished market group");
++    runMarketGroup(campaign, batch, generation, ticks, advances);
++  }
++
++  private static void checkMarketGroupBoundary(SchedulerCampaign campaign, MarketSchedulerBatch batch, long generation) {
++    PrepatcherConfig c = StarsectorPrepatcherHooks.config;
++    if (!marketSchedulerReady || c == null || !c.marketScheduler || campaign != schedulerCampaign
++        || !StarsectorPrepatcherCampaignCaches.campaignCachesReady(generation)
++        || batch != MARKET_SCHEDULER_BATCH.get() || MARKET_SCHEDULER_TICK.get().depth != 0
++        || batch.finishing || batch.fastForwardIteration
++        || (batch.open && (batch.generation != generation || batch.id != marketSchedulerRenderBatch)))
++      throw new IllegalStateException("Unsafe campaign market boundary");
++    synchronized (campaign) {
++      if (campaign.activeDeliveries != 0) throw new IllegalStateException("Active market delivery");
++    }
++  }
++
++  private static void runMarketGroup(SchedulerCampaign campaign, MarketSchedulerBatch batch,
++      long generation, int ticks, Runnable advances) {
++    batch.explicitGroup = true;
++    boolean success = false;
++    try {
++      if (advances != null) advances.run();
++      checkMarketGroupBoundary(campaign, batch, generation);
++      if (!batch.open || ticks <= 0 || batch.simulationTicks != ticks)
++        throw new IllegalStateException("Unexpected campaign tick count");
++      finishMarketSchedulerBatch(batch);
++      checkMarketGroupBoundary(campaign, batch, generation);
++      success = true;
++    } finally {
++      batch.explicitGroup = false;
++      if (!success) {
++        campaign.groupFailed = true; // Abort the episode. Never retry a partially executed group.
++        batch.clearAfterFinish();
++      }
++    }
++  }
++
+   /** Opens one simulation tick inside the current render batch. */
+   public static void beginMarketSchedulerTick() {
+     MarketSchedulerTick tick = MARKET_SCHEDULER_TICK.get();
+@@ -1050,7 +1116,7 @@
+   public static void marketSchedulerFastForwardIterationChanged(boolean fastForwardIteration) {
+     MarketSchedulerBatch batch = MARKET_SCHEDULER_BATCH.get();
+     batch.fastForwardIteration = fastForwardIteration;
+-    if (!fastForwardIteration && batch.open && batch.simulationTicks > 0 && MARKET_SCHEDULER_TICK.get().depth == 0) {
++    if (!batch.explicitGroup && !fastForwardIteration && batch.open && batch.simulationTicks > 0 && MARKET_SCHEDULER_TICK.get().depth == 0) {
+       finishMarketSchedulerBatch(batch);
+     }
+   }
+@@ -1235,6 +1301,8 @@
+       ArrayList<WeakIdentityEntry<MarketAPI, MarketScheduleState>> entries = batch.touched;
+       for (int i = 0; i < entries.size(); i++) {
+         WeakIdentityEntry<MarketAPI, MarketScheduleState> entry = entries.get(i);
++        if (batch.explicitGroup && batch.generation != StarsectorPrepatcherCampaignCaches.campaignCacheGeneration)
++          throw new IllegalStateException("Campaign changed during market delivery");
+         deliverMarketAtBatchEnd(batch, entry.key, entry.value);
+       }
+     } finally {
+@@ -1598,13 +1666,17 @@
+     if (interval <= 1) return 0;
+     return Math.floorMod(stableMarketPhaseHash(market), interval);
+   }
++  // Market IDs are the logical schedule keys. Never use an object's address to select a
++  // repeatable slot. Unnamed markets share phase zero, not their debts or callbacks.
++  private static final boolean HEADLESS_PHASES = Boolean.getBoolean("worldStreams");
++
+   private static int stableMarketPhaseHash(MarketAPI market) {
+-    int hash = System.identityHashCode(market);
++    int hash = HEADLESS_PHASES ? 0 : System.identityHashCode(market);
+     try {
+       String id = market.getId();
+       if (id != null) hash = 31 * hash + id.hashCode();
+     } catch (Throwable ignored) {
+-      // Identity still provides a stable phase for this process.
++      // Preserve the initial phase for a market that cannot report its ID.
+     }
+     return hash ^ (hash >>> 16);
+   }
+@@ -1631,6 +1703,7 @@
+   static final class MarketSchedulerBatch {
+     boolean open;
+     boolean finishing;
++    boolean explicitGroup;
+     boolean fastForwardIteration;
+     long generation = -1L;
+     long id;
+@@ -1669,6 +1742,8 @@
+     final LinkedHashSet<MarketScheduleState> pending = new LinkedHashSet<>();
+     long lastDebtSequence;
+     int activeDeliveries;
++    Thread groupOwner;
++    boolean groupFailed;
+
+     private void removeCollected() {
+       for (var stale = collected.poll(); stale != null; stale = collected.poll()) pending.remove(stale);

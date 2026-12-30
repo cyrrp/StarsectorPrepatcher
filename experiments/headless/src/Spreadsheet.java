@@ -1,0 +1,111 @@
+import java.lang.classfile.*;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
+import java.security.*;
+import java.util.*;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** RC10 getMergedSpreadsheetDataForMod. Index the first matching row within one merge. */
+public final class Spreadsheet implements ClassFileTransformer {
+  static final String TARGET = "com/fs/starfarer/loading/LoadingUtils";
+  private static final String MERGE = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/json/JSONArray;";
+  private static volatile boolean installed;
+  private static volatile Throwable failure;
+
+  public static void register(Instrumentation inst) {
+    inst.addTransformer(new Spreadsheet());
+  }
+
+  public static void requireInstalled() {
+    if (!installed || failure != null) throw new IllegalStateException("Missing RC10 CSV index", failure);
+  }
+
+  @Override
+  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
+    if (!TARGET.equals(name)) return null;
+    try {
+      byte[] updated = apply(input);
+      installed = true;
+      System.out.println("[Probe] Indexed RC10 getMergedSpreadsheetDataForMod");
+      return updated;
+    } catch (RuntimeException | LinkageError e) {
+      failure = e;
+      e.printStackTrace();
+      return null;
+    }
+  }
+
+  static byte[] apply(byte[] input) {
+    // Offsets and local slots below belong to the unmodified RC10 class, before PP.
+    try {
+      var actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
+      if (!actual.equals("bedd18a724644592fd6d240962b08d0a4cf63953dfc7fad9781db1461a03da0f"))
+        throw new IllegalStateException("Unexpected RC10 LoadingUtils " + actual);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+    var cf = ClassFile.of(ClassFile.StackMapsOption.GENERATE_STACK_MAPS);
+    var index = ClassDesc.of("Spreadsheet$Index");
+    var model = cf.parse(input);
+    var method = model.methods().stream()
+        .filter(m -> m.methodName().equalsString("Ò00000") && m.methodType().equalsString(MERGE)).findFirst()
+        .orElseThrow();
+    return cf.transformClass(model,
+        ClassTransform.transformingMethods(m -> m == method, MethodTransform.transformingCode(new CodeTransform() {
+          int slot, offset;
+
+          @Override
+          public void atStart(CodeBuilder b) {
+            slot = b.allocateLocal(TypeKind.REFERENCE);
+            b.new_(index).dup().invokespecial(index, "<init>", MethodTypeDesc.ofDescriptor("()V")).astore(slot);
+          }
+
+          @Override
+          public void accept(CodeBuilder b, CodeElement e) {
+            if (e instanceof Instruction i) {
+              int pc = offset;
+              offset += i.sizeInBytes();
+              // Preserve path.contains(modId), both CSV parsers, fs_rowSource and both appends.
+              // Rows are local 4. Local 13 holds the incoming key from JSONObject.getString.
+              if (pc == 436) b.aload(slot).aload(4).aload(0).aload(13).invokevirtual(index, "removeFirst",
+                  MethodTypeDesc.ofDescriptor("(Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V"));
+              if (pc >= 436 && pc < 501) return;
+              if (pc == 534)
+                b.aload(4).invokestatic(index, "compact", MethodTypeDesc.ofDescriptor("(Ljava/util/List;)V"));
+            }
+            b.with(e);
+          }
+        })));
+  }
+
+  public static final class Index {
+    private final Map<String, ArrayDeque<Integer>> positions = new HashMap<>();
+    private int scanned;
+
+    public void removeFirst(List<JSONObject> rows, String column, String key) throws JSONException {
+      // The preferred file can contain duplicates. Match them in order, and read
+      // no further than the original loop would, even if a later row lacks a key.
+      var known = positions.get(key);
+      if (known != null && !known.isEmpty()) {
+        rows.set(known.removeFirst(), null);
+        return;
+      }
+      while (scanned < rows.size()) {
+        int i = scanned++;
+        String value = rows.get(i).getString(column);
+        if (key.equals(value)) {
+          rows.set(i, null);
+          return;
+        }
+        positions.computeIfAbsent(value, ignored -> new ArrayDeque<>(1)).addLast(i);
+      }
+    }
+
+    public static void compact(List<JSONObject> rows) {
+      rows.removeIf(Objects::isNull);
+    }
+  }
+}

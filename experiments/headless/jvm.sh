@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Called only by run.py within its disposable mount namespace.
+set -euo pipefail
+cd /lab/set/starsector-core
+run="$1"
+shift
+export HOME=/lab/set/home TMPDIR=/lab/set/tmp XDG_CACHE_HOME=/lab/set/home/cache
+export ALSOFT_DRIVERS=null
+lib=../nonexistent
+unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
+cp="classes:$(cat cp)"
+if [[ ! -f backend.jar ]]; then
+    /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -cp "$cp" -d nullgl \
+        /lab/src/stubs/*/*.java /lab/src/{Counts,HeldInput,CpuTextureStore}.java
+    /jdk/bin/javac -encoding UTF-8 -proc:none -cp "$cp" -d classes /lab/src/*.java
+    printf 'Premain-Class: Backend\nCan-Retransform-Classes: true\n' > premain.mf
+    /jdk/bin/jar --create --file backend.jar --manifest premain.mf -C classes .
+fi
+
+# Java compatibility options used in the installed RC10 launcher.
+flags=(-XX:+UnlockDiagnosticVMOptions -XX:-BytecodeVerificationLocal -XX:-BytecodeVerificationRemote)
+flags+=(-XX:ActiveProcessorCount=4 -XX:+ExitOnOutOfMemoryError)
+for op in java.base/{java.nio,sun.nio.ch,sun.nio,jdk.internal.ref,java.util,java.lang,java.lang.reflect,java.util.concurrent,java.util.concurrent.atomic,java.util.concurrent.locks,java.lang.ref,java.text} java.desktop/{java.awt.font,java.awt}; do
+    flags+=("--add-opens=$op=ALL-UNNAMED")
+done
+flags+=(-Djava.awt.headless=true -Duser.home="$HOME" -Djava.util.prefs.userRoot="$HOME"
+    -Djava.io.tmpdir=../tmp -Dcom.fs.starfarer.settings.paths.mods=../mods
+    -Dcom.fs.starfarer.settings.paths.logs=../logs -Dcom.fs.starfarer.settings.paths.saves=../saves
+    -Dcom.fs.starfarer.settings.paths.screenshots=../screenshots -Dcom.fs.starfarer.settings.linux=true
+    -Xmx"$HEAP" -Xss4m -Dlog4j.configuration="file:$PWD/quiet.properties" -Djava.library.path="$lib"
+    -DnativeGL=false -Darena.glEnableState=true --enable-native-access=ALL-UNNAMED
+    --enable-final-field-mutation=ALL-UNNAMED -Dtest.root=/lab/set)
+flags+=(-javaagent:backend.jar
+    -javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar)
+if [[ "$HEAP" != 3g ]]; then
+    flags+=(-Djava.util.Arrays.useLegacyMergeSort=true -Djdk.xml.maxElementDepth=0)
+fi
+timeout -k 8s "$TIME_LIMIT" /jdk/bin/java "${flags[@]}" "$@" -cp "$cp" Boot >"../$run.log" 2>&1

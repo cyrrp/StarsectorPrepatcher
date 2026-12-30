@@ -1,0 +1,217 @@
+import com.fs.starfarer.api.combat.DamagingProjectileAPI;
+import com.fs.starfarer.combat.CombatEngine;
+import com.fs.starfarer.combat.entities.BallisticProjectile;
+import com.fs.starfarer.combat.entities.DamagingExplosion;
+import com.fs.starfarer.combat.entities.Missile;
+import com.fs.starfarer.combat.entities.MovingRay;
+import com.fs.starfarer.loading.specs.D;
+import com.fs.starfarer.loading.specs.O00o;
+import com.fs.starfarer.loading.specs.h;
+import java.lang.classfile.*;
+import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
+import java.security.MessageDigest;
+import java.security.ProtectionDomain;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+
+/** Reject a projectile loop only when every iteration would take its pure no-match branch. */
+public final class ProjectileScan implements ClassFileTransformer {
+  // All five advance(F,List)V methods have work outside the scan. The audited bytes
+  // also include yrxp's four private resolvers, which return on any other ID.
+  // In particular its IntervalUtil.advance is dominated by the railgun ID check.
+  // Never generalize this to loops that tick timers even for unrelated shots.
+  private record Loop(int bit, String digest) {
+  }
+  private static final int FM = 1, GL = 2, ICE = 4, YRXP = 8, PLSP = 16;
+  private static final Map<String, Loop> LOOPS = Map.of("data/utils/FM_ProjectEffect",
+      new Loop(FM, "2318d14665e6bf9356c4c7c7ac929d31b7ac163b429868818583d874188d2fca"),
+      "data/scripts/plugin/GL_WeaponPlugin",
+      new Loop(GL, "694e824d5db5d33eddcf6eec3b3721bf4f7e4400902256695afb28b6328f56df"),
+      "data/scripts/plugins/SUN_ICE_ProjectilePlugin",
+      new Loop(ICE, "b126b05db1214ef45bfd0e0f81a63dd3b9882bdfc61ef94b935b2ab041628212"),
+      "data/scripts/everyframe/yrxp_SplitterWeaponPlugin",
+      new Loop(YRXP, "c01e2de096dbe4ab8dd894e2070a12179add73800fad163fb27e01cc9f5167eb"),
+      "data/scripts/plugin/PLSP_WeaponPlugin",
+      new Loop(PLSP, "5d5fbdbf64767904e8a8273a6b00f2029ad54803eb667befef58b35c28a4a0d9"));
+  private static final ClassDesc HERE = ClassDesc.of("ProjectileScan");
+  private static final String ENGINE = "com/fs/starfarer/api/combat/CombatEngineAPI";
+  private static volatile ProjectileScan current;
+  private static volatile boolean registered;
+  private static volatile Throwable failure;
+
+  public static void register(Instrumentation inst) {
+    inst.addTransformer(new ProjectileScan());
+    registered = true;
+  }
+
+  public static void start() {
+    if (!registered) return;
+    if (current != null) throw new IllegalStateException("Overlapping projectile scans");
+    current = new ProjectileScan();
+  }
+
+  public static void report() {
+    var scan = current;
+    current = null;
+    if (scan != null)
+      System.out.printf("[ProjectileScan] calls=%d skipped=%d rowsSkipped=%d scans=%d unsupported=%d missiles=%d%n",
+          scan.calls, scan.skipped, scan.rowsSkipped, scan.scans, scan.unsupported, scan.missileReads);
+    if (failure != null) throw new IllegalStateException("Projectile scan installation failed", failure);
+  }
+
+  private final Thread owner = Thread.currentThread();
+  private final ArrayList<Object> snapshot = new ArrayList<>();
+  private final Map<String, Integer> masks = new HashMap<>();
+  private final ArrayList<Missile> missiles = new ArrayList<>();
+  private int matches;
+  private int rejectedIndex = -1;
+  private Object rejected;
+  private long calls, skipped, rowsSkipped, scans, unsupported, missileReads;
+
+  // GL, ICE and PLSP also check membership, elapsed time, source or location.
+  // In RC10 these reads precede the first matching branch without writes. Each
+  // stock entity already received its identity hash on ObjectRepository.add.
+  // GL also handles three placeholder IDs. False positives run the original loop.
+  private static int mask(String id) {
+    if (id == null) return -1;
+    if (id.startsWith("FM_")) return FM;
+    if (id.startsWith("GL_") || id.startsWith("your_proj_id_")) return GL;
+    if (id.startsWith("sun_ice_")) return ICE;
+    if (id.startsWith("yrxp_")) return YRXP;
+    if (id.startsWith("PLSP_")) return PLSP;
+    return 0;
+  }
+
+  // Exact RC10 rays and ballistic shots have identity equality and constructor-only
+  // specs with constructor-only IDs. Missile IDs come from mutable hulls.
+  private int scan(List<?> rows) {
+    scans++;
+    missiles.clear();
+    rejectedIndex = -1;
+    rejected = null;
+    snapshot.clear();
+    int result = 0;
+    D previous = null;
+    for (int i = 0, n = rows.size(); i < n; i++) {
+      Object value = rows.get(i);
+      if (value == null) return unsupported(i, null);
+      if (value.getClass() == Missile.class) {
+        missiles.add((Missile) value);
+        snapshot.add(value);
+        continue;
+      }
+      // Exact DamagingExplosion.getProjectileSpecId always returns null. All
+      // five plugins then continue, after at most pure source and location reads.
+      if (value.getClass() == DamagingExplosion.class) {
+        snapshot.add(value);
+        continue;
+      }
+      if (value.getClass() != MovingRay.class && value.getClass() != BallisticProjectile.class)
+        return unsupported(i, value);
+      var spec = ((DamagingProjectileAPI) value).getProjectileSpec();
+      if (spec == null || spec.getClass() != D.class) return unsupported(i, value);
+      if (spec != previous) {
+        previous = (D) spec;
+        String id = previous.getId();
+        Integer bit = masks.get(id);
+        if (bit == null) masks.put(id, bit = mask(id));
+        result |= bit;
+      }
+      snapshot.add(value);
+    }
+    return result;
+  }
+
+  // Missile IDs come from mutable hulls. Read these again at every loop, even if
+  // all list entries are identical. Never dispatch into a mod's getters.
+  private boolean noMissileMatch(int bit) {
+    for (int i = 0; i < missiles.size(); i++) {
+      missileReads++;
+      var spec = missiles.get(i).getSpec();
+      if (spec == null || spec.getClass() != h.class) return false;
+      var hull = spec.getHullSpec();
+      if (hull == null || hull.getClass() != O00o.class || (mask(hull.getHullId()) & bit) != 0) return false;
+    }
+    return true;
+  }
+
+  private int unsupported(int index, Object value) {
+    missiles.clear();
+    rejectedIndex = index;
+    rejected = value;
+    unsupported++;
+    snapshot.clear();
+    return -1;
+  }
+
+  public static List<?> filtered(Object engine, List<?> rows, int bit) {
+    var active = current;
+    if (active == null || active.owner != Thread.currentThread() || rows == null || rows.getClass() != ArrayList.class
+        || rows.size() < 8 || bit != FM && (engine == null || engine.getClass() != CombatEngine.class))
+      return rows;
+    active.calls++;
+    // A single unknown object forces all five original loops to run. Avoid
+    // repeating the supported prefix in each one while the object stays put.
+    int index = active.rejectedIndex;
+    if (index >= 0 && index < rows.size() && rows.get(index) == active.rejected) {
+      active.unsupported++;
+      return rows;
+    }
+    // Test the whole sequence, including set() and remove+add between plugins.
+    // Our snapshot is the left operand, so no mod's equals is ever invoked.
+    if (!active.snapshot.equals(rows)) active.matches = active.scan(rows);
+    if ((active.matches & bit) != 0 || !active.noMissileMatch(bit)) return rows;
+    active.skipped++;
+    active.rowsSkipped += rows.size();
+    return List.of();
+  }
+
+  @Override
+  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
+    if (name == null || previous != null) return null;
+    var loop = LOOPS.get(name);
+    if (loop == null) return null;
+    try {
+      var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
+      if (!hash.equals(loop.digest)) {
+        System.out.printf("[ProjectileScan] unchanged %s unknown bytes %s%n", name, hash);
+        return null;
+      }
+      var cf = ScriptHierarchy.reader(loader);
+      int[] sites = {0};
+      var desc = MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/util/List;I)Ljava/util/List;");
+      var out = cf.transformClass(cf.parse(input),
+          ClassTransform.transformingMethodBodies(
+              m -> m.methodName().equalsString("advance") && m.methodType().equalsString("(FLjava/util/List;)V"),
+              (b, e) -> {
+                if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE) {
+                  if (loop.bit == FM && sites[0] == 0 && i.owner().asInternalName().equals("java/util/List")
+                      && i.name().equalsString("iterator") && i.type().equalsString("()Ljava/util/Iterator;")) {
+                    // FM exposes ProjectsThisFrame. Leave the live list in that static field.
+                    b.aconst_null().swap().loadConstant(loop.bit).invokestatic(HERE, "filtered", desc);
+                    sites[0]++;
+                  } else if (loop.bit != FM && i.owner().asInternalName().equals(ENGINE)
+                      && i.name().equalsString("getProjectiles") && i.type().equalsString("()Ljava/util/List;")) {
+                        b.dup().with(i).loadConstant(loop.bit).invokestatic(HERE, "filtered", desc);
+                        sites[0]++;
+                        return;
+                      }
+                }
+                b.with(e);
+              }));
+      if (sites[0] != 1) throw new IllegalStateException("Unexpected projectile loop in " + name);
+      System.out.println("[ProjectileScan] installed " + name);
+      return out;
+    } catch (Exception | LinkageError error) {
+      failure = error;
+      return null;
+    }
+  }
+}

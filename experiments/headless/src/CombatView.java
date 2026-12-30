@@ -1,0 +1,45 @@
+package com.starsector.prepatcher.headless;
+
+import java.util.List;
+
+/**
+ * An immutable combat snapshot. It can be retained across ticks and read without any game classes.
+ * Positions, velocities, hit points and flux are in the engine's units. Angles are in degrees.
+ * The snapshot is authoritative and can include ships outside a particular player's sensor range.
+ */
+public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> shots, List<Beam> beams) {
+  public CombatView {
+    ships = List.copyOf(ships);
+    shots = List.copyOf(shots);
+    beams = List.copyOf(beams);
+  }
+
+  /** The initial sprite metadata, even if a mod switches the active texture later. */
+  public record Asset(String path, float width, float height, float cx, float cy) {
+  }
+
+  /** A null value means capture is off. An empty binding explicitly retires a previous sprite. */
+  public record Surface(int id, float width, float height, float cx, float cy, float u, float v, float du, float dv) {
+    public static final Surface EMPTY = new Surface(0, 0, 0, 0, 0, 0, 0, 0, 0);
+  }
+
+  public record Mount(String slot, String weapon, float x, float y, float angle, float charge, float cooldown, int ammo,
+      boolean disabled) {
+  }
+
+  public record Ship(int id, int owner, String hull, Asset asset, Surface surface, float x, float y, float vx, float vy,
+      float facing, float hp, float flux, boolean phased, boolean shieldOn, float shieldFacing, float shieldArc,
+      float shieldRadius, List<Mount> mounts) {
+    public Ship {
+      mounts = List.copyOf(mounts);
+    }
+  }
+
+  /** Missiles are included once, even when the game exposes them through both collections. */
+  public record Shot(long id, boolean missile, int owner, String spec, float x, float y, float vx, float vy,
+      float facing) {
+  }
+
+  public record Beam(long id, float x, float y, float toX, float toY, float width, float brightness) {
+  }
+}
