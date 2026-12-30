@@ -4,6 +4,7 @@
 #include <chrono>
 #include <charconv>
 #include <set>
+#include <utility>
 #include <filesystem>
 #include <fcntl.h>
 #include <poll.h>
@@ -40,7 +41,8 @@ class Latest {
     bool done = false;
     File assets{-1};
     off_t indexBytes = -1;
-    uint64_t lateBytes{};
+    uint64_t imageBytes{};
+    static constexpr int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
 
     bool watch(const Path& dir, bool children) {
         if (inotify_add_watch(events.fd, dir.c_str(), IN_ONLYDIR | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE_SELF |
@@ -119,30 +121,37 @@ public:
 
     // The producer only adds IDs and commits their index before publishing a view.
     // Keep the directory open across the stage handover. Never use a resource name as a path.
-    template<class Scene>
-    void materials(Views& views, Scene& scene) {
-        constexpr int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    std::vector<Views::Rect> index(bool startup) {
         if (assets.fd < 0) {
             if (stage.empty()) stage = findStage();
             if (!stage.empty()) assets.fd = ::open((stage / "set/textures").c_str(), flags | O_DIRECTORY);
             if (assets.fd < 0) assets.fd = ::open((root / "textures").c_str(), flags | O_DIRECTORY);
-            if (assets.fd < 0 && errno == ENOENT) return; // Plain stdin atlas, no capture directory.
+            if (assets.fd < 0 && errno == ENOENT) return {}; // No capture directory.
             if (assets.fd < 0) throw std::runtime_error("Cannot open live textures");
         }
         struct stat st{};
-        if (::fstatat(assets.fd, "late-index.tsv", &st, AT_SYMLINK_NOFOLLOW)) {
-            if (errno == ENOENT && indexBytes < 0) return;
-            throw std::runtime_error("Missing live material index");
+        auto file = startup ? "live-index.tsv" : "late-index.tsv";
+        if (!startup) {
+            if (::fstatat(assets.fd, file, &st, AT_SYMLINK_NOFOLLOW)) {
+                if (errno == ENOENT && indexBytes < 0) return {};
+                throw std::runtime_error("Missing live material index");
+            }
+            if (indexBytes == st.st_size && S_ISREG(st.st_mode)) return {};
         }
-        if (indexBytes == st.st_size && S_ISREG(st.st_mode)) return;
-        File index{::openat(assets.fd, "late-index.tsv", flags)};
+        File index{::openat(assets.fd, file, flags)};
+        // Older complete recordings only have index.tsv. An empty startup index is authoritative.
+        if (startup && index.fd < 0 && errno == ENOENT) {
+            index.fd = ::openat(assets.fd, "index.tsv", flags);
+            if (index.fd < 0 && errno == ENOENT) return {};
+        }
         if (index.fd < 0 || ::fstat(index.fd, &st) || !S_ISREG(st.st_mode) ||
             st.st_size < indexBytes || st.st_size > (65 << 20))
             throw std::runtime_error("Invalid live material index");
-        indexBytes = st.st_size;
-        std::string contents(indexBytes, 0);
+        if (!startup) indexBytes = st.st_size;
+        std::string contents(st.st_size, 0);
         if (!index.read(contents.data(), contents.size())) throw std::runtime_error("Incomplete live material index");
         std::string_view rest(contents);
+        std::vector<Views::Rect> rows;
         std::set<uint32_t> seen;
         while (!rest.empty()) {
             auto field = [&] {
@@ -159,22 +168,26 @@ public:
                 seen.size() > 256 || end == rest.npos || rest.find('\t') < end)
                 throw std::runtime_error("Invalid live material row");
             rest.remove_prefix(end+1);
-            if (auto old = views.material(id)) {
-                if (old->w != w || old->h != h) throw std::runtime_error("Changed live material");
-                continue;
-            }
-            File image{::openat(assets.fd, (std::to_string(id) + ".txr").c_str(), flags)};
-            uint32_t header[4];
-            if (image.fd < 0 || ::fstat(image.fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 16 ||
-                (lateBytes += st.st_size) > (64u << 20) || !image.read(reinterpret_cast<char*>(header), 16) ||
-                std::memcmp(header,"TXR1",4) || header[1] != id || header[2] < w || header[3] < h ||
-                uint64_t(header[2]) * header[3] != uint64_t(st.st_size - 16) / 4 || st.st_size % 4)
-                throw std::runtime_error("Invalid late TXR1");
-            std::vector<uint32_t> pixels((st.st_size-16)/4);
-            if (!image.read(reinterpret_cast<char*>(pixels.data()), st.st_size-16))
-                throw std::runtime_error("Incomplete late TXR1");
-            scene.append(views, id, w, h, header[2], pixels.data());
+            rows.push_back({id,0,0,w,h});
         }
+        return rows;
+    }
+
+    struct Image { uint32_t pitch; std::vector<uint32_t> pixels; };
+    Image load(Views::Rect rect) {
+        auto [id,x,y,w,h] = rect;
+        struct stat st{};
+        File image{::openat(assets.fd, (std::to_string(id) + ".txr").c_str(), flags)};
+        uint32_t header[4];
+        if (image.fd < 0 || ::fstat(image.fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 16 ||
+            (imageBytes += st.st_size) > (64u << 20) || !image.read(reinterpret_cast<char*>(header), 16) ||
+            std::memcmp(header,"TXR1",4) || header[1] != id || header[2] < w || header[3] < h ||
+            uint64_t(header[2]) * header[3] != uint64_t(st.st_size - 16) / 4 || st.st_size % 4)
+            throw std::runtime_error("Invalid live TXR1");
+        std::vector<uint32_t> pixels((st.st_size-16)/4);
+        if (!image.read(reinterpret_cast<char*>(pixels.data()), st.st_size-16))
+            throw std::runtime_error("Incomplete live TXR1");
+        return {header[2],std::move(pixels)};
     }
 
     bool next(Views& views) {

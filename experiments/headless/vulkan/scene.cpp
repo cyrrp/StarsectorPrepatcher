@@ -2,7 +2,7 @@
 // Single frame: [TXR1] count instances. Camera on command line.
 // --stream: 0 or TXR1 once, then (x y span count instances)*. All words are little endian.
 // --views [--atlas] [--profile] [--no-readback] x y span: HLV1/2 snapshots or HLV3 with EMP arcs.
-// --views --follow RUN [--battle N] [--timeout-ms N] reads live snapshots, optional atlas on stdin.
+// --views --follow RUN [--battle N] [--timeout-ms N] reads live snapshots, --atlas on stdin or --materials from RUN.
 // --atlas prefixes HLV2 with TXR1 then count + sorted (id, x, y, w, h) rectangles.
 // --stream --no-readback: same input, one uint32 instance count after each completed frame.
 // --stream --profile: add warm-frame host and queue timings to stderr, with either output mode.
@@ -185,31 +185,39 @@ struct Scene {
         check(vkCreateImageView(device, &iv, nullptr, &iview));
     }
 
-    void read(VkDeviceMemory memory, size_t bytes) {
-        void* data;
-        check(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &data));
-        std::cin.read(static_cast<char*>(data), bytes);
-        vkUnmapMemory(device, memory);
-        if (!std::cin) throw std::runtime_error("Truncated packet");
-    }
-
     static uint32_t word() {
         uint32_t v;
         if (!std::cin.read(reinterpret_cast<char*>(&v), 4)) throw std::runtime_error("Truncated header");
         return v;
     }
 
-    void readAtlas() {
-        uint32_t id = word();
-        atlasSize = {word(), word(), 1};
+    void readAtlas(Views& views, Latest* source) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(gpu, &props);
         auto limit = props.limits.maxImageDimension2D;
-        if (!id || !atlasSize.width || !atlasSize.height || atlasSize.width > limit || atlasSize.height > limit)
-            throw std::runtime_error("Invalid TXR1 image");
+        if (source) {
+            atlasSize.depth = 1;
+            views.repack(source->index(true), std::min(limit,16384u), atlasSize.width, atlasSize.height);
+        } else {
+            uint32_t id = word();
+            atlasSize = {word(), word(), 1};
+            if (!id || !atlasSize.width || !atlasSize.height || atlasSize.width > limit || atlasSize.height > limit)
+                throw std::runtime_error("Invalid TXR1 image");
+        }
         auto bytes = size_t(atlasSize.width) * atlasSize.height * 4;
         buffer(staging, staged, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        read(staged, bytes);
+        void* dst;
+        check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
+        if (!source) std::cin.read(static_cast<char*>(dst), bytes);
+        else {
+            std::memset(dst, 0, bytes);
+            for (auto r : views.regions()) {
+                auto img = source->load(r);
+                writeRegion(dst, r, img.pitch, img.pixels.data());
+            }
+        }
+        vkUnmapMemory(device, staged);
+        if (!source && !std::cin) throw std::runtime_error("Truncated packet");
         makeImage(atlasSize, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, atlas, atlasMemory, atlasView);
 
         VkSamplerCreateInfo si{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -242,6 +250,22 @@ struct Scene {
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
 
+    void writeRegion(void* dst, Views::Rect r, uint32_t pitch, const uint32_t* src) {
+        for (size_t y=0; y<r.h; y++)
+            std::memcpy(static_cast<uint32_t*>(dst) + (r.y+y)*atlasSize.width+r.x, src + y*pitch, r.w*4);
+    }
+
+    void update(Views& views, Latest& source) {
+        for (auto r : source.index(false)) {
+            if (auto old = views.material(r.id)) {
+                if (old->w != r.w || old->h != r.h) throw std::runtime_error("Changed live material");
+                continue;
+            }
+            auto img = source.load(r);
+            append(views, r.id, r.w, r.h, img.pitch, img.pixels.data());
+        }
+    }
+
     // Append on shelves. Keep existing UV origins until a repack. Grow the staging area
     // geometrically and only upload individual regions between growth steps.
     void append(Views& views, uint32_t id, uint32_t w, uint32_t h, uint32_t pitch, const uint32_t* src) {
@@ -259,7 +283,7 @@ struct Scene {
         bool compact = wide > limit || high > limit || uint64_t(wide)*high > (32u<<20);
         std::vector<Views::Rect> oldRegions;
         if (compact) {
-            oldRegions = views.repack({id,0,0,w,h}, limit, wide, high);
+            oldRegions = views.repack({{id,0,0,w,h}}, limit, wide, high);
             auto pos = views.material(id);
             cursorX = pos->x;
             cursorY = pos->y;
@@ -302,8 +326,7 @@ struct Scene {
             resized = true;
         } else check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
         size_t off = size_t(cursorY)*wide + cursorX;
-        for (size_t y=0; y<h; y++)
-            std::memcpy(static_cast<uint32_t*>(dst) + off + y*wide, src + y*pitch, w*4);
+        writeRegion(dst, {id,cursorX,cursorY,w,h}, pitch, src);
         vkUnmapMemory(device, staged);
         patches.push_back({.bufferOffset=4*off, .bufferRowLength=wide,
             .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}, .imageOffset={int(cursorX),int(cursorY),0},
@@ -318,11 +341,8 @@ struct Scene {
         rowHeight = std::max(rowHeight, h);
     }
 
-    void resources(bool sampled) {
-        if (sampled) {
-            readAtlas();
-            stride += 4 * sizeof(float);
-        }
+    void resources() {
+        if (atlas) stride += 4 * sizeof(float);
         buffer(instances, upload, stride * capacity, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         check(vkMapMemory(device, upload, 0, VK_WHOLE_SIZE, 0, &vertices));
         if (readback) {
@@ -571,7 +591,7 @@ int main(int argc, char** argv) try {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
     bool views = argc >= 2 && std::string_view(argv[1]) == "--views";
-    bool materials = false;
+    bool atlas = false, materials = false;
     std::filesystem::path run;
     int battle = 0, timeout = 0;
     std::optional<Latest> latest;
@@ -583,7 +603,8 @@ int main(int argc, char** argv) try {
         std::string_view arg(argv[i]);
         if (arg == "--no-readback") scene.readback = false;
         else if (arg == "--profile") scene.profile = true;
-        else if (views && arg == "--atlas") materials = true;
+        else if (views && arg == "--atlas") atlas = true;
+        else if (views && arg == "--materials") materials = true;
         else if (views && arg == "--follow" && i + 1 < argc - 3 && run.empty() && argv[i+1][0])
             run = argv[++i];
         else if (views && (arg == "--battle" || arg == "--timeout-ms") && i + 1 < argc - 3) {
@@ -593,8 +614,9 @@ int main(int argc, char** argv) try {
             (arg == "--battle" ? battle : timeout) = value;
         } else throw std::runtime_error("Unknown stream option");
     }
+    if (atlas && materials) throw std::runtime_error("Choose --atlas or --materials");
     if (!run.empty()) latest.emplace(run, battle ? battle : 1, timeout ? timeout : 900000);
-    else if (battle || timeout) throw std::runtime_error("Expected --follow RUN");
+    else if (battle || timeout || materials) throw std::runtime_error("Expected --follow RUN");
     float x{}, y{}, span{};
     if (!stream || views) {
         auto argument = [&](int i) {
@@ -608,15 +630,19 @@ int main(int argc, char** argv) try {
         span = argument(argc - 1);
     }
     Views snapshots;
-    uint32_t header = views && !materials ? 0 : Scene::word();
-    if (materials && header != txr1) throw std::runtime_error("Expected TXR1 live atlas");
+    uint32_t header = views && !atlas ? 0 : Scene::word();
+    if (atlas && header != txr1) throw std::runtime_error("Expected TXR1 live atlas");
     if (stream && header != 0 && header != txr1) throw std::runtime_error("Invalid stream header");
 
+    // The first committed snapshot establishes both the binding format and startup index.
+    if (materials && !latest->next(snapshots)) throw std::runtime_error("No initial view");
+    Latest* source = materials && snapshots.bound() ? &*latest : nullptr;
     auto started = Clock::now();
     scene.open();
-    scene.dynamicAtlas = materials && latest.has_value();
-    scene.resources(header == txr1);
-    if (materials) snapshots.materials(std::cin, scene.atlasSize.width, scene.atlasSize.height);
+    scene.dynamicAtlas = (atlas || source) && latest.has_value();
+    if (header == txr1 || source) scene.readAtlas(snapshots, source);
+    scene.resources();
+    if (atlas) snapshots.materials(std::cin, scene.atlasSize.width, scene.atlasSize.height);
     scene.graphics(std::filesystem::canonical(argv[0]).parent_path());
     Milliseconds setup = Clock::now() - started, first{}, warm{}, preparation{};
     uint64_t frames = 0;
@@ -631,8 +657,8 @@ int main(int argc, char** argv) try {
         uint32_t count;
         if (views) {
             if (latest) {
-                if (!latest->next(snapshots)) break;
-                if (materials) latest->materials(snapshots, scene);
+                if ((!materials || frames) && !latest->next(snapshots)) break;
+                if (scene.dynamicAtlas) scene.update(snapshots, *latest);
             } else snapshots.read(std::cin);
             count = scene.snapshot(snapshots, preparation);
         } else {

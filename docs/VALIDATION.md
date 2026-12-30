@@ -320,12 +320,14 @@ python3 -B "$H/vulkan/frame.py" "$OUT/smoke/splinter/scene.tsv" 60 "$OUT/frame.p
 Во втором терминале использовать тот же каталог вывода боя в `RUN`. Читатель может запуститься
 первым. При повторном подключении после завершения доступен только последний снимок.
 
-Для прямого чтения на Linux после создания каталога `RUN` проверить обе команды на соответствующих
-запусках. Вторая использует `--texture` и передаёт через стандартный ввод только начальный атлас.
+Для прямого чтения на Linux после создания каталога `RUN` проверить запуск с обычной геометрией
+и запуск с выбранными через `--texture` материалами. Сравнить независимое чтение атласа через
+`--materials` с передачей начального атласа через стандартный ввод.
 
 ```bash
 set -o pipefail
 "$OUT/vk/scene-vk" --views --follow "$RUN" --no-readback --profile 0 0 2400 > "$OUT/native-counts"
+"$OUT/vk/scene-vk" --views --follow "$RUN" --materials --no-readback 0 0 2400 < /dev/null > "$OUT/direct-textures"
 python3 -B "$H/vulkan/live.py" "$RUN" --atlas-only | \
   "$OUT/vk/scene-vk" --views --follow "$RUN" --atlas --no-readback 0 0 2400 > "$OUT/native-textures"
 ```

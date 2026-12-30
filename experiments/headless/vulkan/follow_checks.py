@@ -133,7 +133,7 @@ def incomplete(renderer, data):
             require(out.returncode == 1 and not out.stdout and "Run ended without " in log and expected in log, log)
 
 
-def check(renderer, data, *, closed=True, atlas=None, error=None):
+def check(renderer, data, *, closed=True, atlas=None, error=None, native=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         if data:
@@ -142,6 +142,8 @@ def check(renderer, data, *, closed=True, atlas=None, error=None):
             commit(root, "frames.tsv", b"complete\n")
         args = [renderer, "--views", "--follow", root, "--timeout-ms", "150"]
         prefix = b""
+        if native:
+            args.append("--materials")
         if atlas:
             args.append("--atlas")
             prefix = atlas_header(atlas)
@@ -157,16 +159,16 @@ def check(renderer, data, *, closed=True, atlas=None, error=None):
             require(not result.stdout, "Malformed frame committed")
 
 
-def updates(renderer):
+def updates(renderer, native):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         stage = root / "stage-live/set"
         tex = stage / "textures"
         tex.mkdir(parents=True)
-        args = [renderer, "--views", "--follow", root, "--atlas", "--timeout-ms", "5000", "0", "0", "250"]
+        args = [renderer, "--views", "--follow", root, "--materials" if native else "--atlas", "--timeout-ms", "5000", "0", "0", "250"]
         index = b""
         commit(tex, "live-index.tsv", index)
-        initial = atlas_header(CapturedAtlas(tex, startup=True))
+        initial = b"" if native else atlas_header(CapturedAtlas(tex, startup=True))
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pipe:
             try:
                 pipe.stdin.write(initial)
@@ -200,7 +202,7 @@ def updates(renderer):
         commit(tex, "late-index.tsv", b"3\t3\t2\tbad\n")
         commit(tex, "3.txr", b"TXR1")
         result = subprocess.run(args, input=initial, capture_output=True, timeout=10)
-        require(result.returncode == 1 and not result.stdout and b"Invalid late TXR1" in result.stderr,
+        require(result.returncode == 1 and not result.stdout and b"Invalid live TXR1" in result.stderr,
                 "Accepted partial TXR1")
 
 
@@ -228,10 +230,15 @@ def repack(renderer, dimensions, start):
         full = atlas_header(CapturedAtlas(tex))
         data = encode(5, ships, bound=True)
         reference, _ = run(renderer, full+data, (0,0,250), readback=True, textured=True)
-        for key in range(1, start+1):
-            (tex / f"{key}.txr").unlink()
         commit(root, "view.hlv", data)
         commit(root, "frames.tsv", b"ok")
+        args = [renderer, "--views", "--follow", root, "--materials", "0", "0", "250"]
+        # The startup and late indices remain authoritative after the battle ends.
+        commit(tex, "index.tsv", b"not a live index")
+        native = subprocess.run(args, input=b"", capture_output=True, timeout=15)
+        require(native.returncode == 0 and native.stdout == reference, f"Native atlas {dimensions} {native.stderr}")
+        for key in range(1, start+1):
+            (tex / f"{key}.txr").unlink()
         out = subprocess.run([renderer, "--views", "--follow", root, "--atlas", "0", "0", "250"],
                              input=initial, capture_output=True, timeout=15)
         require(out.returncode == 0 and out.stdout == reference, f"Late atlas repack {dimensions} {out.stderr}")
@@ -249,13 +256,19 @@ if __name__ == "__main__":
             burst(args.renderer, saved, battle, handover)
         last = saved[-1]
         check(args.renderer, last)
+        check(args.renderer, last, native=True)  # Absent texture directory, with and without bindings.
         check(args.renderer, last, closed=False, error="No new view after tick")
         check(args.renderer, last + b"+", error="Trailing snapshot")
         check(args.renderer, last[:23], error="Truncated")
     for success in (True, False):
         finish(args.renderer, last, success)
     incomplete(args.renderer, last)
-    updates(args.renderer)
+    for flags in (["--materials"], ["--materials", "--atlas", "--follow", "."]):
+        invalid = subprocess.run([args.renderer, "--views", *flags, *map(str, CAMERA)],
+                                 input=b"", capture_output=True, timeout=5)
+        require(invalid.returncode == 1 and not invalid.stdout, "Accepted conflicting material source")
+    for native in (False, True):
+        updates(args.renderer, native)
     repack(args.renderer, [(1024,1024)]*4 + [(8192,64)], 1)
     repack(args.renderer, [(1,16384)], 0)
     check(args.renderer, b"", closed=False, error="No new view after tick -1")

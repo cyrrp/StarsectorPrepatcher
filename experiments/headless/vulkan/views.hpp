@@ -241,12 +241,18 @@ public:
 
     bool emptyAtlas() const { return textures.empty(); }
 
-    // Same shelf order and width candidates as capture.py. Only needed when
-    // appending would exceed the limits. Return previous positions for the copy.
-    std::vector<Rect> repack(Rect extra, uint32_t limit, uint32_t& width, uint32_t& height) {
-        if (textures.size() >= 256) throw std::runtime_error("Too many live textures");
-        auto items = textures;
-        items.push_back(extra);
+    bool bound() const { return shipStride > sizeof(Ship); }
+    std::span<const Rect> regions() const { return textures; }
+
+    // Shared by native startup and growth past the device limits. Same shelf
+    // order and width candidates as capture.py. Return previous positions for the copy.
+    std::vector<Rect> repack(std::vector<Rect> items, uint32_t limit, uint32_t& width, uint32_t& height) {
+        items.insert(items.end(), textures.begin(), textures.end());
+        if (items.size() > 256) throw std::runtime_error("Too many live textures");
+        if (items.empty()) {
+            atlasW = atlasH = width = height = 1;
+            return {};
+        }
         std::sort(items.begin(), items.end(), [](auto a, auto b) {
             if (a.h != b.h) return a.h > b.h;
             if (a.w != b.w) return a.w > b.w;
