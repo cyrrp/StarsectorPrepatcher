@@ -82,6 +82,23 @@ public final class RayCells {
     }
   }
 
+  // Array component type marks the shared empty row without an extra field on G.
+  // G.super's sole AASTORE obtains a private row before publishing a cell.
+  public static List<?>[][] rows(int width, int height) {
+    if (width < 2 || height <= 0) return new List<?>[width][height];
+    var rows = new List<?>[width][];
+    Arrays.fill(rows, new Cell[height]);
+    return rows;
+  }
+
+  public static void putCell(List<?>[] row, int y, List<?> list, List<?>[][] rows, int x) {
+    if (row instanceof Cell[]) {
+      row = new List<?>[row.length];
+      rows[x] = row;
+    }
+    row[y] = list;
+  }
+
   private static byte[] initializer(ClassModel model) {
     return model.methods().stream().filter(m -> m.methodName().equalsString("<clinit>")).findFirst().orElseThrow()
         .findAttribute(Attributes.code()).orElseThrow().codeArray();
@@ -96,23 +113,45 @@ public final class RayCells {
     if (GRID.equals(name)) {
       var grid = model.thisClass().asSymbol();
       var cell = Cell.class.describeConstable().orElseThrow();
-      int[] edits = {0, 0, 0, 0};
+      int[] edits = {0, 0, 0, 0, 0, 0};
+      var rows = ClassDesc.ofDescriptor("[[Ljava/util/List;");
+      var allocate = ClassTransform.transformingMethodBodies(
+          m -> m.methodName().equalsString("<init>") && m.methodType().equalsString("(FFFFF)V"), (b, e) -> {
+            if (e instanceof NewMultiArrayInstruction n && n.dimensions() == 2
+                && n.arrayType().asSymbol().equals(rows)) {
+              edits[4]++;
+              b.invokestatic(HERE, "rows", MethodTypeDesc.ofDescriptor("(II)[[Ljava/util/List;"));
+              return;
+            }
+            b.with(e);
+          });
+      var insert = ClassTransform.transformingMethodBodies(
+          m -> m.methodName().equalsString("super") && m.methodType().equalsString("(IILjava/lang/Object;)V"),
+          (b, e) -> {
+            // G.super has row, y and cell on the stack. Pass the owning array and x only on first insert.
+            if (e instanceof ArrayStoreInstruction i && i.opcode() == Opcode.AASTORE) {
+              edits[5]++;
+              b.aload(0).getfield(grid, "class", rows).iload(1).invokestatic(HERE, "putCell",
+                  MethodTypeDesc.ofDescriptor("([Ljava/util/List;ILjava/util/List;[[Ljava/util/List;I)V"));
+              return;
+            }
+            if (e instanceof NewObjectInstruction n && n.className().asInternalName().equals("java/util/ArrayList")) {
+              edits[2]++;
+              b.new_(cell);
+              return;
+            }
+            if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESPECIAL
+                && i.owner().asInternalName().equals("java/util/ArrayList") && i.name().equalsString("<init>")
+                && i.type().equalsString("()V")) {
+              edits[3]++;
+              b.invokespecial(cell, "<init>", i.typeSymbol());
+              return;
+            }
+            b.with(e);
+          });
       var invalidate =
           ClassTransform.transformingMethodBodies(m -> m.methodType().equalsString("(IILjava/lang/Object;)V")
               && (m.methodName().equalsString("super") || m.methodName().equalsString("Ò00000")), (b, e) -> {
-                if (e instanceof NewObjectInstruction n
-                    && n.className().asInternalName().equals("java/util/ArrayList")) {
-                  edits[2]++;
-                  b.new_(cell);
-                  return;
-                }
-                if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESPECIAL
-                    && i.owner().asInternalName().equals("java/util/ArrayList") && i.name().equalsString("<init>")
-                    && i.type().equalsString("()V")) {
-                  edits[3]++;
-                  b.invokespecial(cell, "<init>", i.typeSymbol());
-                  return;
-                }
                 b.with(e);
                 if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE
                     && i.owner().asInternalName().equals("java/util/List")
@@ -123,10 +162,10 @@ public final class RayCells {
                   b.aload(0).aconst_null().putfield(grid, CACHE, HERE);
                 }
               });
-      var out = cf.transformClass(model, invalidate.andThen(ClassTransform.endHandler(
+      var plan = allocate.andThen(insert).andThen(invalidate);
+      var out = cf.transformClass(model, plan.andThen(ClassTransform.endHandler(
           b -> b.withField(CACHE, HERE, ClassFile.ACC_PRIVATE | ClassFile.ACC_TRANSIENT | ClassFile.ACC_SYNTHETIC))));
-      if (edits[0] != 1 || edits[1] != 1 || edits[2] != 1 || edits[3] != 1)
-        throw new IllegalStateException("RC10 grid mutations");
+      for (int count : edits) if (count != 1) throw new IllegalStateException("RC10 grid mutations");
       // A campaign or direct timer adapter may already have removed the Sys call.
       // Both passes share the constant pool. Preserve the entire current initializer.
       if (!java.util.Arrays.equals(initializer(model), initializer(cf.parse(out))))

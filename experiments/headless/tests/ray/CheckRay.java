@@ -45,6 +45,22 @@ public final class CheckRay {
       return 0;
     }
   }
+  static void separateRows() throws Throwable {
+    var g = grid();
+    Object one = new Object(), two = new Object();
+    var left = new Vector2f(-750, 150);
+    var right = new Vector2f(750, 150);
+    var first = g.getCheckIterator(right, 1, 1);
+    g.addObject(one, left, 1, 1);
+    check(!g.getCheckIterator(right, 1, 1).hasNext());
+    var open = RayCells.pairs(g, left, 1, 1);
+    g.addObject(two, right, 1, 1);
+    check(!first.hasNext() && drain(open).equals(List.of(one)));
+    check(drain(RayCells.query(g, left, 1, 1)).equals(List.of(one)));
+    check(drain(RayCells.target(g, right, 1, 1)).equals(List.of(two)));
+    g.removeObject(two, right, 1, 1);
+    check(drain(RayCells.assess(g, left, 1, 1)).equals(List.of(one)));
+  }
   static void mutations() throws Throwable {
     var g = grid();
     var alias = g;
@@ -224,6 +240,7 @@ public final class CheckRay {
       check(drain(RayCells.target(g, CENTER, 800, 800)).equals(List.of(a, b, custom)));
       check(custom.calls > 0 && (!RayCells.COUNT || RayCells.fire.fallback == 1));
     }
+    separateRows();
     mutations();
     dense();
     fuzz();
