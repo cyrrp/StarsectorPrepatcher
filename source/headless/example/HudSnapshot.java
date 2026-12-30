@@ -1,8 +1,12 @@
 import com.fs.graphics.util.Fader;
+import com.fs.starfarer.api.combat.MutableStat;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipSystemAPI.SystemState;
+import com.fs.starfarer.api.combat.StatBonus;
+import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.entities.Ship;
+import com.fs.starfarer.combat.entities.ship.E;
 import com.fs.starfarer.combat.systems.F;
 import com.fs.starfarer.combat.systems.Q;
 import com.fs.starfarer.combat.systems.WeaponGroup;
@@ -36,7 +40,7 @@ final class HudSnapshot {
 
   private final ByteBuffer b = ByteBuffer.allocate(60 * 1024).order(ByteOrder.LITTLE_ENDIAN);
 
-  byte[] capture(float elapsed, ShipAPI pilot, ShipAPI target) {
+  byte[] capture(float elapsed, ShipAPI pilot, ShipAPI enemy) {
     b.clear().putInt(0x31445548).putInt(0).putFloat(elapsed);
     var player = (Ship) pilot;
     // A wreck may split into smaller armor grids and lose its weapon groups in place.
@@ -44,12 +48,16 @@ final class HudSnapshot {
     b.putInt(controlled ? 1 : 0);
     if (controlled) {
       ship(player);
-      b.putInt(target != null ? 1 : 0);
-      if (target != null) ship((Ship) target);
+      b.putInt(enemy != null ? 1 : 0);
+      if (enemy != null) {
+        ship((Ship) enemy);
+        b.putInt(player.getShipTarget() == enemy ? 1 : 0);
+      }
       b.putInt(player.areAnyEnemiesInRange() ? 1 : 0);
       b.putInt(player.areSignificantEnemiesInRange() ? 1 : 0);
       b.putFloat(player.getTimeDeployedForCRReduction());
-      b.putInt(target != null && target.getShipTarget() == player ? 1 : 0);
+      b.putInt(enemy != null && enemy.getShipTarget() == player ? 1 : 0);
+      points();
     }
     labels();
     b.putInt(4, b.position() - 8);
@@ -70,6 +78,25 @@ final class HudSnapshot {
       TEXT = read(P.class, "interface"), FADER = read(P.class, "while"), FADE = read(P.class, "öO0000"),
       SIZE = read(P.class, "Ø00000"), BASE = read(P.class, "o00000"), PULSE = read(P.class, "ö00000"),
       STRING = read(TEXT.varType(), "õo0000");
+
+  private static final VarHandle DIRTY = read(MutableStat.class, "needsRecompute"),
+      DIRTY_BONUS = read(StatBonus.class, "needsRecompute"), STATS = read(FleetMember.class, "stats");
+
+  private void points() {
+    var engine = CombatEngine.getInstance();
+    var fleet = engine.getPlayerFleetManager();
+    var tasks = engine.getPlayerTaskManager();
+    if (b.remaining() < 12 || fleet.getCampaignFleet() != null || !fleet.getReserves().isEmpty()
+        || (boolean) DIRTY.get(fleet.getMaxFleetPoints()) || (boolean) DIRTY.get(tasks.getCommandPointsStat())) return;
+    // RC10's deployment getter can insert a missing bonus or recompute dirty stats.
+    for (var entry : fleet.getDeployed()) {
+      if (entry.isFighterWing()) continue;
+      var stats = (E) STATS.get(entry.getMember());
+      var bonus = stats.getDynamic().getMods().get("deployment_points_mod");
+      if (bonus == null || (boolean) DIRTY_BONUS.get(bonus)) return;
+    }
+    b.putInt(0x31535450).putInt(fleet.getAvailableFleetPoints()).putInt(tasks.getCommandPointsLeft());
+  }
 
   private static Color color(P p) {
     try {

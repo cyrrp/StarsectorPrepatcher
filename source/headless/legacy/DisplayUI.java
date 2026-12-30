@@ -132,7 +132,9 @@ public final class DisplayUI implements AutoCloseable {
     glColorMask(true, true, true, true);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    glBlitFramebuffer(0, 0, WIDTH, rows, left, HEIGHT, left + size, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    // RC10's map resets the viewport to the physical 1024 x 768 device.
+    int y = inFlight && (packet.getInt(32) & 2) != 0 ? (logicalHeight - HEIGHT) / 2 : 0;
+    glBlitFramebuffer(0, y, WIDTH, y + rows, left, HEIGHT, left + size, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pixels);
     glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return mask;
@@ -145,7 +147,7 @@ public final class DisplayUI implements AutoCloseable {
     finally { hidden.dispose(); }
   }
 
-  private static final class RefitInput {
+  static final class RefitInput {
     private final Constructor<?> event;
     private final Method poll, shift, ctrl, alt, dx, dy;
     private final Field mouseX = Mouse.class.getDeclaredField("x"), mouseY = Mouse.class.getDeclaredField("y");
@@ -203,6 +205,20 @@ public final class DisplayUI implements AutoCloseable {
         positioned = true;
       }
       return e;
+    }
+
+    void navigate(Object map, int x, int y, int wheel) throws ReflectiveOperationException {
+      poll.invoke(null);
+      mouseX.setInt(null, x);
+      mouseY.setInt(null, y);
+      if (wheel == 0) return;
+      var type = poll.getReturnType();
+      var events = type.getConstructor().newInstance();
+      var add = type.getMethod("add", Object.class);
+      for (int i = 0; i < Math.min(16, Math.abs(wheel)); i++)
+        add.invoke(events, make(InputEventClass.MOUSE_EVENT, InputEventType.MOUSE_SCROLL,
+            x, y, wheel > 0 ? 120 : -120, '\0', 0));
+      map.getClass().getMethod("processInput", type).invoke(map, events);
     }
 
     void syncPointer() throws IllegalAccessException {

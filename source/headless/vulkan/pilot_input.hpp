@@ -157,7 +157,7 @@ struct PilotInput {
             if (e.detail == 2) dragging = press && inside;
             if (!press && (e.detail==1 || e.detail==3)) change(1u<<(e.detail==1 ? 8 : 9),false);
             if (!press || !inside) return;
-            if (!dispatch && e.detail==1 && (!stock || tactical || help) && cockpit()) return;
+            if (!dispatch && e.detail==1 && (!stock || help) && cockpit()) return;
             if (e.detail == 4) ++scroll;
             if (e.detail == 5) --scroll;
             if (paused || tactical) return;
@@ -205,7 +205,13 @@ private:
 
     void toggle(bool pause) {
         if (pause) paused = !paused;
-        else tactical = !tactical;
+        else {
+            tactical = !tactical;
+            if (stock) {
+                dragging=false;
+                dragX=dragY=scroll=0;
+            }
+        }
         releaseControls();
         released = 0;
         for (auto& state : down) if (state) state = 1;

@@ -41,6 +41,7 @@ struct Pilot {
     size_t have{};
     std::vector<char> payload;
     std::vector<std::byte> hudData, layerBytes;
+    float mapInput[4]{};
     struct LayerFrame {
         uint32_t type=0x31434c46, tick{};
         float elapsed{},x{},y{},span{},mouseX{},mouseY{};
@@ -64,9 +65,10 @@ struct Pilot {
         auto events=std::as_bytes(std::span{&f,1}).first(used);
         if (!input.stock || hudData.empty()) scene.layer->frame(events);
         else {
-            layerBytes.resize(used+hudData.size());
+            layerBytes.resize(used+hudData.size()+(state.tactical ? sizeof mapInput : 0));
             std::memcpy(layerBytes.data(),events.data(),used);
             std::memcpy(layerBytes.data()+used,hudData.data(),hudData.size());
+            if (state.tactical) std::memcpy(layerBytes.data()+used+hudData.size(),mapInput,sizeof mapInput);
             scene.layer->frame(layerBytes);
         }
     }
@@ -284,7 +286,12 @@ struct Pilot {
             offsetX=offsetY=0;
         }
         zoom=height*viewOffset.factor();
-        if (input.dragX || input.dragY) {
+        if (input.stock && input.tactical && !input.help) {
+            mapInput[0]=state.arena;
+            mapInput[1]=std::exchange(input.dragX,0.f);
+            mapInput[2]=std::exchange(input.dragY,0.f);
+            mapInput[3]=input.scroll;
+        } else if (input.dragX || input.dragY) {
             offsetX=state.cameraX-input.dragX*zoom/height;
             offsetY=state.cameraY+input.dragY*zoom/height;
             input.dragX=input.dragY=0;
@@ -437,7 +444,7 @@ struct Pilot {
                                           views.instances(false,nullptr,0,pixel);
                 scene.snapshot(packet);
                 overlay.clear();
-                bool stock=input.stock && !state.tactical && !state.help;
+                bool stock=input.stock && !state.help;
                 if (!stock) hud.draw(state,overlay,interpolate ? 1-t : 0);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views);
                 if (stock || input.route)

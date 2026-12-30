@@ -8,6 +8,7 @@ import com.starsector.prepatcher.headless.client.PilotLink.Control;
 import com.starsector.prepatcher.headless.core.CombatBackground;
 import com.starsector.prepatcher.headless.core.CombatMission.Placement;
 import com.starsector.prepatcher.headless.core.CombatRandom;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.Instruments;
@@ -30,9 +31,9 @@ public final class Play {
   private static final long PERIOD = 1_000_000_000L / CombatSession.TICKS_PER_SECOND;
   private static final int ARENA = 8000;
   private final CombatSession battle;
-  private final int player, opponent;
+  private final int player;
   private final HudSnapshot hud;
-  private final ShipAPI flagship;
+  private final ShipAPI flagship, opponent;
   private final CombatSignals signals;
   private final PilotLink link;
   private final float minZoom, maxZoom;
@@ -48,7 +49,6 @@ public final class Play {
   private Play(StandaloneBattle.Deployment deployment, CombatSignals signals, PilotLink link, BufferedWriter log,
       HudSnapshot hud) {
     this.hud = hud;
-    opponent = deployment.shipIds().get(1);
     battle = deployment.session();
     player = deployment.shipIds().getFirst();
     this.signals = signals;
@@ -60,8 +60,22 @@ public final class Play {
     this.log = log;
     battle.pilot(player);
     // Both instrument panels belong to the hulls selected at deployment.
-    flagship = hud != null ? Global.getCombatEngine().getPlayerShip() : null;
+    flagship = hud == null ? null : deployed(player);
+    opponent = hud == null ? null : deployed(deployment.shipIds().get(1));
     observe(0);
+  }
+
+  private static ShipAPI deployed(int id) {
+    for (var ship : Global.getCombatEngine().getShips())
+      if (CombatRegistry.registeredId(ship) == id) return ship;
+    return null;
+  }
+
+  private ShipAPI contact() {
+    var engine = Global.getCombatEngine();
+    if (opponent == null || !opponent.isAlive() || !engine.isEntityInPlay(opponent)) return null;
+    var fog = engine.getFogOfWar(flagship.getOriginalOwner());
+    return fog == null || fog.isVisible(opponent) ? opponent : null;
   }
 
   static StandaloneBattle.Deployment deploy(StandaloneBattle scope, long seed, String player, String enemy,
@@ -112,10 +126,7 @@ public final class Play {
     if (link == null) return;
     battle.events().forEach(signals::add);
     byte[] panels = null;
-    if (hud != null && flagship != null) {
-      var target = deck.target() != null && deck.target().id() == opponent ? flagship.getShipTarget() : null;
-      panels = hud.capture(view.elapsed(), flagship, target);
-    }
+    if (hud != null && flagship != null) panels = hud.capture(view.elapsed(), flagship, contact());
     link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.appearance(), panels);
   }
 

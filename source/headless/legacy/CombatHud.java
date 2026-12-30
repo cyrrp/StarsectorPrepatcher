@@ -13,6 +13,7 @@ import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.combat.systems.WeaponGroup;
 import com.fs.starfarer.renderers.A;
 import com.fs.starfarer.renderers.P;
+import com.fs.starfarer.ui.impl.O;
 import com.fs.state.AppDriver;
 import com.starsector.prepatcher.headless.core.GameResources;
 import java.awt.Color;
@@ -35,9 +36,13 @@ final class CombatHud {
   private final A arc;
   private final Object damage, status;
   private final Method setText, setColor, setSize, setAlpha, drawLabel;
-  private final Sprite cursor = new Sprite("graphics/cursors/cursor_green.png");
+  private final Sprite cursor = new Sprite("graphics/cursors/cursor_blue.png");
+  private O objective;
   private boolean paused, autopilot;
-  private float last = -1;
+  private DisplayUI.RefitInput mapInput;
+  private boolean onMap;
+  private long mapTime;
+  private float last = -1, enemyStatus;
 
   private static Field field(Class<?> type, String name) throws ReflectiveOperationException {
     var f = type.getDeclaredField(name);
@@ -99,6 +104,26 @@ final class CombatHud {
     var screen = type.getMethod("ö00000", boolean.class);
     screen.invoke(damage, false);
     screen.invoke(status, false);
+  }
+
+  private boolean points(ByteBuffer b, float dt) {
+    if (b.remaining() < 4 || b.getInt(b.position()) != 0x31535450) return false;
+    require(b.remaining() >= 12);
+    b.getInt();
+    int dp = b.getInt(), cp = b.getInt();
+    var fleet = engine.getPlayerFleetManager();
+    var tasks = engine.getPlayerTaskManager();
+    // Display fleets are empty. Set the available points directly on the source
+    // stats of the detached widget. No deployment and no war room input.
+    fleet.getMaxFleetPoints().setBaseValue(dp);
+    tasks.getCommandPointsStat().setBaseValue(cp);
+    if (fleet.getAvailableFleetPoints() != dp || tasks.getCommandPointsLeft() != cp) return false;
+    if (objective == null) {
+      objective = new O(null);
+      objective.getPosition().setLocation(width - O.WIDTH - 20, height - O.HEIGHT - 20);
+    }
+    objective.advance(dt);
+    return true;
   }
 
   private void labels(ByteBuffer b) throws Exception {
@@ -195,6 +220,52 @@ final class CombatHud {
     system.setAmmoReloadProgress(number(b));
   }
 
+  // Use only RC10's map pane. Warroom.show(), the order buttons and command input
+  // would act on the detached display fleet and could never affect the real battle.
+  private void map(ByteBuffer packet, boolean visible, float mx, float my) throws Exception {
+    require(packet.remaining() == 16);
+    float side = number(packet), dx = number(packet), dy = number(packet), wheel = number(packet);
+    require(side > 0 && side < 1_000_000);
+    if (mapInput == null) {
+      var world = engine.getCombatMap();
+      float half = side / 2;
+      world.o00000(-half, half, -half, half);
+      engine.setCombatMap(world);
+      engine.getObjects().add(player);
+      var room = field(CombatState.class, "warroom");
+      room.set(ui, room.getType().getConstructor(CombatState.class, com.fs.starfarer.ui.interfacenew.class)
+          .newInstance(ui, ui.getWidgetPanel()));
+      mapInput = new DisplayUI.RefitInput();
+    }
+    if (onMap != visible) {
+      if (visible) engine.getObjects().add(enemy);
+      else engine.getObjects().remove(enemy);
+      onMap = visible;
+    }
+    var map = ui.getWarroom().getMapDisplay();
+    engine.getPlayerPOVFog().updateVisibility();
+    int rows = org.lwjgl.opengl.Display.getHeight();
+    my += (rows - height) / 2;
+    mapInput.navigate(map, (int) mx, (int) my, (int) wheel);
+    if (dx != 0 || dy != 0) {
+      var center = map.computeWorldLocation(width / 2f - dx, rows / 2f + dy);
+      map.centerOn(center.x, center.y);
+    }
+    // Zoom and fading continue on the presentation clock, including while paused.
+    long now = System.nanoTime();
+    map.advance(mapTime == 0 ? .25f : Math.clamp((now - mapTime) * 1e-9f, 0f, .1f));
+    mapTime = now;
+    glViewport(0, 0, width, rows);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, width, 0, rows, -1000, 1000);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    map.renderGridAndIcons(1f);
+    cursor.setNormalBlend();
+    cursor.render(mx, my - cursor.getHeight());
+  }
+
   void draw(ByteBuffer packet) throws Exception {
     require(packet.getInt(0) == 0x31434c46);
     float cx = packet.getFloat(12), cy = packet.getFloat(16), span = packet.getFloat(20);
@@ -209,11 +280,12 @@ final class CombatHud {
     var b = packet.slice(packet.position(), size).order(ByteOrder.LITTLE_ENDIAN);
     float elapsed = number(b);
     float dt = last < 0 ? .25f : Math.clamp(elapsed - last, 0, .1f);
-    boolean controlled = flag(b), targeted = false;
+    boolean controlled = flag(b), visible = false, targeted = false;
     if (controlled) {
       apply(b, player);
-      targeted = flag(b);
-      if (targeted) apply(b, enemy);
+      visible = flag(b);
+      if (visible) apply(b, enemy);
+      targeted = visible && flag(b);
       player.setAnyEnemiesInRange(flag(b));
       player.setSignificantEnemiesInRange(flag(b));
       player.setTimeDeployed(number(b));
@@ -235,23 +307,47 @@ final class CombatHud {
           : "Autopilot disabled.");
     }
     boolean pause = (flags & 1) != 0;
+    engine.setPaused(pause);
+    boolean enteringPause = pause && !paused;
     if (paused != pause) {
       dt = .25f; // Complete the GUI fade even when the game clock is stopped.
       paused = pause;
-      ui.getMessageWidget().o00000(pause ? "Paused. Press SPACE again to unpause." : "Unpaused.");
+      if (pause) ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
     }
+    boolean showPoints = controlled && points(b, dt);
     var reticle = ui.getTargetReticleRenderer();
     if (controlled) {
-      if (targeted) reticle.o00000(enemy, 1f);
+      float status = targeted ? 1f : 0f;
+      if (!targeted && visible && enemy.isTargetable()) {
+        float distance = Vector2f.sub(player.getMouseTarget(), enemy.getLocation(), null).length();
+        float radius = enemy.getCollisionRadius();
+        if (distance <= radius + 120 && distance / scale < radius + 50) status = .75f;
+      }
+      boolean friendly = !player.isFighter() && !player.isStation() && !player.isStationModule();
+      boolean settle = (pause || !visible) && status != enemyStatus;
+      // The first pass starts fade-out for unmarked ships. Finish it even on a frozen clock.
+      if (settle && status == 0) {
+        if (friendly) reticle.o00000(player, .75f);
+        reticle.o00000(0f);
+      }
+      if (status > 0) reticle.o00000(enemy, status);
+      if (friendly) reticle.o00000(player, .75f);
+      enemyStatus = status;
       // The pending ShipInfo widget only binds its ship at the end of its first advance.
       if (last < 0) ui.getWidgetPanel().advance(0);
       ui.getWidgetPanel().advance(dt);
-      reticle.o00000(dt);
+      reticle.o00000(settle ? .25f : dt);
       fadeArc.invoke(arc, dt);
       if (arc.Ò00000() != player.getSelectedGroup()) switchArc.invoke(arc, player.getSelectedGroup());
     }
     last = elapsed;
-    messageStep.invoke(ui.getMessageWidget(), dt);
+    messageStep.invoke(ui.getMessageWidget(), enteringPause ? .5f : dt);
+    if ((flags & 2) != 0) {
+      packet.position(packet.position() + size);
+      if (controlled) map(packet, visible, mx, my);
+      GLListManager.nextFrame();
+      return;
+    }
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(view.getLLX(), view.getLLX() + width * scale, view.getLLY(), view.getLLY() + span, -1000, 1000);
@@ -262,7 +358,7 @@ final class CombatHud {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     labels(b);
-    if (targeted) enemy.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
+    if (visible) enemy.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
     if (controlled) arc.String();
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -271,6 +367,7 @@ final class CombatHud {
     glLoadIdentity();
     messageDraw.invoke(ui.getMessageWidget(), 20f, height - 20f, 1f);
     if (controlled) {
+      if (showPoints) objective.renderJustFP(1f);
       // CombatState dims the bottom-left panel as the target approaches it.
       var lock = reticle.o00000();
       var at = lock == null ? null : (Vector2f) pivot.invoke(lock);
