@@ -13,6 +13,9 @@ fi
 mkdir -p "$out"
 out=$(realpath "$out")
 cd "$(dirname "$0")"
+if [[ ${2:-} == --window ]]; then
+    "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
+fi
 for stage in vert frag; do
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V "scene.$stage" -o "$out/scene.$stage.spv"
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 "scene.$stage" -o "$out/atlas.$stage.spv"

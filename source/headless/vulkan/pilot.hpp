@@ -267,11 +267,13 @@ struct Pilot {
                 sound.engine(std::clamp(state.speed/220.f+((input.held&15) ? .35f : .04f),0.f,1.f));
                 auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
                 bool interpolate=!state.paused && t<1 && previous.continuous(views);
-                auto packet=interpolate ? previous.instances(false,&views,t) : views.instances();
+                float pixel = state.span/height;
+                auto packet=interpolate ? previous.instances(false,&views,t,pixel) :
+                                          views.instances(false,nullptr,0,pixel);
                 scene.snapshot(packet);
                 overlay.clear();
                 hud.draw(state,overlay);
-                scene.overlay(overlay);
+                scene.overlay(overlay,state.cameraX,state.cameraY,state.span);
                 scene.draw(state.cameraX,state.cameraY,state.span);
                 ++frames;
                 // Present independently of simulation and X11's own continuous WSI events.

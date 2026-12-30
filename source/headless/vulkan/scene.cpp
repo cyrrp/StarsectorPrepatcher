@@ -397,7 +397,7 @@ struct Scene {
     void resources(uint32_t extra = 0) {
         overlayLimit = extra;
         if (atlas) stride += 4 * sizeof(float);
-        buffer(instances, upload, stride * (capacity + extra), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        buffer(instances, upload, stride * (capacity + extra + (extra ? 1 : 0)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         check(vkMapMemory(device, upload, 0, VK_WHOLE_SIZE, 0, &vertices));
         if (readback) {
             rgb.resize(width * height * 3);
@@ -457,8 +457,8 @@ struct Scene {
     }
 
     // The cockpit has its own screen-space camera, even at maximum scene capacity.
-    void overlay(std::span<const Instance> hud) {
-        if (hud.size() > overlayLimit) throw std::runtime_error("Oversized HUD");
+    void overlay(std::span<const Instance> hud, float x, float y, float span) {
+        if (!overlayLimit || hud.size() > overlayLimit) throw std::runtime_error("Oversized HUD");
         overlayCount = hud.size();
         auto* dst = static_cast<std::byte*>(vertices) + stride * capacity;
         for (auto& item : hud) {
@@ -466,6 +466,10 @@ struct Scene {
             std::memset(dst + sizeof(item), 0, stride - sizeof(item));
             dst += stride;
         }
+        Instance sky{{x,y,span*width/height,span},{1,0,8,0},{x,y,span,1}};
+        std::memcpy(dst, &sky, sizeof(sky));
+        std::memset(dst + sizeof(sky), 0, stride - sizeof(sky));
+        runs.insert(runs.begin(), {capacity+overlayCount, 1, false});
     }
 
     void shader(std::filesystem::path path, VkShaderModule& out) {
@@ -481,7 +485,7 @@ struct Scene {
 
     void graphics(std::filesystem::path dir) {
         shader(dir / (atlas ? "atlas.vert.spv" : "scene.vert.spv"), vert);
-        shader(dir / (atlas ? "atlas.frag.spv" : "scene.frag.spv"), frag);
+        shader(dir / (overlayLimit ? "flight.frag.spv" : atlas ? "atlas.frag.spv" : "scene.frag.spv"), frag);
         VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Camera)};
         VkPipelineLayoutCreateInfo lc{.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .setLayoutCount=atlas ? 1u : 0u, .pSetLayouts=&bindings,

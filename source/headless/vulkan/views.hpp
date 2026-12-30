@@ -722,7 +722,7 @@ public:
     }
 
     struct Packet { std::span<const std::byte> data; uint32_t additive, strips; };
-    Packet instances(bool index = false, const Views* target = nullptr, double t = 0) {
+    Packet instances(bool index = false, const Views* target = nullptr, double t = 0, float flightPixel = 0) {
         if (index) {
             ships.values.clear();
             shotsById.values.clear();
@@ -813,8 +813,13 @@ public:
             }
             if (s.missile > 1 || s.pad) throw std::runtime_error("Invalid HLV1 shot");
             validate({s.facing});
-            float length = s.missile ? 20 : 10;
-            sprite(s.x,s.y,length,length/4,s.facing*radians,team(s.owner),1,s.missile ? 7 : 0);
+            if (flightPixel && !s.missile)
+                sprite(s.x,s.y,std::max(19.f,13*flightPixel),std::max(9.f,7*flightPixel),
+                       s.facing*radians,team(s.owner),1,9);
+            else {
+                float length = s.missile ? 20 : 10;
+                sprite(s.x,s.y,length,length/4,s.facing*radians,team(s.owner),1,s.missile ? 7 : 0);
+            }
         }
         for (size_t i = beams; i < body.size(); i += sizeof(Beam)) {
             auto b = at<Beam>(i);
@@ -830,8 +835,9 @@ public:
             }
             validate({b.x,b.y,b.toX,b.toY});
             double dx = double(b.toX) - b.x, dy = double(b.toY) - b.y;
-            sprite((double(b.x)+b.toX)/2, (double(b.y)+b.toY)/2, std::hypot(dx,dy), b.width,
-                   std::atan2(dy,dx), {.68f,.93f,1}, b.brightness);
+            sprite((double(b.x)+b.toX)/2, (double(b.y)+b.toY)/2, std::hypot(dx,dy),
+                   flightPixel && b.width>0 ? std::max(b.width*3,6*flightPixel) : b.width,
+                   std::atan2(dy,dx), {.68f,.93f,1}, b.brightness, flightPixel ? 10 : 0);
         }
         double time = target ? std::lerp(double(header.elapsed), double(target->header.elapsed), t) : header.elapsed;
         // The target also retains surviving events from this snapshot. Only add

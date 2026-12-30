@@ -1,4 +1,8 @@
 #version 450
+#ifdef FLIGHT
+#extension GL_GOOGLE_include_directive : require
+#include "flight.glsl"
+#endif
 layout(location=0) in vec2 local;
 layout(location=1) flat in vec2 style;
 layout(location=2) flat in vec4 tint;
@@ -13,6 +17,21 @@ void main() {
     float x = local.x, y = abs(local.y);
     int kind = int(style.x);
     pixel = tint;
+#ifdef FLIGHT
+    if (kind == 8) {
+        pixel = vec4(starfield(local, tint.xy, tint.z), 1.0);
+        return;
+    }
+    if (kind == 9 || kind == 10) {
+        float u = kind == 9 ? max(-x * 0.55, x * 1.35) : 0.0;
+        float r = length(vec2(u, y));
+        float beam = exp2(-40.0*r*r);
+        float tip = kind == 9 ? smoothstep(-1.0, 0.0, x) : 1.0;
+        pixel.rgb += vec3(0.9*beam*tip);
+        pixel.a *= min(1.0, beam + 0.5*exp2(-4.0*r*r)) * tip;
+        return;
+    }
+#endif
 #ifdef SAMPLED
     if (kind == 5) {
         pixel *= textureLod(atlas, uv, 0.0);
@@ -26,7 +45,17 @@ void main() {
         else if (x < -0.54 && abs(y - 0.52) < 0.16) pixel.rgb = vec3(1,0.76,0.35);
         else pixel.rgb *= 0.75 + 0.25 * x;
     } else if (kind == 2) {
+#ifdef FLIGHT
+        float r = length(local);
+        float edge = max(fwidth(r),0.002);
+        float mask = 1.0 - smoothstep(style.y*0.5,style.y*0.5+edge,abs(atan(local.y,x)));
+        float ring = 1.0 - smoothstep(edge*0.5,edge*2.0,abs(r-0.965));
+        float glow = smoothstep(0.5,1.0,r) * (1.0 - smoothstep(0.93,1.0,r));
+        pixel.rgb += ring * vec3(0.33,0.42,0.52);
+        pixel.a = mask * (0.25*glow+0.65*ring);
+#else
         if (abs(length(local)-0.965) > 0.026 || abs(atan(local.y,x)) > style.y * 0.5) discard;
+#endif
     } else if (kind == 3) {
         if (abs(x) > min(1.0, 1.6 * (1.0 - local.y))) discard;
         if (abs(x) < 0.22) pixel.rgb = vec3(1);
