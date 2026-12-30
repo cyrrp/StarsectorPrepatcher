@@ -8,8 +8,9 @@ export HOME=/lab/set/home TMPDIR=/lab/set/tmp XDG_CACHE_HOME=/lab/set/home/cache
 export ALSOFT_DRIVERS=null
 lib=../nonexistent
 unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
-cp="classes:$(cat cp)"
+cp="classes:StarsectorPrepatcherHeadless.jar:$(cat cp)"
 if [[ ! -f backend.jar ]]; then
+    JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
     /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -cp "$cp" -d nullgl \
         /lab/src/stubs/*/*.java /lab/src/{Counts,HeldInput,CpuTextureStore}.java
     /jdk/bin/javac -encoding UTF-8 -proc:none -cp "$cp" -d classes /lab/src/*.java

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the temporary market agent and exercise its public boundary with a synthetic sector.
 set -euo pipefail
+session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 game=$(realpath "${1:?expected game directory}")
 lab=$(realpath "$(dirname "$0")/../..")
 work=$(mktemp -d)
@@ -58,7 +59,7 @@ done
 fox="$work/foxtwo.jar"
 cp "$game/mods/(TESTING)(ANNOYING) FoxTwo Ship Pack!/src/gcsJar.jar" "$fox"
 cd "$work"
-"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,Counts,Monitor,ResourceOrder,SimulationRandomStream,ScriptHierarchy}.java \
+"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,Counts,Monitor,ResourceOrder,SimulationRandomStream,ScriptHierarchy}.java "$session"/Campaign*.java \
     "$lab/src/EncounterDeployment.java" "$lab/tests/random/RepairFixture.java" "$lab/tests/campaign/"*.java
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" PromotionCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" CampaignBootCheck

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compare separate profiles and a campaign with two encounters in one process, without game startup.
 set -euo pipefail
+session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 here=$(cd "$(dirname "$0")" && pwd)
 base=${HEADLESS_BASE:-"$here"/../..}
 game=${1:?Pass the RC10 mod pack directory}
@@ -12,7 +13,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
     "$here"/../../src/{CampaignRandom,SimulationRandom,SimulationRandomCalls}.java "$here"/*.java \
-    "$base"/src/{CampaignRandomCalls,SimulationRandomStream,SimulationRandomVisuals,ScriptHierarchy,ArcGeometry,CombatEvent}.java \
+    "$base"/src/{CampaignRandomCalls,SimulationRandomStream,SimulationRandomVisuals,ScriptHierarchy,ArcGeometry}.java "$session"/CombatEvent.java \
     "$base"/tests/random/RepairFixture.java \
     "$base"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 printf 'Premain-Class: BridgeCheck\nCan-Retransform-Classes: true\n' > "$tmp/manifest"

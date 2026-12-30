@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Standalone RNG, bytecode and replay checks. No game startup.
 set -euo pipefail
+session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 here=$(cd "$(dirname "$0")" && pwd)
 game=${1:?Pass the RC10 mod pack directory}
 jdk="$game/jdk-28+13-linux/bin"
@@ -22,7 +23,7 @@ cp+=":$mods/Rigel_Security/jars/Rigel_Security.jar"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$here"/../../src/{CombatEvent,ArcGeometry,SimulationRandom*,ScriptHierarchy}.java "$here"/*.java \
+    "$here"/../../src/{ArcGeometry,SimulationRandom*,ScriptHierarchy}.java "$session"/CombatEvent.java "$here"/*.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo 'Premain-Class: RandomChecks' > "$tmp/manifest"
 "$jdk/jar" --create --file "$tmp/test.jar" --manifest "$tmp/manifest" -C "$tmp/classes" .

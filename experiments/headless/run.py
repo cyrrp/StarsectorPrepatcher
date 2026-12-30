@@ -278,7 +278,7 @@ def run(opt, out):
         cmd = ["taskset", "-c", ",".join(map(str, cores)), *sandbox(work, mounts, opt.profile),
                "simulation", *flags]
         staged = work.parent
-        source = [p for p in (staged / "src").rglob("*") if p.is_file()]
+        source = [p for tree in ("src", "headless") for p in (staged / tree).rglob("*") if p.is_file()]
         source.append(staged / "jvm.sh")
         hashes["source"] = {str(f.relative_to(staged)): digest(f) for f in sorted(source)}
         scripts = [HERE / f for f in ("stage.py", "run.py")]

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 game=$(realpath "${1:?expected game directory}")
 cd "$(dirname "$0")"
 classes=$(mktemp -d)
@@ -11,7 +12,7 @@ cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar"
 # so the real UI and campaign singletons are never initialized.
 cp+=":$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar"
 cp+=":$game/mods/zz AoTD - Theory of Toolbox - Scheduler Fork-2.0.2-spp2/jars/AoTDToolboxTheory.jar"
-"$j/javac" -proc:none -d "$classes" -cp "$cp" ../../src/Campaign{Frame,Budget,Commands,Message,Session,Markets,View,Roster}.java
+"$j/javac" -proc:none -d "$classes" -cp "$cp" "$session"/Campaign*.java
 "$j/javac" -proc:none -d "$classes" -cp "$classes:$cp" ./*.java
 "$j/java" -Xverify:all -cp "$classes" com.starsector.prepatcher.headless.FrameCheck "$core/starfarer_obf.jar"
 test_class=com.starsector.prepatcher.headless.BudgetCheck

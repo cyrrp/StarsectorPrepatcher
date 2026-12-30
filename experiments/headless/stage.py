@@ -137,10 +137,11 @@ def prepare(game, root, profile, campaign=False):
     (core / "cp").write_text(":".join(jars))
     # Compile precisely the inputs recorded by run.py, even during concurrent development.
     shutil.copytree(HERE / "src", root / "src")
+    shutil.copytree(PROJECT / "source/headless", root / "headless")
     shutil.copyfile(HERE / "jvm.sh", root / "jvm.sh")
     shutil.copyfile(root / "src/quiet.properties", core / "quiet.properties")
     mounts = [(game / "jdk-28+13-linux", "/jdk"), (root / "hosts", "/etc/hosts"),
-              (root / "src", "/lab/src"), (root / "jvm.sh", "/lab/jvm.sh")]
+              (root / "src", "/lab/src"), (root / "headless", "/lab/headless"), (root / "jvm.sh", "/lab/jvm.sh")]
     for name in ("data", "graphics", "sounds"):
         (core / name).mkdir()
         mounts.append((game / "starsector-core" / name, "/lab/set/starsector-core/" + name))

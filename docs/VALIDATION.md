@@ -16,6 +16,7 @@
 ```bash
 H=experiments/headless
 OUT=$(mktemp -d)
+bash source/headless/build.sh "$GAME" "$OUT/StarsectorPrepatcherHeadless.jar"
 bash "$H/tests/check.sh" "$GAME"
 python3 -B "$H/tests/smoke.py" "$GAME" --out "$OUT/smoke"
 python3 -B "$H/run.py" "$GAME" --profile pack --scenario mixed --steps 900 \

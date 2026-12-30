@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 game=$(realpath "${1:?Pass the RC10 mod pack directory}")
 tests=$(cd "$(dirname "$0")" && pwd)
 temp=$(mktemp -d)
@@ -10,7 +11,7 @@ core="$game/starsector-core"
 cp="$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/lwjgl.jar:$core/log4j-1.2.9.jar:$core/json.jar"
 mod="$game/mods/DivisionAI/jars/DivisionAI.jar"
 pkg=com.starsector.prepatcher.headless
-"$jdk/javac" -Xlint:all -Werror -proc:none -d classes -cp "$cp:$mod" "$tests"/../../src/DivisionWaves.java "$tests"/{DivisionCheck,NoDivision}.java
+"$jdk/javac" -Xlint:all -Werror -proc:none -d classes -cp "$cp:$mod" "$session"/DivisionWaves.java "$tests"/{DivisionCheck,NoDivision}.java
 java=("$jdk/java" -Djava.awt.headless=true -Xverify:all)
 "${java[@]}" -cp "classes:$cp" "$pkg.NoDivision"
 java+=(-cp "classes:$cp:$mod")

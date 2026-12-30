@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Uses RC10 mission definitions without loading the scenario or starting the game.
 set -euo pipefail
+session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 here=$(cd "$(dirname "$0")" && pwd)
 game=$(realpath "${1:?Pass the RC10 mod pack directory}")
 jdk="$game/jdk-28+13-linux/bin"
@@ -12,7 +13,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
     "$here"/../../src/Ordered*.java "$here"/../../src/{SimulationRandom*,ScriptHierarchy}.java \
-    "$here"/../../src/{CombatEvent,CombatEffects,CombatSeeds,MagicMotion}.java \
+    "$session"/{CombatEvent,CombatEffects,CombatSeeds,MagicMotion}.java \
     "$here"/*.java "$here"/../random/RepairFixture.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo "Premain-Class: FleetChecks" > manifest

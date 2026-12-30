@@ -9,15 +9,17 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 cd "$scratch"
 python3 -B "$tests/records.py"
+bash "$tests/../../../source/headless/build.sh" "$game" "$scratch/session.jar"
+# A recording consumer links against the session JAR alone. No game classes, agents or device stubs.
 mkdir archive
-"$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp archive -d archive \
-    "$source_dir"/{CombatEvent,ScenePayload,CombatSeeds,CombatView,CombatFrame,FrameArchive,SceneWriter}.java "$tests/ArchiveCheck.java"
-"$JAVA_HOME/bin/java" -Xverify:all -Xmx128m -XX:ActiveProcessorCount=2 -cp archive ArchiveCheck
+"$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp session.jar -d archive \
+    "$source_dir"/{ScenePayload,FrameArchive,SceneWriter}.java "$tests/ArchiveCheck.java"
+"$JAVA_HOME/bin/java" -Xverify:all -Xmx128m -XX:ActiveProcessorCount=2 -cp archive:session.jar ArchiveCheck
 mkdir classes
 core="$game/starsector-core"
-cp="$scratch/classes:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/fs.common_obf.jar"
+cp="$scratch/classes:$scratch/session.jar:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/fs.common_obf.jar"
 "$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
-    "$source_dir"/{CombatEvent,ScenePayload,CombatSeeds,CombatEffects,CombatView,CombatCapture,CombatFrame,SceneEvents,FrameArchive,SceneWriter,ArcGeometry,ContrailEvents,DebrisEvents,SplinterEvents,SplinterTick,MagicEvents,MagicMotion,MagicWeave,SimulationRandom*,ScriptHierarchy}.java \
+    "$source_dir"/{ScenePayload,SceneEvents,FrameArchive,SceneWriter,ArcGeometry,ContrailEvents,DebrisEvents,SplinterEvents,SplinterTick,MagicEvents,MagicWeave,SimulationRandom*,ScriptHierarchy}.java \
     "$tests"/{SeedCheck,ObserverCheck,CaptureCheck}.java
 for test in com.starsector.prepatcher.headless.SeedCheck ObserverCheck com.starsector.prepatcher.headless.CaptureCheck; do
     "$JAVA_HOME/bin/java" -Xverify:all -Xmx256m -XX:ActiveProcessorCount=2 -cp "$cp" "$test"

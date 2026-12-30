@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 game=$(realpath "${1:?expected RC10 directory}")
 lab=$(realpath "$(dirname "$0")/../..")
 jdk="$game/jdk-28+13-linux/bin"
@@ -14,7 +15,7 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cd "$out"
 "$jdk/javac" --release 17 -proc:none -d stubs "$lab"/src/{Counts,HeldInput,stubs/input/*}.java
-"$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes "$lab"/src/{Counts,HeldInput,StubSymbols,ScriptHierarchy,InputClock,InputClockHooks}.java \
+"$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes "$lab"/src/{Counts,HeldInput,StubSymbols,ScriptHierarchy,InputClockHooks}.java "$session"/InputClock.java \
     "$lab"/tests/input/InputCheck.java "$lab"/tests/clock/ClockCheck.java
 "$jdk/java" -Xmx128m -cp classes PrepareInput "$core/lwjgl.jar"
 echo 'Premain-Class: ClockProbe' > manifest
