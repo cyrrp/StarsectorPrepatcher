@@ -1,6 +1,7 @@
 #pragma once
 
 #include "exhaust.hpp"
+#include "shields.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -95,8 +96,9 @@ private:
     };
     static_assert(sizeof(Jet) == 48);
     std::vector<Jet> jets, plumes;
+    Shields shields;
     bool pilot{}, mixed{};
-    struct ShipPose : Ship { uint32_t firstWeapon, firstJet; };
+    struct ShipPose : Ship { uint32_t firstWeapon, firstJet, firstShield; };
     Poses<ShipPose> ships;
     Poses<Shot> shotsById;
     Poses<Beam> beamsById;
@@ -119,6 +121,15 @@ private:
     }
     static RGB team(int32_t owner) { return owner == 0 ? RGB{.21f,.86f,.98f} : RGB{1,.33f,.24f}; }
     static constexpr double radians = std::numbers::pi / 180;
+
+    // A negative width tells the shader that a packed mip chain follows this square.
+    UV shieldRegion(uint32_t id) const {
+        if (auto r = material(id | Shields::mip))
+            return {float(r->x),float(r->y),-float(r->h),float(r->h)};
+        auto r = material(id);
+        if (!r) throw std::runtime_error("Missing SHD1 texture");
+        return {float(r->x),float(r->y),float(r->w),float(r->h)};
+    }
 
     bool region(Binding b, UV& result) const {
         auto it = material(b.id);
@@ -675,8 +686,16 @@ public:
         for (size_t i = 0; i < header.shots; ++i) visit(at<Shot>(start + i * sizeof(Shot)));
     }
 
-    template<typename Source>
-    void readPilot(Source& source) {
+    template<typename Visitor>
+    void shieldImages(Visitor visit) const {
+        for (auto& s : shields.samples) {
+            visit(s.inner);
+            visit(s.line);
+        }
+    }
+
+    template<typename Source, typename... Sections>
+    void readPilot(Source& source, Sections&&... sections) {
         uint32_t prefix[2];
         if (!source.read(reinterpret_cast<char*>(prefix), sizeof(prefix)) || prefix[0] != 0x314e5057 ||
             prefix[1] > capacity) throw std::runtime_error("Invalid WPN1 header");
@@ -708,6 +727,10 @@ public:
                     throw std::runtime_error("Invalid JET1 nozzle");
             }
         }
+        shields.read(source,*this,capacity);
+        mixed |= !shields.samples.empty();
+        // Subsequent POS2 readers consume only their own full tags before HLV5.
+        (sections(source), ...);
         read(source);
         if (version != '5') throw std::runtime_error("Expected pilot HLV5");
         pilot = true;
@@ -766,6 +789,7 @@ public:
         mixed = current.mixed;
         weapons.swap(current.weapons);
         jets.swap(current.jets);
+        std::swap(shields,current.shields);
         active = current.active;
         if (current.version == '5' && !current.interval) current.interval.emplace();
         textures = current.textures;
@@ -803,12 +827,12 @@ public:
         const size_t shots = mounts + header.mounts * sizeof(Mount);
         const size_t beams = shots + header.shots * sizeof(Shot);
         size_t next = mounts;
-        uint32_t part = 0, jet = 0;
+        uint32_t part = 0, jet = 0, shield = 0;
         plumes.clear();
         for (size_t i = 0; i < mounts; i += shipStride) {
             const auto old = at<Ship>(i);
             auto s = old;
-            if (index) ships.add({s, part, jet});
+            if (index) ships.add({s, part, jet, shield});
             const ShipPose* goal = nullptr;
             if (target) {
                 auto p = ships.match(s.id, target->ships);
@@ -868,9 +892,9 @@ public:
                 if (mapped) sprite(x,y,s.w,s.h,a,{1,1,1},alpha,5,0,uv);
                 else sprite(x,y,s.h,s.w,s.facing*radians,color,alpha,1);
             }
-            if (s.flags & 2)
+            if ((!pilot || !shields.present) && (s.flags & 2))
                 sprite(s.x,s.y,2*s.radius,2*s.radius,s.shieldFacing*radians,color,.7f,2,s.arc*radians);
-            // Restore SceneWriter's overlap order. Each ship's mounts follow its shield.
+            // Legacy glyphs retain SceneWriter order. RC10 draws the shield after weapons.
             uint32_t mount = 0, other = goal ? goal->firstWeapon : 0;
             while (next < shots) {
                 auto m = at<Mount>(next);
@@ -923,7 +947,19 @@ public:
                 validate({m.angle});
                 sprite(m.x,m.y,7,3,m.angle*radians,{.85f,.95f,1},.8f);
             }
+            if (pilot && shield < shields.samples.size() && shields.samples[shield].ship == s.id) {
+                const auto& atlas = target ? *target : *this;
+                const auto& sample = shields.samples[shield];
+                auto inner = atlas.shieldRegion(sample.inner), line = atlas.shieldRegion(sample.line);
+                if (sampled.size()+3*(sample.points-1) > capacity)
+                    throw std::runtime_error("Live shield instance limit exceeded");
+                shields.draw(shield++,goal ? &target->shields : nullptr,goal ? goal->firstShield : 0,t,
+                    [&](uint32_t id, const Instance& item) {
+                        sampled.push_back({item,id == sample.inner ? inner : line});
+                    });
+            }
         }
+        if (pilot && shield != shields.samples.size()) throw std::runtime_error("Unmatched or unordered SHD1 ship");
         if (pilot && jet != jets.size()) throw std::runtime_error("Unmatched or unordered JET1 ship");
         if (pilot && part != weapons.size()) throw std::runtime_error("Unmatched or unordered WPN1 part");
         if (next != shots) throw std::runtime_error("Unmatched or unordered HLV1 mounts");

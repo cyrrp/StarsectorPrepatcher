@@ -14,6 +14,16 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     beams = List.copyOf(beams);
   }
 
+  /** Pilot-only shield. World center, angles in degrees, texture and wave phases in radians. */
+  public record Shield(int ship, int inner, int line, int innerArgb, int ringArgb, boolean additive, float x,
+      float y, float facing, float arc, float radius, float alpha, float spin, float wave, float width,
+      float amplitude, float[] opacity) {
+    public Shield { opacity = opacity.clone(); }
+    @Override public float[] opacity() { return opacity.clone(); }
+    public int points() { return opacity.length; }
+    public float opacity(int index) { return opacity[index]; }
+  }
+
   /** A burning nozzle in world space. Angle points away from the hull. Flag 1 draws beneath it. */
   public record EngineJet(int ship, int slot, int flags, int argb, float x, float y, float angle,
       float width, float length, float power, float spread, float glow) {}

@@ -97,7 +97,8 @@ public final class Play {
     for (var s : view.ships()) if (s.id() == player) ship = s;
     if (link == null) return;
     battle.events().forEach(signals::add);
-    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.weaponSprites(), battle.engineJets());
+    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.weaponSprites(),
+        battle.engineJets(), battle.shields());
   }
 
   void step(Control c) throws ReflectiveOperationException, IOException {

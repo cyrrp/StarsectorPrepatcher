@@ -18,6 +18,29 @@ void main() {
     local = corners[gl_VertexIndex];
     vec2 axis = orientation.xy;
     style = orientation.zw;
+#ifdef SAMPLED
+    if (style.x == 21.0 || style.x == 22.0) {
+        // SHD1 stores two endpoint alphas and RGB as exactly representable integers.
+        const int corner[6] = int[](0,1,2,0,2,3);
+        int i = corner[gl_VertexIndex];
+        vec2 levels = vec2(mod(color.w,256.0), floor(color.w/256.0)) / 255.0;
+        vec2 p = i == 0 ? rect.xy : i == 1 ? rect.zw : axis;
+        if (style.x == 21.0) {
+            // Fan center, two rim vertices, then a degenerate second triangle.
+            float a = i == 1 ? color.x : color.y;
+            uv = i == 0 ? vec2(0.5) : 0.5 + 0.5 * vec2(cos(a),sin(a));
+            local.x = i == 0 ? 0.0 : i == 1 ? levels.x : levels.y;
+        } else {
+            if (i == 3) p = color.xy;
+            uv = vec2(0.0, i == 1 || i == 2 ? 1.0 : 0.0);
+            local.x = i < 2 ? levels.x : levels.y;
+        }
+        tint = region;
+        style.y = color.z;
+        gl_Position = vec4((p - camera.center) * camera.scale, 0, 1);
+        return;
+    }
+#endif
     // A missile is a directional symbol. Keep it legible at fleet scale.
     vec2 size = orientation.z == 7.0 ? max(rect.zw, camera.pixel * vec2(7.0, 4.0)) : rect.zw;
     vec2 world = rect.xy + mat2(axis, vec2(-axis.y,axis.x)) * (0.5 * local * size);

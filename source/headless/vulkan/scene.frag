@@ -12,6 +12,24 @@ layout(location=3) in vec2 uv;
 layout(set=0, binding=0) uniform sampler2D atlas;
 #endif
 
+#ifdef SAMPLED
+// GL_REPEAT and linear filtering within one level, independent of atlas neighbors.
+vec4 shieldLevel(vec2 st, ivec2 size, int level) {
+    ivec2 extent = size >> level;
+    ivec2 origin = ivec2(tint.xy);
+    if (level > 0) origin += ivec2(size.x,size.y-2*extent.y);
+    vec2 p = st*extent - 0.5;
+    ivec2 a = (ivec2(floor(p)) + extent) % extent;
+    ivec2 b = (a + 1) % extent;
+    a += origin;
+    b += origin;
+    vec2 f = fract(p);
+    vec4 top = mix(texelFetch(atlas,a,0),texelFetch(atlas,ivec2(b.x,a.y),0),f.x);
+    vec4 bottom = mix(texelFetch(atlas,ivec2(a.x,b.y),0),texelFetch(atlas,b,0),f.x);
+    return mix(top,bottom,f.y);
+}
+#endif
+
 // Small procedural test sprites. Local +X is the ship's bow, local +Y the splinter's tip.
 void main() {
     float x = local.x, y = abs(local.y);
@@ -47,6 +65,18 @@ void main() {
     }
 #endif
 #ifdef SAMPLED
+    if (kind == 21 || kind == 22) {
+        vec2 st = vec2(uv.x,1.0-uv.y);
+        vec2 size = abs(tint.zw);
+        vec2 dx = dFdx(st*size), dy = dFdy(st*size);
+        float lod = tint.z < 0.0 ? clamp(0.5*log2(max(dot(dx,dx),dot(dy,dy))),0.0,log2(size.x)) : 0.0;
+        vec4 texel = shieldLevel(st,ivec2(size),int(floor(lod)));
+        if (fract(lod) > 0.0)
+            texel = mix(texel,shieldLevel(st,ivec2(size),int(ceil(lod))),fract(lod));
+        vec3 rgb = unpackUnorm4x8(uint(style.y)).bgr;
+        pixel = texel*vec4(rgb,local.x);
+        return;
+    }
     if (kind == 5) {
         pixel *= textureLod(atlas, uv, 0.0);
         return;

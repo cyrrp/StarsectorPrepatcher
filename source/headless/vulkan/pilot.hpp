@@ -9,7 +9,7 @@
 // zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
 extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*, unsigned long*);
 
-// POS2 carries a cockpit, WPN1, optional JET1 and a complete HLV5. Input stays responsive during partial frames.
+// POS2 carries a cockpit, WPN1, optional JET1 and SHD1, then a complete HLV5. Input stays responsive during partial frames.
 struct Pilot {
     PilotInput input;
     PilotAudio sound;
@@ -66,6 +66,9 @@ struct Pilot {
     struct Bytes {
         const char* data;
         size_t remaining;
+        bool startsWith(const char (&tag)[5]) const {
+            return remaining >= 4 && std::memcmp(data,tag,4) == 0;
+        }
         int peek() const { return remaining ? *data : -1; }
         bool read(char* target,size_t n) {
             if (remaining<n) throw std::runtime_error("Short pilot packet");
@@ -94,7 +97,7 @@ struct Pilot {
     void image(Bytes& in, bool compressed) {
         auto w=in.get<uint32_t>(), h=in.get<uint32_t>(), magic=in.get<uint32_t>(), id=in.get<uint32_t>();
         auto pitch=in.get<uint32_t>(), rows=in.get<uint32_t>();
-        if (magic!=txr1 || !id || !w || !h || w>pitch || h>rows || pitch>16384 || rows>16384 ||
+        if (magic!=txr1 || !id || (id & Shields::mip) || !w || !h || w>pitch || h>rows || pitch>16384 || rows>16384 ||
             !std::has_single_bit(pitch) || !std::has_single_bit(rows) ||
             (compressed ? 16+uint64_t(pitch)*rows*4 > (64u<<20) : uint64_t(pitch)*rows*4!=in.remaining) ||
             views.material(id)) throw std::runtime_error("Invalid pilot image");
@@ -108,6 +111,18 @@ struct Pilot {
             pitch=w;
         } else in.read(reinterpret_cast<char*>(data.data()),in.remaining);
         scene.append(views,id,w,h,pitch,data.data());
+    }
+
+    void shieldImage(uint32_t id) {
+        if (views.material(id | Shields::mip)) return;
+        auto r = views.material(id);
+        if (!r || r->w != r->h || !std::has_single_bit(r->w) || r->w > 1024) return;
+        auto n = r->w, pitch = scene.atlasSize.width;
+        void* data;
+        check(vkMapMemory(scene.device,scene.staged,0,VK_WHOLE_SIZE,0,&data));
+        auto pixels = Shields::pyramid(n,static_cast<const uint32_t*>(data)+r->y*pitch+r->x,pitch);
+        vkUnmapMemory(scene.device,scene.staged);
+        scene.append(views,id | Shields::mip,n+n/2,n,n+n/2,pixels.data());
     }
 
     void frame(Bytes& in) {
@@ -152,6 +167,7 @@ struct Pilot {
         if (before>=0) previous.retain(views);
         views.readPilot(in);
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
+        views.shieldImages([this](uint32_t id) { shieldImage(id); });
         views.instances(true);
         gap=before<0 ? 0 : views.tick()-before;
         state.tick=views.tick();
