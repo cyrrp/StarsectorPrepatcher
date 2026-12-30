@@ -23,10 +23,14 @@ import java.util.Objects;
 final class WeaponSprites {
   private static final String MODULE = "com.fs.starfarer.combat.entities.ship.oOOO.";
   private static final String BEAM = MODULE + "void", PROJECTILE = MODULE + "O0o" + "O".repeat(253);
-  private static final VarHandle CENTER, CUTS, FIXED, PIVOT;
-  private static final MethodHandle RECOIL;
+  private static final VarHandle CENTER, CUTS, FIXED, PIVOT, FIRED;
+  private static final MethodHandle RECOIL, SPRITE;
   static {
     try {
+      SPRITE = MethodHandles.publicLookup().findVirtual(Class.forName("com.fs.starfarer.settings.new"),
+          "getSprite", MethodType.methodType(Sprite.class));
+      var burst = Class.forName("com.fs.starfarer.combat.entities.ship.trackers.new");
+      FIRED = MethodHandles.privateLookupIn(burst, MethodHandles.lookup()).findVarHandle(burst, "øo0000", int.class);
       var type = MultiBarrelRecoilTracker.class;
       var lookup = MethodHandles.privateLookupIn(type, MethodHandles.lookup());
       CUTS = lookup.findVarHandle(type, "ö00000", float[].class);
@@ -40,7 +44,8 @@ final class WeaponSprites {
     }
   }
 
-  private record Fields(VarHandle base, VarHandle frames, VarHandle hidden, VarHandle additive, VarHandle barrels) {}
+  private record Fields(VarHandle base, VarHandle frames, VarHandle hidden, VarHandle additive, VarHandle barrels,
+      VarHandle below, VarHandle first, VarHandle burst) {}
   private static final ClassValue<Fields> FIELDS = new ClassValue<>() {
     @Override protected Fields computeValue(Class<?> type) {
       try {
@@ -50,7 +55,10 @@ final class WeaponSprites {
             l.findVarHandle(type, beam ? "ÓÕõo00" : "Oõôo00", Sprite[].class),
             l.findVarHandle(type, beam ? "ÖÔõo00" : "float_Object$interface", boolean.class),
             l.findVarHandle(type, beam ? "öÕõo00" : "null_String$interface", boolean.class),
-            beam ? null : l.findVarHandle(type, "interface_new$interface", MultiBarrelRecoilTracker.class));
+            beam ? null : l.findVarHandle(type, "interface_new$interface", MultiBarrelRecoilTracker.class),
+            beam ? null : l.findVarHandle(type, "õõôo00", boolean.class),
+            beam ? null : l.findVarHandle(type, "öõôo00", int.class),
+            beam ? null : l.findVarHandle(type, "Oøôo00", FIRED.coordinateTypes().getFirst()));
       } catch (ReflectiveOperationException e) {
         throw new IllegalStateException(type.getName(), e);
       }
@@ -82,11 +90,22 @@ final class WeaponSprites {
     if (type.getClassLoader() != Ship.class.getClassLoader()
         || !(type.getName().equals(BEAM) || type.getName().equals(PROJECTILE))) return;
     var fields = FIELDS.get(type);
-    if ((boolean) fields.hidden.get(weapon)) return;
     var slot = weapon.getSlot();
     if (slot == null || slot.getClass() != voidsuper.class || !(slot.isTurret() || slot.isHardpoint())) return;
     var m = ship.mounts().get(index);
     if (!Objects.equals(m.slot(), slot.getId())) throw new IllegalStateException("Mount order changed during capture");
+    int flags = slot.isDecorative() ? 4 : 0;
+    int blend = flags | ((boolean) fields.additive.get(weapon) ? 1 : 0);
+    boolean hidden = (boolean) fields.hidden.get(weapon);
+    boolean below = fields.below != null && (boolean) fields.below.get(weapon);
+    if (below) missiles(out, ship.id(), index, weapon, fields, blend, alpha);
+    if (!hidden) body(out, ship, index, weapon, fields, flags, blend, alpha);
+    if (!below && fields.below != null) missiles(out, ship.id(), index, weapon, fields, blend, alpha);
+  }
+
+  private static void body(List<WeaponSprite> out, CombatView.Ship ship, int index, WeaponAPI weapon, Fields fields,
+      int flags, int blend, float alpha) {
+    var m = ship.mounts().get(index);
     var animation = weapon.getAnimation();
     Sprite base;
     if (animation == null) base = (Sprite) fields.base.get(weapon);
@@ -107,14 +126,48 @@ final class WeaponSprites {
       x += offset.x * c - offset.y * s;
       y += offset.x * s + offset.y * c;
     }
-    int flags = slot.isDecorative() ? 4 : 0;
     var tracker = fields.barrels == null ? null : (MultiBarrelRecoilTracker) fields.barrels.get(weapon);
     boolean below = tracker != null && weapon.isRenderBarrelBelow();
     if (below) barrels(out, ship.id(), index, tracker, x, y, m.angle(), flags, alpha);
     if (base != null && base.getClass() == Sprite.class)
-      part(out, ship.id(), index, base, x, y, m.angle(), flags | ((boolean) fields.additive.get(weapon) ? 1 : 0),
+      part(out, ship.id(), index, base, x, y, m.angle(), blend,
           alpha, base.getCenterY(), 0, 1);
     if (tracker != null && !below) barrels(out, ship.id(), index, tracker, x, y, m.angle(), flags, alpha);
+  }
+
+  // getMissileRenderData uses the same slot transforms as renderMissiles and fresh sprite wrappers.
+  // Firing clears brightness in RC10. Compute its reload fade without writing into the weapon.
+  private static void missiles(List<WeaponSprite> out, int ship, int index, WeaponAPI weapon, Fields fields,
+      int flags, float alpha) {
+    int ammo = weapon.getAmmo();
+    if (ammo <= 0 || weapon.isPermanentlyDisabled()) return;
+    var rack = weapon.getMissileRenderData();
+    if (rack == null || rack.isEmpty()) return;
+    int first = (int) fields.first.get(weapon);
+    // Without render-time writes, a previously fired tube can still read as dark after
+    // reloading. In an alternating rack only the last burst is still being replenished.
+    boolean burst = weapon.isInBurst();
+    int fired = burst ? (int) FIRED.get(fields.burst.get(weapon)) : weapon.getSpec().getBurstSize();
+    float duration = Math.min(.5f, weapon.getCooldown());
+    float reload = duration > 0 ? 1 - weapon.getCooldownRemaining() / duration : 1;
+    if (burst || weapon.getChargeLevel() == 1) reload = 0;
+    for (int i = 0; i < rack.size(); ++i) {
+      var missile = rack.get(i);
+      float light = missile.getBrightness();
+      int rank = (i + rack.size() - first) % rack.size();
+      if (rank < ammo) light = rank < rack.size() - fired ? 1 : Math.max(light, reload);
+      if (!(light > 0)) continue;
+      Sprite sprite;
+      try {
+        sprite = (Sprite) SPRITE.invoke(missile.getSprite());
+      } catch (Throwable e) {
+        throw new IllegalStateException("RC10 rack read", e);
+      }
+      if (sprite == null || sprite.getClass() != Sprite.class) continue;
+      var p = missile.getMissileCenterLocation();
+      part(out, ship, index, sprite, p.x, p.y, missile.getMissileFacing(), flags | 8 | (i << 4),
+          alpha * light, sprite.getCenterY(), 0, 1);
+    }
   }
 
   private static void barrels(List<WeaponSprite> out, int ship, int index, MultiBarrelRecoilTracker tracker,

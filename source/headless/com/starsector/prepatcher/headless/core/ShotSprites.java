@@ -17,6 +17,7 @@ import com.fs.starfarer.combat.entities.Missile;
 import com.fs.starfarer.combat.entities.MovingRay;
 import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.loading.specs.D;
+import com.fs.starfarer.renderers.J;
 import com.fs.starfarer.renderers.damage.ExplosionParticleSystem;
 import com.fs.starfarer.renderers.damage.OOoO;
 import com.fs.starfarer.renderers.fx.DetailedSmokeParticle;
@@ -34,7 +35,7 @@ import org.lwjgl.util.vector.Vector2f;
 /** Read the current RC10 animator and particle values without invoking a renderer or binding a texture. */
 final class ShotSprites {
   private static final int BODY = 0, ADD = 1, TRAIL = 2, BEAM = 3, TIP = 4, FLASH = 5, SCORCH = 6, HEAT = 7;
-  private static final int TRAIL_GLOW = 8, TRAIL_SMOKE = 9, SMOKE = 10;
+  private static final int TRAIL_GLOW = 8, TRAIL_SMOKE = 9, SMOKE = 10, DARK = 11;
   private static VarHandle field(Class<?> owner, String name) {
     try {
       return MethodHandles.privateLookupIn(owner, MethodHandles.lookup()).unreflectVarHandle(owner.getDeclaredField(name));
@@ -58,6 +59,12 @@ final class ShotSprites {
       CLOUD = field(DetailedSmokeParticle.class, "texture"),
       WIDTH = field(GenericTextureParticle.class, "width"), HEIGHT = field(GenericTextureParticle.class, "height"),
       SMOOTH = field(SmoothParticle.class, "texture"), OVERRIDE = field(SmoothParticle.class, "override");
+  private static final VarHandle BALL_LIGHT = field(BallisticProjectile.class, "shine"),
+      RAY_LIGHT = field(MovingRay.class, "shine"), MISSILE_LIGHT = field(Missile.class, "shine"),
+      LIGHT = field(J.class, "class"), LIGHT_COLOR = field(J.class, "new"),
+      HALO = field(J.class, "o00000"), CENTER = field(J.class, "Ô00000"),
+      FRINGE_PASSES = field(BeamWeaponRay.class, "darkFringeIter"),
+      CORE_PASSES = field(BeamWeaponRay.class, "darkCoreIter");
   private static final VarHandle CELLS = field(com.fs.starfarer.renderers.damage.D.class, "ô00000"),
       SAMPLE = field(OOoO.class, "int"), CHAR = field(OOoO.class, "ØO0000"),
       HEAT_LEVEL = field(OOoO.class, "o00000"), PULSE_LEVEL = field(OOoO.class, "Õ00000"),
@@ -67,7 +74,7 @@ final class ShotSprites {
   private long id;
 
   static List<ShotSprite> read(CombatEngine engine, CombatView view, IdentityHashMap<Object, Long> ids,
-      CombatRegistry registry) {
+      CombatRegistry registry, List<CombatView.EngineJet> jets) {
     var capture = new ShotSprites();
     for (var pose : view.ships()) {
       var live = registry.ship(pose.id());
@@ -83,8 +90,10 @@ final class ShotSprites {
         // Match CombatCapture's order, including missiles occurring in both lists.
         if (index >= view.shots().size() || view.shots().get(index).id() != ids.get(p)) continue;
         capture.id = view.shots().get(index++).id();
-        if (p.getClass() == Missile.class) capture.missile((Missile) p);
-        else if (p.getClass() == BallisticProjectile.class || p.getClass() == MovingRay.class) capture.shot(p);
+        if (p.getClass() == Missile.class) {
+          capture.missile((Missile) p);
+          EngineJets.missile((Missile) p, -index, jets);
+        } else if (p.getClass() == BallisticProjectile.class || p.getClass() == MovingRay.class) capture.shot(p);
       }
     }
     if (index != view.shots().size()) throw new IllegalStateException("Changed projectile list");
@@ -152,15 +161,35 @@ final class ShotSprites {
     }
   }
 
+  // J.o00000 draws two additive layers even if the projectile has no visible sprite.
+  private void shine(J light, Vector2f pos, float alpha, boolean bare) {
+    if (light == null) return;
+    float radius = (float) HALO.get(light);
+    if (!(radius > 0)) return;
+    var texture = ((Sprite) LIGHT.get(light)).getTexture();
+    alpha *= light.o00000();
+    float halo = radius * (bare ? 2.5f : 2);
+    float center = bare ? radius * .85f : (float) CENTER.get(light);
+    add(ADD,texture,(Color)LIGHT_COLOR.get(light),alpha,pos.x,pos.y,0,halo,halo,0,0);
+    add(ADD,texture,Color.WHITE,bare ? alpha : alpha*.5f,pos.x,pos.y,0,center,center,0,0);
+  }
+
   private void missile(Missile m) {
-    var s = m.getSprite();
-    if (s == null || s.getClass() != Sprite.class) return;
     float a = m.getSpriteAlphaOverride();
     if (a < 0) a = m.getCurrentBaseAlpha();
     var pos = m.getLocation();
+    var light = (J) MISSILE_LIGHT.get(m);
+    boolean under = light != null && !m.isRenderGlowAbove();
+    if (under) shine(light,pos,a,m.isMineHasNoSprite());
+    var s = m.getSprite();
+    if (s != null && s.getClass() == Sprite.class) missileBody(s,m,pos,a,under ? ADD : BODY);
+    if (!under && light != null) shine(light,pos,a,m.isMineHasNoSprite());
+  }
+
+  private void missileBody(Sprite s, Missile m, Vector2f pos, float a, int kind) {
     float angle = m.getFacing() - 90, dx = s.getWidth()/2 - s.getCenterX(), dy = s.getHeight()/2 - s.getCenterY();
     double r = Math.toRadians(angle), c = Math.cos(r), sn = Math.sin(r);
-    add(BODY, s.getTexture(), s.getColor(), a, pos.x + (float)(dx*c-dy*sn), pos.y + (float)(dx*sn+dy*c),
+    add(kind, s.getTexture(), s.getColor(), a, pos.x + (float)(dx*c-dy*sn), pos.y + (float)(dx*sn+dy*c),
         angle, s.getWidth(), s.getHeight(), 0, 0);
   }
 
@@ -176,6 +205,7 @@ final class ShotSprites {
     float brightness, pulse = 0;
     Object animator;
     if (p instanceof MovingRay r) {
+      if (spec.getFringeColor().getAlpha() == 0 && spec.getCoreColor().getAlpha() == 0) return;
       head = r.getTo();
       tail = r.getFrom();
       brightness = r.getBrightness();
@@ -188,10 +218,11 @@ final class ShotSprites {
       brightness = ball.getBrightness();
       animator = PROJECTILE.get(ball);
     }
-    if (animator == null || tail == null) return;
+    if (tail == null) return;
     float dx = tail.x-head.x, dy = tail.y-head.y, distance = (float) Math.hypot(dx,dy);
-    if (distance <= .1f) return;
     if (distance < pulse) brightness *= distance/pulse;
+    shine((J)(p instanceof MovingRay ? RAY_LIGHT : BALL_LIGHT).get(p),head,brightness,false);
+    if (distance <= .1f || animator == null) return;
     float alpha = intensity(brightness), width = spec.getWidth();
     float angle = (float) Math.toDegrees(Math.atan2(dy,dx));
     if (p instanceof MovingRay r && spec.getSpawnType() == ProjectileSpawnType.BEAM) {
@@ -199,10 +230,11 @@ final class ShotSprites {
       float pitch = 128 * spec.getPixelsPerTexel();
       if (beam != null && pitch > 0) {
         float x = head.x+dx/2, y = head.y+dy/2;
-        add(BEAM, (Texture) FRINGE.get(beam), spec.getFringeColor(), alpha,
-            x, y, angle+180, distance, width*brightness, distance/pitch, (float) F_PHASE.get(beam));
-        add(BEAM, (Texture) CORE.get(beam), spec.getCoreColor(), alpha,
-            x, y, angle+180, distance, width*brightness*spec.getCoreWidthMult(), distance/pitch, (float) C_PHASE.get(beam));
+        boolean dark = spec.isDarkCore();
+        layer(BEAM, dark ? spec.getDarkFringeIter() : 1, (Texture) FRINGE.get(beam), spec.getFringeColor(), alpha,
+            x,y,angle+180,distance,width*brightness,distance/pitch,(float) F_PHASE.get(beam));
+        layer(dark ? DARK : BEAM, dark ? spec.getDarkCoreIter() : 1, (Texture) CORE.get(beam), spec.getCoreColor(),
+            alpha,x,y,angle+180,distance,width*brightness*spec.getCoreWidthMult(),distance/pitch,(float) C_PHASE.get(beam));
       }
       return;
     }
@@ -225,6 +257,16 @@ final class ShotSprites {
     }
   }
 
+  private void layer(int kind, int passes, Texture tex, Color tint, float alpha, float x, float y, float angle,
+      float w, float h, float cycles, float offset) {
+    if (passes <= 0) return;
+    int start = out.size();
+    add(kind,tex,tint,alpha,x,y,angle,w,h,cycles,offset);
+    if (out.size() == start) return;
+    if (passes > 65536 - start) throw new IllegalArgumentException("Too many ordnance sprites");
+    for (int i=1; i<passes; ++i) out.add(out.get(start));
+  }
+
   private void beam(BeamWeaponRay b) {
     float a = b.getBrightness(), w = b.getWidth()*a;
     var anim = LASER.get(b);
@@ -232,8 +274,11 @@ final class ShotSprites {
     float pitch = 128*b.getPixelsPerTexel();
     if (!(pitch>0)) return;
     // Beam endpoints and their interpolation come directly from HLV.
-    add(BEAM, (Texture) FRINGE.get(anim), b.getFringeColor(), intensity(a), 0,0,0, pitch,w,0,(float) F_PHASE.get(anim));
-    add(BEAM, (Texture) CORE.get(anim), b.getCoreColor(), intensity(a), 0,0,0, pitch,w*(float)MULT.get(b),0,(float) C_PHASE.get(anim));
+    boolean dark = b.isDarkCore();
+    layer(BEAM, dark ? (int)FRINGE_PASSES.get(b) : 1, (Texture) FRINGE.get(anim), b.getFringeColor(),
+        intensity(a),0,0,0,pitch,w,0,(float) F_PHASE.get(anim));
+    layer(dark ? DARK : BEAM, dark ? (int)CORE_PASSES.get(b) : 1, (Texture) CORE.get(anim), b.getCoreColor(),
+        intensity(a),0,0,0,pitch,w*(float)MULT.get(b),0,(float) C_PHASE.get(anim));
     var hit = (Sprite) HIT.get(b);
     float glow = Math.min(a,b.getHitGlowBrightness());
     if (hit != null && glow>0) {

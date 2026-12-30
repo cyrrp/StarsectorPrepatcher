@@ -51,7 +51,7 @@ void main() {
         pixel = backgroundPixel(uv, tint, style.y);
         return;
     }
-    if (kind == 12 || kind == 13) {
+    if (kind == 12 || kind == 13 || kind == 17) {
         float t = 0.5 + 0.5*x;
         float u = fract(2.0*fract(style.x) + t*style.y);
         pixel *= livePixel(vec2(mix(bounds.x, bounds.z, u), uv.y));

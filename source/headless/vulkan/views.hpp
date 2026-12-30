@@ -93,10 +93,12 @@ private:
         }
     };
     // WPN1 is separate from the HLV body. Slots are local to a ship, and one slot
-    // can emit the base before or after several independently recoiling barrels.
+    // can emit the base, independently recoiling barrels and indexed missiles above or below them.
     struct Weapon {
         uint32_t ship, mount, id, flags, argb;
         float x, y, angle, w, h, cx, cy, u, v, du, dv;
+        // Zero for ordinary parts. Bit 3 marks a loaded missile and bits 4+ select its tube.
+        uint32_t tube() const { return flags >> 3; }
     };
     static_assert(sizeof(Weapon) == 64);
     std::vector<Weapon> weapons;
@@ -120,7 +122,8 @@ private:
     bool pilot{}, mixed{}, hasShots{};
     struct ShipPose : Ship { uint32_t firstWeapon, firstJet, firstShield; };
     Poses<ShipPose> ships;
-    Poses<Shot> shotsById;
+    struct ShotPose : Shot { uint32_t firstJet, jetKey; };
+    Poses<ShotPose> shotsById;
     Poses<Beam> beamsById;
 
     template<typename T>
@@ -725,7 +728,9 @@ public:
         mixed = false;
         for (const auto& p : weapons) {
             validate({p.x,p.y,p.angle,p.w,p.h,p.cx,p.cy,p.u,p.v,p.du,p.dv});
-            if (!p.ship || !p.id || (p.flags & ~7u) || !(p.argb >> 24) || !p.w || !p.h || !material(p.id))
+            if (p.tube() && (!(p.flags & 8) || (p.flags & 2) || (p.flags >> 4) >= capacity))
+                throw std::runtime_error("Invalid WPN1 tube");
+            if (!p.ship || !p.id || !(p.argb >> 24) || !p.w || !p.h || !material(p.id))
                 throw std::runtime_error("Invalid WPN1 part or missing texture");
             mixed |= p.flags & 1;
         }
@@ -762,8 +767,8 @@ public:
                 throw std::runtime_error("Truncated SHOT");
             for (const auto& r : ordnance) {
                 validate({r.x,r.y,r.angle,r.cycles,r.offset,r.w,r.h,r.u,r.v,r.du,r.dv});
-                mixed |= r.kind == 7 || r.kind == 10;
-                if (r.kind > 10 || (r.kind == 5 || r.kind >= 8) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
+                mixed |= r.kind == 7 || r.kind == 10 || r.kind == 11;
+                if (r.kind > 11 || (r.kind == 5 || (r.kind >= 8 && r.kind <= 10)) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
                     !r.du || !r.dv || !material(r.texture)) throw std::runtime_error("Invalid SHOT sprite");
             }
         }
@@ -870,41 +875,23 @@ public:
         uint32_t part = 0, jet = 0, shield = 0;
         size_t round = 0;
         plumes.clear();
-        for (size_t i = 0; i < mounts; i += shipStride) {
-            const auto old = at<Ship>(i);
-            auto s = old;
-            if (index) ships.add({s, part, jet, shield});
-            const ShipPose* goal = nullptr;
-            if (target) {
-                auto p = ships.match(s.id, target->ships);
-                if (p && p->owner == s.owner && near(s.x,s.y,p->x,p->y,128)) {
-                    goal = p;
-                    s.x = mix(s.x,p->x);
-                    s.y = mix(s.y,p->y);
-                    s.facing = angle(s.facing,p->facing);
-                    if (s.flags & p->flags & 2) s.shieldFacing = angle(s.shieldFacing,p->shieldFacing);
-                }
-            }
-            ids.push_back(s.id);
-            validate({s.x,s.y,s.facing,s.w,s.h,s.cx,s.cy,s.shieldFacing,s.arc,s.radius,s.hp,s.flux});
-            if (s.flags & ~3u) throw std::runtime_error("Invalid HLV1 ship flags");
-            if (pilot && jet < jets.size() && jets[jet].ship == s.id) {
-                // Slots can go dark independently. Rotate each mouth rigidly with its hull,
+        auto engines = [&](const auto& old, const auto& s, uint32_t key, uint32_t nextKey, uint32_t other) {
+            if (pilot && jet < jets.size() && jets[jet].ship == key) {
+                // Slots can go dark independently. Rotate each mouth rigidly with its parent,
                 // interpolating thrust only between observations of the same engine.
-                uint32_t other = goal ? goal->firstJet : 0;
                 double turn = double(s.facing) - old.facing;
                 double c = std::cos(turn*radians), sn = std::sin(turn*radians);
                 do {
                     auto j = jets[jet++];
                     if (!flightPixel) continue;
-                    if (goal && target->pilot) {
+                    if (nextKey && target->pilot) {
                         double x = double(j.x)-old.x, y = double(j.y)-old.y;
                         j.x = s.x + x*c - y*sn;
                         j.y = s.y + x*sn + y*c;
                         j.angle += turn;
                         auto& to = target->jets;
-                        while (other < to.size() && to[other].ship == s.id && to[other].slot < j.slot) ++other;
-                        if (other < to.size() && to[other].ship == s.id && to[other].slot == j.slot) {
+                        while (other < to.size() && to[other].ship == nextKey && to[other].slot < j.slot) ++other;
+                        if (other < to.size() && to[other].ship == nextKey && to[other].slot == j.slot) {
                             const auto& p = to[other];
                             j.width = mix(j.width,p.width);
                             j.length = mix(j.length,p.length);
@@ -923,8 +910,28 @@ public:
                         }
                     }
                     plumes.push_back(j);
-                } while (jet < jets.size() && jets[jet].ship == s.id);
+                } while (jet < jets.size() && jets[jet].ship == key);
             }
+        };
+        for (size_t i = 0; i < mounts; i += shipStride) {
+            const auto old = at<Ship>(i);
+            auto s = old;
+            if (index) ships.add({s, part, jet, shield});
+            const ShipPose* goal = nullptr;
+            if (target) {
+                auto p = ships.match(s.id, target->ships);
+                if (p && p->owner == s.owner && near(s.x,s.y,p->x,p->y,128)) {
+                    goal = p;
+                    s.x = mix(s.x,p->x);
+                    s.y = mix(s.y,p->y);
+                    s.facing = angle(s.facing,p->facing);
+                    if (s.flags & p->flags & 2) s.shieldFacing = angle(s.shieldFacing,p->shieldFacing);
+                }
+            }
+            ids.push_back(s.id);
+            validate({s.x,s.y,s.facing,s.w,s.h,s.cx,s.cy,s.shieldFacing,s.arc,s.radius,s.hp,s.flux});
+            if (s.flags & ~3u) throw std::runtime_error("Invalid HLV1 ship flags");
+            engines(old,s,s.id,goal ? goal->id : 0,goal ? goal->firstJet : 0);
             auto color = team(s.owner);
             UV uv{};
             bool mapped = false;
@@ -945,7 +952,8 @@ public:
                 else sprite(x,y,s.h,s.w,s.facing*radians,color,alpha,1);
             }
             // The first SHOT runs follow ship order. Their centres are local to the hull.
-            while (pilot && round < ordnance.size() && ordnance[round].kind >= 6 && ordnance[round].id == s.id) {
+            while (pilot && round < ordnance.size() && ordnance[round].id == s.id &&
+                   (ordnance[round].kind == 6 || ordnance[round].kind == 7)) {
                 const auto& d = ordnance[round++];
                 if (!mapped) continue;
                 UV tile;
@@ -966,9 +974,13 @@ public:
                 if (pilot) {
                     validate({m.x,m.y,m.angle});
                     bool base = false;
+                    uint32_t lastTube = 0;
                     while (part < weapons.size() && weapons[part].ship == s.id && weapons[part].mount == mount) {
                         auto v = weapons[part++];
-                        if (v.angle != m.angle || (!(v.flags & 2) && std::exchange(base, true)))
+                        if (v.tube()) {
+                            if (v.tube() <= lastTube) throw std::runtime_error("Unordered WPN1 tubes");
+                            lastTube = v.tube();
+                        } else if (v.angle != m.angle || (!(v.flags & 2) && std::exchange(base, true)))
                             throw std::runtime_error("Inconsistent WPN1 mount");
                         float alpha = (v.argb >> 24) / 255.f;
                         if (goal && target->pilot) {
@@ -976,18 +988,29 @@ public:
                             // animated texture must not shift the following gun onto its neighbour.
                             auto& parts = target->weapons;
                             while (other < parts.size() && parts[other].ship == s.id && parts[other].mount < mount) ++other;
-                            const Weapon* p = other < parts.size() && parts[other].ship == s.id &&
-                                parts[other].mount == mount ? &parts[other++] : nullptr;
+                            // A fired missile can leave a hole in the rack. Match only its original tube.
+                            auto same = [&] { return other < parts.size() && parts[other].ship == s.id &&
+                                    parts[other].mount == mount; };
+                            while (same() && parts[other].tube() && (!v.tube() || parts[other].tube() < v.tube())) ++other;
+                            const Weapon* p = same() && parts[other].tube() == v.tube() ? &parts[other++] : nullptr;
                             double turn = double(s.facing) - old.facing;
-                            double a = turn * radians, dx = double(v.x) - old.x, dy = double(v.y) - old.y;
+                            double a = turn * radians, ox = v.tube() ? double(v.x) - m.x : 0;
+                            double oy = v.tube() ? double(v.y) - m.y : 0, facing = v.angle;
+                            double dx = double(v.x) - ox - old.x, dy = double(v.y) - oy - old.y;
                             v.x = s.x + dx*std::cos(a) - dy*std::sin(a);
                             v.y = s.y + dx*std::sin(a) + dy*std::cos(a);
-                            if (p && p->flags == v.flags && (!(v.flags & 2) || (p->id == v.id && p->u == v.u))) {
+                            if (p && p->flags == v.flags &&
+                                ((!v.tube() && !(v.flags & 2)) || (p->id == v.id && p->u == v.u))) {
                                 v.angle = angle(v.angle,p->angle);
                                 v.cx = mix(v.cx,p->cx);
                                 v.cy = mix(v.cy,p->cy);
                                 alpha = mix(alpha,(p->argb >> 24)/255.f);
                             } else v.angle += turn;
+                            if (v.tube()) {
+                                double b = (v.angle - facing) * radians;
+                                v.x += ox*std::cos(b) - oy*std::sin(b);
+                                v.y += ox*std::sin(b) + oy*std::cos(b);
+                            }
                         }
                         UV regionUV;
                         if (!(target ? target : this)->region({v.id,v.u,v.v,v.du,v.dv},regionUV))
@@ -1023,7 +1046,6 @@ public:
             }
         }
         if (pilot && shield != shields.samples.size()) throw std::runtime_error("Unmatched or unordered SHD1 ship");
-        if (pilot && jet != jets.size()) throw std::runtime_error("Unmatched or unordered JET2 ship");
         if (pilot && part != weapons.size()) throw std::runtime_error("Unmatched or unordered WPN1 part");
         if (next != shots) throw std::runtime_error("Unmatched or unordered HLV1 mounts");
         std::sort(ids.begin(), ids.end());
@@ -1035,16 +1057,22 @@ public:
             if (!(target ? target : this)->region({r.texture,r.u,r.v,r.du,r.dv},uv))
                 throw std::runtime_error("Missing SHOT texture");
             // Scroll within this rectangle, never wrapping into the adjacent atlas material.
-            float glyph = r.kind == 2 || r.kind == 3 ? 10+r.kind+.5f*(r.offset-std::floor(r.offset)) : 5;
+            float glyph = r.kind == 11 ? 17 : r.kind == 2 || r.kind == 3 ? 10+r.kind : 5;
+            if (glyph != 5) glyph += .5f*(r.offset-std::floor(r.offset));
             float style = r.kind == 8 ? -1 : r.kind == 10 ? -2 : r.cycles;
             sprite(r.x,r.y,r.w,r.h,r.angle*radians,rgb(r.argb),(r.argb>>24)/255.f,glyph,style,uv);
         };
         for (size_t i = shots; i < beams; i += sizeof(Shot)) {
-            auto s = at<Shot>(i);
-            if (index) shotsById.add(s);
+            const auto from = at<Shot>(i);
+            auto s = from;
+            // Negative one-based shot index on the wire. Match across frames by the full transient ID.
+            uint32_t key = ~uint32_t((i-shots)/sizeof(Shot));
+            if (index) shotsById.add({s,jet,key});
+            const ShotPose* goal = nullptr;
             if (target) {
                 auto p = shotsById.match(s.id, target->shotsById);
                 if (p && p->owner == s.owner && p->missile == s.missile && near(s.x,s.y,p->x,p->y,512)) {
+                    goal = p;
                     s.x = mix(s.x,p->x);
                     s.y = mix(s.y,p->y);
                     s.facing = angle(s.facing,p->facing);
@@ -1052,12 +1080,12 @@ public:
             }
             if (s.missile > 1 || s.pad) throw std::runtime_error("Invalid HLV1 shot");
             validate({s.facing});
+            if (s.missile) engines(from,s,key,goal ? goal->jetKey : 0,goal ? goal->firstJet : 0);
             if (pilot && round < ordnance.size() && ordnance[round].id == s.id) {
-                auto from = at<Shot>(i);
                 double a = (s.facing-from.facing)*radians, c = std::cos(a), sn = std::sin(a);
                 do {
                     auto r = ordnance[round++];
-                    if (r.kind>3) throw std::runtime_error("Bad SHOT projectile");
+                    if (r.kind>3 && r.kind!=11) throw std::runtime_error("Bad SHOT projectile");
                     float x=r.x-from.x, y=r.y-from.y;
                     r.x=s.x+x*c-y*sn;
                     r.y=s.y+x*sn+y*c;
@@ -1077,6 +1105,7 @@ public:
                 sprite(s.x,s.y,length,length/4,s.facing*radians,team(s.owner),1,s.missile ? 7 : 0);
             }
         }
+        if (pilot && jet != jets.size()) throw std::runtime_error("Unmatched or unordered JET2 nozzle");
         for (size_t i = beams; i < body.size(); i += sizeof(Beam)) {
             auto b = at<Beam>(i);
             if (index) beamsById.add(b);
@@ -1094,7 +1123,7 @@ public:
             if (pilot && round < ordnance.size() && ordnance[round].id == b.id) {
                 do {
                     auto r = ordnance[round++];
-                    if (r.kind == 3) {
+                    if (r.kind == 3 || r.kind == 11) {
                         float pitch = r.w;
                         r.x=(double(b.x)+b.toX)/2; r.y=(double(b.y)+b.toY)/2;
                         r.angle=std::atan2(dy,dx)/radians;

@@ -484,8 +484,8 @@ struct Scene {
         for (uint32_t i = begin; i < count; ++i) {
             float style[2];
             std::memcpy(style, data + i * stride + 6 * sizeof(float), sizeof(style));
-            // The additive suffix can contain normal smoke between bursts and impacts.
-            const bool add = effects ? !(style[0] == 5 && style[1] == -2) :
+            // Smoke and dark beam cores alpha-blend inside the additive suffix.
+            const bool add = effects ? !(style[0] == 5 && style[1] == -2) && int(style[0]) != 17 :
                 style[0] != 2 && (style[1] == -1 || style[0] == 16 || (style[0] >= 14 && style[0] < 15));
             if (runs.empty() || runs.back().additive != add || runs.back().first + runs.back().count != i)
                 runs.push_back({i, 1, add});

@@ -35,7 +35,7 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     public float opacity(int index) { return opacity[index]; }
   }
 
-  /** A burning nozzle in world space. Angle points away from the hull. Flags: 1 below hull, 2 fighter, 4 omega. */
+  /** A burning nozzle in world space. A negative ship means -(1 + index in shots). Flags: 1 below hull, 2 fighter, 4 omega. */
   public record EngineJet(int ship, int slot, int flags, int argb, float x, float y, float angle,
       float width, float length, float power, float spread, float peak, float phase, float bend, float sway,
       float halo, float core, float light, int tint, int strip, int flame, int glow) {}
@@ -49,7 +49,7 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     public static final Surface EMPTY = new Surface(0, 0, 0, 0, 0, 0, 0, 0, 0);
   }
 
-  /** Local mount index, in RC10 draw order. Flags: 1 additive, 2 barrel, 4 decorative. */
+  /** Local mount index, in RC10 draw order. Flags: 1 additive, 2 barrel, 4 decorative, 8 loaded missile (index in bits 4+). */
   public record WeaponSprite(int ship, int mount, int flags, int argb, float x, float y, float angle, Surface surface) {}
 
   /** SHOT binds a sprite to a hull, transient shot or beam. Free particles have no identity. */
