@@ -18,10 +18,10 @@ from run import campaign_inputs, check_moves, main as simulate
 from stage import check_empty_saves, prepare, sandbox, verify_devices
 
 
-def embedded(game, out, extra=(), profile="core", options=(), encounter=None, props=(), steps=None):
+def embedded(game, out, extra=(), profile="core", options=(), encounter=None, props=(), steps=None, *, materials=False):
     """Boot the core without the diagnostic agent, its Java sources or replacements for LWJGL."""
     out.mkdir()
-    with tempfile.TemporaryDirectory(dir=out) as folder:
+    with tempfile.TemporaryDirectory(dir=out, prefix="stage-") as folder:
         campaign = "campaign" in options
         host = "EmbeddedCampaign" if campaign else "Embedded"
         sources = ["StateTrace", "SectorWriter", "TestContact", "CampaignOrders"] if campaign else ["StateTrace"]
@@ -33,6 +33,9 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None, pr
         if campaign and len(mods) > 1:
             host = "EmbeddedModCampaign"
             mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
+        elif materials:
+            host = "EmbeddedLive"
+            mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
         mounts.extend((ROOT / f"src/{name}.java", f"/lab/{name}.java") for name in sources)
         with (out / "build.log").open("w") as log:
             command = [*sandbox(work, mounts, profile), "embedded-campaign" if campaign else "embedded"]
@@ -42,6 +45,8 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None, pr
                 command.append(",".join(options))
             if steps is not None:
                 command.append(f"-DcampaignSteps={steps}")
+            if materials and "events" in options:
+                command.append("-DliveEffects=true")
             result = subprocess.run([*command, *props], stdout=log, stderr=subprocess.STDOUT)
         for name in ("embedded.log", "original.log", "order.txt"):
             if (work / name).is_file():
@@ -82,10 +87,25 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None, pr
                   if line.startswith("Completed seed=")]
         require(len(counts) == 3 and all((count > 0) == ("events" in options) for count in counts),
                 f"Unexpected combat event subscription: {counts}")
-        for trace in work.glob("**/state.tsv"):
-            dest = out / trace.relative_to(work)
-            dest.parent.mkdir(exist_ok=True)
-            shutil.copyfile(trace, dest)
+        if materials:
+            sys.path.insert(0, str(ROOT / "vulkan"))
+            from capture import CapturedAtlas
+            from live import unpack
+            (work / "textures").rename(out / "textures")
+            CapturedAtlas(out / "textures")
+        for battle in (".", "battle-2", "battle-3"):
+            src, dest = work / battle, out / battle
+            dest.mkdir(exist_ok=True)
+            shutil.copyfile(src / "state.tsv", dest / "state.tsv")
+            if materials:
+                data = (src / "view.hlv").read_bytes()
+                tick, _, rng, window = unpack(data, with_window=True)
+                last = (dest / "state.tsv").read_text().splitlines()[-1].split("\t")
+                require(tick == int(last[0]) and rng == int(last[2], 16), "Incomplete live battle")
+                require((window and window[0] == 1) if "events" in options else data.startswith(b"HLV2"),
+                        "Expected a live view with ship bindings")
+                for name in ("view.hlv", "frames.tsv"):
+                    (src / name).rename(dest / name)
     require(filecmp.cmp(out / "state.tsv", out / "battle-3/state.tsv", shallow=False), "Embedded repeat differs")
     require(not filecmp.cmp(out / "state.tsv", out / "battle-2/state.tsv", shallow=False), "Embedded seed ignored")
     print("Embedded combat passed", flush=True)
@@ -230,6 +250,7 @@ if __name__ == "__main__":
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, help="new directory outside the game")
     cli.add_argument("--embedded-only", action="store_true", help="only run the standalone agent")
+    cli.add_argument("--materials", action="store_true", help="publish live views with visible ship sprites")
     campaign_inputs(cli)
     cli.add_argument("--steps", type=int, help="sector ticks, default 600 or 60 with an encounter")
     cli.add_argument("--save-at", type=int, metavar="TICK", help="save a private slot after this sector step")
@@ -254,6 +275,8 @@ if __name__ == "__main__":
             ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
         cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()
+    if args.materials and ("indexed-assets" not in (args.options or []) or "campaign" in args.options):
+        cli.error("--materials requires --indexed-assets and standalone combat")
     if args.ef_station_key and (args.profile != "pack" or "campaign" not in (args.options or [])):
         cli.error("--ef-station-key requires --campaign --profile pack")
     if (args.steps is not None or args.save_at is not None or args.encounter is not None or args.encounter_tick is not None or
@@ -308,6 +331,7 @@ if __name__ == "__main__":
             props.append(f"-DmarketTasks={args.market_tasks}")
         if args.trace_market_tasks:
             props.append("-DtraceMarketTasks=true")
-        embedded(base, dest / "embedded", args.with_mod, args.profile or "core", options, args.encounter, props, args.steps)
+        embedded(base, dest / "embedded", args.with_mod, args.profile or "core", options, args.encounter, props, args.steps,
+                 materials=args.materials)
     else:
         smoke(base, dest)

@@ -18,6 +18,14 @@ public final class InitPaths implements ClassFileTransformer {
   private static final ClassDesc MOUNTS = ClassDesc.of("com.starsector.prepatcher.headless.core.MountIndex");
   private static final ClassDesc PATHS = SearchPaths.class.describeConstable().orElseThrow();
 
+  private static ClassDesc origin;
+
+  static synchronized void observeFiles(ClassDesc observer) {
+    if (adapter == null || installed || origin != null)
+      throw new IllegalStateException("Select ship materials before loading indexed assets");
+    origin = observer;
+  }
+
   private static volatile boolean installed;
   private static volatile Throwable failure;
   private static volatile InitPaths adapter;
@@ -71,7 +79,7 @@ public final class InitPaths implements ClassFileTransformer {
     var cf = ClassFile.of(ClassFile.StackMapsOption.GENERATE_STACK_MAPS, ClassFile.ClassHierarchyResolverOption
         .of(ClassHierarchyResolver.ofResourceParsing(ClassLoader.getSystemClassLoader())));
     var model = cf.parse(input);
-    int[] changed = {0}, count = {0, 0};
+    int[] changed = {0}, count = {0, 0}, streams = {0};
     var bytes = cf.transformClass(model, (cb, element) -> {
       if (element instanceof MethodModel m) {
         boolean single = m.methodName().equalsString("Object")
@@ -121,7 +129,20 @@ public final class InitPaths implements ClassFileTransformer {
               else b.aconst_null().areturn();
               b.labelBinding(present);
             }
+            private int pc;
             public void accept(CodeBuilder b, CodeElement s) {
+              // Pinned C.Ô00000(name, mount) returns the opened stream with the final File
+              // in local 4. A classpath result has no replayable file.
+              if (s instanceof Instruction i) {
+                if (origin != null && sig.endsWith(")Ljava/io/InputStream;") && (pc == 74 || pc == 97 || pc == 157)) {
+                  if (i.opcode() != Opcode.ARETURN) throw new IllegalStateException("Unexpected RC10 stream");
+                  if (pc == 97) b.aconst_null();
+                  else b.aload(4);
+                  b.invokestatic(origin, "opened", MethodTypeDesc.ofDescriptor("(Ljava/io/File;)V"));
+                  streams[0]++;
+                }
+                pc += i.sizeInBytes();
+              }
               b.with(s);
             }
           }));
@@ -131,6 +152,7 @@ public final class InitPaths implements ClassFileTransformer {
       }
       cb.with(element);
     });
+    if (origin != null && streams[0] != 3) throw new IllegalStateException("Missing RC10 stream origin");
     if (changed[0] != 2) throw new IllegalStateException("FileLoader method count " + changed[0]);
     if (count[1] != 7) throw new IllegalStateException("File listing sites=" + count[1]);
     if (count[0] != 3) throw new IllegalStateException("File lookup methods=" + count[0]);

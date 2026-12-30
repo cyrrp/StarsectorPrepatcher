@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.client;
 
 import com.starsector.prepatcher.headless.CombatFrame;
+import com.starsector.prepatcher.headless.CombatView;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +26,11 @@ public final class FrameSampler implements AutoCloseable {
     void publish() throws IOException;
   }
 
+  @FunctionalInterface
+  public interface VisibleMaterials {
+    void publish(CombatView view) throws IOException;
+  }
+
   /** Record frames.tsv alone in a fresh battle directory. */
   public FrameSampler(Path directory, int intervalMs) {
     this(directory, intervalMs, null, false, null);
@@ -33,10 +39,16 @@ public final class FrameSampler implements AutoCloseable {
   /** Also publish view.hlv with optional texture bindings and EMP events. */
   public static FrameSampler live(Path directory, int intervalMs, boolean bindings, boolean effects, Materials materials) {
     return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), bindings),
+        effects, materials == null ? null : view -> materials.publish());
+  }
+
+  /** Only request materials for the scene the reader actually publishes. */
+  public static FrameSampler live(Path directory, int intervalMs, boolean effects, VisibleMaterials materials) {
+    return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), true),
         effects, materials);
   }
 
-  private FrameSampler(Path directory, int intervalMs, ViewPublisher live, boolean effects, Materials materials) {
+  private FrameSampler(Path directory, int intervalMs, ViewPublisher live, boolean effects, VisibleMaterials materials) {
     if (intervalMs < 1) throw new IllegalArgumentException("Positive sample interval required");
     index = directory.resolve("frames.tsv");
     partial = directory.resolve("frames.tsv.part");
@@ -65,7 +77,7 @@ public final class FrameSampler implements AutoCloseable {
     complete = true;
   }
 
-  private void sample(long interval, ViewPublisher live, boolean effects, Materials materials) throws IOException {
+  private void sample(long interval, ViewPublisher live, boolean effects, VisibleMaterials materials) throws IOException {
     try (var out = Files.newBufferedWriter(partial)) {
       long received = 0, signals = 0, missed = 0, lost = 0, samples = 0;
       out.write("first\tlast\tlostTicks\tlostSignals\tsignals\tpreviousElapsed\telapsed\trng\n");
@@ -82,7 +94,7 @@ public final class FrameSampler implements AutoCloseable {
             n += frame.events().size();
             received++;
           }
-          if (materials != null) materials.publish();
+          if (materials != null) materials.publish(last.view());
           if (effects) live.publish(batch, signals + lost, signals + lost + n);
           else if (live != null) live.publish(last);
           samples++;

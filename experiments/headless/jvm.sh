@@ -34,6 +34,13 @@ elif [[ "$run" == embedded || "$run" == embedded-campaign ]]; then
     if [[ "$host" == EmbeddedCampaign && "$library" == all ]]; then
         host=EmbeddedModCampaign
         sources+=(/lab/EmbeddedCampaign.java)
+    elif [[ "$host" == Embedded && -f /lab/EmbeddedLive.java ]]; then
+        host=EmbeddedLive
+        sources+=(/lab/Embedded.java)
+        if [[ "$library" == core ]]; then
+            JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set client.jar client
+            cp="$cp:client.jar"
+        fi
     fi
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$library"
     /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes "/lab/$host.java" "${sources[@]}"

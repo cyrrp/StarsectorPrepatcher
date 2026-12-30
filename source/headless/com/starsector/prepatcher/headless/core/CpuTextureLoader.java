@@ -23,18 +23,28 @@ public final class CpuTextureLoader {
   private CpuTextureLoader(ClassDesc statistics, boolean prepare, ClassDesc capture) {
     this.statistics = statistics;
     this.prepare = prepare;
-    this.capture = capture;
+    this.capture = files == null ? capture : null;
   }
 
   // The host chooses once, before the loader is defined. No recording class is
   // resolved or referenced by the transformed loader when capture is off.
   private static ClassDesc selected;
   private static boolean bound;
+  private static ClassDesc files;
 
   static synchronized void select(ClassDesc owner) {
     if (bound || selected != null)
       throw new IllegalStateException("Select textures once, before defining the RC10 TextureLoader");
     selected = owner;
+  }
+
+  static synchronized void selectFiles(ClassDesc owner) {
+    select(owner);
+    files = owner;
+  }
+
+  static synchronized ClassDesc files() {
+    return files;
   }
 
   static synchronized boolean capturing() {
@@ -155,8 +165,21 @@ public final class CpuTextureLoader {
 
   private final class FileRead implements Edit {
     private Label start;
+    private int source;
 
     public void emit(CodeBuilder c, int pc, Instruction i) {
+      if (files != null) {
+        if (pc == 0) {
+          source = c.allocateLocal(TypeKind.REFERENCE);
+          c.aconst_null().astore(source);
+        }
+        if (pc == 50) c.invokestatic(files, "begin", sig("()V"));
+        if (pc == 57) c.aload(10).invokestatic(files, "end",
+            sig("(Ljava/awt/image/BufferedImage;)Ljava/io/File;")).astore(source);
+        if (pc == 82) c.aconst_null().astore(source); // A filter can change pixels or trigger nested reads.
+        if (pc == 420) c.aload(1).aload(source).invokestatic(files, "complete",
+            sig("(Lcom/fs/graphics/Texture;Ljava/io/File;)V"));
+      }
       if (prepare) {
         if (pc == 50) {
           start = c.newLabel();

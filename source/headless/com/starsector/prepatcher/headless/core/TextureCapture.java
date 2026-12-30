@@ -7,12 +7,13 @@ import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
 
-/** Explicit recording of selected post-filter images. No VFS replay or deferred loads. */
+/** Bounded TXR1 export for explicit post-filter captures or images supplied by the view reader. */
 public final class TextureCapture {
   private static final int LIMIT = 256;
   private static final long BYTES = 64L << 20;
   private static final Map<Integer, Snapshot> images = new LinkedHashMap<>();
   private static Set<String> requested;
+  private static Runnable release;
   private static Path published;
   private static volatile int ready;
   private static int startupCount, written;
@@ -49,13 +50,17 @@ public final class TextureCapture {
     }
   }
 
+  private static void validateName(String name) {
+    if (name.isEmpty() || name.indexOf('\t') >= 0 || name.indexOf('\r') >= 0 || name.indexOf('\n') >= 0
+        || name.indexOf(0) >= 0) throw new IllegalArgumentException("Expected one resource name per line");
+  }
+
   /** Configure one process-wide set before loading game resources. Names are exact VFS keys. */
   public static synchronized void select(List<String> resources) {
     var names = new LinkedHashSet<String>();
     int bytes = 0;
     for (var name : resources) {
-      if (name.isEmpty() || name.indexOf('\t') >= 0 || name.indexOf('\r') >= 0 || name.indexOf('\n') >= 0
-          || name.indexOf(0) >= 0) throw new IllegalArgumentException("Expected one resource name per line");
+      validateName(name);
       if (names.add(name)) bytes += name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1;
       if (names.size() > LIMIT || bytes > 256 * 1024) throw new IllegalArgumentException("Too many texture requests");
     }
@@ -79,17 +84,34 @@ public final class TextureCapture {
       } else if (name != null && requested.contains(name)) {
         if (id <= 0 || CpuTextureStore.image(id) != null)
           throw new IllegalStateException("Previously defined or invalid texture " + id + " for " + name);
-        long size = 4L * source.getWidth() * source.getHeight();
-        if (images.size() >= LIMIT || size > BYTES - decodedBytes)
-          throw new IllegalStateException("Texture capture exceeds 256 IDs or 64 MiB decoded");
-        var snapshot = new Snapshot(name, source);
-        snapshot.pending = true;
-        images.put(id, snapshot);
-        decodedBytes += size;
+        capture(id, name, source);
       }
     } catch (RuntimeException error) {
       failure = error;
     }
+  }
+
+  static synchronized void automatic(java.lang.constant.ClassDesc owner, Runnable cleanup) {
+    CpuTextureLoader.selectFiles(owner);
+    requested = new LinkedHashSet<>();
+    release = cleanup;
+  }
+
+  private static void capture(int id, String name, BufferedImage source) {
+    long size = 4L * source.getWidth() * source.getHeight();
+    if (images.size() >= LIMIT || size > BYTES - decodedBytes)
+      throw new IllegalStateException("Texture capture exceeds 256 IDs or 64 MiB decoded");
+    var snapshot = new Snapshot(name, source);
+    snapshot.pending = true;
+    images.put(id, snapshot);
+    decodedBytes += size;
+  }
+
+  static synchronized void supply(int id, String name, BufferedImage pixels, CpuTextureStore.Image storage) {
+    validateName(name);
+    requested.add(name);
+    capture(id, name, pixels);
+    commit(id, images.get(id), storage);
   }
 
   public static synchronized void complete(Texture texture) {
@@ -98,7 +120,11 @@ public final class TextureCapture {
     var snapshot = images.get(id);
     if (snapshot == null) return;
     var storage = CpuTextureStore.image(id);
-    if (!snapshot.pending || storage == null || CpuTextureStore.bound() != id || storage.compressed()
+    commit(id, snapshot, CpuTextureStore.bound() == id ? storage : null);
+  }
+
+  private static void commit(int id, Snapshot snapshot, CpuTextureStore.Image storage) {
+    if (!snapshot.pending || storage == null || storage.compressed()
         || snapshot.pixels.getWidth() > storage.width() || snapshot.pixels.getHeight() > storage.height()
         || snapshot.storage != null && !snapshot.storage.equals(storage)) {
       failure = new IllegalStateException("Incompatible or changed storage for texture " + id);
@@ -138,6 +164,7 @@ public final class TextureCapture {
     } finally {
       requested = null;
       images.clear();
+      if (release != null) release.run();
     }
   }
 

@@ -256,7 +256,11 @@ public final class HeadlessAgent implements ClassFileTransformer {
       if (guarded != null) return guarded;
     }
     return switch (name) {
-      case DirectImages.TARGET -> imageWorkers == 0 ? null : DirectImages.apply(input, imageWorkers);
+      case DirectImages.TARGET -> {
+        if (imageWorkers != 0) yield DirectImages.apply(input, imageWorkers);
+        var files = CpuTextureLoader.files();
+        yield files == null ? null : DirectImages.observe(input, files);
+      }
       case CodexLinks.TARGET -> codexLinks ? CodexLinks.apply(input) : null;
       case RelationKeys.TARGET -> relationKeys ? RelationKeys.apply(input) : null;
       case HostilitySums.AGGREGATE -> hostility ? HostilitySums.aggregate(input) : null;

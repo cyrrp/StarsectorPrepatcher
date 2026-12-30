@@ -36,13 +36,32 @@ public final class DirectImages {
     return transform(input, 0, callbacks);
   }
 
-  private static byte[] transform(byte[] input, int workers, ClassDesc images) {
+  private static void require(byte[] input) {
     try {
       var sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
       if (!SHA.equals(sha)) throw new IllegalArgumentException("Unrecognised L " + sha);
     } catch (NoSuchAlgorithmException e) {
       throw new AssertionError(e);
     }
+  }
+
+  // With the original RC10 queue, L.String opens and decodes on L$2 before the consumer asks.
+  static byte[] observe(byte[] input, ClassDesc files) {
+    require(input);
+    var cf = ClassFile.of();
+    var decoded = MethodTypeDesc.ofDescriptor("(Ljava/awt/image/BufferedImage;)V");
+    return cf.transformClass(cf.parse(input), ClassTransform.transformingMethodBodies(
+        m -> m.methodName().equalsString("String") && m.methodType().equalsString(READ), (b, e) -> {
+          if (e instanceof InvokeInstruction i && i.name().equalsString("Ô00000"))
+            b.invokestatic(files, "begin", MethodTypeDesc.of(ConstantDescs.CD_void));
+          if (e instanceof Instruction i && i.opcode() == Opcode.ARETURN)
+            b.dup().invokestatic(files, "decoded", decoded);
+          b.with(e);
+        }));
+  }
+
+  private static byte[] transform(byte[] input, int workers, ClassDesc images) {
+    require(input);
     var cf = ClassFile.of();
     var model = cf.parse(input);
     var owner = ClassDesc.ofInternalName(TARGET);
