@@ -415,9 +415,17 @@ final class CombatHud {
     glOrtho(0, width, 0, rows, -1000, 1000);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
+    // Warroom uses destination alpha as a temporary fog mask.
+    org.lwjgl.opengl.GL14.glBlendEquation(org.lwjgl.opengl.GL14.GL_FUNC_ADD);
     map.renderGridAndIcons(1f);
     cursor.setNormalBlend();
     cursor.render(mx, my - cursor.getHeight());
+    // Keep the map RGB and discard the temporary mask before Vulkan composition.
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(false, false, false, true);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glColorMask(true, true, true, true);
   }
 
   void draw(ByteBuffer packet) throws Exception {
