@@ -467,7 +467,7 @@ python3 -B "$H/tests/sector.py" "$OUT/sector"
 `glslangValidator` и Vulkan ICD. Эту часть можно запускать после завершения игровой JVM.
 
 ```bash
-bash "$H/vulkan/build.sh" "$OUT/vk"
+bash source/headless/vulkan/build.sh "$OUT/vk"
 bash "$H/vulkan/test.sh" "$OUT/vk" "$OUT/smoke/scene/scene.tsv" "$OUT/smoke/splinter/scene.tsv"
 python3 -B "$H/vulkan/frame.py" "$OUT/smoke/splinter/scene.tsv" 60 "$OUT/frame.png" \
   --renderer "$OUT/vk/scene-vk" --legacy-splinters
@@ -477,6 +477,25 @@ python3 -B "$H/vulkan/frame.py" "$OUT/smoke/splinter/scene.tsv" 60 "$OUT/frame.p
 в `frame.py` каталог `textures` той же записи через `--textures`. Включать валидацию Vulkan, отдельно
 сравнивать загрузку текстур, сборку команд CPU, очередь GPU и чтение результата. Время выдачи команд
 без чтения изображения не измеряет время показа кадра игроку.
+
+Для автономной проверки без `experiments` запустить [Publish](../source/headless/example/Publish.java)
+и читатель в разных терминалах. Каталог `$OUT/live` создаётся при запуске хоста. Подключиться
+после появления каталога и до конца боя.
+
+```bash
+python3 -B source/headless/launch.py "$GAME" source/headless/example/Publish.java \
+  --client --options indexed-assets,workers=3,queries,fr-plugin-order,events --out "$OUT/live" -- 42
+```
+
+```bash
+"$OUT/vk/scene-vk" --views --follow "$OUT/live" --materials --interpolate 2 \
+  --timeout-ms 120000 --profile --no-readback 0 0 2400 > "$OUT/draw-counts"
+```
+
+Сверить последний такт 1200, ненулевое число кадров и привязки материалов. Повторить с
+`--profile mini`. В каждом профиле итоговый RNG должен совпасть с `Advance` на том же seed
+и тех же настройках без `events`. Клиент может пропускать промежуточные такты. Для просмотра
+в окне собрать клиент с `--window` и заменить `--no-readback` на `--window`.
 
 Для проверки независимого потребителя передать бою или кампании с `--encounter`
 `--live-view --sample-frames 8 --scene`.
@@ -501,7 +520,7 @@ python3 -B "$H/vulkan/live.py" "$RUN" --atlas-only | \
 подтверждения кадров.
 
 ```bash
-bash "$H/vulkan/build.sh" "$OUT/window" --window
+bash source/headless/vulkan/build.sh "$OUT/window" --window
 "$OUT/window/scene-vk" --views --window --follow "$RUN" --materials --interpolate 2 0 0 2400
 ```
 
