@@ -57,7 +57,9 @@ final class CombatRun {
       index++;
       Path folder = Path.of("..");
       if (index > 1) folder = Files.createDirectory(folder.resolve("battle-" + index));
-      System.out.printf("[Battle] begin index=%d seed=%d%n", index, seed);
+      // stderr from a mod can interleave with the individual writes of printf.
+      String marker = " index=" + index + " seed=" + seed;
+      System.out.println("[Battle] begin" + marker);
       RunPhase.current = "setup";
       try (var battle = StandaloneBattle.open(BattleStatics::enter, BattleStatics::exit)) {
         DivisionWaves.reset();
@@ -66,7 +68,7 @@ final class CombatRun {
         DivisionWaves.finish(Global.getCombatEngine());
       }
       Monitor.report(Math.multiplyExact(steps, index));
-      System.out.printf("[Battle] end index=%d seed=%d%n", index, seed);
+      System.out.println("[Battle] end" + marker);
     }
     RunPhase.current = "after";
   }
