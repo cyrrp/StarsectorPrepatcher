@@ -26,7 +26,7 @@ final class ViewPublisher {
   private static final int CAPACITY = 65536;
   private static final int HEADER = 40, WINDOW = 40, EFFECT = 72, MAX_EFFECTS = 256;
   // Only the HLV5 tag differs. Sprite and Beam share the Magic seed stream (code 8).
-  private static final int FAKE_BEAM = 11;
+  private static final int FAKE_BEAM = 11, SINGLE = 12;
   private final Path dest, next;
   private final boolean bindings;
   private final Set<String> sprites;
@@ -55,13 +55,15 @@ final class ViewPublisher {
     if (event instanceof Beam b)
       return b.duration() >= 0 && b.fade() >= 0 && b.duration() + b.fade() > 0 && b.width() > 0 && b.length() > 0;
     if (!(event instanceof Sprite s)) return false;
-    // Only centered, stationary, additive sprites growing from zero. No anchor or noise state.
+    // Both forms use a centered additive sprite with no anchor or delay.
     var i = s.image();
-    return s.kind().equals("BATTLE") && s.layer().equals("BELOW_INDICATORS_LAYER") && s.source() == 0 && !s.parent()
-        && !s.fadeOnDeath() && !s.noise().hasDelay() && s.vx() == 0 && s.vy() == 0 && s.gx() > 0 && s.gy() > 0
-        && s.fadeIn() >= 0 && s.full() >= s.fadeIn() && s.fadeOut() > s.full() && i.id() > 0
-        && sprites.contains(i.texture()) && i.width() == 0 && i.height() == 0 && i.cx() == -1 && i.cy() == -1
-        && i.alpha() == 1 && i.u() == 0 && i.v() == 0 && i.du() == 1 && i.dv() == 1 && i.src() == 770 && i.dst() == 1;
+    if (!s.layer().equals("BELOW_INDICATORS_LAYER") || s.source() != 0 || s.parent() || s.fadeOnDeath()
+        || s.noise().hasDelay() || i.id() <= 0 || !sprites.contains(i.texture()) || i.cx() != -1 || i.cy() != -1
+        || i.alpha() != 1 || i.u() != 0 || i.v() != 0 || i.du() != 1 || i.dv() != 1 || i.src() != 770 || i.dst() != 1)
+      return false;
+    if (s.kind().equals("SINGLE")) return i.width() > 0 && i.height() > 0;
+    return s.kind().equals("BATTLE") && s.vx() == 0 && s.vy() == 0 && s.gx() > 0 && s.gy() > 0
+        && s.fadeIn() >= 0 && s.full() >= s.fadeIn() && s.fadeOut() > s.full() && i.width() == 0 && i.height() == 0;
   }
 
   // Encode the fields once for both formats. HLV4 adds padding after this payload.
@@ -74,7 +76,12 @@ final class ViewPublisher {
       }
       case Sprite s -> {
         var i = s.image();
-        b.putFloat(s.x()).putFloat(s.y()).putFloat(s.gx()).putFloat(s.gy()).putFloat(i.angle()).putFloat(s.spin())
+        b.putFloat(s.x()).putFloat(s.y());
+        if (s.kind().equals("SINGLE")) {
+          b.putFloat(i.width()).putFloat(i.height()).putFloat(i.angle()).putInt(i.argb()).putInt(i.id());
+          yield 0;
+        }
+        b.putFloat(s.gx()).putFloat(s.gy()).putFloat(i.angle()).putFloat(s.spin())
             .putFloat(s.fadeIn()).putFloat(s.full()).putFloat(s.fadeOut()).putFloat(previous).putInt(i.argb())
             .putInt(i.id());
         yield (double) previous + s.fadeOut() - elapsed;
@@ -185,12 +192,20 @@ final class ViewPublisher {
       float previous = batch.previousElapsed();
       for (var item : batch.frames()) {
         var at = item.view();
-        int spriteOrder = 0, beamOrder = 0;
+        int spriteOrder = 0, beamOrder = 0, singleOrder = 0;
         for (var signal : item.events()) {
           var event = signal.payload();
           if (!visible(event)) continue;
-          int tag = event instanceof Beam ? FAKE_BEAM : event.code();
-          int order = tag == FAKE_BEAM ? beamOrder++ : event instanceof Sprite ? spriteOrder++ : signal.ordinal();
+          int tag = event.code(), order = signal.ordinal();
+          if (event instanceof Beam) {
+            tag = FAKE_BEAM;
+            order = beamOrder++;
+          } else if (event instanceof Sprite s) {
+            if (s.kind().equals("SINGLE")) {
+              tag = SINGLE;
+              order = singleOrder++;
+            } else order = spriteOrder++;
+          }
           if (omit-- > 0) continue;
           b.putInt(at.tick()).putFloat(at.elapsed()).putLong(signal.seed());
           // HLV5 prefixes each payload with its type and size so older readers can skip a new effect.

@@ -3,6 +3,7 @@ package com.starsector.prepatcher.headless.client;
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.starsector.prepatcher.headless.CombatEvent.Debris;
+import com.starsector.prepatcher.headless.CombatEvent.Magic;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.*;
 import java.io.IOException;
@@ -97,6 +98,43 @@ public final class ViewCheck {
     var full = read(Files.readAllBytes(path));
     require(full.getInt(52) == 256 && full.getLong(72) == 300 && full.getInt(144) == 44);
     require(full.remaining() == 80 + 72 * 256 && full.getInt(full.limit() - 8) == 299);
+  }
+
+  private static void singles(Path path) throws Exception {
+    var sprite = new Magic.Sprite("SINGLE", 0, "BELOW_INDICATORS_LAYER", "",
+        new Magic.Image("flare", 160, 3, -1, -1, 15, 0x7fffeedd, 1, 770, 1, 0, 0, 1, 1, 42),
+        5, 6, 0, 0, 0, 0, 0, 0, 0, 0, false, false, 0, 0, 0, 0,
+        new Magic.Noise(0, 0, 0, 0, 0, 0, 0, false, 0, 0, 0, 0));
+    var beam = new Magic.Beam(.01f, 0, 1, 2, 3, 4, 5, -1, -1);
+    var events = List.of(new CombatFrame.Signal(0, 71, sprite), new CombatFrame.Signal(1, 72, beam),
+        new CombatFrame.Signal(2, 73, sprite));
+    var feed = new LatestFrames(8);
+    var live = new ViewPublisher(path, true, java.util.Set.of("flare"));
+    float elapsed = 0;
+    for (int tick = 0; tick <= 4; tick++, elapsed += 1f / 60) {
+      var view = new CombatView(tick, elapsed, List.of(), List.of(), List.of());
+      feed.publish(new CombatFrame(view, tick, tick == 3 ? events : List.of()));
+      if (tick < 3) continue;
+      var batch = feed.poll();
+      if (tick == 3) {
+        new ViewPublisher(path, true, java.util.Set.of("other")).publish(batch, 0, 3);
+        require(read(Files.readAllBytes(path)).getInt(52) == 1);
+      }
+      live.publish(batch, tick == 3 ? 0 : 3, 3);
+      var b = read(Files.readAllBytes(path));
+      require(b.getInt(0) == 0x35564c48 && b.getLong(64) == 3);
+      if (tick == 4) {
+        require(b.getInt(52) == 0 && b.limit() == 80);
+        continue;
+      }
+      require(b.getInt(52) == 3 && b.limit() == 80 + 52 + 60 + 52);
+      b.position(80);
+      require(b.getInt() == 3 && b.getFloat() == elapsed && b.getLong() == 71 && b.getInt() == 0
+          && b.getShort() == 12 && b.getShort() == 28);
+      require(b.getFloat() == 5 && b.getFloat() == 6 && b.getFloat() == 160 && b.getFloat() == 3
+          && b.getFloat() == 15 && b.getInt() == 0x7fffeedd && b.getInt() == 42);
+      require(b.getInt(148) == 0 && b.getShort(152) == 11 && b.getLong(200) == 73 && b.getInt(208) == 1);
+    }
   }
 
   public static void main(String[] args) throws Exception {
@@ -199,6 +237,7 @@ public final class ViewCheck {
     require(Files.exists(path.resolveSibling("frames.tsv")) && !Files.exists(path.resolveSibling("frames.tsv.part")));
     require(read(Files.readAllBytes(path)).getInt(8) == 2048);
     effects(Files.createDirectory(path.resolveSibling("effects")).resolve("view.hlv"));
+    singles(path);
     System.out.println("Live snapshots passed atomic replacement, dimensions, mounts, projectiles, beams and delivery");
   }
 }

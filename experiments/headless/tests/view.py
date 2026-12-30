@@ -51,6 +51,7 @@ def committed(stream, clocks=None):
                                                and (0 <= fields[9] < now or fields[9] == now == 0)) or
                             kind == 11 and not (min(fields[:2]) >= 0 and max(fields[:2]) > 0
                                                 and fields[2] > 0 and fields[6] > 0) or
+                            kind == 12 and not (min(fields[2:4]) > 0 and 0 < fields[6] < 2**31) or
                             kind == 5 and (fields[4] > 2 or fields[5] <= 0 or not -1 <= fields[-1] <= 0xffffff)):
                         raise ValueError("Invalid live effect payload")
                 if step != at:
@@ -88,7 +89,7 @@ def committed(stream, clocks=None):
         yield tick, data, window
 
 
-def archived_effect(version, tick, elapsed, row, start=0, textures=None, sprite=0, beam=0):
+def archived_effect(version, tick, elapsed, row, start, textures, orders):
     prefix = tick, elapsed, int(row[4]) & 0xffffffffffffffff
     ordinal = int(row[3])
     if row[5] == "ARC":
@@ -107,26 +108,35 @@ def archived_effect(version, tick, elapsed, row, start=0, textures=None, sprite=
         b = parse_magic(row)
         if not (min(b.duration, b.fade) >= 0 and max(b.duration, b.fade) > 0 and b.width > 0 and b.length > 0):
             return None
-        kind, ordinal = 11, beam
+        kind = 11
         fields = (*b[1:8], b.core & 0xffffffff, b.fringe & 0xffffffff)
-    elif version == b"HLV5" and row[5:7] == ["MAGIC", "BATTLE"]:
+    elif version == b"HLV5" and row[5] == "MAGIC" and row[6] in ("BATTLE", "SINGLE"):
         s = parse_magic(row)
         if not (s.layer == "BELOW_INDICATORS_LAYER" and int(row[2]) == 0 and not s.parent and not s.death
-                and not s.delayed and s.vx == s.vy == s.width == s.height == 0 and min(s.gx, s.gy) > 0
-                and 0 <= s.fade_in <= s.full < s.fade_out and s.cx == s.cy == -1 and s.alpha == 1
+                and not s.delayed and s.cx == s.cy == -1 and s.alpha == 1
                 and (s.u, s.v, s.du, s.dv, s.src, s.dst) == (0, 0, 1, 1, 770, 1)):
             return None
         if s.texture not in textures:
             return None
+        if s.kind == "SINGLE":
+            if min(s.width, s.height) <= 0:
+                return None
+            kind, fields = 12, (s.x, s.y, s.width, s.height, s.angle)
+        else:
+            if not (s.vx == s.vy == s.width == s.height == 0 and min(s.gx, s.gy) > 0
+                    and 0 <= s.fade_in <= s.full < s.fade_out):
+                return None
+            kind, fields = 8, (s.x, s.y, s.gx, s.gy, s.angle, s.spin, s.fade_in, s.full, s.fade_out, start)
         key = textures[s.texture]
         if not key:
             raise ValueError(f"Need one texture ID to verify {s.texture}")
-        kind, ordinal = 8, sprite
-        fields = (s.x, s.y, s.gx, s.gy, s.angle, s.spin, s.fade_in, s.full, s.fade_out,
-                  start, s.argb & 0xffffffff, key)
+        fields += (s.argb & 0xffffffff, key)
     else:
         return None
     if version == b"HLV5":
+        if row[5] == "MAGIC":
+            ordinal = orders.get(kind, 0)
+            orders[kind] = ordinal + 1
         payload = FIELDS[kind].pack(*fields)
         return TAG.pack(*prefix, ordinal, kind, len(payload)) + payload
     return EFFECT.pack(*prefix, PAYLOAD[kind].pack(*fields), ordinal, kind)
@@ -167,16 +177,12 @@ def check(archive, stream, textures=None):
                 tick = int(row[1])
                 if window:
                     history.append((tick, elapsed, signals, effect_count))
-                start, sprites, fake_beams = elapsed, 0, 0
+                start, orders = elapsed, {}
                 elapsed, rng = float(row[2]), int(row[3], 16)
                 ships, mounts, shots, beams = bytearray(), bytearray(), bytearray(), bytearray()
             elif tag == "EVENT" and window:
                 signals += 1
-                if effect := archived_effect(version, tick, elapsed, row, start, textures, sprites, fake_beams):
-                    if row[5:7] == ["MAGIC", "BEAM"]:
-                        fake_beams += 1
-                    elif row[5] == "MAGIC":
-                        sprites += 1
+                if effect := archived_effect(version, tick, elapsed, row, start, textures, orders):
                     effect_count += 1
                     effects.append(effect)
             elif tag in ("ASSET", "SURFACE"):

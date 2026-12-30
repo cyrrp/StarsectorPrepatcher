@@ -101,7 +101,7 @@ def debris(renderer):
     huge = word(tagged(0, 0, 0, [burst(0)]), 116, 0x7fffffff)
     data, log = run(renderer, huge)
     require(data == struct.pack("<I", 4096) and "clipped=1" in log, log)
-    for offset, value in ((112, 3), (116, 0), (128, 0x7fc00000), (140, 0x1000000), (148, 8)):
+    for offset, value in ((112, 3), (116, 0), (128, 0x7fc00000), (140, 0x1000000), (148, 8), (148, 12)):
         bad = word(huge, offset, value)
         require(not run(renderer, bad, fail=True)[0], "Malformed HLV4 produced a frame")
     for bad in (word(later, 88, 123), word(later, 144 + 2 * EFFECT.size, 0), view(4, 4, 4, [])):
@@ -183,6 +183,26 @@ def sprites(renderer):
     data, log = run(renderer, packet(event(11, beam), growing()))
     require(data == struct.pack("<I", 2) and "sprites=1 " in log and "fakeBeams=1 " in log, log)
 
+    # SINGLE appears once on the first presented pose that reaches the event.
+    def pulse(key=1, width=160):
+        data = FIELDS[12].pack(5, 6, width, 3, 15, 0x7fffeedd, key)
+        return TAG.pack(3, clock[3], 71, 0, 12, len(data)) + data
+
+    one = [pulse()]
+    third = pixels(timed(3, one))[0]
+    require(third != blank, "Missing SINGLE on its tick")
+    for parts in range(2, 9):
+        data, log = pixels(timed(2, []) + timed(4, one), steps=parts)
+        expected = blank * ((parts + 1) // 2) + third + blank * (parts // 2)
+        require(data == expected and "singles=1 " in log, log)
+    data, log = pixels(timed(3, one) + timed(4, one))
+    require(data == third + blank and "singles=1 " in log, log)
+    after_gap = view(6, 6, 1, [], bound=True, version=b"HLV5", step=clock[6]/6)
+    data, log = pixels(timed(3, one) + after_gap, steps=3)
+    require(data == third + blank and "lostTicks=5" in log, log)
+    require(pixels(timed(3, [pulse(2)]))[0] == blank, "SINGLE used a padded texture")
+    require(pixels(timed(3, mixed + one))[0] != birth, "Missing SINGLE alongside sprite and beam")
+
     # No signal at tick 7. A double-precision midpoint of 6 and 8 would
     # expire this beam one frame before the direct binary32 simulation.
     full = FIELDS[11].pack(.05, 0, 4, -50, 0, 0, 100, 0xffffffff, 0xff4040ff)
@@ -215,12 +235,13 @@ def sprites(renderer):
     after, log = pixels(packet(extra, growing()))
     require(image == after and "sprites=1 " in log and "otherSignals=1" in log, log)
     bad_start = packet(growing(), growing(.03, order=1), first=1)
-    for bad in (bad_start, word(packet(event(11, beam)), 100, 11 | (32 << 16)),
+    for bad in (bad_start, timed(3, [pulse(0)]), timed(3, [pulse(width=0)]), timed(3, one + one),
+                word(timed(3, one), 100, 12 | (27 << 16)), word(packet(event(11, beam)), 100, 11 | (32 << 16)),
                 packet(event(11, bytes(36))), packet(growing(0)), packet(growing(.06)),
                 word(packet(growing()), 100, 8 | (47 << 16)),
                 word(packet(extra), 100, 100 | (4 << 16)), word(packet(growing()), 40, 0)):
         require(not run(renderer, bad, fail=True)[0], "Malformed HLV5 produced a frame")
-    print("PASS HLV5 sprite and fake beam pixels, unsupported rectangles, unaligned extensions, clocks and lengths")
+    print("PASS HLV5 growing, single and fake beam pixels, unsupported rectangles, unaligned extensions, clocks and lengths")
 
 
 def check(renderer):

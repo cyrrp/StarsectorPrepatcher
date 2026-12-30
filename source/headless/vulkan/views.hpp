@@ -63,6 +63,7 @@ private:
     size_t shipStride{};
     int32_t lastTick = -1;
     float lastElapsed = 0;
+    double previousPose = 0;
 
     // Only populate the tables in interpolation mode. Zero and ambiguous IDs
     // are not evidence of continuity. Each kind has a separate namespace.
@@ -139,7 +140,7 @@ private:
         uint32_t count;
         uint64_t before, through, total;
     };
-    enum : uint32_t { hit = 4, burst = 5, magic = 8, arc = 9, fakeBeam = 11 }; // HLV tags
+    enum : uint32_t { hit = 4, burst = 5, magic = 8, arc = 9, fakeBeam = 11, single = 12 }; // HLV tags
     struct Arc {
         float x, y, tx, ty;
         uint32_t fringe, core;
@@ -176,7 +177,15 @@ private:
             return {age * gx, age * gy, angle + age * spin, (argb >> 24) / 255. * fade};
         }
     };
-    void drawSprite(GrowingSprite s, double time, const Views* target) {
+    struct SingleSprite {
+        float x, y, width, height, angle;
+        uint32_t argb, id, unused[5];
+
+        GrowingSprite::Pose sample(double) const {
+            return {width, height, angle, (argb >> 24) / 255.};
+        }
+    };
+    void drawSprite(auto s, double time, const Views* target) {
         auto p = s.sample(time);
         if (p.alpha <= 0 || p.width <= 0 || p.height <= 0) return;
         // A repacked atlas has new UVs. Never substitute another texture by name.
@@ -232,7 +241,7 @@ private:
             *this = {h.tick, h.time, h.seed, {}, h.ordinal, h.code};
             auto payload = tail.first(h.length);
             tail = tail.subspan(h.length);
-            size_t expected = kind == hit ? 28 : kind == arc ? 44 : kind == fakeBeam ? 36
+            size_t expected = kind == hit || kind == single ? 28 : kind == arc ? 44 : kind == fakeBeam ? 36
                               : kind == burst || kind == magic ? 48 : 0;
             if (!expected) return false;
             if (payload.size() != expected) throw std::runtime_error("Invalid event length");
@@ -251,6 +260,10 @@ private:
             }
             return kind == arc ? .18 : kind == burst ? 2 + std::bit_cast<Burst>(data).size : 2;
         }
+        bool visible(double now, double previous = -1) const {
+            return kind == single ? now == time || (previous >= 0 && previous < time && time < now)
+                                  : now - time < lifetime();
+        }
         void check() const {
             if (kind == arc) {
                 auto a = std::bit_cast<Arc>(data);
@@ -258,6 +271,11 @@ private:
                 if (a.unused) throw std::runtime_error("Invalid arc padding");
             } else if (kind == magic) {
                 std::bit_cast<GrowingSprite>(data).check(time);
+            } else if (kind == single) {
+                auto s = std::bit_cast<SingleSprite>(data);
+                validate({s.x,s.y,s.width,s.height,s.angle});
+                if (!s.id || s.id > INT32_MAX || s.width <= 0 || s.height <= 0)
+                    throw std::runtime_error("Invalid single sprite");
             } else if (kind == fakeBeam) {
                 auto b = std::bit_cast<FakeBeam>(data);
                 validate({b.full,b.fade,b.width,b.x,b.y,b.angle,b.length});
@@ -279,7 +297,7 @@ private:
     static constexpr size_t maxEffects = 256;
     char version{};
     bool clipped{};
-    uint64_t signals{}, received[fakeBeam + 1]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
+    uint64_t signals{}, received[single + 1]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
     std::vector<Effect> active;
     // With HLV5 interpolation, a sprite can start and expire between two inputs.
     // Keep only fresh events before the endpoint, separate from the live replay cursor.
@@ -305,7 +323,7 @@ private:
                             : (w.before > signals || (lastTick > 0 && w.previous >= lastElapsed) || w.total != w.count))
             throw std::runtime_error("Inconsistent live cursor");
 
-        std::erase_if(active, [&](auto& a) { return double(header.elapsed) - a.time >= a.lifetime(); });
+        std::erase_if(active, [&](auto& a) { return !a.visible(header.elapsed); });
         // The producer repeats whole batches. Verify the still-visible overlap
         // and only apply events strictly newer than the last accepted snapshot.
         size_t retained = active.size(), cursor = gap < 0 ? 0 : retained, repeated = 0;
@@ -315,7 +333,7 @@ private:
         std::span<const char> tail(bytes, length);
         int32_t tick = -1;
         float previous = w.previous, start = -1, lower = previous;
-        std::array<uint64_t,fakeBeam + 1> next{};
+        std::array<uint64_t,single + 1> next{};
         if (interval) interval->clear();
         auto omitted = w.total - w.count;
         for (size_t i = 0; i < w.count; i++) {
@@ -329,7 +347,7 @@ private:
                 if (version == '3') { // An HLV3 arc ends with the ordinal in place of its padding.
                     a.kind = arc;
                     a.ordinal = std::exchange(a.data.back(), 0);
-                } else if (a.kind == magic || a.kind == fakeBeam) throw std::runtime_error("Unknown HLV4 effect");
+                } else if (a.kind == magic || a.kind == fakeBeam || a.kind == single) throw std::runtime_error("Unknown HLV4 effect");
             }
             if (known) a.check();
             if (!std::isfinite(a.time) || a.tick < w.first || a.tick > header.tick || a.time < previous || a.time > header.elapsed ||
@@ -368,7 +386,7 @@ private:
             }
             tick = a.tick;
             previous = a.time;
-            bool live = known && double(header.elapsed) - a.time < a.lifetime();
+            bool live = known && a.visible(header.elapsed);
             if (a.tick <= lastTick) {
                 ++repeated;
                 if (a.time > lastElapsed || (a.tick == lastTick) != (a.time == lastElapsed) ||
@@ -462,6 +480,7 @@ public:
         if (version < '3') return;
         bool mixed = version >= '4';
         if (received[fakeBeam]) out << "fakeBeams=" << received[fakeBeam] << ' ';
+        if (received[single]) out << "singles=" << received[single] << ' ';
         if (received[magic]) out << "sprites=" << received[magic] << ' ';
         out << "arcs=" << received[arc] << " lostTicks=" << lostTicks << " lostSignals=" << lostSignals
             << (mixed ? " droppedEffects=" : " droppedArcs=") << dropped << " clipped=" << clipped;
@@ -602,6 +621,7 @@ public:
         current.clipped |= clipped; // Include overflow while presenting intermediate frames.
         lostTicks = current.lostTicks;
         header = current.header;
+        previousPose = header.elapsed;
         shipStride = current.shipStride;
         body.swap(current.body);
         active = current.active;
@@ -763,10 +783,15 @@ public:
             auto end = std::partition_point(first, events.end(), [&](auto& a) { return a.time <= time; });
             incoming = {first, end};
         }
+        // A SINGLE falls between two frames when the interpolation count
+        // does not divide the gap evenly. Draw it on the first pose that
+        // reaches it. The direct endpoints keep exactly their own events.
+        auto visible = [time, from = target ? std::exchange(previousPose, time) : time](const Effect& e) {
+            return e.visible(time, from);
+        };
         auto first = active.begin();
         if (active.size() + incoming.size() > maxEffects) {
             // Either span can contain expired effects. Count only survivors at this pose.
-            auto visible = [time](const Effect& e) { return time - e.time < e.lifetime(); };
             auto room = maxEffects - std::count_if(incoming.begin(), incoming.end(), visible);
             first = active.end();
             while (first != active.begin() && room) {
@@ -774,10 +799,11 @@ public:
             }
         }
         // BELOW_INDICATORS_LAYER follows debris and beams in the archive client.
-        bool sprites = false, fakeBeams = false;
+        bool sprites = false, singles = false, fakeBeams = false;
         auto drawEffects = [&](std::span<const Effect> events) {
             for (const auto& e : events) {
                 if (e.kind == magic) sprites = true;
+                else if (e.kind == single) singles = true;
                 else if (e.kind == fakeBeam) fakeBeams = true;
                 else draw(e, time);
             }
@@ -788,6 +814,8 @@ public:
         size_t normal = batch.size() + sampled.size();
         if (sprites) for (auto events : {current, incoming}) for (const auto& e : events)
             if (e.kind == magic) drawSprite(std::bit_cast<GrowingSprite>(e.data), time, target);
+        if (singles) for (auto events : {current, incoming}) for (const auto& e : events)
+            if (e.kind == single && visible(e)) drawSprite(std::bit_cast<SingleSprite>(e.data), time, target);
         if (fakeBeams) for (auto events : {current, incoming}) for (const auto& e : events)
             if (e.kind == fakeBeam) drawBeam(std::bit_cast<FakeBeam>(e.data), time - e.time);
         if (!atlasW) return {std::as_bytes(std::span(batch)), uint32_t(batch.size() - normal)};

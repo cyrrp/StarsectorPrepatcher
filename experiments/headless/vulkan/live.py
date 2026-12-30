@@ -18,7 +18,7 @@ EFFECT = struct.Struct("<ifQ48sII")
 PAYLOAD = {4: struct.Struct("<7f20x"), 5: struct.Struct("<4fIi5fi"), 9: struct.Struct("<4f2I5f4x")}
 TAG = struct.Struct("<ifQIHH")
 FIELDS = {4: struct.Struct("<7f"), 5: PAYLOAD[5], 8: struct.Struct("<10f2I"), 9: struct.Struct("<4f2I5f"),
-          11: struct.Struct("<7f2I")}
+          11: struct.Struct("<7f2I"), 12: struct.Struct("<5f2I")}
 EXTENDED = {b"HLV3": ARC, b"HLV4": EFFECT, b"HLV5": TAG}
 MAX_BYTES = HEADER.size + CAPACITY * 80 + WINDOW.size + 256 * EFFECT.size
 
