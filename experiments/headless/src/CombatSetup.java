@@ -5,6 +5,7 @@ import com.fs.starfarer.combat.CombatState;
 import com.fs.state.AppDriver;
 import com.starsector.prepatcher.headless.core.CombatMission;
 import com.starsector.prepatcher.headless.core.CombatMission.Placement;
+import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,9 +31,11 @@ record CombatSetup(CombatEngine engine, List<ShipAPI> deployed) {
     return ships;
   }
 
-  static CombatSetup prepare() throws Exception {
-    var mission = loadMission();
-    shell(mission.engine());
+  static CombatSetup prepare(StandaloneBattle battle) throws Exception {
+    RunPhase.current = "setup";
+    observe("start");
+    var mission = battle.prepare(Integer.getInteger("mapSize", 8000), roster());
+    observe("shell");
     return deploy(mission);
   }
 

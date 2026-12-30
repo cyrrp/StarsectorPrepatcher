@@ -76,12 +76,15 @@ public final class GameResources {
 
   // AppDriver.begin installs currState immediately before traverse. This worker runs no UI loop.
   public static void activate(AppState state, GameState expected) throws ReflectiveOperationException {
-    var driver = AppDriver.getInstance();
+    restore(state);
+    if (AppDriver.getInstance().getCurrentState() != state || Global.getCurrentState() != expected)
+      throw new IllegalStateException("Could not activate " + expected);
+  }
+
+  static void restore(AppState state) throws ReflectiveOperationException {
     var current = AppDriver.class.getDeclaredField("currState");
     current.setAccessible(true);
-    current.set(driver, state);
-    if (driver.getCurrentState() != state || Global.getCurrentState() != expected)
-      throw new IllegalStateException("Could not activate " + expected);
+    current.set(AppDriver.getInstance(), state);
   }
 
   /** The reference harness can create its device between configure and load. */

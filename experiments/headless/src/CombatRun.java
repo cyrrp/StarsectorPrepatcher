@@ -1,9 +1,7 @@
-import com.starsector.prepatcher.headless.core.CombatMission;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipCommand;
 import com.fs.starfarer.combat.CombatEngine;
-import com.fs.state.AppDriver;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.client.FrameArchive;
 import com.starsector.prepatcher.headless.client.SceneWriter;
@@ -11,7 +9,7 @@ import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.compat.DivisionWaves;
 import com.starsector.prepatcher.headless.core.CombatSession.Order;
 import com.starsector.prepatcher.headless.core.CombatSession;
-import com.starsector.prepatcher.headless.core.InputClock;
+import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -46,54 +44,34 @@ final class CombatRun {
     seeds.add(first);
     String more = System.getProperty("nextSeeds");
     if (more != null) for (String value : more.split(",", -1)) seeds.add(Long.parseLong(value));
-    var driver = AppDriver.getInstance();
-    var state = AppDriver.class.getDeclaredField("currState");
-    state.setAccessible(true);
-    var previous = state.get(driver);
     int index = 0;
     for (long seed : seeds) {
       index++;
-      if (driver.getSession().containsKey("campaign battle result"))
-        throw new IllegalStateException("Unexpected pending campaign result");
       Path folder = Path.of("..");
       if (index > 1) folder = Files.createDirectory(folder.resolve("battle-" + index));
       System.out.printf("[Battle] begin index=%d seed=%d%n", index, seed);
       RunPhase.current = "setup";
-      DivisionWaves.reset();
-      SimulationRandom.start(seed);
-      try {
-        runMission(steps, scenario, seed, folder);
+      try (var battle = StandaloneBattle.open(BattleStatics::enter, BattleStatics::exit)) {
+        DivisionWaves.reset();
+        SimulationRandom.start(seed);
+        runMission(battle, steps, scenario, seed, folder);
         DivisionWaves.finish(Global.getCombatEngine());
-      } finally {
-        try {
-          CombatMission.releaseFocus();
-        } finally {
-          try {
-            driver.getSession().remove("campaign battle result");
-            state.set(driver, previous);
-            BattleStatics.exit();
-          } finally {
-            CombatEngine.destroyInstance();
-          }
-        }
       }
-      if (CombatEngine.hasInstance() || Global.getCombatEngine() != null || state.get(driver) != previous)
-        throw new IllegalStateException("Combat survived teardown");
       Monitor.report(Math.multiplyExact(steps, index));
       System.out.printf("[Battle] end index=%d seed=%d%n", index, seed);
     }
     RunPhase.current = "after";
   }
 
-  private static void runMission(int steps, String scenario, long seed, Path folder) throws Exception {
+  private static void runMission(StandaloneBattle battle, int steps, String scenario, long seed, Path folder)
+      throws Exception {
     try {
       ContrailEvents.begin(System.getProperty("contrails", "engine"), Boolean.getBoolean("scene") || SAMPLE_MS > 0);
       try {
-        InputClock.begin(CombatSession.TICKS_PER_SECOND);
         try {
-          prepareAndPlay(steps, scenario, seed, folder);
+          prepareAndPlay(battle, steps, scenario, seed, folder);
         } finally {
-          InputClock.end();
+          battle.finishInput();
         }
       } finally {
         ContrailEvents.end();
@@ -103,16 +81,17 @@ final class CombatRun {
     }
   }
 
-  private static void prepareAndPlay(int steps, String scenario, long seed, Path folder) throws Exception {
+  private static void prepareAndPlay(StandaloneBattle battle, int steps, String scenario, long seed, Path folder)
+      throws Exception {
     // The controlled comparison runs its own 18 independent RNG fixtures before tick zero.
     CombatSetup fixture;
     if (scenario.equals("mixed")) {
-      fixture = CombatSetup.prepare();
+      fixture = CombatSetup.prepare(battle);
       MixedHit.run(fixture.engine(), fixture.deployed().get(0), fixture.deployed().get(1));
     } else fixture = null;
     try {
       withObservers(seed, folder, observers -> {
-        var setup = fixture == null ? CombatSetup.prepare() : fixture;
+        var setup = fixture == null ? CombatSetup.prepare(battle) : fixture;
         play(setup.engine(), setup.deployed(), observers, steps, scenario);
         return steps;
       });
