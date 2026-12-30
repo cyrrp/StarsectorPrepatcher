@@ -26,6 +26,9 @@ class MappedLayer final : public Overlay {
     VkDeviceMemory upload{};
     void* cpu{};
     bool initialized{};
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    HANDLE request{}, replyEvent{};
+#endif
 
     // Pairs with VarHandle.getAcquire/setRelease in Panel.java. The owner
     // of this one slot changes only after its complete message is visible.
@@ -39,6 +42,12 @@ class MappedLayer final : public Overlay {
         if (!slot) return;
         publish(20,1);
 #ifdef VK_USE_PLATFORM_WIN32_KHR
+        if (request) {
+            SetEvent(request);
+            CloseHandle(request);
+        }
+        if (replyEvent) CloseHandle(replyEvent);
+        request=replyEvent=nullptr;
         UnmapViewOfFile(slot);
 #else
         munmap(slot,bytes);
@@ -52,12 +61,18 @@ class MappedLayer final : public Overlay {
         std::memcpy(slot+header,packet.data(),packet.size());
         packet={};
         publish(0,++sequence);
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        // Consume one auto-reset event per publication, even for an instant reply.
+        if (!SetEvent(request) || WaitForSingleObject(replyEvent,sequence==1 ? 3000 : 500)!=WAIT_OBJECT_0
+            || read(4)!=sequence) return false;
+#else
         using Wall=std::chrono::steady_clock;
         auto until=Wall::now()+std::chrono::milliseconds(sequence==1 ? 3000 : 500);
         while (read(4)!=sequence) {
             if (read(8)<0 || Wall::now()>until) return false;
             std::this_thread::sleep_for(std::chrono::microseconds(400));
         }
+#endif
         std::memcpy(&n,slot+16,4);
         if (n<0 || size_t(n)>limit) throw std::runtime_error("Invalid panel response");
         answer={slot+header,size_t(n)};
@@ -79,6 +94,7 @@ public:
         if (!mapping) throw std::runtime_error("Invalid panel mapping");
         slot=static_cast<std::byte*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,bytes));
         CloseHandle(mapping);
+        if (slot) publish(40,static_cast<int32_t>(GetCurrentProcessId()));
 #else
         int fd=::open(path,O_RDWR|O_CLOEXEC);
         if (fd<0) throw std::runtime_error("Cannot open panel mapping");
@@ -94,6 +110,19 @@ public:
     bool running() override {
         if (!slot) return false;
         auto state=read(8);
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        if (state>0 && !request) {
+            uint64_t id;
+            std::memcpy(&id,slot+32,sizeof id);
+            auto name="Local\\SSP-panel-"+std::to_string(id);
+            request=OpenEventA(EVENT_MODIFY_STATE,FALSE,(name+"-request").c_str());
+            replyEvent=OpenEventA(SYNCHRONIZE,FALSE,(name+"-reply").c_str());
+            if (!request || !replyEvent) {
+                std::cerr << "Cannot open Win32 panel events\n";
+                state=-1;
+            }
+        }
+#endif
         if (state<0) disconnect();
         return state>0;
     }
