@@ -9,6 +9,7 @@ layout(location=0) out vec4 pixel;
 #ifdef SAMPLED
 layout(location=3) in vec2 uv;
 layout(location=4) flat in vec4 bounds;
+layout(location=5) in vec4 maskUV;
 layout(set=0, binding=0) uniform sampler2D atlas;
 #endif
 
@@ -40,6 +41,12 @@ void main() {
     pixel = tint;
 #ifdef FLIGHT
     if (kind == 0 && style.y == 1.0) return; // Flat HUD quad, straight RGBA.
+    if (kind == 15 || kind == 16) {
+        if (any(lessThanEqual(maskUV.zw,vec2(0))) || any(greaterThanEqual(maskUV.zw,vec2(1))) ||
+            textureLod(atlas,maskUV.xy,0.0).a<=0) discard;
+        pixel *= livePixel(uv);
+        return;
+    }
     if (kind == 8) {
         pixel = backgroundPixel(uv, tint, style.y);
         return;

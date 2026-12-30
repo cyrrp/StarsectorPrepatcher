@@ -79,7 +79,7 @@ final class CombatCapture {
   }
 
   List<ShotSprite> shotSprites(com.fs.starfarer.combat.CombatEngine engine) {
-    return ShotSprites.read(engine, latest, previous);
+    return ShotSprites.read(engine, latest, previous, registry);
   }
 
   CombatView read(CombatEngineAPI engine, int tick) {

@@ -317,13 +317,15 @@ struct Scene {
             .addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
         check(vkCreateSampler(device, &si, nullptr, &sampler));
         constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        VkDescriptorSetLayoutBinding binding{0,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+        constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        VkDescriptorSetLayoutBinding binding[] = {{0,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
+                                                  {1,storage,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr}};
         VkDescriptorSetLayoutCreateInfo layoutInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount=1, .pBindings=&binding};
+            .bindingCount=2, .pBindings=binding};
         check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bindings));
-        VkDescriptorPoolSize size{type, layoutInfo.bindingCount};
+        VkDescriptorPoolSize size[] = {{type,1}, {storage,1}};
         VkDescriptorPoolCreateInfo poolInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-            .maxSets=1, .poolSizeCount=1, .pPoolSizes=&size};
+            .maxSets=1, .poolSizeCount=2, .pPoolSizes=size};
         check(vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptors));
         VkDescriptorSetAllocateInfo alloc{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
             .descriptorPool=descriptors, .descriptorSetCount=1, .pSetLayouts=&bindings};
@@ -445,7 +447,15 @@ struct Scene {
     void resources(uint32_t extra = 0) {
         overlayLimit = extra;
         if (atlas) stride += 4 * sizeof(float);
-        buffer(instances, upload, stride * (capacity + extra + (extra ? FlightBackground::slots : 0)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        buffer(instances, upload, stride * (capacity + extra + (extra ? FlightBackground::slots : 0)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+               (atlas ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0));
+        if (atlas) {
+            // Damage tiles reference the already positioned hull for clipping. No second upload.
+            VkDescriptorBufferInfo source{instances,0,stride*capacity};
+            VkWriteDescriptorSet write{.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet=set,
+                .dstBinding=1,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&source};
+            vkUpdateDescriptorSets(device,1,&write,0,nullptr);
+        }
         check(vkMapMemory(device, upload, 0, VK_WHOLE_SIZE, 0, &vertices));
         if (readback) {
             rgb.resize(width * height * 3);
@@ -465,7 +475,7 @@ struct Scene {
         for (uint32_t i = begin; i < count; ++i) {
             float style[2];
             std::memcpy(style, data + i * stride + 6 * sizeof(float), sizeof(style));
-            const bool add = style[0] != 2 && (style[1] == -1 || (style[0] >= 14 && style[0] < 15));
+            const bool add = style[0] != 2 && (style[1] == -1 || style[0] == 16 || (style[0] >= 14 && style[0] < 15));
             if (runs.empty() || runs.back().additive != add || runs.back().first + runs.back().count != i)
                 runs.push_back({i, 1, add});
             else ++runs.back().count;

@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.headless.core;
 
+import com.fs.graphics.F;
 import com.fs.graphics.Sprite;
 import com.fs.graphics.Texture;
 import com.fs.graphics.particle.DynamicParticleGroup;
@@ -13,7 +14,9 @@ import com.fs.starfarer.combat.entities.BallisticProjectile;
 import com.fs.starfarer.combat.entities.BeamWeaponRay;
 import com.fs.starfarer.combat.entities.Missile;
 import com.fs.starfarer.combat.entities.MovingRay;
+import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.loading.specs.D;
+import com.fs.starfarer.renderers.damage.OOoO;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.ShotSprite;
 import com.starsector.prepatcher.headless.CombatView.Surface;
@@ -27,7 +30,7 @@ import org.lwjgl.util.vector.Vector2f;
 
 /** Read the current RC10 animator and particle values without invoking a renderer or binding a texture. */
 final class ShotSprites {
-  private static final int BODY = 0, ADD = 1, TRAIL = 2, BEAM = 3, TIP = 4, FLASH = 5;
+  private static final int BODY = 0, ADD = 1, TRAIL = 2, BEAM = 3, TIP = 4, FLASH = 5, SCORCH = 6, HEAT = 7;
   private static VarHandle field(Class<?> owner, String name) {
     try {
       return MethodHandles.privateLookupIn(owner, MethodHandles.lookup()).unreflectVarHandle(owner.getDeclaredField(name));
@@ -49,11 +52,24 @@ final class ShotSprites {
       HITS = field(CombatEngine.class, "OÔ0000"), FX = field(GenericTextureParticle.class, "texture"),
       WIDTH = field(GenericTextureParticle.class, "width"), HEIGHT = field(GenericTextureParticle.class, "height"),
       SMOOTH = field(SmoothParticle.class, "texture"), OVERRIDE = field(SmoothParticle.class, "override");
+  private static final VarHandle CELLS = field(com.fs.starfarer.renderers.damage.D.class, "ô00000"),
+      SAMPLE = field(OOoO.class, "int"), CHAR = field(OOoO.class, "ØO0000"),
+      HEAT_LEVEL = field(OOoO.class, "o00000"), PULSE_LEVEL = field(OOoO.class, "Õ00000"),
+      FLICKER = field(OOoO.class, "ô00000"), SIZE = field(F.o.class, "Ò00000"),
+      BATCH = field(F.o.class, "ÒO0000"), SHEET = field(F.class, "ØO0000");
   private final List<ShotSprite> out = new ArrayList<>();
   private long id;
 
-  static List<ShotSprite> read(CombatEngine engine, CombatView view, IdentityHashMap<Object, Long> ids) {
+  static List<ShotSprite> read(CombatEngine engine, CombatView view, IdentityHashMap<Object, Long> ids,
+      CombatRegistry registry) {
     var capture = new ShotSprites();
+    for (var pose : view.ships()) {
+      var live = registry.ship(pose.id());
+      if (live.getClass() == Ship.class && !pose.phased()) {
+        capture.id = pose.id();
+        capture.damage((Ship)live);
+      }
+    }
     CombatEngineAPI api = engine;
     int index = 0;
     for (var list : List.of(api.getProjectiles(), api.getMissiles())) {
@@ -86,6 +102,41 @@ final class ShotSprites {
     if (a == 0) return;
     var surface = new Surface(texture.getTextureID(), w, h, w/2, h/2, 0, 0, texture.getWidth(), texture.getHeight());
     out.add(new ShotSprite(id, kind, a << 24 | tint.getRGB() & 0xffffff, x, y, angle, cycles, offset, surface));
+  }
+
+  // D renders two sheets clipped to the hull. Read existing cells only, never ask D to create one.
+  private void damage(Ship ship) {
+    var renderer = ship.getDecalRenderer();
+    if (renderer == null || ship.isDoNotRenderSprite() || ship.isDoNotRender() || ship.isPiece()) return;
+    var cells = ((java.util.Map<?,?>)CELLS.get(renderer)).values();
+    if (cells.isEmpty()) return;
+    float alpha = ship.getExtraAlphaMult() * ship.getExtraAlphaMult2() * (ship.isFighter() ? .5f : 1);
+    for (int kind = SCORCH; kind <= HEAT; ++kind) {
+      if (kind == HEAT && ship.isFighter() && !ship.isHulk()) break;
+      for (var cell : cells) {
+        var d = (OOoO) cell;
+        int argb;
+        F.o tile;
+        if (kind == SCORCH) {
+          int a = Math.min(255,(int)((float)CHAR.get(d)*alpha));
+          if (a <= 0) continue;
+          argb = a*0x01010101;
+          tile = d.Object();
+        } else {
+          float flicker = ((com.fs.starfarer.renderers.damage.G) FLICKER.get(d)).o00000();
+          float heat = ((float)HEAT_LEVEL.get(d)+flicker) * (.9f+.1f*(float)PULSE_LEVEL.get(d)) * alpha;
+          heat = Math.min(255,heat);
+          if (!(heat >= 1)) continue;
+          argb = (int)heat << 24 | 0xff0000 | (int)(heat*.65f) << 8 | (int)(heat*.25f);
+          tile = (F.o) SAMPLE.get(d);
+        }
+        var texture = (Texture)SHEET.get(BATCH.get(tile));
+        if (texture == null || texture.getTextureID() <= 0) continue;
+        float w = (float) SIZE.get(tile);
+        var s = new Surface(texture.getTextureID(),w,w,w/2,w/2,tile.ÒO0000(),tile.ÓO0000(),tile.õ00000(),tile.String());
+        out.add(new ShotSprite(id,kind,argb,d.Õ00000(),d.Ò00000(),d.ô00000(),0,0,s));
+      }
+    }
   }
 
   private void missile(Missile m) {

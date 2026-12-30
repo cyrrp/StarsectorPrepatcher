@@ -10,6 +10,9 @@ layout(location=2) flat out vec4 tint;
 layout(location=3) in vec4 region;
 layout(location=3) out vec2 uv;
 layout(location=4) flat out vec4 bounds;
+layout(location=5) out vec4 maskUV;
+struct Tile { vec4 rect, axis, color, region; };
+layout(std430,set=0,binding=1) readonly buffer Instances { Tile sprites[]; };
 #endif
 
 const vec2 corners[6] = vec2[](vec2(-1,-1),vec2(1,-1),vec2(1,1),
@@ -60,6 +63,15 @@ void main() {
     tint = color;
 #ifdef SAMPLED
     // Local Y is upward, TXR1 rows run downward.
+    maskUV = vec4(0);
+    if ((style.x==15 || style.x==16) && style.y>=0 && style.y<min(gl_InstanceIndex,sprites.length())) {
+        Tile hull = sprites[int(style.y)];
+        vec2 axis = hull.axis.xy;
+        vec2 m = (world-hull.rect.xy) * mat2(axis, vec2(-axis.y,axis.x));
+        // RC10's stencil uses a slightly inset ship sprite.
+        m = vec2(.5) + m * vec2(1,-1) / max(hull.rect.zw-2,vec2(1));
+        maskUV = vec4(mix(hull.region.xy,hull.region.zw,m),m);
+    }
     bounds = region;
     uv = mix(region.xy, region.zw, vec2(0.5) + local * vec2(0.5, -0.5));
 #endif

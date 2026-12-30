@@ -752,7 +752,8 @@ public:
                 throw std::runtime_error("Truncated SHOT");
             for (const auto& r : ordnance) {
                 validate({r.x,r.y,r.angle,r.cycles,r.offset,r.w,r.h,r.u,r.v,r.du,r.dv});
-                if (r.kind > 5 || (r.kind == 5) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
+                mixed |= r.kind == 7;
+                if (r.kind > 7 || (r.kind == 5) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
                     !r.du || !r.dv || !material(r.texture)) throw std::runtime_error("Invalid SHOT sprite");
             }
         }
@@ -857,6 +858,7 @@ public:
         const size_t beams = shots + header.shots * sizeof(Shot);
         size_t next = mounts;
         uint32_t part = 0, jet = 0, shield = 0;
+        size_t round = 0;
         plumes.clear();
         for (size_t i = 0; i < mounts; i += shipStride) {
             const auto old = at<Ship>(i);
@@ -923,6 +925,7 @@ public:
                 // Keep the earlier binding set even if a late upload repacked the atlas.
                 if (s.w && s.h) mapped = target ? material(b.id) && target->region(b, uv) : region(b, uv);
             }
+            const size_t hull = sampled.size();
             if (s.w && s.h) {
                 double a = (s.facing - 90.) * radians, dx = s.w * .5 - s.cx, dy = s.h * .5 - s.cy;
                 float x = s.x + (dx*std::cos(a) - dy*std::sin(a));
@@ -930,6 +933,17 @@ public:
                 float alpha = s.flags & 1 ? .36f : 1;
                 if (mapped) sprite(x,y,s.w,s.h,a,{1,1,1},alpha,5,0,uv);
                 else sprite(x,y,s.h,s.w,s.facing*radians,color,alpha,1);
+            }
+            // The first SHOT runs follow ship order. Their centres are local to the hull.
+            while (pilot && round < ordnance.size() && ordnance[round].kind >= 6 && ordnance[round].id == s.id) {
+                const auto& d = ordnance[round++];
+                if (!mapped) continue;
+                UV tile;
+                if (!(target ? target : this)->region({d.texture,d.u,d.v,d.du,d.dv},tile))
+                    throw std::runtime_error("Missing SHOT decal");
+                double a = (s.facing-90.)*radians, c = std::cos(a), sn = std::sin(a);
+                sprite(s.x+d.x*c-d.y*sn,s.y+d.x*sn+d.y*c,d.w,d.h,a+d.angle*radians,
+                       rgb(d.argb),(d.argb>>24)/255.f,9+d.kind,float(hull),tile);
             }
             if ((!pilot || !shields.present) && (s.flags & 2))
                 sprite(s.x,s.y,2*s.radius,2*s.radius,s.shieldFacing*radians,color,.7f,2,s.arc*radians);
@@ -1005,7 +1019,6 @@ public:
         std::sort(ids.begin(), ids.end());
         if (std::adjacent_find(ids.begin(), ids.end()) != ids.end())
             throw std::runtime_error("Duplicate HLV1 ship");
-        size_t round = 0;
         lights.clear();
         auto render = [&](const Round& r) {
             UV uv;
