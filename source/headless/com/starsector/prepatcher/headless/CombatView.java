@@ -49,7 +49,8 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     public static final Surface EMPTY = new Surface(0, 0, 0, 0, 0, 0, 0, 0, 0);
   }
 
-  /** Local mount index, in RC10 draw order. Flags: 1 additive, 2 barrel, 4 decorative, 8 loaded missile (index in bits 4+). */
+  /** Local mount index, in RC10 draw order. Flags: 1 additive, 2 barrel, 4 decorative, 8 loaded missile,
+   * bit 20 weapon damage, bit 21 muzzle glow, bit 22 charge. Bits 4..19 index the tube or effect layer. */
   public record WeaponSprite(int ship, int mount, int flags, int argb, float x, float y, float angle, Surface surface) {}
 
   /** SHOT binds a sprite to a hull, transient shot or beam. Free particles have no identity. */

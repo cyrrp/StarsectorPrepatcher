@@ -97,8 +97,9 @@ private:
     struct Weapon {
         uint32_t ship, mount, id, flags, argb;
         float x, y, angle, w, h, cx, cy, u, v, du, dv;
-        // Zero for ordinary parts. Bit 3 marks a loaded missile and bits 4+ select its tube.
-        uint32_t tube() const { return flags >> 3; }
+        static constexpr uint32_t damage=1u<<20, glow=1u<<21, charge=1u<<22;
+        // Zero for ordinary parts. Indexed layers rotate about the mount rather than the ship.
+        uint32_t layer() const { return flags >> 3; }
     };
     static_assert(sizeof(Weapon) == 64);
     std::vector<Weapon> weapons;
@@ -728,8 +729,17 @@ public:
         mixed = false;
         for (const auto& p : weapons) {
             validate({p.x,p.y,p.angle,p.w,p.h,p.cx,p.cy,p.u,p.v,p.du,p.dv});
-            if (p.tube() && (!(p.flags & 8) || (p.flags & 2) || (p.flags >> 4) >= capacity))
-                throw std::runtime_error("Invalid WPN1 tube");
+            if (p.layer()) {
+                auto i = p.flags >> 4;
+                bool missile = (p.flags & 8) && i < capacity;
+                bool damage = (p.flags & Weapon::damage) && (p.flags & 12) == 0 &&
+                    i < (Weapon::damage >> 4) + 8 && (p.flags & 1) == (i & 1);
+                bool glow = (p.flags & Weapon::glow) && (p.flags & 13) == 1 && i < 3*capacity &&
+                            (i & 3) != 3 && (i & 7) != 4;
+                bool charge = (p.flags & ~80u) == (Weapon::charge | 1);
+                if ((p.flags & 2) || !(missile || damage || glow || charge))
+                    throw std::runtime_error("Invalid WPN1 layer");
+            }
             if (!p.ship || !p.id || !(p.argb >> 24) || !p.w || !p.h || !material(p.id))
                 throw std::runtime_error("Invalid WPN1 part or missing texture");
             mixed |= p.flags & 1;
@@ -974,12 +984,14 @@ public:
                 if (pilot) {
                     validate({m.x,m.y,m.angle});
                     bool base = false;
-                    uint32_t lastTube = 0;
+                    uint32_t lastTube = 0, lastEffect = 0;
+                    size_t mask = sampled.size();
                     while (part < weapons.size() && weapons[part].ship == s.id && weapons[part].mount == mount) {
                         auto v = weapons[part++];
-                        if (v.tube()) {
-                            if (v.tube() <= lastTube) throw std::runtime_error("Unordered WPN1 tubes");
-                            lastTube = v.tube();
+                        if (v.layer()) {
+                            auto& last = (v.flags & 8) ? lastTube : lastEffect;
+                            if (v.layer() <= last) throw std::runtime_error("Unordered WPN1 layers");
+                            last = v.layer();
                         } else if (v.angle != m.angle || (!(v.flags & 2) && std::exchange(base, true)))
                             throw std::runtime_error("Inconsistent WPN1 mount");
                         float alpha = (v.argb >> 24) / 255.f;
@@ -991,22 +1003,24 @@ public:
                             // A fired missile can leave a hole in the rack. Match only its original tube.
                             auto same = [&] { return other < parts.size() && parts[other].ship == s.id &&
                                     parts[other].mount == mount; };
-                            while (same() && parts[other].tube() && (!v.tube() || parts[other].tube() < v.tube())) ++other;
-                            const Weapon* p = same() && parts[other].tube() == v.tube() ? &parts[other++] : nullptr;
+                            auto saved = other;
+                            while (same() && parts[other].layer() && parts[other].layer()!=v.layer()) ++other;
+                            const Weapon* p = same() && parts[other].layer() == v.layer() ? &parts[other++] : nullptr;
+                            if (!p) other = saved;
                             double turn = double(s.facing) - old.facing;
-                            double a = turn * radians, ox = v.tube() ? double(v.x) - m.x : 0;
-                            double oy = v.tube() ? double(v.y) - m.y : 0, facing = v.angle;
+                            double a = turn * radians, ox = v.layer() ? double(v.x) - m.x : 0;
+                            double oy = v.layer() ? double(v.y) - m.y : 0, facing = v.angle;
                             double dx = double(v.x) - ox - old.x, dy = double(v.y) - oy - old.y;
                             v.x = s.x + dx*std::cos(a) - dy*std::sin(a);
                             v.y = s.y + dx*std::sin(a) + dy*std::cos(a);
                             if (p && p->flags == v.flags &&
-                                ((!v.tube() && !(v.flags & 2)) || (p->id == v.id && p->u == v.u))) {
+                                ((!v.layer() && !(v.flags & 2)) || (p->id == v.id && p->u == v.u))) {
                                 v.angle = angle(v.angle,p->angle);
                                 v.cx = mix(v.cx,p->cx);
                                 v.cy = mix(v.cy,p->cy);
                                 alpha = mix(alpha,(p->argb >> 24)/255.f);
                             } else v.angle += turn;
-                            if (v.tube()) {
+                            if (v.layer()) {
                                 double b = (v.angle - facing) * radians;
                                 v.x += ox*std::cos(b) - oy*std::sin(b);
                                 v.y += ox*std::sin(b) + oy*std::cos(b);
@@ -1016,8 +1030,18 @@ public:
                         if (!(target ? target : this)->region({v.id,v.u,v.v,v.du,v.dv},regionUV))
                             throw std::runtime_error("Missing WPN1 texture");
                         double a = (v.angle - 90.) * radians, dx = v.w*.5 - v.cx, dy = v.h*.5 - v.cy;
+                        if ((v.flags & (Weapon::glow | Weapon::charge)) && (v.flags & 64)) {
+                            // RC10's render-only JitterRenderer draws two independently offset cores.
+                            std::minstd_rand rng(header.tick*997u + v.ship*73u + v.mount*11u + v.flags);
+                            std::uniform_real_distribution<float> jitter(-1,1);
+                            v.x += jitter(rng);
+                            v.y += jitter(rng);
+                        }
+                        bool clipped = v.flags & Weapon::damage;
                         sprite(v.x + dx*std::cos(a) - dy*std::sin(a), v.y + dx*std::sin(a) + dy*std::cos(a),
-                               v.w,v.h,a,rgb(v.argb),alpha,5,(v.flags & 1) ? -1 : 0,regionUV);
+                               v.w,v.h,a,rgb(v.argb),alpha,clipped ? 18 + (v.flags&1) : 5,
+                               clipped ? float(mask) : (v.flags & 1) ? -1 : 0,regionUV);
+                        if (v.flags & 8) mask = sampled.size();
                     }
                     ++mount;
                     continue;

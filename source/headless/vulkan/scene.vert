@@ -64,6 +64,8 @@ void main() {
 #ifdef SAMPLED
     // Local Y is upward, TXR1 rows run downward.
     maskUV = vec4(0);
+    if (style.x==18 || style.x==19)
+        maskUV = vec4(world,style.y,min(gl_InstanceIndex,sprites.length()));
     if ((style.x==15 || style.x==16) && style.y>=0 && style.y<min(gl_InstanceIndex,sprites.length())) {
         Tile hull = sprites[int(style.y)];
         vec2 axis = hull.axis.xy;

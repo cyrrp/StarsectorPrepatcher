@@ -328,7 +328,7 @@ struct Scene {
         constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         VkDescriptorSetLayoutBinding binding[] = {{0,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
-                                                  {1,storage,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr}};
+                                                  {1,storage,1,VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}};
         VkDescriptorSetLayoutCreateInfo layoutInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .bindingCount=2, .pBindings=binding};
         check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bindings));
@@ -486,7 +486,7 @@ struct Scene {
             std::memcpy(style, data + i * stride + 6 * sizeof(float), sizeof(style));
             // Smoke and dark beam cores alpha-blend inside the additive suffix.
             const bool add = effects ? !(style[0] == 5 && style[1] == -2) && int(style[0]) != 17 :
-                style[0] != 2 && (style[1] == -1 || style[0] == 16 || (style[0] >= 14 && style[0] < 15));
+                style[0] != 2 && (style[1] == -1 || style[0] == 16 || style[0] == 19 || (style[0] >= 14 && style[0] < 15));
             if (runs.empty() || runs.back().additive != add || runs.back().first + runs.back().count != i)
                 runs.push_back({i, 1, add});
             else ++runs.back().count;

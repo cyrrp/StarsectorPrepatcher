@@ -16,6 +16,23 @@ layout(set=0, binding=0) uniform sampler2D atlas;
 #ifdef SAMPLED
 #ifdef FLIGHT
 #include "flight.glsl"
+struct Tile { vec4 rect, axis, color, region; };
+layout(std430,set=0,binding=1) readonly buffer Instances { Tile sprites[]; };
+
+// RC10 stencils the union of a turret and all its recoiling barrels before applying heat.
+bool weaponPixel() {
+    for (int i = max(0,int(round(maskUV.z))); i < int(round(maskUV.w)); ++i) {
+        Tile part = sprites[i];
+        if (part.axis.z!=5) break;
+        vec2 axis = part.axis.xy;
+        vec2 m = (maskUV.xy-part.rect.xy) * mat2(axis, vec2(-axis.y,axis.x));
+        m = vec2(.5) + m * vec2(1,-1) / part.rect.zw;
+        if (any(lessThanEqual(m,vec2(0))) || any(greaterThanEqual(m,vec2(1)))) continue;
+        vec2 inset = min(vec2(.5), .5 / (vec2(textureSize(atlas,0))*abs(part.region.zw-part.region.xy)));
+        if (textureLod(atlas,mix(part.region.xy,part.region.zw,clamp(m,inset,1-inset)),0.0).a>0) return true;
+    }
+    return false;
+}
 #endif
 // GL_REPEAT and linear filtering within one level, independent of atlas neighbors.
 vec4 shieldLevel(vec2 st, ivec2 size, int level) {
@@ -41,6 +58,11 @@ void main() {
     pixel = tint;
 #ifdef FLIGHT
     if (kind == 0 && style.y == 1.0) return; // Flat HUD quad, straight RGBA.
+    if (kind == 18 || kind == 19) {
+        if (!weaponPixel()) discard;
+        pixel *= livePixel(uv);
+        return;
+    }
     if (kind == 15 || kind == 16) {
         if (any(lessThanEqual(maskUV.zw,vec2(0))) || any(greaterThanEqual(maskUV.zw,vec2(1))) ||
             textureLod(atlas,maskUV.xy,0.0).a<=0) discard;
