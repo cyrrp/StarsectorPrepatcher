@@ -31,7 +31,7 @@ for mode in original indexed owners suffix both; do
     if [[ $mode == owners || $mode == both ]]; then agent=indexed; owners=true; fi
     if [[ $mode == suffix || $mode == both ]]; then agent=indexed; suffix=true; fi
     "$jdk/java" -Djava.awt.headless=true -Xverify:all -XX:ActiveProcessorCount=2 -Xmx512m \
-        -Dlog4j.configuration="file:$lab/src/quiet.properties" -DmountOwners="$owners" -DsuffixMisses="$suffix" \
+        -Dlog4j.configuration="file:$lab/../../source/headless/quiet.properties" -DmountOwners="$owners" -DsuffixMisses="$suffix" \
         -javaagent:probe.jar="$agent" -cp "$cp" com.starsector.prepatcher.headless.core.LookupCheck "$agent" > "$mode.log" 2> "$mode.err" || { cat "$mode.err" >&2; exit 1; }
     cat "$mode.err" >&2
     grep '^RESULT' "$mode.log" > "$mode.results"

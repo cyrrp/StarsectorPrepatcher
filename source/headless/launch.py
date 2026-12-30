@@ -1,0 +1,246 @@
+"""Build a disposable Linux RC10 process using the selected game's assets and this checkout's agent."""
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parents[1]
+PP = "starsector_prepatcher"
+MINI = {PP, "lw_lazylib", "MagicLib", "lunalib", "shaderLib", "vayramerged"}
+# A Linux-only spelling discrepancy in the descriptors of two installed mods.
+JAR_NAMES = {
+    "chickentechshop": ("chickentechshop.jar", "ChickenTechShop.jar"),
+    "Erexeus_Tech_Complex_FactionMod": ("jars/ETCMod.jar", "jars/ETCMOD.jar"),
+}
+# The game accepts comments, unquoted keys and trailing commas. Its own ModManager
+# verifies the full descriptor and exact enabled order before any content is loaded.
+ID_LINE = re.compile(r'''^\s*(?:"id"|'id'|id)\s*:\s*(?:"([^"]+)"|'([^']+)')''', re.M)
+
+
+def select_mods(folder, profile, extra=()):
+    if profile == "core" and not extra:
+        return {PP: PROJECT}
+    enabled = json.loads((folder / "enabled_mods.json").read_text(encoding="utf-8-sig"))["enabledMods"]
+    if not isinstance(enabled, list) or not all(isinstance(s, str) and s for s in enabled):
+        raise ValueError("Invalid enabledMods")
+    if len(set(enabled)) != len(enabled) or PP not in enabled:
+        raise ValueError("Expected distinct enabled mod IDs including Prepatcher")
+    if profile in ("core", "mini"):
+        wanted = (MINI if profile == "mini" else {PP}).union(extra)
+        if missing := wanted.difference(enabled):
+            raise ValueError(f"Missing enabled mods for {profile}: {sorted(missing)}")
+        # A subset keeps the pack's order, even when --with-mod was specified in another order.
+        enabled = [s for s in enabled if s in wanted]
+    elif profile != "pack" or extra:
+        raise ValueError("Select extra mod IDs only with the core or mini profile")
+    selected = {PP: PROJECT}
+    for path in folder.glob("*/mod_info.json"):
+        match = ID_LINE.search(path.read_text(encoding="utf-8-sig", errors="replace"))
+        if not match:
+            continue
+        mid = match[1] or match[2]
+        if mid == PP or mid not in enabled:
+            continue
+        if mid in selected or path.parent.is_symlink() or path.is_symlink():
+            raise ValueError(f"Ambiguous mod directory for {mid}: {path}")
+        selected[mid] = path.parent
+    if missing := set(enabled).difference(selected):
+        raise ValueError(f"Could not locate enabled mods: {sorted(missing)}")
+    return {mid: selected[mid] for mid in enabled}
+
+
+def configure(path, pattern, replacement):
+    data, n = re.subn(pattern, replacement, path.read_bytes())
+    if n != 1:
+        raise ValueError(f"Expected one match in {path}, got {n}")
+    path.write_bytes(data)
+
+
+def private_copy(source, target):
+    # Do not dereference links while copying a mod into a writable staging directory.
+    shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(".git", "cache"))
+    if any(p.is_symlink() for p in target.rglob("*")):
+        raise ValueError(f"Unexpected symlink in configured mod {source.name}")
+
+
+def configure_mod(mid, source, root, campaign):
+    if campaign and mid == "weapon_tooltip_preview":
+        dest = root / "configured" / source.name
+        private_copy(source, dest)
+        configure(dest / "data/config/LunaSettings.csv",
+                  rb'(?m)^(WeaponTooltipPreview_enablePreviews,Enable previews,Boolean,)(true|false),', rb'\g<1>false,')
+        return dest
+    if mid in ("shaderLib", "particleengine"):
+        dest = root / "configured" / source.name
+        private_copy(source, dest)
+        if mid == "shaderLib":
+            configure(dest / "GRAPHICS_OPTIONS.ini",
+                      rb'("enableShaders"\s*:\s*)(true|false)', rb'\g<1>false')
+            configure(dest / "data/config/LunaSettings.csv",
+                      rb'(?m)^(shaderLib,enableShaders,[^,]*,Boolean,)(TRUE|FALSE),', rb'\g<1>FALSE,')
+        else:
+            configure(dest / "particleengine_settings.json",
+                      rb'("enabled"\s*:\s*)(true|false)', rb'\g<1>false')
+        return dest
+    if mid in JAR_NAMES:
+        expected, real = JAR_NAMES[mid]
+        if expected in (source / "mod_info.json").read_text() and not (source / expected).exists():
+            if not (source / real).is_file():
+                raise FileNotFoundError(source / expected)
+            dest = root / "configured" / source.name
+            private_copy(source, dest)
+            (dest / expected).symlink_to(Path(real).name)
+            return dest
+    return source
+
+
+def check_empty_saves(work, root):
+    saves = work / "saves"
+    if saves.resolve(strict=True) != Path(root).resolve() / "set/saves" or any(saves.iterdir()):
+        raise ValueError("Expected an empty private saves directory before launch")
+
+
+def prepare(game, root, profile, campaign=False, extra=()):
+    """Stage private game files. Original assets are mounted read-only."""
+    work = root / "set"
+    core = work / "starsector-core"
+    mods = work / "mods"
+    for folder in ("home", "logs", "saves", "screenshots", "tmp", "starsector-core/classes",
+                   "mods/StarsectorPrepatcher/logs"):
+        (work / folder).mkdir(parents=True, exist_ok=True)
+    (root / "hosts").write_text("127.0.0.1 localhost lab\n")
+    stage = mods / "StarsectorPrepatcher"
+    if campaign:
+        agent = stage / "agent/StarsectorPrepatcherAgent.jar"
+        subprocess.run(["bash", str(PROJECT / "source/headless/campaign/build.sh"), str(game), str(agent)], check=True)
+    else:
+        shutil.copytree(PROJECT / "agent", stage / "agent")
+    for name in ("jars", "lib"):
+        shutil.copytree(PROJECT / name, stage / name)
+    for name in ("mod_info.json", "prepatcher.properties"):
+        shutil.copyfile(PROJECT / name, stage / name)
+    config = stage / "prepatcher.properties"
+    configure(config, rb'(?m)^patch\.followDefaultAudioDevice=(?:true|false)$',
+              b"patch.followDefaultAudioDevice=false")
+    configure(config, rb'(?m)^patch\.graphicsLibPerSpriteNormalCache=(?:true|false)$',
+              b"patch.graphicsLibPerSpriteNormalCache=false")
+
+    # Read the classpath as data. Never execute the desktop launcher.
+    script = (game / "Starsector-Linux.sh").read_text()
+    jars = re.findall(r'^CLASSPATH\+?=":?([^"]+\.jar)"', script, re.MULTILINE)
+    jars = [jar for jar in jars if Path(jar).name not in {"fr-linux.jar", "fr.jar", "fr-resource-cache-agent.jar"}]
+    if not {"starfarer_obf.jar", "starfarer.api.jar"}.issubset(jars):
+        raise ValueError("Missing game JARs in Starsector-Linux.sh")
+    for jar in jars:
+        target = (core / jar).resolve()
+        source = (game / "starsector-core" / jar).resolve()
+        if not target.is_relative_to(work) or not source.is_relative_to(game):
+            raise ValueError(f"Invalid jar path {jar}")
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(source, target)
+    (core / "cp").write_text(":".join(jars))
+    # Freeze the library and launcher together for the lifetime of this JVM.
+    shutil.copytree(HERE, root / "headless", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(root / "headless/quiet.properties", core / "quiet.properties")
+    mounts = [(game / "jdk-28+13-linux", "/jdk"), (root / "hosts", "/etc/hosts"),
+              (root / "headless", "/lab/headless")]
+    for name in ("data", "graphics", "sounds"):
+        (core / name).mkdir()
+        mounts.append((game / "starsector-core" / name, "/lab/set/starsector-core/" + name))
+
+    selected = select_mods(game / "mods", profile, extra)
+    for mid, original in selected.items():
+        if mid == PP:
+            continue
+        source = configure_mod(mid, original, root, campaign)
+        dest = "/lab/set/mods/" + original.name
+        (mods / original.name).mkdir()
+        mounts.append((source, dest))
+        if mid == "shaderLib":
+            (source / "cache").mkdir(exist_ok=True)
+            mounts.append((None, dest + "/cache"))
+    if profile == "pack" and (game / "mods/DDSCache").is_dir():
+        (mods / "DDSCache").mkdir()
+        mounts.append((game / "mods/DDSCache", "/lab/set/mods/DDSCache"))
+    (mods / "enabled_mods.json").write_text(json.dumps({"enabledMods": list(selected)}))
+    (work / "order.txt").write_text("".join(mid + "\n" for mid in selected))
+    return work, mounts, selected
+
+
+def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=None, timeout=None):
+    args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session",
+            "--cap-drop", "ALL", "--clearenv", "--tmpfs", "/tmp", "--proc", "/proc",
+            "--dev", "/dev", "--dir", "/home", "--hostname", "lab"]
+    for path in ("/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", "/etc/fonts", "/etc/localtime"):
+        args += ["--ro-bind", path, path]
+    args += ["--bind", str(work), "/lab/set"]
+    if output is not None:
+        args += ["--bind", str(output), "/lab/set/output"]
+    for source, target in mounts:
+        args += ["--ro-bind", str(source), target] if source is not None else ["--tmpfs", target]
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/lab/set/home",
+           "XDG_CONFIG_HOME": "/lab/set/home/.config", "XDG_DATA_HOME": "/lab/set/home/.local/share",
+           "TMPDIR": "/lab/set/tmp", "HEAP": "10g" if profile == "pack" else "3g"}
+    if timeout:
+        env["TIME_LIMIT"] = timeout
+    for k, v in env.items():
+        args += ["--setenv", k, v]
+    return args + ["--chdir", "/lab", "/bin/bash", launcher]
+
+
+def program(work, mounts, profile, entry, *, sources=(), options=(), client=False, vm_args=(), args=(),
+            output=None, timeout=None):
+    """Run a host in the unnamed package. Compile only the files supplied by the caller."""
+    if not entry.stem.replace("$", "_").isidentifier():
+        raise ValueError(f"Expected a Java main class name, got {entry.name}")
+    host = work.parent / "host"
+    host.mkdir()
+    for path in (entry, *sources):
+        target = host / path.name
+        if path.suffix != ".java" or target.exists():
+            raise ValueError(f"Expected distinct Java source file names, got {path}")
+        shutil.copyfile(path, target)
+    if "checkpoints" in options:
+        check_empty_saves(work, work.parent)
+    (work / "output").mkdir()
+    if output is not None:
+        output.mkdir(parents=True)
+    mods = (work / "order.txt").read_text().splitlines()
+    flags = ["-DworldStreams=true"] if "campaign" in options else []
+    cmd = sandbox(work, [*mounts, (host, "/lab/host")], profile, output=output, timeout=timeout)
+    return [*cmd, entry.stem, ",".join(options), "core" if mods == [PP] else "all",
+            "client" if client else "none", *flags, *vm_args, "--", *args]
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Run an RC10 headless Java main in a temporary Linux installation.")
+    parser.add_argument("game", type=Path)
+    parser.add_argument("entry", type=Path, nargs="?", default=HERE / "example/Advance.java",
+                        help="Java source containing main (default: Advance.java). Pass main arguments after --.")
+    parser.add_argument("--source", type=Path, action="append", default=[], help="Additional Java source")
+    parser.add_argument("--profile", choices=["core", "mini", "pack"], default="core")
+    parser.add_argument("--with-mod", action="append", default=[], help="Additional enabled mod ID")
+    parser.add_argument("--options", default="", help="Comma-separated options for the headless agent")
+    parser.add_argument("--client", action="store_true", help="Include the client library on the core profile")
+    parser.add_argument("--out", type=Path, help="New directory for files written by the host in ../output")
+    end = argv.index("--") if "--" in argv else len(argv)
+    opt = parser.parse_args(argv[:end])
+    options = opt.options.split(",") if opt.options else []
+    game = opt.game.expanduser().resolve(strict=True)
+    output = opt.out.expanduser().resolve() if opt.out else None
+    if output is not None and (output.is_relative_to(game) or output.exists()):
+        parser.error("--out must be a new directory outside the game installation")
+    with tempfile.TemporaryDirectory(prefix="rc10-") as folder:
+        work, mounts, _ = prepare(game, Path(folder), opt.profile, "campaign" in options, opt.with_mod)
+        cmd = program(work, mounts, opt.profile, opt.entry, sources=opt.source, options=options,
+                      client=opt.client, args=argv[end + 1:], output=output)
+        return subprocess.run(cmd).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

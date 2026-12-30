@@ -15,7 +15,7 @@ from sector import validate as validate_sector
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from run import campaign_inputs, check_moves, main as simulate
-from stage import check_empty_saves, prepare, sandbox, verify_devices
+from stage import launch, timeout, verify_devices
 
 
 def embedded(game, out, extra=(), profile="core", options=(), encounter=None, props=(), steps=None, *, materials=False):
@@ -25,30 +25,24 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None, pr
         campaign = "campaign" in options
         host = "EmbeddedCampaign" if campaign else "Embedded"
         sources = ["StateTrace", "SectorWriter", "TestContact", "CampaignOrders"] if campaign else ["StateTrace"]
-        work, mounts, _, mods = prepare(game, Path(folder), profile, campaign=campaign, extra=extra, no_stubs=True)
-        if "checkpoints" in options:
-            check_empty_saves(work, folder)
-        mounts = [(source, dest) for source, dest in mounts if dest != "/lab/src"]
-        mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
-        if campaign and len(mods) > 1:
-            host = "EmbeddedModCampaign"
-            mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
-        elif materials:
-            host = "EmbeddedLive"
-            mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
-        mounts.extend((ROOT / f"src/{name}.java", f"/lab/{name}.java") for name in sources)
-        with (out / "build.log").open("w") as log:
-            command = [*sandbox(work, mounts, profile), "embedded-campaign" if campaign else "embedded"]
-            if encounter:
-                command.extend([",".join([*options, "encounters"]), f"-DencounterEnemy={encounter}"])
-            elif options:
-                command.append(",".join(options))
-            if steps is not None:
-                command.append(f"-DcampaignSteps={steps}")
-            if materials and "events" in options:
-                command.append("-DliveEffects=true")
-            result = subprocess.run([*command, *props], stdout=log, stderr=subprocess.STDOUT)
-        for name in ("embedded.log", "original.log", "order.txt"):
+        work, mounts, mods = launch.prepare(game, Path(folder), profile, campaign=campaign, extra=extra)
+        files = [ROOT / f"src/{name}.java" for name in sources]
+        if (campaign and len(mods) > 1) or materials:
+            files.append(ROOT / f"tests/{host}.java")
+            host = "EmbeddedModCampaign" if campaign else "EmbeddedLive"
+        flags = ["-Xlog:class+init=info,library=debug:file=../original.log:uptime,level,tags:filecount=0"]
+        if encounter:
+            options = [*options, "encounters"]
+            flags.append(f"-DencounterEnemy={encounter}")
+        if steps is not None:
+            flags.append(f"-DcampaignSteps={steps}")
+        if materials and "events" in options:
+            flags.append("-DliveEffects=true")
+        command = launch.program(work, mounts, profile, ROOT / f"tests/{host}.java", sources=files,
+                                 options=options, client=materials, vm_args=[*flags, *props], timeout=timeout(profile))
+        with (out / "embedded.log").open("w") as log:
+            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+        for name in ("original.log", "order.txt"):
             if (work / name).is_file():
                 shutil.copyfile(work / name, out / name)
         result.check_returncode()

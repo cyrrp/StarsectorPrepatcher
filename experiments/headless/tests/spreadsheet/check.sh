@@ -22,5 +22,5 @@ for jar in fs.common_obf log4j-1.2.9 lwjgl lwjgl_util json xstream-1.4.10 starfa
     cp="$cp:$game/starsector-core/$jar.jar"
 done
 "$jdk/javac" -proc:none -cp "$cp" -d classes "$session"/{Spreadsheet,TextScratch}.java "$lab/tests/spreadsheet/SpreadsheetCheck.java"
-"$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx768m -Dlog4j.configuration="file:$lab/src/quiet.properties" \
+"$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx768m -Dlog4j.configuration="file:$lab/../../source/headless/quiet.properties" \
     -cp "$cp" com.starsector.prepatcher.headless.core.SpreadsheetCheck

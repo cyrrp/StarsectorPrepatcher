@@ -18,6 +18,7 @@ H=experiments/headless
 OUT=$(mktemp -d)
 bash source/headless/build.sh "$GAME" "$OUT/StarsectorPrepatcherHeadless.jar"
 bash source/headless/campaign/build.sh "$GAME" "$OUT/CampaignAgent.jar"
+python3 -B source/headless/launch.py "$GAME" -- 42 99 42
 bash "$H/tests/check.sh" "$GAME"
 python3 -B "$H/tests/smoke.py" "$GAME" --out "$OUT/smoke"
 python3 -B "$H/run.py" "$GAME" --profile pack --scenario mixed --steps 900 \
@@ -26,6 +27,13 @@ python3 -B "$H/tests/replay.py" "$OUT/mixed"
 bash "$H/tests/monitor/pack.sh" "$GAME" "$OUT/mixed"
 ```
 
+- [Пример без наблюдателей](../source/headless/example/Advance.java) должен завершить три боя
+  в одной JVM. Сравнить `tick` и `rng` каждой строки `Completed` с контрольным хостом ниже.
+  Проверить запуск из копии без `experiments`. Для своего хоста указать после пути к игре
+  файл Java с `main` в безымянном пакете, остальные файлы передать через `--source`.
+  Для повторной проверки с модами использовать `--profile mini`, например с
+  `--options indexed-assets,workers=3,queries,fr-plugin-order` и теми же настройками стенда.
+  При `--out` проверить запись в `../output` и отказ для существующего каталога или пути внутри игры.
 - Для быстрой проверки автономного ядра выполнить
   `python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --out "$OUT/host"`.
   Из кода стенда доступны только пример хоста и читатель состояния. Агент берётся из
