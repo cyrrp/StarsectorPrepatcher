@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.compat.ScopedLookup;
+import com.starsector.prepatcher.headless.core.MountIndex;
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import probe.RunPhase;
 import com.starsector.prepatcher.headless.core.GameResources;

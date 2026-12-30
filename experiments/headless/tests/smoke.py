@@ -18,27 +18,20 @@ from run import main as simulate
 from stage import prepare, sandbox, verify_devices
 
 
-def embedded(game, out, extra=(), workers=0, fr_order=False, queries=False):
+def embedded(game, out, extra=(), profile="core", options=()):
     """Boot the core without the diagnostic agent, its Java sources or replacements for LWJGL."""
     out.mkdir()
     with tempfile.TemporaryDirectory(dir=out) as folder:
-        work, mounts, _, _ = prepare(game, Path(folder), "core", extra=extra, no_stubs=True)
+        work, mounts, _, _ = prepare(game, Path(folder), profile, extra=extra, no_stubs=True)
         mounts = [(source, dest) for source, dest in mounts if dest != "/lab/src"]
         mounts.extend([(ROOT / "tests/Embedded.java", "/lab/Embedded.java"),
                        (ROOT / "src/StateTrace.java", "/lab/StateTrace.java")])
         with (out / "build.log").open("w") as log:
-            command = [*sandbox(work, mounts, "core"), "embedded"]
-            options = []
-            if workers:
-                options.append(f"workers={workers}")
-            if fr_order:
-                options.append("fr-plugin-order")
-            if queries:
-                options.append("queries")
+            command = [*sandbox(work, mounts, profile), "embedded"]
             if options:
                 command.append(",".join(options))
             result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
-        for name in ("embedded.log", "original.log"):
+        for name in ("embedded.log", "original.log", "order.txt"):
             if (work / name).is_file():
                 shutil.copyfile(work / name, out / name)
         result.check_returncode()
@@ -178,12 +171,16 @@ if __name__ == "__main__":
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, help="new directory outside the game")
     cli.add_argument("--embedded-only", action="store_true", help="only run the standalone agent")
+    cli.add_argument("--profile", choices=["core", "mini", "pack"], help="base mod set for the embedded agent")
     cli.add_argument("--with-mod", action="append", default=[], metavar="ID", help="extra mod for the embedded agent")
     cli.add_argument("--image-workers", type=int, choices=range(4), default=0, help="decode ahead during embedded startup")
-    cli.add_argument("--fr-plugin-order", action="store_true", help="use FR's combat plugin order in the embedded agent")
-    cli.add_argument("--queries", action="store_true", help="enable accelerated combat lookups in the embedded agent")
+    for option, description in (
+            ("fr-plugin-order", "use FR's combat plugin order"),
+            ("queries", "enable accelerated combat lookups"),
+            ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
+        cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()
-    if (args.with_mod or args.image_workers or args.fr_plugin_order or args.queries) and not args.embedded_only:
+    if (args.profile or args.with_mod or args.image_workers or args.options) and not args.embedded_only:
         cli.error("The selected host options require --embedded-only")
     base = args.game.expanduser().resolve(strict=True)
     if args.out:
@@ -195,6 +192,9 @@ if __name__ == "__main__":
         folder.mkdir(exist_ok=True)
         dest = Path(tempfile.mkdtemp(prefix="smoke-", dir=folder))
     if args.embedded_only:
-        embedded(base, dest / "embedded", args.with_mod, args.image_workers, args.fr_plugin_order, args.queries)
+        options = args.options or []
+        if args.image_workers:
+            options.append(f"workers={args.image_workers}")
+        embedded(base, dest / "embedded", args.with_mod, args.profile or "core", options)
     else:
         smoke(base, dest)

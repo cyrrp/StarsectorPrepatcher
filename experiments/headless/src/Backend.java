@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.compat.ScopedLookup;
+import com.starsector.prepatcher.headless.core.InitPaths;
 import com.starsector.prepatcher.headless.core.CollisionProbe;
 import com.starsector.prepatcher.headless.core.EnabledModIndex;
 import com.starsector.prepatcher.headless.core.IdentityRemoval;
@@ -67,7 +69,10 @@ public final class Backend implements ClassFileTransformer {
     VeritasTick.register(inst);
     Solace.register(inst);
     Higgs.register(inst);
-    InitPaths.register(inst, Boolean.getBoolean("scopedLookup"));
+    boolean scoped = Boolean.getBoolean("scopedLookup");
+    InitPaths.register(inst, scoped ? ScopedLookup.class.describeConstable().orElseThrow() : null,
+        Boolean.getBoolean("controlMounts"), Boolean.getBoolean("mountOwners"), true);
+    if (scoped) ScopedLookup.register(inst, Boolean.getBoolean("suffixMisses"));
     Spreadsheet.register(inst);
     TextScratch.register(inst);
     inst.addTransformer(new Backend());

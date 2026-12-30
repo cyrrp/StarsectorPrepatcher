@@ -4,6 +4,7 @@ import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
+import java.lang.constant.ClassDesc;
 import java.lang.instrument.Instrumentation;
 import java.security.NoSuchAlgorithmException;
 
@@ -13,6 +14,26 @@ public final class ModAgent extends HeadlessAgent.Profile {
 
   public static void premain(String arguments, Instrumentation inst) {
     HeadlessAgent.install(arguments, inst, new ModAgent());
+  }
+
+  @Override
+  protected ClassDesc lookupOwner() {
+    return ScopedLookup.class.describeConstable().orElseThrow();
+  }
+
+  @Override
+  protected void installLookup(Instrumentation inst) {
+    ScopedLookup.register(inst, true);
+  }
+
+  @Override
+  protected void finishLoading() {
+    ScopedLookup.finishLoading();
+  }
+
+  @Override
+  protected void checkLookup() {
+    ScopedLookup.check();
   }
 
   @Override

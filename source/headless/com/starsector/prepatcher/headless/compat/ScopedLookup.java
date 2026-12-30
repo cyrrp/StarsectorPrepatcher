@@ -1,3 +1,6 @@
+package com.starsector.prepatcher.headless.compat;
+
+import com.starsector.prepatcher.headless.core.MountIndex;
 import com.fs.starfarer.api.SettingsAPI;
 import com.fs.util.C;
 import java.io.IOException;
@@ -21,15 +24,24 @@ public final class ScopedLookup implements ClassFileTransformer {
   private static final String MAGIC = "org/magiclib/util/api/OtherUtils";
   private static final String SCVE = "data/scripts/SCVE_Utils";
   private static final String SETTINGS = "com/fs/starfarer/api/SettingsAPI";
-  private static final ClassDesc HERE = ClassDesc.of("ScopedLookup");
+  private static final ClassDesc HERE = ScopedLookup.class.describeConstable().orElseThrow();
   private static final ThreadLocal<String> request = new ThreadLocal<>();
   private static volatile Throwable failure;
   private static long rejected, passed;
   // Only remember a failed String.endsWith for an unchanged base at this position.
   // Retain only strings, and only until initial resource loading ends.
-  private static final boolean SUFFIX_MISSES = Boolean.getBoolean("suffixMisses");
-  private static volatile java.util.Map<String, String[]> suffixMiss = SUFFIX_MISSES ? new java.util.HashMap<>() : null;
+  private static boolean cacheSuffixes;
+  private static volatile java.util.Map<String, String[]> suffixMiss;
   private static long reused;
+
+  private ScopedLookup() {}
+
+  public static void register(Instrumentation inst, boolean suffixMisses) {
+    cacheSuffixes = suffixMisses;
+    suffixMiss = suffixMisses ? new java.util.HashMap<>() : null;
+    inst.addTransformer(new ScopedLookup());
+  }
+
   private static String[] negatives(String suffix, int size) {
     var cache = suffixMiss;
     if (cache == null || size > 1024 || size < 16 || suffix.length() > 1024) return null;
@@ -45,9 +57,13 @@ public final class ScopedLookup implements ClassFileTransformer {
     suffixMiss = null;
   }
 
-  public static void report() {
+  public static void check() {
     if (failure != null) throw new IllegalStateException("Scoped lookup failed", failure);
-    if (SUFFIX_MISSES) System.err.println("[Probe] reused suffix misses=" + reused);
+  }
+
+  public static void report() {
+    check();
+    if (cacheSuffixes) System.err.println("[Probe] reused suffix misses=" + reused);
     System.out.printf("[Probe] scoped lookup misses=%d candidates=%d%n", rejected, passed);
   }
 
@@ -82,7 +98,7 @@ public final class ScopedLookup implements ClassFileTransformer {
   public static void probe(List<C.Oo> roots, String path, String suffix, boolean includeMods) {
     if (suffix == null || path == null || request.get() != path) return;
     request.remove();
-    var skip = SUFFIX_MISSES ? negatives(suffix, roots.size()) : null;
+    var skip = cacheSuffixes ? negatives(suffix, roots.size()) : null;
     int pos = -1;
     for (var root : roots) {
       pos++;
@@ -135,11 +151,9 @@ public final class ScopedLookup implements ClassFileTransformer {
                 } else b.with(element);
               })));
       if (sites[0] != 1) throw new IllegalStateException("Unexpected lookup sites in " + name + ": " + sites[0]);
-      System.out.println("[Probe] scoped lookup " + name);
       return updated;
     } catch (Exception | LinkageError error) {
       failure = error;
-      error.printStackTrace();
       return null;
     }
   }

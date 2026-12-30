@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.*;
@@ -12,24 +14,37 @@ public final class InitPaths implements ClassFileTransformer {
   // Local fs.common_obf.jar before any transformations.
   private static final String EXPECTED = "687c72164621c1dd3fb9cc981b695d0174bace9623c68b9f1b0b096e8094867f";
   private static final ClassDesc BUILDER = ClassDesc.of("java.lang.StringBuilder");
-  private static final boolean CONTROL = Boolean.getBoolean("controlMounts");
-  private static final ClassDesc LOG = CONTROL ? BUILDER : ClassDesc.of("java.util.StringJoiner");
+  private static final ClassDesc MOUNTS = ClassDesc.of("com.starsector.prepatcher.headless.core.MountIndex");
+  private static final ClassDesc JOINER = ClassDesc.of("java.util.StringJoiner");
   private static final ClassDesc SEQUENCE = ClassDesc.of("java.lang.CharSequence");
 
   private static volatile boolean installed;
   private static volatile Throwable failure;
-  private final boolean scoped;
+  private static volatile InitPaths adapter;
+  private final ClassDesc scope, log;
+  final boolean control, prune, diagnostics;
 
-  private InitPaths(boolean scoped) {
-    this.scoped = scoped;
+  private InitPaths(ClassDesc scope, boolean control, boolean owners, boolean diagnostics) {
+    this.scope = scope;
+    this.control = control;
+    prune = !control && owners;
+    log = control ? BUILDER : JOINER;
+    this.diagnostics = diagnostics;
   }
 
-  public static void register(Instrumentation inst, boolean scoped) {
-    inst.addTransformer(new InitPaths(scoped));
-    if (scoped) inst.addTransformer(new ScopedLookup());
+  /** Only for a read-only resource tree. The optional lookup owner is supplied by the compatibility layer. */
+  public static synchronized void register(Instrumentation inst, ClassDesc scope, boolean control, boolean owners,
+      boolean diagnostics) {
+    if (adapter != null) throw new IllegalStateException("File mount adapter already registered");
+    adapter = new InitPaths(scope, control, owners, diagnostics);
+    inst.addTransformer(adapter);
   }
 
-  static void requireInstalled() {
+  static InitPaths adapter() {
+    return adapter;
+  }
+
+  public static void requireInstalled() {
     if (!installed || failure != null) throw new IllegalStateException("File mount adapter did not install", failure);
   }
 
@@ -41,12 +56,13 @@ public final class InitPaths implements ClassFileTransformer {
       if (!EXPECTED.equals(digest)) throw new IllegalArgumentException("Unexpected RC10 FileLoader " + digest);
       byte[] out = rewrite(input);
       installed = true;
-      System.err.println("[InitPaths] APPLIED FileLoader control=" + CONTROL + " scoped=" + scoped + " mountOwners="
-          + MountIndex.PRUNE);
+      if (diagnostics)
+        System.err.println("[InitPaths] APPLIED FileLoader control=" + control + " scoped=" + (scope != null)
+            + " mountOwners=" + prune);
       return out;
     } catch (Exception | LinkageError e) {
       failure = e;
-      System.err.println("[InitPaths] failed " + e);
+      if (diagnostics) System.err.println("[InitPaths] failed " + e);
       return null;
     }
   }
@@ -64,7 +80,7 @@ public final class InitPaths implements ClassFileTransformer {
             && m.methodType().equalsString("(Ljava/lang/String;)Ljava/util/List;");
         if (single || merged) {
           cb.transformMethod(m, MethodTransform
-              .transformingCode(CodeTransform.ofStateful(() -> new Accumulator(single ? 4 : 3, scoped && single))));
+              .transformingCode(CodeTransform.ofStateful(() -> new Accumulator(single ? 4 : 3, scope != null && single))));
           changed[0]++;
           return;
         }
@@ -80,7 +96,7 @@ public final class InitPaths implements ClassFileTransformer {
           cb.transformMethod(m, MethodTransform.transformingCode((b, item) -> {
             if (item instanceof InvokeInstruction call && call.owner().asInternalName().equals("java/io/File")
                 && call.name().equalsString("<init>") && call.type().equalsString("(Ljava/lang/String;)V")) {
-              b.invokestatic(ClassDesc.of("MountIndex"), "directory",
+              b.invokestatic(MOUNTS, "directory",
                   MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/String;"));
               count[1]++;
             }
@@ -97,7 +113,7 @@ public final class InitPaths implements ClassFileTransformer {
               var present = b.newLabel();
               b.aload(2).getfield(ClassDesc.of("com.fs.util.C$Oo"), "Object", ConstantDescs.CD_String).aload(1).aload(2)
                   .getfield(ClassDesc.of("com.fs.util.C$Oo"), "o00000", ClassDesc.of("com.fs.util.C$o"))
-                  .invokestatic(ClassDesc.of("MountIndex"), "lookup",
+                  .invokestatic(MOUNTS, "lookup",
                       MethodTypeDesc
                           .ofDescriptor("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Enum;)Ljava/lang/String;"))
                   .astore(1).aload(1).ifnonnull(present);
@@ -128,7 +144,7 @@ public final class InitPaths implements ClassFileTransformer {
   // sites with an accumulator. The joiner keeps references to the original strings
   // (including the original separators), copying their characters only on a miss.
   // Keep the original substring even for the empty path list.
-  private static final class Accumulator implements CodeTransform {
+  private final class Accumulator implements CodeTransform {
     private final int slot;
     private final boolean scoped;
     private int stores, loads, skip, probes, opens;
@@ -151,7 +167,7 @@ public final class InitPaths implements ClassFileTransformer {
           && f.owner().asInternalName().equals(TARGET) && f.name().equalsString("Ò00000")
           && f.type().equalsString("Ljava/util/List;")) {
         // Both one-shot filters have already been consumed. Keep the actual list on the stack.
-        b.with(f).dup().aload(1).aload(3).iload(2).invokestatic(ClassDesc.of("ScopedLookup"), "probe",
+        b.with(f).dup().aload(1).aload(3).iload(2).invokestatic(scope, "probe",
             MethodTypeDesc.ofDescriptor("(Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Z)V"));
         probes++;
         return;
@@ -160,16 +176,16 @@ public final class InitPaths implements ClassFileTransformer {
           && call.owner().asInternalName().equals(TARGET) && call.name().equalsString("Ô00000")
           && call.type().equalsString("(Ljava/lang/String;Lcom/fs/util/C$Oo;)Ljava/io/InputStream;")) {
         opens++;
-        if (MountIndex.PRUNE) {
-          b.invokestatic(ClassDesc.of("MountIndex"), "open",
+        if (prune) {
+          b.invokestatic(MOUNTS, "open",
               call.typeSymbol().insertParameterTypes(0, call.owner().asSymbol()));
           return;
         }
       }
       if (stores == 0 && e instanceof ConstantInstruction k && "".equals(k.constantValue())) {
-        b.new_(LOG).dup();
-        if (CONTROL) b.invokespecial(LOG, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
-        else b.ldc("").invokespecial(LOG, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void, SEQUENCE));
+        b.new_(log).dup();
+        if (control) b.invokespecial(log, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        else b.ldc("").invokespecial(log, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void, SEQUENCE));
         return;
       }
       if (stores >= 1 && stores <= 2) {
@@ -180,14 +196,14 @@ public final class InitPaths implements ClassFileTransformer {
           return;
         }
         if (e instanceof InvokeInstruction i && i.name().equalsString("toString")) return;
-        if (!CONTROL && e instanceof InvokeInstruction i && i.name().equalsString("append")) {
-          b.invokevirtual(LOG, "add", MethodTypeDesc.of(LOG, SEQUENCE));
+        if (!control && e instanceof InvokeInstruction i && i.name().equalsString("append")) {
+          b.invokevirtual(log, "add", MethodTypeDesc.of(log, SEQUENCE));
           return;
         }
       }
       if (e instanceof StoreInstruction s && s.slot() == slot) stores++;
       if (e instanceof LoadInstruction l && l.slot() == slot && ++loads == 1) {
-        b.aload(slot).invokevirtual(LOG, "toString", MethodTypeDesc.of(ConstantDescs.CD_String)).astore(slot);
+        b.aload(slot).invokevirtual(log, "toString", MethodTypeDesc.of(ConstantDescs.CD_String)).astore(slot);
       }
       b.with(e);
     }

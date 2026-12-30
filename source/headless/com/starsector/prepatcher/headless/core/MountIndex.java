@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.fs.util.C;
 import java.io.*;
 import java.util.*;
@@ -10,8 +12,12 @@ import java.nio.file.*;
  */
 public final class MountIndex {
   private static final Map<String, Map<String, String>> indexes = new HashMap<>();
-  private static final boolean CONTROL = Boolean.getBoolean("controlMounts");
-  static final boolean PRUNE = !CONTROL && Boolean.getBoolean("mountOwners");
+  private static final boolean CONTROL = InitPaths.adapter().control;
+  private static final boolean PRUNE = InitPaths.adapter().prune;
+  private static final boolean COUNT = InitPaths.adapter().diagnostics;
+  private static final Path CORE = Path.of("").toAbsolutePath().normalize();
+  private static final Path MODS =
+      Path.of(System.getProperty("com.fs.starfarer.settings.paths.mods", "../mods")).toAbsolutePath().normalize();
   // Only immutable, nonempty indexes qualify. Colliding hashes or a different
   // String instance always go through the ordinary per-directory lookup.
   private static final String[] known = PRUNE ? new String[16384] : null;
@@ -28,15 +34,24 @@ public final class MountIndex {
   private static String lastInput, lastKey, lastOwner;
   static Map<String, String> index(String base) {
     Path dir = Path.of(base).toAbsolutePath().normalize();
-    boolean core = dir.equals(Path.of("/lab/set/starsector-core"));
-    if (!core && (!Path.of("/lab/set/mods").equals(dir.getParent()) || dir.endsWith("StarsectorPrepatcher")))
+    boolean core = dir.equals(CORE);
+    if (!core && (!MODS.equals(dir.getParent()) || dir.endsWith("StarsectorPrepatcher")))
       return Map.of();
+    String previous = roots.get(dir);
+    if (previous != null) return indexes.get(previous);
+    var names = scan(dir, core);
     roots.put(dir, base);
-    return scan(dir, core);
+    return names;
   }
   static Map<String, String> scan(Path dir, boolean core) {
     var result = new HashMap<String, String>();
-    try (var names = Files.walk(dir)) {
+    // Files.find exposes the attributes from traversal. A symlinked directory has unvisited
+    // children, so that root cannot prove absence and keeps RC10's ordinary lookups.
+    boolean[] incomplete = {false};
+    try (var names = Files.find(dir, Integer.MAX_VALUE, (path, attrs) -> {
+      if (attrs.isSymbolicLink() && Files.isDirectory(path)) incomplete[0] = true;
+      return true;
+    })) {
       names.forEach(p -> {
         String relative = dir.relativize(p).toString();
         if (relative.isEmpty()) return;
@@ -46,14 +61,14 @@ public final class MountIndex {
         var prev = result.putIfAbsent(relative.toLowerCase(Locale.ROOT), relative);
         if (prev != null) {
           result.put(relative.toLowerCase(Locale.ROOT), AMBIGUOUS);
-          conflict++;
+          if (COUNT) conflict++;
         }
-        entries++;
+        if (COUNT) entries++;
       });
     } catch (IOException ex) {
       throw new UncheckedIOException(ex);
     }
-    return result;
+    return incomplete[0] ? Map.of() : result;
   }
   static void install(String base, Map<String, String> index) {
     indexes.put(base, index);
@@ -70,8 +85,8 @@ public final class MountIndex {
         && root.o00000 == C.o.Ô00000) {
       String base = root.Object;
       if (base != null && known[slot(base)] == base && !base.equals(lastOwner)) {
-        pruned++;
-        missing++;
+        if (COUNT) pruned++;
+        if (COUNT) missing++;
         return null;
       }
     }
@@ -81,7 +96,7 @@ public final class MountIndex {
   public static String lookup(String base, String name, Enum<?> mount) {
     if (mount == null || mount.name().equals("CLASSPATH")) return name;
     if (mount.name().equals("ABSOLUTE_AND_CWD")) {
-      String actual = find("/lab/set/starsector-core", name);
+      String actual = find(CORE.toString(), name);
       return actual == null ? name : actual;
     }
     return find(base, name);
@@ -115,37 +130,40 @@ public final class MountIndex {
       lastInput = name;
     }
     if (!CONTROL && lastOwner != AMBIGUOUS && !base.equals(lastOwner)) {
-      missing++;
+      if (COUNT) missing++;
       return null;
     }
     var actual = index.get(lastKey);
     if (actual == null) {
-      missing++;
+      if (COUNT) missing++;
       return null;
     }
     // Case-colliding originals use the native exact spelling rule.
     if (actual == AMBIGUOUS) return name;
-    if (!name.equals(actual)) {
+    if (COUNT && !name.equals(actual)) {
       aliases++;
       if (examples.size() < 12) examples.add(name + " -> " + actual);
     }
     return actual;
   }
-  private static final Path MODS = Path.of("/lab/set/mods");
   private static final Map<Path, String> roots = new HashMap<>();
   public static String directory(String path) {
     if (path == null || path.isEmpty()) return path;
     Path abs = Path.of(path).toAbsolutePath().normalize();
-    if (!abs.startsWith(MODS) || abs.getNameCount() <= 4) return path;
-    Path root = abs.getRoot().resolve(abs.subpath(0, 4));
+    int depth = MODS.getNameCount() + 1;
+    if (!abs.startsWith(MODS) || abs.getNameCount() <= depth) return path;
+    Path root = MODS.resolve(abs.getName(depth - 1));
     String base = roots.get(root);
-    if (base == null) return path;
+    if (base == null) {
+      if (!Files.isDirectory(root)) return path;
+      base = root.toString();
+    }
     String rel = root.relativize(abs).toString();
     String actual = find(base, rel);
     if (actual == null || rel.equals(actual)) return path;
     return path.endsWith(rel) ? path.substring(0, path.length() - rel.length()) + actual : base + "/" + actual;
   }
-  static void report() {
+  public static void report() {
     InitPaths.requireInstalled();
     System.err.printf("[Index] mounted=%d entries=%d duplicateNames=%d aliasLookups=%d miss=%d installed=true%n",
         indexes.size(), entries, conflict, aliases, missing);

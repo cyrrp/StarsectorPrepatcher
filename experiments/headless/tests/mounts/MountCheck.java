@@ -1,3 +1,6 @@
+package com.starsector.prepatcher.headless.core;
+
+import com.starsector.prepatcher.headless.compat.ScopedLookup;
 import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.loading.LoadingUtils;
 import com.fs.util.C;
@@ -9,7 +12,9 @@ import java.util.*;
 
 final class MountAgent {
   public static void premain(String mode, Instrumentation inst) {
-    InitPaths.register(inst, true);
+    InitPaths.register(inst, ScopedLookup.class.describeConstable().orElseThrow(),
+        Boolean.getBoolean("controlMounts"), Boolean.getBoolean("mountOwners"), true);
+    ScopedLookup.register(inst, Boolean.getBoolean("suffixMisses"));
   }
 }
 
@@ -180,6 +185,21 @@ final class MountCheck {
     }
   }
 
+  private static void installedTree() throws Exception {
+    var mod = Path.of(System.getProperty("com.fs.starfarer.settings.paths.mods"), "Ship Pack 1.0");
+    var mission = Files.createDirectories(mod.resolve("data/missions/ARSWP_tester"));
+    Files.writeString(mission.resolve("descriptor.json"), "mission");
+    var requested = mod.resolve("data/missions/arswp_tester").toString();
+    if (!Path.of(MountIndex.directory(requested)).equals(mission)) throw new AssertionError(requested);
+    vfs.o00000(mod.toString(), true, "ship-pack");
+    one("data/missions/arswp_tester/descriptor.json", "mission");
+    var linked = Files.createDirectories(mod.resolveSibling("Linked"));
+    Files.writeString(linked.resolve("other.txt"), "other");
+    Files.createSymbolicLink(linked.resolve("assets"), mission.toAbsolutePath());
+    vfs.o00000(linked.toString(), true, "linked");
+    one("assets/descriptor.json", "mission");
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length > 0) {
       common();
@@ -190,7 +210,6 @@ final class MountCheck {
     }
     repeatedNames();
     absent("nothing");
-    MountIndex.install("/lab/set/starsector-core", Map.of("data/base.txt", "data/Base.txt"));
     Files.createDirectory(Path.of("data"));
     Files.writeString(Path.of("data/Base.txt"), "core");
     vfs.Ò00000(); // classpath
@@ -225,6 +244,7 @@ final class MountCheck {
     C.o00000 = true;
     one(SAME, "cwd");
     absent("testdata/absent.txt");
+    installedTree();
     liveRoots();
     MountIndex.report();
     ScopedLookup.report();

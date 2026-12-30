@@ -1,3 +1,6 @@
+package com.starsector.prepatcher.headless.core;
+
+import com.starsector.prepatcher.headless.compat.ScopedLookup;
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.loading.LoadingUtils;
@@ -14,7 +17,10 @@ import org.magiclib.util.internal.AssignHullSkinSourceMod;
 
 final class LookupAgent {
   public static void premain(String mode, Instrumentation inst) {
-    InitPaths.register(inst, mode.equals("indexed"));
+    boolean indexed = mode.equals("indexed");
+    InitPaths.register(inst, indexed ? ScopedLookup.class.describeConstable().orElseThrow() : null,
+        Boolean.getBoolean("controlMounts"), Boolean.getBoolean("mountOwners"), true);
+    if (indexed) ScopedLookup.register(inst, Boolean.getBoolean("suffixMisses"));
   }
 }
 
@@ -202,8 +208,9 @@ final class LookupCheck {
     System.out.printf("RESULT mods=%d names=%d lookups=%d reads=%d digest=%d%n", mods.size(), names.size(), attempts,
         valid, digest);
     InitPaths.requireInstalled();
-    if (args[0].equals("indexed")) ScopedLookup.report();
     ScopedLookup.finishLoading();
+    if (args[0].equals("indexed")) ScopedLookup.report();
     for (var name : sample.subList(0, 3)) System.out.println("RESULT after load " + name + " " + source(name));
+    ScopedLookup.check();
   }
 }

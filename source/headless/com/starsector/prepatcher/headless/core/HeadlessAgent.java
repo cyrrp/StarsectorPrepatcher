@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.combat.CombatEngineAPI;
+import java.lang.constant.ClassDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
@@ -13,6 +14,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static int imageWorkers;
   private static boolean frPluginOrder;
   private static boolean queries;
+  private static boolean indexedAssets;
   private static Profile profile = new Profile();
   private static volatile IllegalStateException failure;
   private final Transform transform;
@@ -25,6 +27,12 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   /** One set of bindings for startup, class definition and all subsequent combat scopes. */
   public static class Profile {
+    protected ClassDesc lookupOwner() {
+      return null;
+    }
+    protected void installLookup(Instrumentation inst) {}
+    protected void finishLoading() {}
+    protected void checkLookup() {}
     protected void install(Instrumentation inst) {}
     protected void beforeInit(CombatEngineAPI engine) {}
     protected void beforeDestroy() {}
@@ -66,13 +74,18 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
         case "fr-plugin-order" -> frPluginOrder = true;
         case "queries" -> queries = true;
+        case "indexed-assets" -> indexedAssets = true;
         default -> throw new IllegalArgumentException("Unknown headless option: " + option);
       }
     }
     instrumentation = inst;
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
+    if (compatibility != null) profile = compatibility;
+    if (indexedAssets) {
+      InitPaths.register(inst, profile.lookupOwner(), false, true, false);
+      profile.installLookup(inst);
+    }
     if (compatibility != null) {
-      profile = compatibility;
       profile.install(inst);
       inst.addTransformer(new HeadlessAgent(profile::adapt));
     }
@@ -95,10 +108,12 @@ public final class HeadlessAgent implements ClassFileTransformer {
     try {
       var resources = GameResources.configure(expectedOrder, (mods, jars) -> calls.resources(jars));
       check();
+      if (indexedAssets) InitPaths.requireInstalled();
       if (queries && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
       resources.load(false);
       PluginOrder.check(frPluginOrder);
     } finally {
+      if (indexedAssets) profile.finishLoading();
       if (imageWorkers != 0) DirectImages.stop();
     }
     check();
@@ -108,6 +123,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   public static void check() {
     var problem = failure;
     if (problem != null) throw problem;
+    if (indexedAssets) profile.checkLookup();
     if (queries) CollisionQueries.check();
     if (calls != null) calls.check();
   }

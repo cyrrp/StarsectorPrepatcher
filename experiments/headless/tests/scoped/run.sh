@@ -21,8 +21,8 @@ for jar in fs.common_obf log4j-1.2.9 lwjgl lwjgl_util json xstream-1.4.10 starfa
 done
 cp+=":$game/mods/MagicLib/jars/MagicLib.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar"
 cp+=":$(awk -F '\t' '$1=="ShipCatalogVariantEditor"{print $2}' mods.tsv)/jars/SCVE.jar"
-"$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/src/{InitPaths,MountIndex,ScopedLookup}.java "$lab"/tests/scoped/LookupCheck.java
-echo 'Premain-Class: LookupAgent' > premain.mf
+"$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/../../source/headless/com/starsector/prepatcher/headless/{core/InitPaths,core/MountIndex,compat/ScopedLookup}.java "$lab"/tests/scoped/LookupCheck.java
+echo 'Premain-Class: com.starsector.prepatcher.headless.core.LookupAgent' > premain.mf
 "$jdk/jar" cfm probe.jar premain.mf -C classes .
 for mode in original indexed owners suffix both; do
     agent=$mode
@@ -32,7 +32,7 @@ for mode in original indexed owners suffix both; do
     if [[ $mode == suffix || $mode == both ]]; then agent=indexed; suffix=true; fi
     "$jdk/java" -Djava.awt.headless=true -Xverify:all -XX:ActiveProcessorCount=2 -Xmx512m \
         -Dlog4j.configuration="file:$lab/src/quiet.properties" -DmountOwners="$owners" -DsuffixMisses="$suffix" \
-        -javaagent:probe.jar="$agent" -cp "$cp" LookupCheck "$agent" > "$mode.log" 2> "$mode.err" || { cat "$mode.err" >&2; exit 1; }
+        -javaagent:probe.jar="$agent" -cp "$cp" com.starsector.prepatcher.headless.core.LookupCheck "$agent" > "$mode.log" 2> "$mode.err" || { cat "$mode.err" >&2; exit 1; }
     cat "$mode.err" >&2
     grep '^RESULT' "$mode.log" > "$mode.results"
 done
