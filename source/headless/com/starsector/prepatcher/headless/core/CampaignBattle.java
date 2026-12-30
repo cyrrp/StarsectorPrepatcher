@@ -162,6 +162,14 @@ public abstract class CampaignBattle {
     long frame = CampaignState.frame;
     if (player.getBattle() != null) throw new IllegalStateException("Already in a battle");
     var enemy = Objects.requireNonNull(target.get());
+    // A host can retain a pre-reload fleet. Even its location and fleet IDs can match the new ones.
+    var location = sector.getCurrentLocation();
+    if (Global.getSector() != sector || sector.getPlayerFleet() != player || location == null
+        || player.getContainingLocation() != location || enemy == player || enemy.getContainingLocation() != location
+        || location.getFleets().stream().noneMatch(fleet -> fleet == enemy))
+      throw new IllegalArgumentException("Expected an opposing fleet in the current location");
+    if (player.getBattle() != null || enemy.getBattle() != null)
+      throw new IllegalStateException("Fleet already in a battle");
     var contact = contact(player, enemy);
     player.setInteractionTarget(enemy);
     begin(time, contact.playerBefore.size(), contact.enemyBefore.size());

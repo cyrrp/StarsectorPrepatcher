@@ -268,6 +268,8 @@ public class CampaignCheckpoint extends BaseModPlugin {
   }
 
   private CampaignState reopen() throws Exception {
+    // RC10 constructs randomised interval timers before state.init or the load manager run.
+    if (CampaignRandom.active()) CampaignRandom.enterCheckpointReload();
     var driver = AppDriver.getInstance();
     @SuppressWarnings("unchecked")
     java.util.Map<Object, Object> session = driver.getSession();
@@ -298,10 +300,7 @@ public class CampaignCheckpoint extends BaseModPlugin {
     plugins.add(this);
     loading = this;
     try {
-      if (CampaignRandom.active()) {
-        if (!initial) CampaignRandom.enterCheckpointReload();
-        else CampaignRandom.enterReload();
-      }
+      if (initial && CampaignRandom.active()) CampaignRandom.enterReload();
       // TitleScreenState stays current through callbacks AND the loader's advance(0).
       // The session's CampaignState is only the loader argument until the manager returns.
       var driver = AppDriver.getInstance();

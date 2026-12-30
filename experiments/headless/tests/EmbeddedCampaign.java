@@ -63,7 +63,10 @@ public final class EmbeddedCampaign {
         if (CampaignRandom.draws() != before) throw new AssertionError("Sector view changed a stream");
         if (reload != null) {
           report.run();
+          long draws = CampaignRandom.draws();
           session = reload.resume(session);
+          if (!CampaignRandom.simulating() || CampaignRandom.draws() != draws)
+            throw new AssertionError("Reload changed simulation streams by " + (CampaignRandom.draws() - draws));
           reload = null;
           start.accept(session);
           now = session.snapshot();
