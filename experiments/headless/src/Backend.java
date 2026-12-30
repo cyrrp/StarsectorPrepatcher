@@ -112,7 +112,7 @@ public final class Backend implements ClassFileTransformer {
     if (name == null) return null;
     try {
       if (COMBAT) {
-        var ordered = OrderedMaps.combatOrder(name, input);
+        var ordered = OrderProbe.apply(name, input);
         if (ordered != null) return ordered;
       }
       if (MOD_INDEX && EnabledModIndex.TARGET.equals(name)) return EnabledModIndex.apply(input);

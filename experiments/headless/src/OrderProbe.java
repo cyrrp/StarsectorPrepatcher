@@ -1,24 +1,43 @@
+import com.fs.starfarer.api.combat.ShipAPI;
+import com.starsector.prepatcher.headless.core.CombatOrder;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.HashSet;
 import java.util.Set;
-import com.fs.starfarer.api.combat.ShipAPI;
 
-/** RC10 threat ties use the first entry. Keep the order of the live ship list used by D.super(float). */
-public final class OrderedThreats {
-  static final String EVALUATOR = "com/fs/starfarer/combat/ai/D";
+import static com.starsector.prepatcher.headless.core.CombatOrder.EVALUATOR;
+
+/** Shared diagnostics for the headless driver and the rendering reference. */
+public final class OrderProbe {
   static final String SHIELD = "com/fs/starfarer/combat/ai/J";
   private static final String SHIP = "Lcom/fs/starfarer/combat/entities/Ship;";
-  private static final String INIT = "(" + SHIP + "Lcom/fs/starfarer/combat/ai/movement/maneuvers/N$o;"
-      + "Lcom/fs/starfarer/combat/ai/movement/oOOO;)V";
+  private static final ClassDesc HERE = ClassDesc.of("OrderProbe");
+  private static boolean reported;
 
-  static byte[] apply(byte[] input) {
-    // The second map (ÓO0000) is only a lookup cache. Leave its implementation intact.
-    var result = OrderedMaps.replace(input, EVALUATOR, INIT, 3, "õ00000");
-    System.out.println("[Probe] RC10 threats follow ship insertion order");
-    return result;
+  static byte[] apply(String name, byte[] input) {
+    if (SHIELD.equals(name) && Boolean.getBoolean("traceStreams")) return trace(input);
+    var out = CombatOrder.apply(name, input, HERE);
+    if (out != null) {
+      if (CombatOrder.MISSION.equals(name)) System.out.println("[Probe] RC10 mission fleets follow insertion order");
+      else if (CombatOrder.CONTACTS.equals(name))
+        System.out.println("[Probe] RC10 simultaneous contacts follow insertion order");
+      else if (EVALUATOR.equals(name)) System.out.println("[Probe] RC10 threats follow ship insertion order");
+      else if (CombatOrder.BAY.equals(name)) System.out.println("[Probe] RC10 landing slots use fighter ids");
+    }
+    return out;
+  }
+
+  public static int landingKey(ShipAPI fighter) {
+    return CombatOrder.landingKey(fighter, SimulationRandom.active(), OrderProbe::missing);
+  }
+
+  private static void missing(ShipAPI fighter) {
+    if (!reported) {
+      reported = true;
+      System.out.println("[Landing] Unregistered fighter without id, key=0 type=" + fighter.getClass().getName());
+    }
   }
 
   private static final Set<String> seen = new HashSet<>();
@@ -49,7 +68,7 @@ public final class OrderedThreats {
                     ship = field;
                   if (best && i.opcode() == Opcode.FCMPL && ship != null) {
                     matches[0]++;
-                    b.dup2().aload(0).with(ship).invokestatic(ClassDesc.of("OrderedThreats"), "tied",
+                    b.dup2().aload(0).with(ship).invokestatic(HERE, "tied",
                         MethodTypeDesc.ofDescriptor("(FFLcom/fs/starfarer/api/combat/ShipAPI;)V"));
                   }
                   best = score && i instanceof LoadInstruction load && load.slot() == 19;

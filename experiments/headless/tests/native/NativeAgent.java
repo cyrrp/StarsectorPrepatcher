@@ -23,7 +23,7 @@ public final class NativeAgent implements ClassFileTransformer {
   public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
     if (name == null || loader == null) return null;
     try {
-      var ordered = OrderedMaps.combatOrder(name, input);
+      var ordered = OrderProbe.apply(name, input);
       if (ordered != null) return ordered;
       if (FacingGuard.SHIP.equals(name)) return FacingGuard.apply(input);
       if (CE.equals(name)) return java.util.Objects.requireNonNull(TickBoundary.apply(name, input));

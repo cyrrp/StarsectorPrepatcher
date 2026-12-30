@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CombatOrder;
 import java.lang.reflect.Proxy;
 import java.util.*;
 import org.lwjgl.util.vector.Vector2f;
@@ -31,7 +32,7 @@ final class ContactCheck {
 
   private static List<Float> run(boolean ordered, boolean reverse) throws Exception {
     var api = Class.forName("com.fs.starfarer.combat.E.OoOO");
-    var type = Class.forName(OrderedMaps.CONTACTS.replace('/', '.'));
+    var type = Class.forName(CombatOrder.CONTACTS.replace('/', '.'));
     var pair = Class.forName(type.getName() + "$o");
     var register = type.getDeclaredMethod("Ó00000", api, api, float.class);
     var point = pair.getField("return");

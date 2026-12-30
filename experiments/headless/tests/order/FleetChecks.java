@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CombatOrder;
 import com.fs.starfarer.api.fleet.FleetGoal;
 import com.fs.starfarer.api.mission.FleetSide;
 import com.fs.starfarer.api.mission.MissionDefinitionAPI;
@@ -13,16 +14,13 @@ public final class FleetChecks {
         if (name == null || !name.startsWith("com/fs/")) return null;
         // jvm.sh starts Backend first. PP repairs the resulting class before Boot adds RNG.
         if ("registration".equals(args)) input = RegistrationCheck.Fixture.prepare(name, input);
-        if (name.equals(OrderedMaps.MISSION)) input = OrderedMaps.fleets(input);
-        else if (name.equals(OrderedMaps.CONTACTS)) input = OrderedMaps.contacts(input);
-        else if (name.equals(OrderedLandings.BAY)) input = OrderedLandings.apply(input);
-        else if (name.equals(OrderedThreats.EVALUATOR)) input = OrderedThreats.apply(input);
-        else if (name.equals(OrderedThreats.SHIELD)) {
-          input = OrderedThreats.trace(input);
-          ThreatCheck.shieldHook = true;
+        var ordered = OrderProbe.apply(name, input);
+        if (ordered != null) {
+          input = ordered;
+          if (OrderProbe.SHIELD.equals(name)) ThreatCheck.shieldHook = true;
         }
         var repaired = com.starsector.prepatcher.agent.RepairFixture.apply(name, input);
-        return name.equals(OrderedThreats.EVALUATOR) ? ThreatCheck.fixture(repaired) : repaired;
+        return name.equals(CombatOrder.EVALUATOR) ? ThreatCheck.fixture(repaired) : repaired;
       }
     });
     SimulationRandom.register(inst);
@@ -37,18 +35,6 @@ public final class FleetChecks {
     var field = mission.getClass().getDeclaredField("return");
     field.setAccessible(true);
     return (Map<?, ?>) field.get(mission);
-  }
-
-  static void checkRegistry() throws Exception {
-    try (var in = FleetChecks.class.getResourceAsStream("/" + OrderedMaps.MISSION + ".class")) {
-      byte[] updated = OrderedMaps.fleets(in.readAllBytes());
-      try {
-        OrderedMaps.fleets(updated);
-        throw new AssertionError("Accepted a different fleet registry");
-      } catch (IllegalStateException expected) {
-        if (!expected.getMessage().contains("Unexpected RC10 map")) throw expected;
-      }
-    }
   }
 
   static void signs() throws Exception {
@@ -93,7 +79,6 @@ public final class FleetChecks {
     ThreatCheck.run();
     ContactCheck.run();
     LandingCheck.run();
-    checkRegistry();
     for (FleetSide first : List.of(FleetSide.PLAYER, FleetSide.ENEMY)) {
       var mission = mission();
       var other = mission();

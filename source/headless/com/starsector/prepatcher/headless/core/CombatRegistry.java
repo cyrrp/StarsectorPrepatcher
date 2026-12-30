@@ -97,6 +97,11 @@ public class CombatRegistry implements AutoCloseable {
     return ships.getOrDefault(ship, 0);
   }
 
+  static boolean onOwnerThread() {
+    var battle = active;
+    return battle != null && battle.owner == Thread.currentThread();
+  }
+
   public static int registeredId(ShipAPI ship) {
     var battle = active;
     return battle == null ? 0 : battle.knownId(ship);

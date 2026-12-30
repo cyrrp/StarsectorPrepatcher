@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CombatOrder;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.util.Map;
@@ -25,10 +26,10 @@ final class ThreatCheck {
 
   @SuppressWarnings("unchecked")
   static void run() throws Exception {
-    Class.forName(OrderedThreats.SHIELD.replace('/', '.'), false, ThreatCheck.class.getClassLoader())
+    Class.forName(OrderProbe.SHIELD.replace('/', '.'), false, ThreatCheck.class.getClassLoader())
         .getDeclaredMethods();
     if (!shieldHook) throw new AssertionError("Missing omni shield comparison");
-    var type = Class.forName(OrderedThreats.EVALUATOR.replace('/', '.'));
+    var type = Class.forName(CombatOrder.EVALUATOR.replace('/', '.'));
     var entry = Class.forName(type.getName() + "$Oo");
     var score = entry.getDeclaredField("Ø00000");
     score.setAccessible(true);
