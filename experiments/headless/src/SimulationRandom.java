@@ -29,16 +29,16 @@ public final class SimulationRandom extends ModRandom {
 
   public static void register(Instrumentation inst) {
     // In encounters instrument RNG and arc geometry together after CampaignRandom.
-    inst.addTransformer(new SimulationRandomCalls(), ENCOUNTER);
+    inst.addTransformer(SimulationRandomCalls.INSTANCE, ENCOUNTER);
   }
 
   /** Called once with the ordered ScriptStore JARs, before loading their classes. */
   public static void resources(List<String> jars) throws java.io.IOException {
-    SimulationRandomCalls.resources(jars);
+    SimulationRandomCalls.INSTANCE.resources(jars);
   }
 
   public static synchronized void start(long seed) {
-    SimulationRandomCalls.check();
+    SimulationRandomCalls.INSTANCE.check();
     var battle = new SimulationRandom(seed);
     begin(battle);
     if (DEFER_ARCS) deferArcs();
@@ -51,7 +51,7 @@ public final class SimulationRandom extends ModRandom {
   }
 
   static void reportArcs() {
-    SimulationRandomCalls.check();
+    SimulationRandomCalls.INSTANCE.check();
     if (SimulationRandomCalls.arcInstalled)
       System.out.printf("[Probe] arc geometry deferred=%s builds=%d%n", DEFER_ARCS, arcBuilds);
   }
@@ -156,7 +156,7 @@ public final class SimulationRandom extends ModRandom {
     var battle = requireOwner();
     try {
       if (!active()) return; // finish() rejects an unbalanced pause and releases the session.
-      SimulationRandomCalls.check();
+      SimulationRandomCalls.INSTANCE.check();
       var usage = new StringBuilder();
       for (int i = 0; i < battle.streams.length; i++) {
         SimulationRandomStream s = battle.streams[i];

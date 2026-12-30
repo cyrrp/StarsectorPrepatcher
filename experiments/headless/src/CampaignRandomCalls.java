@@ -3,46 +3,12 @@ import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
-import java.lang.instrument.ClassFileTransformer;
-import java.security.ProtectionDomain;
 
 /** CLI diagnostics run on the current routed class. */
-final class CampaignRandomCalls implements ClassFileTransformer {
-  private static final CampaignAudit RULES = new CampaignAudit();
-  private static volatile Throwable failure;
+final class CampaignRandomCalls extends ModCampaignRandomCalls {
+  static final CampaignRandomCalls INSTANCE = new CampaignRandomCalls();
 
-  static void check() {
-    if (failure != null) throw new IllegalStateException("World RNG transform failed", failure);
-  }
-
-  static byte[] apply(ClassLoader loader, String name, byte[] input) {
-    return RULES.apply(loader, name, input);
-  }
-
-  static byte[] audit(ClassLoader loader, String name, byte[] input) {
-    return CampaignAudit.audit(loader, name, input);
-  }
-
-  @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
-    if (loader == null || name == null) return null;
-    try {
-      var routed = apply(loader, name, input);
-      if (CampaignAudit.TRACE) {
-        var traced = audit(loader, name, routed == null ? input : routed);
-        if (traced != null) return traced;
-      }
-      return routed;
-    } catch (RuntimeException | LinkageError error) {
-      failure = new IllegalStateException(name, error);
-      failure.printStackTrace();
-      return null;
-    }
-  }
-}
-
-final class CampaignAudit extends ModCampaignRandomCalls {
-  CampaignAudit() {
+  CampaignRandomCalls() {
     super(ClassDesc.of("CampaignRandom"));
   }
 
@@ -52,8 +18,27 @@ final class CampaignAudit extends ModCampaignRandomCalls {
   static final boolean TRACE = Boolean.getBoolean("traceCallers");
   private static final ClassDesc GENERATION = ClassDesc.of("CampaignGenerators");
 
-  byte[] apply(ClassLoader loader, String name, byte[] input) {
-    return rewrite(loader, name, input);
+  static byte[] apply(ClassLoader loader, String name, byte[] input) {
+    return INSTANCE.route(loader, name, input);
+  }
+
+  private byte[] route(ClassLoader loader, String name, byte[] input) {
+    return super.rewrite(loader, name, input);
+  }
+
+  @Override
+  protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
+    var routed = route(loader, name, input);
+    if (TRACE) {
+      var traced = audit(loader, name, routed == null ? input : routed);
+      if (traced != null) return traced;
+    }
+    return routed;
+  }
+
+  @Override
+  protected void failed(IllegalStateException problem) {
+    problem.printStackTrace();
   }
 
   @Override

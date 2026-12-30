@@ -28,13 +28,17 @@ public class CampaignRandomCalls implements ClassFileTransformer {
     if (failure != null) throw new IllegalStateException("World RNG transform failed", failure);
   }
 
+  protected void failed(IllegalStateException problem) {}
+
   @Override
   public final byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
     if (loader == null || name == null) return null;
     try {
       return rewrite(loader, name, input);
     } catch (RuntimeException | LinkageError error) {
-      failure = new IllegalStateException(name, error);
+      var reported = new IllegalStateException(name, error);
+      failure = reported;
+      failed(reported);
       return null;
     }
   }

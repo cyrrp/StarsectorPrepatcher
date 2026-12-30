@@ -195,13 +195,17 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     return code;
   }
 
+  protected void failed(IllegalStateException problem) {}
+
   @Override
   public final byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
     if (name == null || loader == null || previous != null && campaign == null) return null;
     try {
       return transformCombat(loader, name, input);
     } catch (RuntimeException | LinkageError problem) {
-      failure = new IllegalStateException(name, problem);
+      var reported = new IllegalStateException(name, problem);
+      failure = reported;
+      failed(reported);
       return null;
     }
   }

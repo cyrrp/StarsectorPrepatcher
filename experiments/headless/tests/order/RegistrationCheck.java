@@ -106,7 +106,7 @@ final class RegistrationCheck {
         throw new AssertionError("Missing or late registration");
     }
     cellOrder();
-    SimulationRandomCalls.check();
+    SimulationRandomCalls.INSTANCE.check();
     System.out.println("PASS registration before hullmods, noHudChecks=" + hud);
   }
 }

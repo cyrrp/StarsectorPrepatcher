@@ -19,7 +19,7 @@ public final class CampaignRandom extends com.starsector.prepatcher.headless.com
   static void register(Instrumentation instrumentation) {
     // The JVM orders transformer groups across agents, not by the time of this call. Let
     // Prepatcher replace the existing seeded terrain sites before we route implicit seeds.
-    if (Boolean.getBoolean("worldStreams")) instrumentation.addTransformer(new CampaignRandomCalls(), true);
+    if (Boolean.getBoolean("worldStreams")) instrumentation.addTransformer(CampaignRandomCalls.INSTANCE, true);
   }
 
   private CampaignRandom(long seed) {
@@ -31,14 +31,14 @@ public final class CampaignRandom extends com.starsector.prepatcher.headless.com
   }
 
   public static void start(long seed) {
-    CampaignRandomCalls.check();
+    CampaignRandomCalls.INSTANCE.check();
     activate(new CampaignRandom(seed));
   }
 
   static void finish(Path table) {
     var scope = local();
     finish();
-    CampaignRandomCalls.check();
+    CampaignRandomCalls.INSTANCE.check();
     if (table == null) return;
     try (var writer = Files.newBufferedWriter(table)) {
       writer.write("phase\tmethod\tcalls\tdigest\n");

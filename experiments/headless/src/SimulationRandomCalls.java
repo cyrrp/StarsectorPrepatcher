@@ -5,31 +5,22 @@ import java.lang.classfile.constantpool.Utf8Entry;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.instrument.ClassFileTransformer;
-import java.io.IOException;
-import java.security.ProtectionDomain;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Select specific game and mod consumers at definition time. Never transform library RNG implementations. */
-final class SimulationRandomCalls implements ClassFileTransformer {
+final class SimulationRandomCalls extends ModRandomCalls {
   private static final boolean TRACE_SITES = Boolean.getBoolean("traceRngSites");
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
   private static final ClassDesc HERE = ClassDesc.of("SimulationRandom");
   private static final ClassDesc RANDOM = ClassDesc.of("java.util.Random");
   static final AtomicInteger classes = new AtomicInteger();
-  private static volatile Throwable failure;
   static volatile boolean arcInstalled;
+  static final SimulationRandomCalls INSTANCE = new SimulationRandomCalls();
 
-  private static final GameCalls GAME = new GameCalls();
-
-  static void resources(List<String> jars) throws IOException {
-    GAME.resources(jars);
-    check();
-  }
-
-  static void check() {
-    if (failure != null) throw new IllegalStateException("Simulation RNG instrumentation failed", failure);
+  SimulationRandomCalls() {
+    super(HERE);
+    if (SimulationRandom.ENCOUNTER) afterCampaign(ClassDesc.of("CampaignRandom"));
   }
 
   private static MethodTypeDesc sig(String desc) {
@@ -61,69 +52,54 @@ final class SimulationRandomCalls implements ClassFileTransformer {
   }
 
   @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
-    if (name == null || loader == null || previous != null && !SimulationRandom.ENCOUNTER) return null;
-    try {
-      return GAME.transformCombat(loader, name, input);
-    } catch (RuntimeException | LinkageError problem) {
-      failure = new IllegalStateException(name, problem);
-      failure.printStackTrace();
-      return null;
-    }
+  protected void failed(IllegalStateException problem) {
+    problem.printStackTrace();
   }
 
-  // The host keeps its v16 slots and diagnostics.
-  private static final class GameCalls extends ModRandomCalls {
-    GameCalls() {
-      super(HERE);
-      if (SimulationRandom.ENCOUNTER) afterCampaign(ClassDesc.of("CampaignRandom"));
-    }
+  @Override
+  protected void sampled(String name, byte[] output) {
+    if (TRACE_SITES && !name.equals(ModRandomVisuals.RIG) && !name.equals(ModRandomVisuals.LINE))
+      traceSites(name, ClassFile.of().parse(output));
+    if (com.starsector.prepatcher.headless.core.ArcGeometry.GRAPHIC.equals(name)) arcInstalled = true;
+    classes.incrementAndGet();
+  }
 
-    @Override
-    protected void sampled(String name, byte[] output) {
-      if (TRACE_SITES && !name.equals(ModRandomVisuals.RIG) && !name.equals(ModRandomVisuals.LINE))
-        traceSites(name, ClassFile.of().parse(output));
-      if (com.starsector.prepatcher.headless.core.ArcGeometry.GRAPHIC.equals(name)) arcInstalled = true;
-      classes.incrementAndGet();
-    }
+  @Override
+  protected boolean relevant(Utf8Entry u) {
+    return super.relevant(u) || SimulationRandom.TRACE_TIMERS > 0 && u.equalsString(INTERVAL);
+  }
 
-    @Override
-    protected boolean relevant(Utf8Entry u) {
-      return super.relevant(u) || SimulationRandom.TRACE_TIMERS > 0 && u.equalsString(INTERVAL);
+  @Override
+  protected void draw(CodeBuilder b, int slot, String owner, String method) {
+    if (SimulationRandom.TRACE_LIMIT > 0 && slot == SimulationRandom.Domain.WEAPON.ordinal())
+      b.ldc(owner + "." + method).invokestatic(HERE, "weaponDraw", sig("(Ljava/lang/String;)V"));
+    if (SimulationRandom.TRACE_TIMERS > 0 && owner.equals(INTERVAL)) {
+      for (String field : List.of("minInterval", "maxInterval", "currInterval", "elapsed"))
+        b.aload(0).getfield(ClassDesc.ofInternalName(INTERVAL), field, java.lang.constant.ConstantDescs.CD_float);
+      b.ldc(method).invokestatic(HERE, "intervalDraw", sig("(FFFFLjava/lang/String;)V"));
     }
+    super.draw(b, slot, owner, method);
+  }
 
-    @Override
-    protected void draw(CodeBuilder b, int slot, String owner, String method) {
-      if (SimulationRandom.TRACE_LIMIT > 0 && slot == SimulationRandom.Domain.WEAPON.ordinal())
-        b.ldc(owner + "." + method).invokestatic(HERE, "weaponDraw", sig("(Ljava/lang/String;)V"));
-      if (SimulationRandom.TRACE_TIMERS > 0 && owner.equals(INTERVAL)) {
-        for (String field : List.of("minInterval", "maxInterval", "currInterval", "elapsed"))
-          b.aload(0).getfield(ClassDesc.ofInternalName(INTERVAL), field, java.lang.constant.ConstantDescs.CD_float);
-        b.ldc(method).invokestatic(HERE, "intervalDraw", sig("(FFFFLjava/lang/String;)V"));
-      }
-      super.draw(b, slot, owner, method);
-    }
+  @Override
+  protected void beforeSeed(CodeBuilder b, int slot, String owner, String method, String source) {
+    if (SimulationRandom.TRACE_STREAMS && slot == SimulationRandom.Domain.MOD.ordinal())
+      b.ldc(owner + "." + method + "/" + source).invokestatic(HERE, "traceModSeed", sig("(Ljava/lang/String;)V"));
+  }
 
-    @Override
-    protected void beforeSeed(CodeBuilder b, int slot, String owner, String method, String source) {
-      if (SimulationRandom.TRACE_STREAMS && slot == SimulationRandom.Domain.MOD.ordinal())
-        b.ldc(owner + "." + method + "/" + source).invokestatic(HERE, "traceModSeed", sig("(Ljava/lang/String;)V"));
-    }
+  @Override
+  protected CodeTransform wrap(String owner, CodeModel body, CodeTransform code, boolean[] edited) {
+    if (SimulationRandom.TRACE_TIMERS <= 0 || owner.equals(INTERVAL)) return code;
+    return timers(owner, body, code, edited);
+  }
 
-    @Override
-    protected CodeTransform wrap(String owner, CodeModel body, CodeTransform code, boolean[] edited) {
-      if (SimulationRandom.TRACE_TIMERS <= 0 || owner.equals(INTERVAL)) return code;
-      return timers(owner, body, code, edited);
-    }
-
-    @Override
-    protected boolean traceTimers(ClassLoader loader, String name, boolean classified) {
-      return SimulationRandom.TRACE_TIMERS > 0 && !name.equals(INTERVAL)
-          && (classified || name.startsWith("com/genir/aitweaks/") || name.startsWith("data/")
-              || name.equals("com/fs/starfarer/api/impl/hullmods/MissileAutoloader$MissileAutoloaderData")
-              || name.equals("com/fs/starfarer/api/impl/hullmods/PeriodicMissileReload$PeriodicMissileReloadData")
-              || loader != ClassLoader.getSystemClassLoader() && loader != ClassLoader.getPlatformClassLoader());
-    }
+  @Override
+  protected boolean traceTimers(ClassLoader loader, String name, boolean classified) {
+    return SimulationRandom.TRACE_TIMERS > 0 && !name.equals(INTERVAL)
+        && (classified || name.startsWith("com/genir/aitweaks/") || name.startsWith("data/")
+            || name.equals("com/fs/starfarer/api/impl/hullmods/MissileAutoloader$MissileAutoloaderData")
+            || name.equals("com/fs/starfarer/api/impl/hullmods/PeriodicMissileReload$PeriodicMissileReloadData")
+            || loader != ClassLoader.getSystemClassLoader() && loader != ClassLoader.getPlatformClassLoader());
   }
 
   // Observe the actual outgoing call sites before any client-specific rendering controls.

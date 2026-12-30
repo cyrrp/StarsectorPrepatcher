@@ -108,7 +108,7 @@ public final class WorldCheck extends ClassLoader {
     var transformer = new CampaignRandomCalls();
     require(Arrays.equals(out, transformer.transform(this, local, type, null, source)));
     require(transformer.transform(this, local, type, null, out) == null);
-    CampaignRandomCalls.check();
+    transformer.check();
     return type;
   }
 
