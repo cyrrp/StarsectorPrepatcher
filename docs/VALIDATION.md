@@ -390,6 +390,12 @@ python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --campaign --indexed-asse
 включая поток `data/scripts/util/MagicCampaign.createFleet` при генерации. После создания
 флотов сравнить уровни и навыки их командиров. По одному списку рынков это проверить нельзя.
 
+Для столкновений с астероидами провести по два запуска с `--profile mini --scenario campaign
+--steps 3600 --no-stubs --world-streams --scene` для `--seed 123456` и `--seed 98765`.
+Сравнить `sector.tsv` и `world-streams.tsv` внутри каждой пары. Проверить ненулевой расход
+в `MagicAsteroidBeltTerrainPlugin.applyEffect` и конструкторе `MagicAsteroidImpact`.
+У второго seed проверять также `MagicAsteroidFieldTerrainPlugin.applyEffect`.
+
 Кампания создаёт новый сектор. Для первого прогона можно остановиться на ближайшем выборе.
 При повторе передавать `--campaign-command` по одному разу на каждое решение в порядке поступления.
 Проверять адресатов и паузы, ход времени и результаты действий. Например, для проверки стартовых

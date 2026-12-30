@@ -75,6 +75,8 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
   private static final String FLEET = "Lcom/fs/starfarer/api/campaign/CampaignFleetAPI;";
   protected static final String TOKEN = "Lcom/fs/starfarer/api/campaign/SectorEntityToken;";
   protected static final String SECTOR = "(Lcom/fs/starfarer/api/campaign/SectorAPI;)V";
+  private static final Set<String> IMPACT =
+      Set.of("<init>(" + FLEET + "Lcom/fs/starfarer/api/fleet/FleetMemberAPI;F)V");
   private static final String GENERATE = "generate" + SECTOR;
   private static final String CONDITION =
       "randomCondition()Lcom/fs/starfarer/api/impl/campaign/rulecmd/salvage/special/"
@@ -90,6 +92,9 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       // used later when placing the actual asteroids is explicit.
       entry("org/magiclib/terrain/MagicAsteroidFieldTerrainPlugin",
           Set.of("init(Ljava/lang/String;" + TOKEN + "Ljava/lang/Object;)V")),
+      // The collision direction determines the impulse applied to the fleet.
+      entry("org/magiclib/terrain/MagicAsteroidImpact", IMPACT),
+      entry("data/scripts/terrain/MagicAsteroidImpact", IMPACT),
       // Bultach passes LazyLib's default generator directly to shuffle.
       // Jaydee uses the single-argument shuffle only for choosing the hidden wreck.
       entry(BULTACH, Set.of("spawnDerelicts()V")),
@@ -677,10 +682,13 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
     boolean world = name.startsWith("world/") || name.contains("/world/") || name.contains("/procgen/");
     boolean discover = !name.contains("$") && (world || name.startsWith("data/") || name.endsWith("Plugin")
         || name.contains("/scripts/") || name.contains("/campaign/") || name.contains("/systems/"));
-    // Check direct listener interfaces without defining classes or walking their hierarchies.
+    // Inspect only the declared interfaces and direct parent, without loading a class.
     var model = ClassFile.of().parse(input);
-    boolean economy = !name.startsWith("com/fs/starfarer/") && economyListener(model);
-    if (!known && !discover && !economy) return null;
+    boolean script = !name.startsWith("com/fs/starfarer/");
+    boolean economy = script && economyListener(model);
+    boolean terrain = script && model.superclass()
+        .map(t -> t.asInternalName().startsWith("com/fs/starfarer/api/impl/campaign/terrain/")).orElse(false);
+    if (!known && !discover && !economy && !terrain) return null;
     var cf = ScriptHierarchy.reader(loader);
     if (name.equals(FREEHOLD) && !defaultFreeholdSource(model)) return null;
     boolean master = name.equals(APPRO) || name.equals(APPRO_PLUS);
@@ -689,9 +697,9 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       return null;
     var target = known ? GENERATORS.get(name) : discover ? generationMethods(model, world) : null;
     boolean unclaimed = !known && target == null && !economy;
-    var factories = unclaimed && !name.startsWith("com/fs/starfarer/")
+    var factories = unclaimed && script
         ? model.methods().stream().filter(ModCampaignRandomCalls::fleetFactory).toList() : List.of();
-    if (unclaimed && factories.isEmpty()) return null;
+    if (unclaimed && factories.isEmpty() && !terrain) return null;
     boolean[] changed = {false};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
       if (!(element instanceof CodeModel body)) {
@@ -726,17 +734,20 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
           && (signature.equals("reportEconomyMonthEnd()V") || signature.equals("reportEconomyTick(I)V"));
       boolean managed = listener && body.elementStream().anyMatch(ModCampaignRandomCalls::hasExplicitSeedOrState);
       boolean constructorOnly = listener && !managed || factories.contains(owner);
-      if (method.equals("<clinit>") || !selected && !constructorOnly || routed(body)
+      boolean effect = terrain && !selected && signature.equals("applyEffect(" + TOKEN + "F)V");
+      if (method.equals("<clinit>") || !selected && !constructorOnly && !effect || routed(body)
           || (name.equals(FOG) || name.equals(YARDS)) && !defaultFieldSource(name, body)) {
         mb.with(element);
         return;
       }
       String key = name + "." + signature;
-      if (managed) {
+      if (managed || effect) {
         // Keep the mod's Random objects intact, including a no-arg constructor followed by setSeed.
         // Existing package rules still own unrelated Math.random() and Collections.shuffle(list).
+        // Terrain effects outside those packages use the ambient roll only, not the orbit seed.
         mb.transformCode(body, (b, e) -> {
-          if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC && route(b, name, method, key, i))
+          if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+              && (!effect || i.owner().asInternalName().equals("java/lang/Math")) && route(b, name, method, key, i))
             changed[0] = true;
           else b.with(e);
         });
