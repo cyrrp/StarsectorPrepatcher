@@ -128,7 +128,7 @@ public class Boot {
       if (scenario.equals("campaign")) {
         OrbitPlacement.prepare();
         int combatTicks = CampaignTicks.run(steps, Boolean.getBoolean("encounter") ? CombatEncounter::run : null);
-        Presentation.report();
+        CombatAdapters.reportDrawing();
         OrbitPlacement.report();
         AutofitIndex.report();
         if (!"off".equals(System.getProperty("hostility", "off"))) HostilitySums.finish();

@@ -323,7 +323,10 @@ GraphicsLib пропускает создание нативного обраб�
 возможности CPU-профиля при недоступных расширениях GL. В `ModDevices` подготовка классов
 BoxConfigGUI и Hydrofoil предшествует замене запросов устройства в тех же классах.
 В контроле с исходным загрузчиком стенд сохраняет отдельную подготовку BoxConfigGUI.
-В автономном `all` и на стенде [PackCompat](../../source/headless/com/starsector/prepatcher/headless/compat/PackCompat.java)
+В автономном `all` и на стенде [общий обработчик](../../source/headless/com/starsector/prepatcher/headless/compat/ModCallbacks.java)
+выбирает одну из непересекающихся групп классов для смешанных вызовов, Solace, Higgs,
+адаптации зависимостей и рисования. Стенд получает уведомление после успешной правки.
+[PackCompat](../../source/headless/com/starsector/prepatcher/headless/compat/PackCompat.java)
 обходит загрузку DDS на GPU в VOpt, подготовку шейдеров CMUtils и согласует имена полей
 двух обработчиков UiUtil с Prepatcher. Для Division AI сохраняется штатная ветка без
 контекста OpenAL. [Наблюдатель](../../experiments/headless/src/OriginalClasses.java)

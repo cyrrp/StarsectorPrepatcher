@@ -1,4 +1,5 @@
 import com.starsector.prepatcher.headless.compat.CockpitDrawing;
+import com.starsector.prepatcher.headless.compat.ModCallbacks;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
@@ -15,8 +16,8 @@ public class PresentationTest {
   private static final String CHATTER = "org/histidine/chatter/combat/ChatterCombatDrawer";
 
   public static void main(String[] args) throws Exception {
-    var transformer = new Presentation();
-    Presentation.report(); // A core-only worker need not encounter any of these classes.
+    var transformer = new CombatAdapters();
+    CombatAdapters.reportDrawing(); // A core-only worker need not encounter any of these classes.
     check(transformer.transform(null, "unrelated", null, null, null) == null, "unexpected transform");
     for (String name : List.of("data/plugins/qolp_shipDirection", "data/scripts/plugins/PTilt_shipDirection",
         "data/scripts/plugins/RS_VarIconRenderPlugin", CHATTER)) {
@@ -25,6 +26,7 @@ public class PresentationTest {
         input = stream.readAllBytes();
       }
       byte[] output = transformer.transform(null, name, null, null, input);
+      check(Arrays.equals(output, ModCallbacks.apply(name, input, true, null)), "Host changed " + name);
       var cf = ClassFile.of();
       var errors = cf.verify(output);
       check(errors.isEmpty(), errors.toString());
@@ -68,13 +70,14 @@ public class PresentationTest {
     for (var name : List.of(CockpitDrawing.SYSTEM, CockpitDrawing.ARMOR, CockpitDrawing.RADAR,
         CockpitDrawing.ENGINE_REPAIR, CockpitDrawing.WEAPON_REPAIR, CockpitDrawing.TORPEDO))
       cockpit(name, Path.of(args[0]));
-    Presentation.report();
+    CombatAdapters.reportDrawing();
   }
 
   static void cockpit(String name, Path classes) throws Exception {
     try (var stream = ClassLoader.getSystemResourceAsStream(name + ".class")) {
       byte[] before = stream.readAllBytes();
-      byte[] output = new Presentation().transform(null, name, null, null, before);
+      byte[] output = new CombatAdapters().transform(null, name, null, null, before);
+      check(Arrays.equals(output, ModCallbacks.apply(name, before, true, null)), "Host changed " + name);
       var cf = ClassFile.of();
       var errors = cf.verify(output);
       check(errors.isEmpty(), errors.toString());

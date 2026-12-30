@@ -194,7 +194,7 @@ final class CombatRun {
     System.out.printf("[Timing] combat mainCpuNs=%d%n", cpuStart >= 0 && cpuEnd >= cpuStart ? cpuEnd - cpuStart : -1);
     observers.finish(battle, engine);
     FacingTrace.report();
-    Presentation.report();
+    CombatAdapters.reportDrawing();
     DivisionWaves.report();
     if (splinter) Impact.end(b);
     if (Boolean.getBoolean("contours")) CollisionProbe.contours();

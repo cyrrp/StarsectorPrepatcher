@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.compat.ModCallbacks;
+import com.starsector.prepatcher.headless.compat.PackCompat;
 import java.net.*;
 import java.nio.file.Path;
 import java.util.List;
@@ -45,13 +47,13 @@ final class AudioCheck extends URLClassLoader {
         var in = loader.getResourceAsStream(PackCompat.DIVISION + ".class")) {
       original = in.readAllBytes();
     }
-    if (PackCompat.apply(PackCompat.DIVISION, original) != null) throw new AssertionError("Changed control");
+    if (new CombatAdapters().transform(null, PackCompat.DIVISION, null, null, original) != null) throw new AssertionError("Changed control");
     try (var control = new AudioCheck(jar, original)) {
       control.check(false);
     }
-    byte[] host = com.starsector.prepatcher.headless.compat.PackCompat.apply(PackCompat.DIVISION, original, true);
+    byte[] host = ModCallbacks.apply(PackCompat.DIVISION, original, true, null);
     System.setProperty("noStubs", "true");
-    byte[] patched = PackCompat.apply(PackCompat.DIVISION, original);
+    byte[] patched = new CombatAdapters().transform(null, PackCompat.DIVISION, null, null, original);
     if (!java.util.Arrays.equals(host, patched)) throw new AssertionError("CLI and standalone audio differ");
     try (var test = new AudioCheck(jar, patched)) {
       test.check(true);

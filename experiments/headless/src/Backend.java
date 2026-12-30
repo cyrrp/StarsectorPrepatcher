@@ -78,7 +78,6 @@ public final class Backend implements ClassFileTransformer {
     if (scoped) ScopedLookup.register(inst, Boolean.getBoolean("suffixMisses"));
     Spreadsheet.register(inst, Boolean.getBoolean("controlScratch"), Boolean.getBoolean("literalCR"), true);
     inst.addTransformer(new Backend());
-    Presentation.register(inst);
     if (Boolean.getBoolean("cpuTextures")) {
       CpuTexture.register(inst);
       BootGraphics.register(inst);
@@ -162,8 +161,6 @@ public final class Backend implements ClassFileTransformer {
       }
       byte[] boundary = TickBoundary.apply(name, input);
       if (boundary != null) return boundary;
-      byte[] compatibility = PackCompat.apply(name, input);
-      if (compatibility != null) return compatibility;
       // The control loader omits BootGraphics but also runs without an OpenGL context.
       if (ModDevices.BOX.equals(name) && !Boolean.getBoolean("cpuTextures")) {
         byte[] out = NoGpuBoxUtil.apply(input);

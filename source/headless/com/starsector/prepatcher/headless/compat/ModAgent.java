@@ -68,22 +68,14 @@ public final class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected byte[] adapt(ClassLoader loader, String name, byte[] input) {
     if (name == null) return null;
-    var compat = PackCompat.apply(name, input, true);
-    if (compat != null) return compat;
-    var drawing = Presentation.apply(name, input);
-    if (drawing != null) return drawing;
+    var callbacks = ModCallbacks.apply(name, input, true, null);
+    if (callbacks != null) return callbacks;
     var guarded = campaign() ? CampaignModDevices.apply(loader, name, input) : null;
     // The QoL clock and constructor adaptations both apply to the same class.
     var resources = ModDevices.apply(name, guarded == null ? input : guarded, true);
     if (resources != null || guarded != null) return resources != null ? resources : guarded;
     var magic = MagicWeave.apply(name, input);
     if (magic != null) return magic;
-    var mixed = MixedCallbacks.apply(name, input);
-    if (mixed != null) return mixed;
-    var solace = Solace.apply(name, input);
-    if (solace != null) return solace;
-    var higgs = Higgs.apply(name, input);
-    if (higgs != null) return higgs;
     try {
       return MagicHud.apply(name, input);
     } catch (NoSuchAlgorithmException error) {
