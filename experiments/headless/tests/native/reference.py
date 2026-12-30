@@ -16,24 +16,6 @@ sys.path.insert(0, str(HERE.parent.parent))
 from stage import check_deployment, deployment_args, digest, prepare, sandbox, stage_deployment
 
 
-def launcher(script, fr):
-    text = script.read_text()
-    patches = {
-        'lib=../nonexistent\nunset DISPLAY XAUTHORITY WAYLAND_DISPLAY':
-            'lib=../mikohime/linux\n[[ -n "$DISPLAY" && -n "$XAUTHORITY" ]]\nexport LP_NUM_THREADS=2',
-        'agent=StubBackend': 'agent=NativeAgent',
-        '-DnativeGL=false': '-DnativeGL=true',
-        'host=Boot': 'host=NativeTest',
-    }
-    if fr:
-        patches['agents=(-javaagent:backend.jar)'] = 'agents=(-javaagent:backend.jar -javaagent:fr-linux.jar)'
-    for old, new in patches.items():
-        if text.count(old) != 1:
-            raise RuntimeError(f"Unknown test launcher at {old!r}")
-        text = text.replace(old, new)
-    script.write_text(text)
-
-
 def run(opt):
     game, out = opt.game, opt.out
     out.mkdir(parents=True)
@@ -43,7 +25,6 @@ def run(opt):
         stage_deployment(opt, work, hashes)
         for file in HERE.glob("*.java"):
             shutil.copyfile(file, root / "src" / file.name)
-        launcher(root / "jvm.sh", opt.fr)
         (work / "mikohime/linux").mkdir(exist_ok=True)
         hashes["so"] = {}
         for file in sorted((game / "mikohime/linux").glob("*.so")):
@@ -83,7 +64,7 @@ def run(opt):
         (out / "run.json").write_text(json.dumps(record, indent=2) + "\n")
         flags = [f"-D{k}={str(v).lower() if isinstance(v, bool) else v}" for k, v in props.items()]
         with (out / "build.log").open("w") as log:
-            result = subprocess.run([*cmd, "simulation", *flags], stdout=log, stderr=subprocess.STDOUT)
+            result = subprocess.run([*cmd, "native-fr" if opt.fr else "native", *flags], stdout=log, stderr=subprocess.STDOUT)
         for name in ("simulation.log", "state.tsv", "reference.rgb", "last.rgb", "tmp/loaded-jars.tsv",
                      "tmp/loaded-mods.tsv", "order.txt"):
             file = work / name
