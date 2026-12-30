@@ -11,6 +11,7 @@ import java.awt.Color;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
+import java.util.function.Function;
 import org.lwjgl.util.vector.Vector2f;
 
 public final class SwarmTest {
@@ -32,7 +33,10 @@ public final class SwarmTest {
   }
 
   public static void main(String[] args) {
-    boolean countFading = Boolean.parseBoolean(args[0]);
+    check(RoilingSwarmEffect::new, false);
+  }
+
+  static void check(Function<ShipAPI, RoilingSwarmEffect> build, boolean countFading) {
     var sprite = mock(SpriteAPI.class, (p, m, a) -> switch (m.getName()) {
       case "setTexWidth", "setTexHeight", "setTexX", "setTexY", "setNormalBlend" -> null;
       default -> throw new AssertionError(m);
@@ -68,7 +72,7 @@ public final class SwarmTest {
       default -> throw new AssertionError(m);
     });
     SimulationRandom.start(42L);
-    swarm = new RoilingSwarmEffect(ship);
+    swarm = build.apply(ship);
     stage("empty", 0);
     for (int i = 0; i < 10; i++) {
       var member = new RoilingSwarmEffect.SwarmMember(new Vector2f(), swarm.getParams(), ship);
@@ -85,6 +89,5 @@ public final class SwarmTest {
     swarm.getMembers().removeIf(m -> m.fader.isFadedOut());
     stage("removed", 9);
     SimulationRandom.report();
-    if (countFading) SwarmCompatibility.report();
   }
 }

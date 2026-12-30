@@ -96,7 +96,6 @@ public class Boot {
         CampaignRandom.register(Backend.inst);
       }
       if (!scenario.equals("campaign") || Boolean.getBoolean("encounter")) {
-        SwarmCompatibility.register(Backend.inst);
         SimulationRandom.register(Backend.inst);
       }
       // The JVM invokes the retransform-capable group after all ordinary transformers.
@@ -139,7 +138,6 @@ public class Boot {
       }
       if (Boolean.getBoolean("captureTextures")) TextureCapture.export(Path.of("../textures"));
       if (!scenario.equals("campaign") || Boolean.getBoolean("encounter")) {
-        SwarmCompatibility.report();
         SimulationRandom.reportArcs();
         InputClockHooks.report();
       }

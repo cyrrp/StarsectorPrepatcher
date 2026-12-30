@@ -246,7 +246,6 @@ public final class NativeTest {
         "Missing PP");
     require(Path.of("").toRealPath().equals(Path.of("/lab/set/starsector-core")), "Bad stage");
     System.out.println("[Reference] PP=" + pp + " " + route + " FR=" + System.getProperty("fr.version"));
-    if (!FR) SwarmCompatibility.register(NativeAgent.inst);
     SimulationRandom.register(NativeAgent.inst);
     System.out.println("[Reference] split=" + split + " center=" + center);
     if (split || jitter) NativeAgent.inst.addTransformer(new Isolate());
@@ -282,7 +281,6 @@ public final class NativeTest {
           "Missing shared adapters");
       System.out.println("[Reference] jitter=" + jitter + " doubles=" + jitterDraws + " seeds=" + jitterSeeds);
       SimulationRandom.reportArcs();
-      if (!FR) SwarmCompatibility.report();
       int err = glError();
       System.out.printf("[Reference] steps=%d map=%d draws=%d swaps=%d image=%b glError=%d time=%s%n", steps, maps,
           draws, swaps, image, err, setup.engine().getTotalElapsedTime(false));
