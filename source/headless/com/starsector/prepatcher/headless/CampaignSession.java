@@ -133,7 +133,7 @@ public final class CampaignSession {
     markets.check(tick - firstTick);
   }
 
-  boolean fresh() {
+  public boolean fresh() {
     boundary();
     return tick == firstTick;
   }

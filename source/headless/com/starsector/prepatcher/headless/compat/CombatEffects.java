@@ -1,17 +1,16 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.compat;
 
-import com.starsector.prepatcher.headless.CombatEvent.Effect;
 import com.fs.starfarer.api.combat.*;
-import org.lwjgl.util.vector.Vector2f;
-import java.util.ArrayList;
+import com.starsector.prepatcher.headless.CombatEvent.Effect;
+import com.starsector.prepatcher.headless.CombatRegistry;
+import com.starsector.prepatcher.headless.CombatSeeds;
 import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Random;
 import java.util.function.Consumer;
+import org.lwjgl.util.vector.Vector2f;
 
 /** One instance per combat. All game objects are confined to the simulation thread. */
-public final class CombatEffects implements AutoCloseable {
-  private static volatile CombatEffects active;
+public final class CombatEffects extends CombatRegistry {
   public static final int TRAIL = Effect.TRAIL, JET = Effect.JET, IMPACT = Effect.IMPACT;
 
   /** Optional synchronous accounting of raw Stinger draws, before scaling or narrowing. */
@@ -25,87 +24,33 @@ public final class CombatEffects implements AutoCloseable {
   }
   private final CombatSeeds seeds;
   private final StingerDraw draws;
-  private final Thread owner = Thread.currentThread();
-  private boolean claimed;
-  private final IdentityHashMap<ShipAPI, Integer> ships = new IdentityHashMap<>();
-  private final ArrayList<ShipAPI> registered = new ArrayList<>();
   private final IdentityHashMap<WeaponAPI, Streams> weapons = new IdentityHashMap<>();
   private final IdentityHashMap<ShipAPI, Streams> scripted = new IdentityHashMap<>();
   private Consumer<Effect> sink;
 
-  public CombatEffects(CombatSeeds seeds) {
-    this(seeds, null);
+  public static CombatEffects open(CombatSeeds seeds) {
+    return open(seeds, null);
   }
 
-  public CombatEffects(CombatSeeds seeds, StingerDraw draws) {
+  public static CombatEffects open(CombatSeeds seeds, StingerDraw draws) {
+    return activate(new CombatEffects(seeds, draws));
+  }
+
+  private CombatEffects(CombatSeeds seeds, StingerDraw draws) {
     this.seeds = seeds;
     this.draws = draws;
-    synchronized (CombatEffects.class) {
-      if (active != null) throw new IllegalStateException("Another combat is active");
-      active = this;
-    }
   }
 
-  /** One authority for this battle, even if preparing it fails partway through. */
-  void claim() {
-    requireActive();
-    if (claimed) throw new IllegalStateException("Combat session already claimed");
-    claimed = true;
+  @Override
+  protected void onRegistered(ShipAPI ship) {
+    MagicMotion.register(ship);
   }
 
-  /** Registration runs even in a battle with no observer. IDs never come from the client. */
-  public void register(List<ShipAPI> deployed) {
-    requireActive();
-    for (ShipAPI ship : deployed) registerShip(ship);
-  }
-
-  public static void added(ShipAPI ship) {
-    var battle = active;
-    if (battle == null) return;
-    battle.requireActive();
-    battle.registerShip(ship);
-  }
-
-  private int registerShip(ShipAPI ship) {
-    if (ship == null) return 0;
-    Integer value = ships.get(ship);
-    if (value == null) {
-      value = ships.size() + 1;
-      ships.put(ship, value);
-      registered.add(ship);
-      MagicMotion.register(ship);
-    }
-    return value;
-  }
-
-  ShipAPI ship(int id) {
-    if (id <= 0 || id > registered.size()) throw new IllegalArgumentException("Unknown ship " + id);
-    return registered.get(id - 1);
-  }
-
-  void requireActive() {
-    if (Thread.currentThread() != owner) throw new IllegalStateException("Combat thread required");
-    if (active != this) throw new IllegalStateException("Inactive combat");
-  }
-
-  /** Snapshot readers may only look up identities assigned by the authority. */
-  public int id(ShipAPI ship) {
-    requireActive();
-    if (ship == null) return 0;
-    var value = ships.get(ship);
-    if (value == null) throw new IllegalStateException("Ship not registered by the simulation");
-    return value;
-  }
-
-  /** A detached emitter may be obsolete or still pending deployment. Never assign an ID while observing. */
-  public int knownId(ShipAPI ship) {
-    requireActive();
-    return ships.getOrDefault(ship, 0);
-  }
-
-  public static int registeredId(ShipAPI ship) {
-    var battle = active;
-    return battle == null ? 0 : battle.knownId(ship);
+  @Override
+  protected void afterAdvance(CombatEngineAPI engine) throws ReflectiveOperationException {
+    DivisionWaves.afterAdvance(engine);
+    MagicMotion.afterAdvance(engine);
+    TemplarCooldown.afterAdvance(engine);
   }
 
   private Streams streams(DamagingProjectileAPI shot) {
@@ -148,18 +93,18 @@ public final class CombatEffects implements AutoCloseable {
   }
 
   public static double chance(DamagingProjectileAPI shot) {
-    return active.chance(shot, StingerDraw.CHANCE);
+    return current(CombatEffects.class).chance(shot, StingerDraw.CHANCE);
   }
 
   /** Stinger narrows this roll to float before indexing its one-element ENERGY array.
    * A double below 1 can round to 1f. Keep both draws and bound only the index roll. */
   public static double damageTypeRoll(DamagingProjectileAPI shot) {
-    double roll = active.chance(shot, StingerDraw.DAMAGE_TYPE);
+    double roll = current(CombatEffects.class).chance(shot, StingerDraw.DAMAGE_TYPE);
     return (float) roll == 1f ? Math.nextDown(1f) : roll;
   }
 
   public static float damage(float from, float to, DamagingProjectileAPI shot) {
-    var battle = active;
+    var battle = current(CombatEffects.class);
     var stream = battle.streams(shot);
     float roll = stream.damage.nextFloat();
     if (battle.draws != null)
@@ -186,8 +131,7 @@ public final class CombatEffects implements AutoCloseable {
 
   private static void emit(int kind, CombatEntityAPI entity, float level, float heading, DamagingProjectileAPI shot,
       Vector2f hit) {
-    var battle = active;
-    battle.requireActive();
+    var battle = current(CombatEffects.class);
     int source = entity instanceof ShipAPI ship ? battle.id(ship) : 0;
     if (battle.sink == null) return;
     var pos = entity.getLocation();
@@ -199,14 +143,10 @@ public final class CombatEffects implements AutoCloseable {
   }
 
   @Override
-  public void close() {
-    requireActive();
+  protected void onClose() {
     MagicMotion.reset();
     sink = null;
-    ships.clear();
-    registered.clear();
     weapons.clear();
     scripted.clear();
-    active = null;
   }
 }

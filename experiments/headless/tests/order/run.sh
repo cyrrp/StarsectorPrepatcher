@@ -13,7 +13,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
     "$here"/../../src/Ordered*.java "$here"/../../src/{SimulationRandom*,ScriptHierarchy}.java \
-    "$session"/{CombatEvent,CombatEffects,CombatSeeds,SimulationRandomStream,MagicMotion}.java \
+    "$session"/{CombatRegistry,CombatSeeds,SimulationRandomStream}.java \
     "$here"/*.java "$here"/../random/RepairFixture.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo "Premain-Class: FleetChecks" > manifest

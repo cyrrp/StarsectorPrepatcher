@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.compat;
 
 import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.campaign.econ.contract.iter.MultiFrameTask;

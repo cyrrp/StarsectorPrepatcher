@@ -60,7 +60,7 @@ public final class TickBoundary {
                   && i.name().equalsString("applyEffectsAfterShipAddedToCombatEngine")
                   && i.type().equalsString("()V")) {
                 additions[0]++;
-                b.dup().invokestatic(ClassDesc.of("com.starsector.prepatcher.headless.CombatEffects"), "added",
+                b.dup().invokestatic(ClassDesc.of("com.starsector.prepatcher.headless.CombatRegistry"), "added",
                     MethodTypeDesc.ofDescriptor("(Lcom/fs/starfarer/api/combat/ShipAPI;)V"));
               }
               b.with(e);

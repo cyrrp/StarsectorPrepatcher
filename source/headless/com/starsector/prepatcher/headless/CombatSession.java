@@ -20,24 +20,24 @@ public final class CombatSession {
   private final Method advance;
   private final Method before;
   private final Constructor<?> inputs;
-  private final CombatEffects effects;
+  private final CombatRegistry registry;
   private final boolean textureBindings;
   private final BitSet controlled = new BitSet();
   private CombatCapture capture;
   private int tick;
   private boolean stepping;
 
-  public CombatSession(CombatEngine engine, CombatEffects effects) throws ReflectiveOperationException {
-    this(engine, effects, false);
+  public CombatSession(CombatEngine engine, CombatRegistry registry) throws ReflectiveOperationException {
+    this(engine, registry, false);
   }
 
-  public CombatSession(CombatEngine engine, CombatEffects effects, boolean textureBindings)
+  public CombatSession(CombatEngine engine, CombatRegistry registry, boolean textureBindings)
       throws ReflectiveOperationException {
     this.engine = Objects.requireNonNull(engine);
-    this.effects = effects;
+    this.registry = registry;
     this.textureBindings = textureBindings;
     checkBoundary();
-    effects.claim();
+    registry.claim();
     // The RC10 map pre-step is named "new", and cannot be called directly from Java source.
     advance = Arrays.stream(CombatEngine.class.getMethods())
         .filter(
@@ -47,7 +47,7 @@ public final class CombatSession {
     before = engine.getCombatMap().getClass().getMethod("new", advance.getParameterTypes());
     // RC10 ObjectRepository.getList installs absent lists on the first read. Do this at
     // session setup so a subscriber cannot change which lists exist or when they appear.
-    effects.register(engine.getShips());
+    registry.register(engine.getShips());
     engine.getProjectiles();
     engine.getMissiles();
     engine.getBeams();
@@ -62,7 +62,7 @@ public final class CombatSession {
   }
 
   private void checkBoundary() {
-    effects.requireActive();
+    registry.requireActive();
     if (stepping) throw new IllegalStateException("Combat tick already started");
     if (Global.getCombatEngine() != engine) throw new IllegalStateException("Different combat engine");
   }
@@ -76,14 +76,14 @@ public final class CombatSession {
   /** Capture once per requested tick. Consumers share only the returned values. */
   public CombatView view() {
     checkBoundary();
-    if (capture == null) capture = new CombatCapture(effects, textureBindings);
+    if (capture == null) capture = new CombatCapture(registry, textureBindings);
     return capture.read(engine, tick);
   }
 
   /** Take control once, between steps. Ships that have not been claimed keep their existing AI. */
   public void control(int id) {
     checkBoundary();
-    var ship = effects.ship(id);
+    var ship = registry.ship(id);
     if (!controlled.get(id)) {
       ship.setShipAI(null);
       controlled.set(id);
@@ -103,7 +103,7 @@ public final class CombatSession {
     stepping = true;
     InputClock.advance(next);
     for (Order order : commands) {
-      var ship = effects.ship(order.ship);
+      var ship = registry.ship(order.ship);
       if (!ship.isAlive() || !engine.isEntityInPlay(ship)) continue;
       var target = switch (order.command) {
         case FIRE, USE_SELECTED_GROUP, USE_SYSTEM, TOGGLE_SHIELD_OR_PHASE_CLOAK -> new Vector2f(order.x, order.y);
@@ -122,9 +122,7 @@ public final class CombatSession {
     float elapsed = engine.getTotalElapsedTime(false);
     if (!(elapsed > start && Float.isFinite(elapsed)))
       throw new IllegalStateException("Invalid simulation time on combat tick " + next);
-    DivisionWaves.afterAdvance(engine);
-    MagicMotion.afterAdvance(engine);
-    TemplarCooldown.afterAdvance(engine);
+    registry.afterAdvance(engine);
     tick = next;
     stepping = false;
   }

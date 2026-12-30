@@ -1,4 +1,4 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.compat;
 
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import java.lang.reflect.Field;

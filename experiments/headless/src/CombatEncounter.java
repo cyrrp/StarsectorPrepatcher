@@ -19,7 +19,7 @@ import com.fs.starfarer.ui.newui.O;
 import com.fs.state.AppDriver;
 import com.starsector.prepatcher.headless.CampaignCommands;
 import com.starsector.prepatcher.headless.CombatSession;
-import com.starsector.prepatcher.headless.DivisionWaves;
+import com.starsector.prepatcher.headless.compat.DivisionWaves;
 import com.starsector.prepatcher.headless.CampaignSession.BattleResult;
 import com.starsector.prepatcher.headless.InputClock;
 import java.nio.file.Path;

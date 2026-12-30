@@ -3,7 +3,7 @@ import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.combat.listeners.*;
 import com.fs.starfarer.api.plugins.ShipSystemStatsScript;
-import com.starsector.prepatcher.headless.CombatEffects;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,7 +56,7 @@ final class MixedHit {
           List<Float> first = null;
           for (int watch = 0; watch < 2; watch++) {
             var events = new ArrayList<Effect>();
-            try (var battle = new CombatEffects(streams, SimulationRandom::stingerDraw)) {
+            try (var battle = CombatEffects.open(streams, SimulationRandom::stingerDraw)) {
               battle.register(List.of(source, target));
               if (watch == 1) battle.observe(events::add);
               velocity.set(old);

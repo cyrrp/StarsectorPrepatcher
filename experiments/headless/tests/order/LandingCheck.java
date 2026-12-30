@@ -1,7 +1,6 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.combat.ShipAPI;
-import com.starsector.prepatcher.headless.CombatEffects;
-import com.starsector.prepatcher.headless.CombatSeeds;
+import com.starsector.prepatcher.headless.CombatRegistry;
 import java.lang.classfile.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -56,7 +55,7 @@ final class LandingCheck {
     long state = SimulationRandom.fingerprint();
     var blank = fighter("", 77);
     if (OrderedLandings.key(blank) != 0) throw new AssertionError("No active registry");
-    try (var effects = new CombatEffects(new CombatSeeds(42, 0))) {
+    try (var effects = CombatRegistry.open()) {
       var missing = fighter(null, 99);
       effects.register(java.util.List.of(blank, missing));
       if (OrderedLandings.key(blank) != 1 || OrderedLandings.key(missing) != 2

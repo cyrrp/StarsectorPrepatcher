@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.combat.*;
@@ -255,7 +256,7 @@ public final class NativeTest {
     long seed = Long.getLong("seed");
     SimulationRandom.start(seed);
     InputClock.begin(60);
-    try (var effects = new CombatEffects(new CombatSeeds(seed, 1), SimulationRandom::stingerDraw);
+    try (var effects = CombatEffects.open(new CombatSeeds(seed, 1), SimulationRandom::stingerDraw);
         var out = new StateTrace(Path.of("../state.tsv"))) {
       ids = effects;
       trace = out;

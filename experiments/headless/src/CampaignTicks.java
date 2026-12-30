@@ -1,5 +1,5 @@
 import com.starsector.prepatcher.headless.CampaignSession;
-import com.starsector.prepatcher.headless.CampaignBudget;
+import com.starsector.prepatcher.headless.compat.CampaignBudget;
 import com.starsector.prepatcher.headless.CampaignSession.Action;
 import com.starsector.prepatcher.headless.CampaignSession.Encounter;
 import com.starsector.prepatcher.headless.CampaignSession.Move;

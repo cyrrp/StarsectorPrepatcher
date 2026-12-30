@@ -1,6 +1,5 @@
 import com.fs.starfarer.api.combat.*;
-import com.starsector.prepatcher.headless.CombatEffects;
-import com.starsector.prepatcher.headless.CombatSeeds;
+import com.starsector.prepatcher.headless.CombatRegistry;
 import java.lang.reflect.Proxy;
 import java.nio.file.*;
 import java.util.*;
@@ -66,7 +65,7 @@ final class TraceCheck {
     changes.add(new Change(ship, "getEngineController", null));
 
     SimulationRandom.start(42L);
-    try (var ids = new CombatEffects(new CombatSeeds(42L, 1L)); var trace = new StateTrace(path)) {
+    try (var ids = CombatRegistry.open(); var trace = new StateTrace(path)) {
       ids.register(ships);
       trace.commit(engine, ids, 0);
       for (var change : changes) {

@@ -1,6 +1,6 @@
 import com.starsector.prepatcher.headless.CombatEvent.Magic;
 import com.starsector.prepatcher.headless.CombatEvent.Magic.*;
-import com.starsector.prepatcher.headless.MagicMotion;
+import com.starsector.prepatcher.headless.compat.MagicMotion;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
 import com.fs.starfarer.api.util.IntervalUtil;

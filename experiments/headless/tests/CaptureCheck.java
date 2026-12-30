@@ -1,5 +1,7 @@
 package com.starsector.prepatcher.headless;
 
+import com.starsector.prepatcher.headless.compat.CombatEffects;
+
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
 import java.lang.reflect.Proxy;
@@ -59,18 +61,19 @@ public final class CaptureCheck {
     var shots = new ArrayList<>(List.of(missile));
     var engine = mock(CombatEngineAPI.class, Map.of("getShips", List.of(ship), "getProjectiles", shots, "getMissiles",
         shots, "getBeams", List.of(beam), "getTotalElapsedTime", .5f));
-    var effects = new CombatEffects(new CombatSeeds(42L, 7L));
+    var effects = CombatEffects.open(new CombatSeeds(42L, 7L));
+    CombatRegistry registry = effects;
     try (effects) {
       CompletableFuture.runAsync(() -> {
-        reject(effects::claim);
+        reject(registry::claim);
         reject(() -> effects.register(List.of(ship)));
         reject(() -> CombatEffects.added(ship));
         reject(() -> effects.observe(null));
         reject(effects::close);
       }).join();
-      effects.claim();
-      reject(effects::claim);
-      reject(() -> new CombatEffects(new CombatSeeds(42L, 8L)));
+      registry.claim();
+      reject(registry::claim);
+      reject(() -> CombatEffects.open(new CombatSeeds(42L, 8L)));
       effects.register(List.of(ship));
       CompletableFuture.runAsync(() -> {
         reject(() -> effects.id(ship));
@@ -118,10 +121,24 @@ public final class CaptureCheck {
       }).join();
       if (reads != finalReads) throw new AssertionError("Worker read the engine");
     }
-    reject(effects::claim);
+    reject(registry::claim);
     reject(effects::close);
-    try (var next = new CombatEffects(new CombatSeeds(42L, 8L))) {
+    class BrokenRules extends CombatRegistry {
+      BrokenRules(boolean fail) {
+        if (fail) throw new IllegalStateException("constructor");
+      }
+
+      @Override
+      protected void onClose() {
+        throw new IllegalStateException("cleanup");
+      }
+    }
+    reject(() -> CombatRegistry.activate(new BrokenRules(true)));
+    var broken = CombatRegistry.activate(new BrokenRules(false));
+    reject(broken::close);
+    try (var next = CombatRegistry.open()) {
       next.claim();
+      reject(() -> CombatEffects.chance(null));
     }
     System.out.println("PASS session ownership, immutable views, independent readers, dynamic UV and shot lifetime");
   }

@@ -12,7 +12,7 @@ tmp=$(mktemp -d "$(dirname "$output")/.headless.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 
 "$jdk/javac" --release 28 -encoding UTF-8 -proc:none -Xlint:all -Werror -cp "$cp" -d "$tmp/classes" \
-    "$src"/com/starsector/prepatcher/headless/*.java
+    "$src"/com/starsector/prepatcher/headless/{,compat/}*.java
 "$jdk/jar" --create --file "$tmp/session.jar" --date=2026-01-01T00:00:00Z -C "$tmp/classes" .
 # Publish only a complete artifact. An existing output belongs to the caller.
 ln -T "$tmp/session.jar" "$output"

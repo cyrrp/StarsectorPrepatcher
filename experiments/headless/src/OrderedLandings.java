@@ -1,5 +1,5 @@
 import com.fs.starfarer.api.combat.ShipAPI;
-import com.starsector.prepatcher.headless.CombatEffects;
+import com.starsector.prepatcher.headless.CombatRegistry;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
@@ -16,7 +16,7 @@ public final class OrderedLandings {
     String id = fighter.getId();
     if (id != null && !id.isEmpty()) return id.hashCode();
     // fx_drone has an empty id. Never allocate a simulation id while asking for a position.
-    int fallback = CombatEffects.registeredId(fighter);
+    int fallback = CombatRegistry.registeredId(fighter);
     if (fallback == 0 && !reported) {
       reported = true;
       System.out.println("[Landing] Unregistered fighter without id, key=0 type=" + fighter.getClass().getName());

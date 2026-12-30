@@ -1,4 +1,4 @@
-import com.starsector.prepatcher.headless.CombatEffects;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatSeeds;

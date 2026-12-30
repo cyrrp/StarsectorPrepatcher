@@ -3,7 +3,7 @@ import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
 import com.fs.starfarer.api.plugins.ShipSystemStatsScript.State;
-import com.starsector.prepatcher.headless.MagicMotion;
+import com.starsector.prepatcher.headless.compat.MagicMotion;
 import data.shipsystems.scripts.AL_PlagueExpulsionStats;
 import java.awt.Color;
 import java.lang.reflect.Proxy;

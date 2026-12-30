@@ -21,7 +21,7 @@ final class CombatAdapters implements ClassFileTransformer {
       + "Lcom/fs/starfarer/api/plugins/ShipSystemStatsScript$State;F)V";
   static final String HIT =
       "(" + PROJECTILE + ENTITY + VECTOR + "Z" + API + "listeners/ApplyDamageResultAPI;" + API + "CombatEngineAPI;)V";
-  private static final ClassDesc HOOK = ClassDesc.of("com.starsector.prepatcher.headless.CombatEffects");
+  private static final ClassDesc HOOK = ClassDesc.of("com.starsector.prepatcher.headless.compat.CombatEffects");
   private static final Set<String> installed = ConcurrentHashMap.newKeySet();
   private static volatile Throwable failure;
 

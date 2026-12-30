@@ -1,5 +1,5 @@
 import com.fs.starfarer.api.combat.*;
-import com.starsector.prepatcher.headless.CombatEffects;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.CombatView;
 import java.lang.reflect.Proxy;
@@ -26,7 +26,7 @@ final class ObserverCheck {
     shotMethods.put("getWeapon", null);
     var shot = mock(DamagingProjectileAPI.class, shotMethods);
     var seeds = new CombatSeeds(42L, 1L);
-    try (var effects = new CombatEffects(seeds);
+    try (var effects = CombatEffects.open(seeds);
         var archive = watch ? new FrameArchive(new SceneWriter(Path.of("scene.tsv"))) : null;
         var view = watch ? new SceneEvents(effects, seeds) : null) {
       SplinterEvents.identifyWith(effects::id);

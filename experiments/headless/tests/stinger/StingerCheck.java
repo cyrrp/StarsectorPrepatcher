@@ -2,8 +2,8 @@ import com.starsector.prepatcher.headless.CombatEvent.Effect;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.SoundPlayerAPI;
 import com.fs.starfarer.api.combat.*;
-import com.starsector.prepatcher.headless.CombatEffects;
-import com.starsector.prepatcher.headless.CombatEffects.StingerDraw;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
+import com.starsector.prepatcher.headless.compat.CombatEffects.StingerDraw;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import java.nio.file.Path;
 import java.lang.classfile.*;
@@ -118,8 +118,8 @@ public final class StingerCheck extends ClassLoader {
       fx[0] = 0;
       var events = new ArrayList<Effect>();
       var draws = new ArrayList<Draw>();
-      try (var battle = observe ? new CombatEffects(seeds, (m, k, bits) -> draws.add(new Draw(m, k, bits)))
-          : new CombatEffects(seeds)) {
+      try (var battle = observe ? CombatEffects.open(seeds, (m, k, bits) -> draws.add(new Draw(m, k, bits)))
+          : CombatEffects.open(seeds)) {
         battle.register(List.of(source, target));
         if (observe) battle.observe(events::add);
         updated.onHit(shot, target, point, false, null, engine);
@@ -162,7 +162,7 @@ public final class StingerCheck extends ClassLoader {
         default -> throw new AssertionError(method);
       });
       long after;
-      try (var battle = new CombatEffects(new CombatSeeds(42, 1), SimulationRandom::stingerDraw);
+      try (var battle = CombatEffects.open(new CombatSeeds(42, 1), SimulationRandom::stingerDraw);
           var trace = new StateTrace(Path.of("bad-" + tick + ".tsv"))) {
         battle.register(List.of(source));
         SimulationRandom.pause();

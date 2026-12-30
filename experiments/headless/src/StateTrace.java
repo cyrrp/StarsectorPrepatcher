@@ -1,5 +1,5 @@
 import com.fs.starfarer.api.combat.*;
-import com.starsector.prepatcher.headless.CombatEffects;
+import com.starsector.prepatcher.headless.CombatRegistry;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.*;
@@ -95,7 +95,7 @@ final class StateTrace implements AutoCloseable {
     add(drive.isStrafingRight());
   }
 
-  void commit(CombatEngineAPI engine, CombatEffects ids, int tick) throws IOException {
+  void commit(CombatEngineAPI engine, CombatRegistry ids, int tick) throws IOException {
     long rng = SimulationRandom.fingerprint();
     out.write(tick + "\t" + Integer.toHexString(Float.floatToRawIntBits(engine.getTotalElapsedTime(false))) + "\t"
         + Long.toHexString(rng));

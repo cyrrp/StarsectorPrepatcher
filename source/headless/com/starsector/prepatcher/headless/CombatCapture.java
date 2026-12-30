@@ -13,7 +13,7 @@ import java.util.Map;
 
 /** Owner-thread reader. No references to live game objects are present in its public result. */
 final class CombatCapture {
-  private final CombatEffects effects;
+  private final CombatRegistry registry;
   private final boolean textures;
   private final Map<Integer, Asset> assets = new HashMap<>();
   private IdentityHashMap<Object, Long> previous = new IdentityHashMap<>();
@@ -21,8 +21,8 @@ final class CombatCapture {
   private long next = 1;
   private CombatView latest;
 
-  CombatCapture(CombatEffects effects, boolean textures) {
-    this.effects = effects;
+  CombatCapture(CombatRegistry registry, boolean textures) {
+    this.registry = registry;
     this.textures = textures;
   }
 
@@ -34,7 +34,7 @@ final class CombatCapture {
   }
 
   private Ship ship(ShipAPI ship) {
-    int id = effects.id(ship);
+    int id = registry.id(ship);
     Asset asset = assets.get(id);
     var sprite = textures || asset == null ? ship.getSpriteAPI() : null;
     if (asset == null) {
@@ -78,7 +78,7 @@ final class CombatCapture {
   }
 
   CombatView read(CombatEngineAPI engine, int tick) {
-    effects.requireActive();
+    registry.requireActive();
     if (latest != null) {
       if (tick == latest.tick()) return latest;
       if (tick < latest.tick()) throw new IllegalStateException("Cannot capture an earlier tick");

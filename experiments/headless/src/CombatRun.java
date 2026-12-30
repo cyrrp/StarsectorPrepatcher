@@ -3,11 +3,11 @@ import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipCommand;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.state.AppDriver;
-import com.starsector.prepatcher.headless.CombatEffects;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.CombatSession;
 import com.starsector.prepatcher.headless.CombatSession.Order;
-import com.starsector.prepatcher.headless.DivisionWaves;
+import com.starsector.prepatcher.headless.compat.DivisionWaves;
 import com.starsector.prepatcher.headless.InputClock;
 import java.io.IOException;
 import java.nio.file.*;
@@ -130,7 +130,7 @@ final class CombatRun {
     ProjectileScan.start();
     try (var reader = SAMPLE_MS == 0 ? null : new FrameSampler(folder.resolve("frames.tsv"), SAMPLE_MS)) {
       int ticks;
-      try (var effects = new CombatEffects(seeds, SimulationRandom::stingerDraw);
+      try (var effects = CombatEffects.open(seeds, SimulationRandom::stingerDraw);
           var archive =
               Boolean.getBoolean("scene") ? new FrameArchive(new SceneWriter(folder.resolve("scene.tsv"))) : null;
           var view = reader == null && archive == null ? null : new SceneEvents(effects, seeds);

@@ -1,6 +1,7 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.compat;
 
 import com.fs.starfarer.campaign.CampaignEngine;
+import com.starsector.prepatcher.headless.CampaignSession;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
