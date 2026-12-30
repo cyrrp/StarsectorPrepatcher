@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.DebrisEvents;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.CombatMission;
 import com.starsector.prepatcher.headless.core.CampaignRoster;

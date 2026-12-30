@@ -12,7 +12,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d core \
-    "$session"/core/{CombatOrder,CombatRegistry}.java "$here"/CoreOrderCheck.java
+    "$session"/{CombatEvent,core/CombatOrder,core/CombatRegistry}.java "$here"/CoreOrderCheck.java
 "$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx256m -cp "core:$cp" CoreOrderCheck
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
     "$here"/../../src/{OrderProbe,SimulationRandom*,TickBoundary}.java \

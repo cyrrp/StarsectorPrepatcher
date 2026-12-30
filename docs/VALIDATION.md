@@ -44,6 +44,8 @@ bash "$H/tests/monitor/pack.sh" "$GAME" "$OUT/mixed"
   Проверить автономный `--queries` относительно запуска без него и стенда с
   `--contours fast --ray-cells fast --ai-cells --mod-index --identity-removal`.
   Сравнивать потактово все миссии, в том числе повтор одного seed после другого боя.
+  Проверить тот же запуск с `--events`. При подписке во всех трёх боях должны появляться
+  события, без неё счётчики равны нулю. Сравнить состояния и отпечатки RNG с обоих запусков.
   На неизменяемых ресурсах проверить `--indexed-assets`. Вариант `--embedded-only --profile mini`
   выбирает малый набор, `--embedded-only --profile pack --indexed-assets` берёт весь набор
   в порядке `enabled_mods.json`. Сохранённый `order.txt` сверять с составом стенда.

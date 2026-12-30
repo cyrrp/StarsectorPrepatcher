@@ -14,13 +14,16 @@ public final class Embedded {
       var ids = deployment.shipIds();
       if (ids.size() != 2 || ids.get(0).equals(ids.get(1))) throw new AssertionError("Deployment IDs");
       var battle = deployment.session();
+      int events = battle.events().size();
       trace.commit(Global.getCombatEngine(), 0);
       for (int step = 1; step <= 1200; step++) {
         battle.step(List.of());
         if (battle.tick() != step) throw new AssertionError("Incomplete step");
+        events += battle.events().size();
         trace.commit(Global.getCombatEngine(), step);
       }
-      System.out.printf("Completed seed=%d tick=%d rng=%016x%n", seed, battle.tick(), CombatRandom.fingerprint());
+      System.out.printf("Completed seed=%d tick=%d rng=%016x events=%d%n", seed, battle.tick(),
+          CombatRandom.fingerprint(), events);
     }
     HeadlessAgent.check();
   }

@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.starsector.prepatcher.headless.CombatEvent.Debris;
 import com.starsector.prepatcher.headless.CombatEvent.Debris.*;
 import java.awt.Color;
@@ -23,13 +25,19 @@ public final class DebrisEvents implements ClassFileTransformer {
   private static final String HIT = PAIR + "FFF)V";
   private static final String BURST = PAIR + "L" + TARGET + "$o;IFFFFFLjava/awt/Color;)V";
   private static final String BURST_EVENT = PAIR + "Ljava/lang/Enum;IFFFFFLjava/awt/Color;)V";
-  private static final ClassDesc BRIDGE = ClassDesc.of("DebrisEvents");
+  private static final ClassDesc BRIDGE = DebrisEvents.class.describeConstable().orElseThrow();
 
-  private static volatile Consumer<Debris> listener;
+  private static volatile Consumer<? super Debris> listener;
   private static volatile boolean installed;
   private static volatile Throwable failure;
 
-  public static void observe(Consumer<Debris> observer) {
+  private final boolean events;
+
+  private DebrisEvents(boolean events) {
+    this.events = events;
+  }
+
+  public static void observe(Consumer<? super Debris> observer) {
     listener = observer;
   }
 
@@ -46,12 +54,17 @@ public final class DebrisEvents implements ClassFileTransformer {
         angle, spread, minSpeed, speedRange, maxSpin, color == null ? null : color.getRGB() & 0xffffff));
   }
 
-  static void register(Instrumentation inst) {
-    inst.addTransformer(new DebrisEvents());
+  public static void register(Instrumentation inst) {
+    register(inst, true);
+  }
+
+  /** Select the two spawn bodies once, after Prepatcher and before combat RNG instrumentation. */
+  public static void register(Instrumentation inst, boolean events) {
+    inst.addTransformer(new DebrisEvents(events));
   }
 
   // Instrumentation ignores transformer exceptions. Check this after engine construction and before combat.
-  static void requireInstalled() {
+  public static void requireInstalled() {
     if (!installed || failure != null)
       throw new IllegalStateException("DebrisParticleSystem event capture unavailable", failure);
   }
@@ -69,7 +82,7 @@ public final class DebrisEvents implements ClassFileTransformer {
     }
   }
 
-  static byte[] apply(byte[] input) {
+  private byte[] apply(byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     if (!TARGET.equals(model.thisClass().asInternalName()))
@@ -88,6 +101,11 @@ public final class DebrisEvents implements ClassFileTransformer {
               checkVisualBody(code, hit);
               matches[hit ? 0 : 1]++;
               builder.withCode(b -> {
+                // Both paths work before the first advance has initialized the debris viewport.
+                if (!events) {
+                  b.return_();
+                  return;
+                }
                 b.aload(1).aload(2);
                 if (hit) {
                   b.fload(3).fload(4).fload(5).invokestatic(BRIDGE, "hit", MethodTypeDesc.ofDescriptor(HIT));

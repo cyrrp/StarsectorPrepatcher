@@ -15,7 +15,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static boolean frPluginOrder;
   private static boolean queries;
   private static boolean indexedAssets;
-  private static boolean deferTrails, deferArcs;
+  private static boolean deferTrails, deferArcs, events;
   private static Profile profile = new Profile();
   private static volatile IllegalStateException failure;
   private final Transform transform;
@@ -82,6 +82,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         case "indexed-assets" -> indexedAssets = true;
         case "defer-trails" -> deferTrails = true;
         case "defer-arcs" -> deferArcs = true;
+        case "events" -> events = true;
         default -> {
           if (!profile.option(option)) throw new IllegalArgumentException("Unknown headless option: " + option);
         }
@@ -94,7 +95,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       profile.installLookup(inst);
       Spreadsheet.register(inst, false, true, false);
     }
-    if (deferTrails) ContrailEvents.register(inst);
+    if (deferTrails || events) ContrailEvents.register(inst);
     if (compatibility != null) {
       profile.install(inst);
       inst.addTransformer(new HeadlessAgent(profile::adapt));
@@ -105,6 +106,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static synchronized void start() {
     if (instrumentation == null) throw new IllegalStateException("Missing headless -javaagent");
     if (calls != null) throw new IllegalStateException("Headless resources already started");
+    DebrisEvents.register(instrumentation, events);
     calls = profile.calls();
     instrumentation.addTransformer(calls);
     // See the current class after Prepatcher. No class in LWJGL itself is replaced.
@@ -141,6 +143,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   static void checkDeployment() {
     check();
+    DebrisEvents.requireInstalled();
     if (queries && !IdentityRemoval.installed()) throw new IllegalStateException("Missing ObjectRepository hook");
   }
 
@@ -148,10 +151,14 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (queries) CollisionQueries.mission(thread);
   }
 
+  static boolean recording() {
+    return events;
+  }
+
   static boolean beginGeometry() {
     if (deferArcs) CombatRandom.deferArcs();
-    if (deferTrails) ContrailEvents.begin(true, false);
-    return deferTrails;
+    if (deferTrails || events) ContrailEvents.begin(deferTrails, events);
+    return deferTrails || events;
   }
 
   private static byte[] core(ClassLoader loader, String name, byte[] input) {

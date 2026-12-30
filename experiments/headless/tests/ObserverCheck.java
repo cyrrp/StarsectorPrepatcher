@@ -3,11 +3,15 @@ import com.starsector.prepatcher.headless.client.FrameArchive;
 import com.starsector.prepatcher.headless.client.SceneWriter;
 import com.fs.starfarer.api.combat.*;
 import com.starsector.prepatcher.headless.compat.CombatEffects;
+import com.starsector.prepatcher.headless.core.BattleEvents;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
+import com.starsector.prepatcher.headless.core.DebrisEvents;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.CombatView;
 import java.lang.reflect.Proxy;
 import java.nio.file.*;
 import java.util.*;
+import org.lwjgl.util.vector.Vector2f;
 
 /** A splinter hits a newly deployed ship during advance, before getShips() lists it. */
 final class ObserverCheck {
@@ -53,6 +57,15 @@ final class ObserverCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    // An interrupted setup may leave the registry as the last owner of a recorder.
+    var point = new Vector2f();
+    try (var first = CombatRegistry.open()) {
+      var recorder = new BattleEvents(first);
+      DebrisEvents.hit(point, point, 0, 100, 5);
+      var hits = recorder.finishTick();
+      if (!recorder.finishTick().isEmpty() || hits.size() != 1) throw new AssertionError("Tick isolation");
+    }
+    DebrisEvents.hit(point, point, 0, 95, 5);
     SimulationRandom.start(42L);
     var silent = run(false);
     var watched = run(true);

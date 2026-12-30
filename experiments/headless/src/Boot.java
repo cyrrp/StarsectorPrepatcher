@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.DebrisEvents;
 import com.starsector.prepatcher.headless.core.TextureCapture;
 import com.starsector.prepatcher.headless.compat.DamageProbe;
 import com.starsector.prepatcher.headless.compat.ScopedLookup;

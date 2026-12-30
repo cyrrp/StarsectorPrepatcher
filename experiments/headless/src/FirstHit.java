@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.DebrisEvents;
 import com.starsector.prepatcher.headless.CombatEvent.Debris;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.combat.listeners.DamageListener;

@@ -35,6 +35,10 @@ def embedded(game, out, extra=(), profile="core", options=()):
             if (work / name).is_file():
                 shutil.copyfile(work / name, out / name)
         result.check_returncode()
+        counts = [int(line.rsplit("events=", 1)[1]) for line in (out / "embedded.log").read_text().splitlines()
+                  if line.startswith("Completed seed=")]
+        require(len(counts) == 3 and all((count > 0) == ("events" in options) for count in counts),
+                f"Unexpected combat event subscription: {counts}")
         events = (out / "original.log").read_text()
         require("Initializing 'Embedded'" in events and "Initializing 'org/lwjgl/util/vector/Vector2f'" in events
                 and "Loaded library /jdk/lib/libinstrument.so" in events, "Missing class or library audit")
@@ -180,6 +184,7 @@ if __name__ == "__main__":
             ("projectile-scan", "share mod projectile filters in the all agent"),
             ("defer-trails", "omit simulation-side engine trail geometry"),
             ("defer-arcs", "omit simulation-side electrical arc geometry"),
+            ("events", "collect the current tick's effects for all embedded battles"),
             ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
         cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()

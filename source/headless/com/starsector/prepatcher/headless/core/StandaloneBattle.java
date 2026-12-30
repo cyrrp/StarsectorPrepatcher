@@ -72,13 +72,14 @@ public final class StandaloneBattle implements AutoCloseable {
     HeadlessAgent.profile().startRandom(seed);
     seeded = true;
     registry = HeadlessAgent.profile().openRegistry(seed);
+    var events = HeadlessAgent.recording() ? new BattleEvents(registry) : null;
     trails = HeadlessAgent.beginGeometry();
     var mission = prepare(size, placements);
     var ships = mission.deploy();
     HeadlessAgent.checkDeployment();
     // Look up IDs before constructing the session. Its initial scan must not hide a missing registration hook.
     var ids = ships.stream().map(registry::id).toList();
-    return new Deployment(new CombatSession(mission.engine(), registry, textureBindings), ids);
+    return new Deployment(new CombatSession(mission.engine(), registry, textureBindings, events), ids);
   }
 
   /** Load once and initialize the logical UI. Call deploy on the returned mission before stepping. */

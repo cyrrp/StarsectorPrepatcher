@@ -4,6 +4,7 @@ import com.fs.graphics.anim.AnimationManager;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipCommand;
 import com.fs.starfarer.combat.CombatEngine;
+import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatView;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
@@ -23,6 +24,8 @@ public final class CombatSession {
   private final Constructor<?> inputs;
   private final CombatRegistry registry;
   private final boolean textureBindings;
+  private final BattleEvents recording;
+  private List<CombatEvent> events = List.of();
   private final BitSet controlled = new BitSet();
   private CombatCapture capture;
   private int tick;
@@ -34,7 +37,13 @@ public final class CombatSession {
 
   public CombatSession(CombatEngine engine, CombatRegistry registry, boolean textureBindings)
       throws ReflectiveOperationException {
+    this(engine, registry, textureBindings, null);
+  }
+
+  CombatSession(CombatEngine engine, CombatRegistry registry, boolean textureBindings, BattleEvents recording)
+      throws ReflectiveOperationException {
     this.engine = Objects.requireNonNull(engine);
+    this.recording = recording;
     this.registry = registry;
     this.textureBindings = textureBindings;
     checkBoundary();
@@ -52,6 +61,7 @@ public final class CombatSession {
     engine.getProjectiles();
     engine.getMissiles();
     engine.getBeams();
+    if (recording != null) events = recording.finishTick();
   }
 
   public record Order(int tick, int ship, ShipCommand command, float x, float y, int group) {
@@ -72,6 +82,12 @@ public final class CombatSession {
   public int tick() {
     checkBoundary();
     return tick;
+  }
+
+  /** Immutable effects at the current tick, including deployment at zero. Empty without a subscription. */
+  public List<CombatEvent> events() {
+    checkBoundary();
+    return events;
   }
 
   /** Capture once per requested tick. Consumers share only the returned values. */
@@ -125,6 +141,7 @@ public final class CombatSession {
     if (!(elapsed > start && Float.isFinite(elapsed)))
       throw new IllegalStateException("Invalid simulation time on combat tick " + next);
     registry.afterAdvance(engine);
+    if (recording != null) events = recording.finishTick();
     tick = next;
     stepping = false;
   }

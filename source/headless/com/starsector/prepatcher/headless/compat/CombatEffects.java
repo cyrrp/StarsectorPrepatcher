@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.compat;
 
 import com.fs.starfarer.api.combat.*;
+import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatEvent.Effect;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.CombatSeeds;
@@ -120,6 +121,14 @@ public final class CombatEffects extends CombatRegistry {
   public void observe(Consumer<Effect> sink) {
     requireActive();
     this.sink = sink;
+  }
+
+  @Override
+  protected void onObservation(Consumer<CombatEvent> events) {
+    SplinterEvents.identifyWith(events == null ? null : this::id);
+    SplinterEvents.observe(events == null ? null : events::accept);
+    MagicEvents.observe(events == null ? null : events::accept);
+    observe(events == null ? null : events::accept);
   }
 
   public static void trail(ShipAPI ship, float level) {

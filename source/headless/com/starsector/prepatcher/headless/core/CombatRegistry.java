@@ -2,15 +2,18 @@ package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.combat.ShipAPI;
+import com.starsector.prepatcher.headless.CombatEvent;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** Identity and exclusive access to one live combat. Optional rules share this lifetime. */
 public class CombatRegistry implements AutoCloseable {
   private static volatile CombatRegistry active;
   private final Thread owner = Thread.currentThread();
   private boolean claimed;
+  Runnable stopRecording;
   private final IdentityHashMap<ShipAPI, Integer> ships = new IdentityHashMap<>();
   private final ArrayList<ShipAPI> registered = new ArrayList<>();
 
@@ -36,6 +39,7 @@ public class CombatRegistry implements AutoCloseable {
   }
 
   protected void onRegistered(ShipAPI ship) {}
+  protected void onObservation(Consumer<CombatEvent> sink) {}
   protected void beforeStep(CombatEngineAPI engine) throws ReflectiveOperationException {}
   protected void afterAdvance(CombatEngineAPI engine) throws ReflectiveOperationException {}
   protected void onClose() {}
@@ -111,7 +115,11 @@ public class CombatRegistry implements AutoCloseable {
   public final void close() {
     requireActive();
     try {
-      onClose();
+      try {
+        if (stopRecording != null) stopRecording.run();
+      } finally {
+        onClose();
+      }
     } finally {
       ships.clear();
       registered.clear();
