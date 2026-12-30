@@ -15,7 +15,7 @@ from legacy_magic import _parse as parse_magic
 
 
 def committed(stream, clocks=None):
-    last, version = -1, None
+    last, last_elapsed, version = -1, 0., None
     while head := stream.read(HEADER.size):
         if len(head) != HEADER.size:
             raise ValueError("Truncated live header")
@@ -57,6 +57,11 @@ def committed(stream, clocks=None):
                         missing = 0
                     lower = clock
                     start = clock if step <= 1 or step == at + 1 else None
+                    if start is None and step > last:
+                        if step - 1 == last:
+                            start = last_elapsed
+                        else:
+                            lower = max(lower, last_elapsed)
                 if kind == 8:
                     prior = clocks.get(step - 1) if clocks else None
                     if ((fields[9] != start if start is not None else fields[9] <= lower)
@@ -77,7 +82,7 @@ def committed(stream, clocks=None):
                         missing -= order
                     orders[kind] = order + 1
                 clock, at = now, step
-        last, version = tick, layout
+        last, last_elapsed, version = tick, elapsed, layout
         yield tick, data, window
 
 

@@ -261,17 +261,28 @@ class Records(unittest.TestCase):
         from view import HEADER as record, WINDOW, TAG, FIELDS as payloads, committed
         clocks = {i: bits(i / 60) for i in range(4)}
 
-        def verify(start, times):
-            # The first two ticks in the window emitted nothing.
+        def verify(start, times, prior=False):
             sprite = payloads[8].pack(0, 0, 150, 150, 0, 0, 0, 0, .05, start, 0xffffffff, 31)
-            body = WINDOW.pack(1, 1, 0, 1, 0, 1, 1) + TAG.pack(3, 3 / 60, 1, 0, 8, len(sprite)) + sprite
+            history = b""
+            if prior:
+                # Keep the window open through the silent second tick.
+                old = payloads[8].pack(0, 0, 150, 150, 0, 0, 0, 0, .5, 0, 0xffffffff, 31)
+                history = TAG.pack(1, 1 / 60, 1, 0, 8, len(old)) + old
+            n = 2 if prior else 1
+            body = WINDOW.pack(1, 1, 0, n, 0, n, n) + history + TAG.pack(3, 3 / 60, 1, 0, 8, len(sprite)) + sprite
             data = record.pack(b"HLV5", record.size + len(body), 3, 3 / 60, 0, 0, 0, 0, 0) + body
-            self.assertEqual(len(list(committed(BytesIO(data), times))), 1)
+            if prior:
+                body = WINDOW.pack(1, 1, 0, 1, 0, 1, 1) + history
+                data = record.pack(b"HLV5", record.size + len(body), 2, 2 / 60, 0, 0, 0, 0, 0) + body + data
+            self.assertEqual(len(list(committed(BytesIO(data), times))), n)
 
         verify(2 / 60, clocks)
         verify(2 / 60, {2: None, 3: clocks[3]})
         with self.assertRaisesRegex(ValueError, "Invalid live sprite start time"):
             verify(.01, clocks)
+        verify(2 / 60, None, prior=True)
+        with self.assertRaisesRegex(ValueError, "Invalid live sprite start time"):
+            verify(.04, None, prior=True)
 
     def test_live_debris(self):
         from view import HEADER as record, WINDOW, check

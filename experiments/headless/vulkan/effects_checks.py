@@ -149,6 +149,42 @@ def sprites(renderer):
     require(middle != blank and data == blank + middle + blank * 3 and "sprites=1 " in log,
             f"Missing or repeated short sprite: {log}")
 
+    # RC10 accumulates binary32 time. The midpoint of ticks 2 and 4 is just
+    # below the stored time of tick 3, the only frame that can show this sprite.
+    def single(value):
+        return struct.unpack("<f", struct.pack("<f", value))[0]
+
+    clock = [0.]
+    for _ in range(4):
+        clock.append(single(clock[-1] + single(1 / 60)))
+
+    def born(now, start):
+        data = FIELDS[8].pack(0, 0, 800, 800, 5, 90, 0, .017, .025, start, 0xffffffff, 1)
+        return TAG.pack(3, now, 101, 0, 8, len(data)) + data
+
+    def timed(tick, events):
+        return view(tick, 3 if events else 0, 0, events, bound=True, version=b"HLV5", step=clock[tick] / tick)
+
+    flash = [born(clock[3], clock[2])]
+    direct = pixels(timed(3, flash))[0]
+    interpolated = pixels(timed(2, []) + timed(4, flash), steps=2)[0]
+    require(direct != blank and interpolated == blank + direct + blank, "Lost sprite at a 60 Hz tick boundary")
+    delayed = [born(clock[3] + .001, clock[2])]
+    require(pixels(timed(2, []) + timed(4, delayed), steps=2)[0] == blank * 3, "Showed a later event early")
+
+    # An earlier, still visible sprite keeps the window open across a silent
+    # tick. Its elapsed time is known from the preceding input.
+    old = [sprite(end=8)]
+    pair = frame(2, old)
+
+    def overlap(start):
+        return table + pair + frame(4, old + [born(3 * step, start)])
+
+    data, log = run(renderer, overlap(2 * step), textured=True, steps=2)
+    require(data == struct.pack("<3I", 1, 1, 1), log)
+    data, log = run(renderer, overlap(.08), textured=True, steps=2, fail=True)
+    require(data == struct.pack("<I", 1) and "Invalid sprite start time" in log, log)
+
     # Only 255 of the 256 newcomers survive at tick 2. Keep the older sprite in the free slot.
     many = [sprite(i, 2 if not i else 3) for i in range(256)]
     data, log = run(renderer, table + frame(0, [sprite(end=8, tick=0)]) + frame(4, many, 1),

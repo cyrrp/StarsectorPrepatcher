@@ -313,6 +313,12 @@ private:
                 if (i) omitted = 0;
                 lower = previous;
                 start = a.tick == w.first || a.tick <= 1 || a.tick == tick + 1 ? previous : -1;
+                // A window can overlap a previously accepted snapshot even
+                // when nothing was emitted on that snapshot's last tick.
+                if (start < 0 && a.tick > lastTick) {
+                    if (a.tick - 1 == lastTick) start = lastElapsed;
+                    else lower = std::max(lower, lastElapsed);
+                }
             }
             if (a.kind == magic) {
                 // All growth curves in a tick start on the same boundary. A silent
@@ -703,6 +709,19 @@ public:
         if (target) {
             const auto& events = target->interval ? *target->interval : target->active;
             auto first = std::partition_point(events.begin(), events.end(), [&](auto& a) { return a.tick <= header.tick; });
+            // RC10 rounds each clock addition to binary32. At a whole tick,
+            // use its recorded clock if the difference fits accumulated
+            // rounding (at most span*t*(1-t) ULPs for a constant step).
+            const auto span = target->header.tick - header.tick;
+            const double offset = span * t;
+            if (target->interval && offset == int(offset)) {
+                const auto tick = header.tick + int(offset);
+                auto event = std::lower_bound(first, events.end(), tick, [](auto& a, int key) { return a.tick < key; });
+                const auto stop = target->header.elapsed;
+                const double ulp = stop - std::nextafter(stop, 0.f);
+                if (event != events.end() && event->tick == tick && std::abs(event->time - time) <= ulp * span * .25)
+                    time = event->time;
+            }
             auto end = std::partition_point(first, events.end(), [&](auto& a) { return a.time <= time; });
             incoming = {first, end};
         }
