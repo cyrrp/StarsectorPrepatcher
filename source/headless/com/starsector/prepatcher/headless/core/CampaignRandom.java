@@ -1,0 +1,221 @@
+package com.starsector.prepatcher.headless.core;
+
+import com.starsector.prepatcher.headless.SimulationRandomStream;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.UUID;
+
+/**
+ * Owner-thread randomness for implicit campaign choices. Each consumer method gets independent
+ * streams for direct draws, construction seeds and shuffles. Explicit Random arguments and the
+ * seeded StarSystemGenerator stream stay in the game. One campaign per disposable process.
+ */
+public class CampaignRandom {
+  private static volatile CampaignRandom current;
+  private final Thread owner = Thread.currentThread();
+  private final long seed;
+  protected final Map<String, SimulationRandomStream> generation = new TreeMap<>();
+  protected Map<String, SimulationRandomStream> reload;
+  protected final Map<String, SimulationRandomStream> simulation = new TreeMap<>();
+  protected Map<String, SimulationRandomStream> active = generation;
+  private boolean inEncounter;
+  private String contact;
+  protected Random tradePicker;
+  private long phaseSeed;
+
+  protected CampaignRandom(long seed) {
+    if (seed <= 0) throw new IllegalStateException("Expected a positive campaign seed");
+    this.seed = seed;
+    phaseSeed = SimulationRandomStream.mix(seed);
+  }
+
+  protected static synchronized void activate(CampaignRandom scope) {
+    if (current != null) throw new IllegalStateException("Campaign already active");
+    current = scope;
+  }
+
+  public static void start(long seed) {
+    activate(new CampaignRandom(seed));
+  }
+
+  public static synchronized void finish() {
+    var scope = owner();
+    if (scope.inEncounter) throw new IllegalStateException("Encounter still active");
+    current = null;
+  }
+
+  public static void enterReload() {
+    var scope = owner();
+    if (scope.active != scope.generation) throw new IllegalStateException("Reload requires generation");
+    enterReload(scope);
+  }
+
+  public static void enterCheckpointReload() {
+    var scope = owner();
+    if (scope.active != scope.simulation || scope.inEncounter || scope.reload != null)
+      throw new IllegalStateException("Expected a single load between campaign ticks");
+    enterReload(scope);
+  }
+
+  private static void enterReload(CampaignRandom scope) {
+    scope.phaseSeed = SimulationRandomStream.mix(scope.seed ^ 0x72656c6f6164L);
+    scope.active = scope.reload = new TreeMap<>();
+  }
+
+  public static void enterSimulation() {
+    var scope = owner();
+    if (scope.active == scope.simulation) throw new IllegalStateException("Already simulating");
+    scope.phaseSeed = SimulationRandomStream.mix(~scope.seed);
+    scope.active = scope.simulation;
+  }
+
+  // The fleet in a synthetic encounter must not depend
+  // on the number of unrelated officers generated in this sector before the test.
+  public static <T> T contact(long seed, java.util.function.Supplier<T> factory) {
+    var scope = owner();
+    if (scope.active != scope.simulation || scope.inEncounter || scope.contact != null)
+      throw new IllegalStateException("Expected a campaign tick before battle");
+    scope.contact = "contact/" + seed + "/";
+    try {
+      return factory.get();
+    } finally {
+      scope.contact = null;
+    }
+  }
+
+  // Keep the campaign suspended for the entire encounter, even during observer callbacks
+  // that pause the battle's own streams. The same simulation streams resume on return.
+  public static void enterEncounter() {
+    var scope = owner();
+    if (scope.active != scope.simulation || scope.inEncounter)
+      throw new IllegalStateException("Expected a running campaign");
+    scope.inEncounter = true;
+  }
+
+  public static void leaveEncounter() {
+    var scope = owner();
+    if (!scope.inEncounter) throw new IllegalStateException("No encounter");
+    scope.inEncounter = false;
+  }
+
+  protected static CampaignRandom owner() {
+    var scope = current;
+    if (scope == null || scope.owner != Thread.currentThread()) throw new IllegalStateException("No campaign owner");
+    return scope;
+  }
+
+  protected static SimulationRandomStream stream(String name) {
+    var scope = owner();
+    if (scope.inEncounter) throw new IllegalStateException("Campaign stream during encounter");
+    if (scope.contact != null) name = scope.contact + name;
+    var result = scope.active.get(name);
+    if (result != null) return result;
+    var created = SimulationRandomStream.named(scope.phaseSeed, name);
+    scope.active.put(name, created);
+    return created;
+  }
+
+  public static boolean active() {
+    var scope = current;
+    return scope != null && scope.owner == Thread.currentThread() && !scope.inEncounter;
+  }
+
+  public static boolean simulating() {
+    var scope = current;
+    return scope != null && scope.owner == Thread.currentThread() && !scope.inEncounter
+        && scope.active == scope.simulation;
+  }
+
+  public static boolean generating() {
+    var scope = current;
+    return scope != null && scope.owner == Thread.currentThread() && !scope.inEncounter
+        && scope.active == scope.generation;
+  }
+
+  public static long generatedIds() {
+    if (!active()) return 0;
+    var ids = owner().active.get("Misc.genUID");
+    // entityId draws two longs, each consuming two next(32) calls.
+    return ids == null ? 0 : ids.calls() / 4;
+  }
+
+  public static long draws(String site) {
+    if (!active()) return 0;
+    var source = owner().active.get(site);
+    return source == null ? 0 : source.calls();
+  }
+
+  public static long draws() {
+    if (!active()) return 0;
+    long total = 0;
+    for (SimulationRandomStream stream : owner().active.values()) total += stream.calls();
+    return total;
+  }
+
+  public static String phase() {
+    var scope = owner();
+    return scope.active == scope.generation ? "generation" : scope.active == scope.reload ? "reload" : "simulation";
+  }
+
+  // One shared library call can serve hundreds of unrelated scripts. Locate its
+  // external consumer without rewriting every caller or resolving descriptor types.
+  protected static final StackWalker CALLERS = StackWalker.getInstance();
+
+  protected boolean wrapper(String type) {
+    // The JVM normally hides lambda adapters. Never put a hidden class address
+    // or a generated forwarding class in a persistent stream key.
+    if (type.indexOf('/') >= 0 || type.contains("$$Lambda$")) return true;
+    if (type.equals(CampaignRandom.class.getName()) || type.equals(getClass().getName())) return true;
+    return switch (type) {
+      case "com.fs.starfarer.api.util.IntervalUtil", "com.fs.starfarer.api.util.WeightedRandomPicker",
+          "com.fs.starfarer.api.util.Misc" ->
+        true;
+      default -> type.startsWith("com.fs.starfarer.api.util.WeightedRandomPicker$");
+    };
+  }
+
+  protected static String consumer(String site) {
+    var scope = owner();
+    return CALLERS.walk(frames -> frames.dropWhile(frame -> scope.wrapper(frame.getClassName())).findFirst()
+        .map(frame -> site + "@" + frame.getClassName() + "." + frame.getMethodName()).orElse(site));
+  }
+
+  public static double libraryDraw(String site) {
+    if (!active()) return Math.random();
+    Random special = current.tradePicker;
+    if (special != null && site.equals("com/fs/starfarer/api/util/WeightedRandomPicker.pick()Ljava/lang/Object;/draw"))
+      return special.nextDouble();
+    return stream(consumer(site)).nextDouble();
+  }
+
+  public static double draw(String site) {
+    return active() ? stream(site).nextDouble() : Math.random();
+  }
+
+  public static long nextSeed(String site) {
+    return stream(site).nextLong();
+  }
+
+  // Misc still advances seedUniquifier before the call, including on the owner thread.
+  public static long gameSeed(long original) {
+    return active() ? nextSeed(consumer("Misc.genRandomSeed")) : original;
+  }
+
+  public static void shuffle(List<?> list, String site) {
+    if (active()) Collections.shuffle(list, stream(site));
+    else Collections.shuffle(list);
+  }
+
+  public static Random direct(Random source, String site) {
+    return source != null && active() ? stream(site) : source;
+  }
+
+
+  public static UUID gameId() {
+    if (!active()) return UUID.randomUUID();
+    return stream("Misc.genUID").entityId();
+  }
+}
