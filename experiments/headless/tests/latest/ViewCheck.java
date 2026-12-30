@@ -3,6 +3,7 @@ package com.starsector.prepatcher.headless.client;
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.starsector.prepatcher.headless.CombatEvent.Debris;
+import com.starsector.prepatcher.headless.CombatEvent.Exhaust;
 import com.starsector.prepatcher.headless.CombatEvent.Magic;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.*;
@@ -98,6 +99,31 @@ public final class ViewCheck {
     var full = read(Files.readAllBytes(path));
     require(full.getInt(52) == 256 && full.getLong(72) == 300 && full.getInt(144) == 44);
     require(full.remaining() == 80 + 72 * 256 && full.getInt(full.limit() - 8) == 299);
+  }
+
+  private static void trails(Path path) throws Exception {
+    var feed = new LatestFrames(1);
+    var live = new ViewPublisher(path, true, java.util.Set.of(), true);
+    int[] count = {1, 0, 1, 306, 307, 1, 1, 1};
+    int[] link = {0, -1, 1, 3, -1, 5, -1, 0};
+    long through = 0;
+    for (int tick = 0; tick < count.length; tick++) {
+      var points = new java.util.ArrayList<CombatFrame.Signal>();
+      for (int i = 1; i <= count[tick]; i++) {
+        var source = new Exhaust.Start(i, -1, 8, 1, 0, 50, 0, "CONSTANT", "GLOW");
+        points.add(new CombatFrame.Signal(i - 1, i, new Exhaust.Point(i, i, 0, 0, 0, 1, source, 0)));
+      }
+      var view = new CombatView(tick, tick / 32f, List.of(), List.of(), List.of());
+      feed.publish(new CombatFrame(view, tick, points));
+      through += points.size();
+      if (tick == 6) continue; // Lose this tick before the sampler reads it.
+      live.publish(feed.poll(), through - points.size(), through);
+      var b = read(Files.readAllBytes(path));
+      require(b.getLong(64) == through);
+      if (link[tick] == -1) require(b.getInt(52) == 0 && b.limit() == 80);
+      else require(b.getInt(52) == 1 && b.getLong(88) == tick && b.getInt(96) == link[tick]
+          && b.getShort(100) == 14 && b.getShort(102) == 60 * count[tick]);
+    }
   }
 
   private static void singles(Path path) throws Exception {
@@ -237,6 +263,7 @@ public final class ViewCheck {
     require(Files.exists(path.resolveSibling("frames.tsv")) && !Files.exists(path.resolveSibling("frames.tsv.part")));
     require(read(Files.readAllBytes(path)).getInt(8) == 2048);
     effects(Files.createDirectory(path.resolveSibling("effects")).resolve("view.hlv"));
+    trails(path);
     singles(path);
     System.out.println("Live snapshots passed atomic replacement, dimensions, mounts, projectiles, beams and delivery");
   }

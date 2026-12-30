@@ -71,8 +71,9 @@ def committed(stream, clocks=None):
                 else:
                     step, now, seed, payload, order, kind = frame
                     times[step] = now
-                    if record is TAG and kind == 13:
-                        if (i + 1 != count or total != count or order or step != tick
+                    if record is TAG and kind in (13, 14):
+                        if (i + 1 != count or total != count or step != tick
+                                or order > (seed if kind == 14 else 0)
                                 or not max(first, last + 1) <= seed <= tick
                                 or len(payload) // HEAD.size > available):
                             raise ValueError("Invalid live trail batch")
@@ -184,11 +185,25 @@ class Trails:
     def __init__(self, index):
         self.index = csv.DictReader(index, delimiter="\t")
         self.sources = {}
+        self.last = -1
+        self.link = 0
+        self.heads = {}
 
-    def begin(self, tick, window):
-        self.first = next((int(r["first"]) for r in self.index if int(r["last"]) == tick), -1)
-        if not window[1] <= self.first <= tick:
-            raise ValueError("Missing or invalid trail sample")
+    def step(self, tick):
+        # Walk even the samples skipped by a live reader. A batch that overflowed
+        # the wire budget is still a predecessor. An actual pause is not.
+        if tick <= self.last:
+            return
+        row = next(self.index, None)
+        if row is None:
+            raise ValueError("Missing trail sample")
+        if self.heads:
+            self.link = self.last + 1
+        self.first, self.last = int(row["first"]), int(row["last"])
+        if self.first < tick or self.first > self.last or self.first - tick != int(row["lostTicks"]):
+            raise ValueError("Invalid trail sample")
+        if self.first != tick:
+            self.link = 0
         self.heads, self.latest = {}, {}
 
     def event(self, row, tick, elapsed):
@@ -211,11 +226,14 @@ class Trails:
             else:
                 del self.sources[emitter]
 
-    def packet(self, tick, elapsed, total, used):
+    def packet(self, tick, elapsed, total, used, data, window):
+        if self.last != tick or self.first < window[1]:
+            raise ValueError("Invalid trail sample boundary")
         size = len(self.heads) * HEAD.size
         if not size or total >= 256 or used + TAG.size + size > 256 * EFFECT.size:
             return b""
-        out = bytearray(TAG.pack(tick, elapsed, self.first, 0, 13, size))
+        old = any(entry[-1] == 13 for entry in tagged(data, window[3]))
+        out = bytearray(TAG.pack(tick, elapsed, self.first, 0 if old else self.link, 13 if old else 14, size))
         for key, fields in self.heads.items():
             *values, flags, at, now = fields
             out += HEAD.pack(*key, *values, flags | (tick - at) << 8, now)
@@ -254,13 +272,13 @@ def check(archive, stream, textures=None, *, trails=False):
     index = archive.with_name("frames.tsv").open(encoding="utf-8") if trails else nullcontext()
     with index as samples, archive.open(encoding="utf-8") as file:
         heads = Trails(samples) if trails else None
-        if heads:
-            heads.begin(wanted, window)
         rows = csv.reader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
         for row in rows:
             tag = row[0]
             if tag == "TICK":
                 tick = int(row[1])
+                if heads and wanted is not None:
+                    heads.step(tick)
                 if window:
                     history.append((tick, elapsed, signals, effect_count))
                 start, orders = elapsed, {}
@@ -308,7 +326,7 @@ def check(archive, stream, textures=None, *, trails=False):
                     total = effect_count - prior
                     if total:
                         payload = b"".join(list(effects)[-total:])
-                    if heads and (packet := heads.packet(tick, elapsed, total, len(payload))):
+                    if heads and (packet := heads.packet(tick, elapsed, total, len(payload), data, window)):
                         payload += packet
                         total += 1
                     extra = WINDOW.pack(bound, window[1], previous, min(total, 256), before, signals, total)
@@ -316,8 +334,6 @@ def check(archive, stream, textures=None, *, trails=False):
                     raise ValueError(f"Different live view at tick {tick}")
                 sent += 1
                 wanted, data, window = next(frames, (None, None, None))
-                if heads and wanted is not None:
-                    heads.begin(wanted, window)
         if wanted is not None or not sent:
             raise ValueError("Missing or incomplete view")
     return sent

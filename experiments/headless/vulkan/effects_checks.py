@@ -247,10 +247,10 @@ def sprites(renderer):
 def trails(renderer):
     # Each packet describes the newest positive sample. Its original event need not be
     # present in the next window, and a missing batch must break the line.
-    def frame(tick, x, *, segment=0, flags=0, before=None):
+    def frame(tick, x, *, segment=0, flags=0, before=None, link=None):
         body = struct.pack("<iifffffIfffffIf", 1, segment, x, 0, 0, 0, 1, 0xffffffff,
                            30, 2, 0, 50, 0, flags, tick / 32)
-        heads = TAG.pack(tick, tick / 32, tick, 0, 13, len(body)) + body
+        heads = TAG.pack(tick, tick / 32, tick, link or 0, 13 if link is None else 14, len(body)) + body
         return view(tick, tick, tick if before is None else before, [heads], bound=True, version=b"HLV5", step=1/32)
 
     def empty(tick, before):
@@ -263,12 +263,24 @@ def trails(renderer):
     blank = run(renderer, empty(0, 0), readback=True)[0]
     require("trailHeads=2 " in log and rgb[:len(blank)*2] == blank*2 and rgb[-len(blank):] != blank,
             "Missing live trail")
+    first = frame(0, -40, link=0)
+    resumed = frame(2, 40, before=1, link=1) + empty(3, 2)
+    for pause in (b"", empty(1, 1)):
+        require(run(renderer, first + pause + resumed, readback=True)[0][-len(blank):] != blank,
+                "A pause between linked heads split the trail")
+    # One signal on tick 1 was counted but the head batch did not fit. The common
+    # window is continuous, while the link points to a batch we did not receive.
+    lost = word(empty(1, 1), 64, 2)
+    require(run(renderer, first + lost + frame(2, 40, link=2) + empty(3, 3))[0] == bytes(16),
+            "Connected a trail across an overflowing sample")
     for data in (frame(0, -40, flags=8) + frame(1, 40) + empty(2, 2),
+                 first + frame(1, 40, link=0) + empty(2, 2),
+                 first + frame(2, 40, link=2) + empty(3, 3),
                  frame(0, -40) + frame(1, 40, segment=1) + empty(2, 2),
                  frame(0, -40) + frame(2, 40, before=1) + empty(3, 2),
                  frame(0, -40) + frame(1, 480) + empty(2, 2)):
         require(run(renderer, data)[0] == bytes(12), "Connected a broken trail")
-    for bad in (frame(0, 0, flags=3), frame(0, 0, flags=0x100), frame(0, float("nan")),
+    for bad in (frame(0, 0, link=1), frame(0, 0, flags=3), frame(0, 0, flags=0x100), frame(0, float("nan")),
                 word(frame(0, 0), 88, 1), word(frame(0, 0), 104, 0)):
         require(not run(renderer, bad, fail=True)[0], "Malformed exhaust sample produced a frame")
     print("PASS HLV5 trail pixels, discontinuities, missing batches, timestamps and bounds")

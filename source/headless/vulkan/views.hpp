@@ -306,9 +306,10 @@ private:
 
     std::optional<Exhaust> exhaust;
     uint64_t trailHeads = 0;
+    uint32_t previousHeads = 0;
 
-    // Tag 13 belongs only to the new batch. Its seed is that batch's first tick,
-    // even when other effects replay an earlier, overlapping window.
+    // The effect replay window can hide a missing batch. Tag 14 links nonempty
+    // batches via their end tick + 1. Old tag 13 has no such information.
     void heads(const Effect& e, Window w, std::span<const char> records,
                std::array<float,8> times, uint64_t signalsLeft) {
         struct Head {
@@ -320,7 +321,7 @@ private:
             float time;
         };
         static_assert(sizeof(Head) == 60);
-        if (e.tick != header.tick || e.ordinal || e.seed < uint64_t(w.first) ||
+        if (e.tick != header.tick || (e.kind == 13 ? e.ordinal != 0 : e.ordinal > e.seed) || e.seed < uint64_t(w.first) ||
             e.seed > uint64_t(e.tick) || int64_t(e.seed) <= lastTick || w.total != w.count)
             throw std::runtime_error("Invalid exhaust batch");
 
@@ -329,7 +330,9 @@ private:
 
         trailHeads += records.size()/sizeof(Head);
         if (!exhaust) exhaust.emplace();
-        exhaust->begin(header.elapsed, int64_t(e.seed) > int64_t(lastTick)+1);
+        bool gap = e.kind == 14 ? !e.ordinal || e.ordinal != previousHeads : e.seed != previousHeads;
+        exhaust->begin(header.elapsed, gap);
+        previousHeads = uint32_t(e.tick) + 1;
         std::map<int32_t,Head> seen;
         while (!records.empty()) {
             Head h;
@@ -414,7 +417,7 @@ private:
                 a.tick < tick || (a.tick == tick ? a.time != previous : a.tick && a.time == previous))
                 throw std::runtime_error("Invalid live effect order");
             times[header.tick - a.tick] = a.time;
-            if (version == '5' && a.kind == 13) {
+            if (version == '5' && (a.kind == 13 || a.kind == 14)) {
                 if (i+1 != w.count || !tail.empty() || i-repeated >= fresh)
                     throw std::runtime_error("Invalid exhaust batch");
                 heads(a, w, record.subspan(sizeof(EventHeader)), times, fresh - (i-repeated));
@@ -470,7 +473,9 @@ private:
         if (cursor != retained || (gap < 0 && (!repeated || repeated > signals - w.before)) ||
             w.total - repeated > fresh)
             throw std::runtime_error("Invalid live replay counts");
-        if (exhaust && !hasHeads) exhaust->begin(header.elapsed, gap > 0);
+        // A newly received snapshot without heads can mean a pause. The link on
+        // the next sample tells us whether an intervening point batch was lost.
+        if (exhaust && !hasHeads) exhaust->begin(header.elapsed, false);
         other += fresh - (w.total - repeated);
         signals = w.through;
         dropped += w.total - w.count;

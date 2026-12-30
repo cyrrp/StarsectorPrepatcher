@@ -36,15 +36,16 @@ final class ViewPublisher {
 
   // One self-contained TLV for the current batch. Never add it to Replay or evict another event.
   private static final class Heads {
-    private static final int TAG = 13, SIZE = 60;
+    private static final int TAG = 14, SIZE = 60;
     private static final int CAP = (MAX_EFFECTS * EFFECT - 24) / SIZE;
     // At most 306 heads fit. No boxed map entries or allocations per exhaust point.
     final int[] index = new int[512], flags = new int[CAP];
     final float[] times = new float[CAP];
     final Exhaust.Point[] points = new Exhaust.Point[CAP];
-    int count;
+    int count, previous;
 
-    void clear() {
+    void begin(long lostTicks) {
+      if (lostTicks != 0) previous = 0;
       java.util.Arrays.fill(index, 0);
       count = 0;
     }
@@ -69,8 +70,12 @@ final class ViewPublisher {
 
     void append(ByteBuffer b, int from, int first, int tick, float time, long total) {
       int n = count;
-      if (n == 0 || total >= MAX_EFFECTS || n > (MAX_EFFECTS * EFFECT - (b.position() - from) - 24) / SIZE) return;
-      b.putInt(tick).putFloat(time).putLong(first).putInt(0).putShort((short) TAG).putShort((short) (SIZE * n));
+      if (n == 0) return;
+      // Link nonempty batches, including one that did not fit. Pauses leave the link alone.
+      int link = previous;
+      previous = tick + 1;
+      if (total >= MAX_EFFECTS || n > (MAX_EFFECTS * EFFECT - (b.position() - from) - 24) / SIZE) return;
+      b.putInt(tick).putFloat(time).putLong(first).putInt(link).putShort((short) TAG).putShort((short) (SIZE * n));
       for (int j = 0; j < n; j++) {
         var p = points[j];
         var s = p.start();
@@ -188,7 +193,7 @@ final class ViewPublisher {
       throw new IOException("Oversized live snapshot at " + view.tick());
     long total = 0;
     if (batch != null) {
-      if (heads != null) heads.clear();
+      if (heads != null) heads.begin(batch.lostTicks());
       for (var item : batch.frames()) for (var signal : item.events()) {
         if (visible(signal.payload())) total++;
         else if (heads != null && signal.payload() instanceof Exhaust e)
