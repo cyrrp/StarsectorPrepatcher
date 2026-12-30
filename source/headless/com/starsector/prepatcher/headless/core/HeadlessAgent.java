@@ -10,16 +10,28 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static Rc10RandomCalls calls;
   private static volatile IllegalStateException failure;
-  private final boolean inputs;
+  private final Transform transform;
 
-  private HeadlessAgent(boolean inputs) {
-    this.inputs = inputs;
+  /** Receives the current class in the agent chain. Return null to leave it untouched. */
+  @FunctionalInterface
+  public interface Transform {
+    byte[] apply(ClassLoader loader, String name, byte[] input);
   }
 
-  public static synchronized void premain(String arguments, Instrumentation inst) {
+  private HeadlessAgent(Transform transform) {
+    this.transform = transform;
+  }
+
+  public static void premain(String arguments, Instrumentation inst) {
+    install(arguments, inst, null);
+  }
+
+  /** The full agent can install compatibility rules after the core and before Prepatcher. */
+  public static synchronized void install(String arguments, Instrumentation inst, Transform compatibility) {
     if (arguments != null || instrumentation != null) throw new IllegalStateException("Expected one headless agent");
     instrumentation = inst;
-    inst.addTransformer(new HeadlessAgent(false));
+    inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
+    if (compatibility != null) inst.addTransformer(new HeadlessAgent(compatibility));
   }
 
   private static synchronized void start() {
@@ -28,7 +40,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
     calls = new Rc10RandomCalls();
     instrumentation.addTransformer(calls);
     // See the current class after Prepatcher. No class in LWJGL itself is replaced.
-    instrumentation.addTransformer(new HeadlessAgent(true), true);
+    instrumentation.addTransformer(new HeadlessAgent((loader, name, input) -> InputQueries.apply(loader, name, input, null)),
+        true);
   }
 
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */
@@ -47,20 +60,23 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (calls != null) calls.check();
   }
 
+  private static byte[] core(ClassLoader loader, String name, byte[] input) {
+    if (name == null) return null;
+    return switch (name) {
+      case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input);
+      case ShipRegistration.TARGET -> ShipRegistration.apply(input);
+      default -> {
+        byte[] ordered = CombatOrder.apply(name, input);
+        yield ordered != null ? ordered : StartupDevice.apply(name, input);
+      }
+    };
+  }
+
   @Override
   public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
     if (loader == null) return null;
     try {
-      if (inputs) return InputQueries.apply(loader, name, input, null);
-      if (name == null) return null;
-      return switch (name) {
-        case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input);
-        case ShipRegistration.TARGET -> ShipRegistration.apply(input);
-        default -> {
-          byte[] ordered = CombatOrder.apply(name, input);
-          yield ordered != null ? ordered : StartupDevice.apply(name, input);
-        }
-      };
+      return transform.apply(loader, name, input);
     } catch (RuntimeException | LinkageError error) {
       if (failure == null) failure = new IllegalStateException("Headless transformation failed for " + name, error);
       return null;

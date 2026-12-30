@@ -25,7 +25,9 @@ trap 'rm -rf -- "$tmp"' EXIT
     -d "$tmp/classes" "${sources[@]}"
 manifest=()
 if [[ "${3:-all}" != client ]]; then
-    printf 'Premain-Class: com.starsector.prepatcher.headless.core.HeadlessAgent\nCan-Retransform-Classes: true\n' > "$tmp/agent.mf"
+    agent=compat.ModAgent
+    if [[ "${3:-all}" == core ]]; then agent=core.HeadlessAgent; fi
+    printf 'Premain-Class: com.starsector.prepatcher.headless.%s\nCan-Retransform-Classes: true\n' "$agent" > "$tmp/agent.mf"
     manifest=(--manifest "$tmp/agent.mf")
 fi
 "$jdk/jar" --create --file "$tmp/session.jar" --date=2026-01-01T00:00:00Z "${manifest[@]}" -C "$tmp/classes" .

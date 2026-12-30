@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.LazyFontBuffers;
 import com.starsector.prepatcher.headless.core.StartupDevice;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.lang.classfile.*;
@@ -33,8 +34,6 @@ public final class BootGraphics implements ClassFileTransformer {
   static final String TEXTURES = "org/boxutil/manager/TextureManager";
   static final String TERRAIN = "data/scripts/combat/hydrofoil/CombatRenderingScript";
   static final String ROCKS = "data/scripts/combat/hydrofoil/rendering/terrain/RockBand";
-  static final String TEXT = "org/lazywizard/lazylib/ui/LazyFont$DrawableString";
-  static final String CLEANUP = "org/lazywizard/lazylib/ui/LazyFont$MemoryHandler";
   private static final String INIT = "init(Lcom/fs/starfarer/api/combat/CombatEngineAPI;)V";
   private static final ClassDesc HERE = ClassDesc.of("BootGraphics");
   private static final ClassDesc STORE = CpuTextureStore.class.describeConstable().orElseThrow();
@@ -89,14 +88,12 @@ public final class BootGraphics implements ClassFileTransformer {
       case HSI -> edit(input, 1, Set.of("createShaderProgram(Ljava/lang/String;Ljava/lang/String;)I"));
       case CAMERA -> edit(input, 1, Set.of("<init>()V"));
       case CLOCK -> edit(input, 1, Set.of("<init>(Z)V"));
-      case TEXT -> edit(input, 2,
-          Set.of("<init>(Lorg/lazywizard/lazylib/ui/LazyFont;Ljava/lang/String;FFFLjava/awt/Color;)V", "dispose()V"));
-      case CLEANUP -> edit(input, 1, Set.of("checkClean()V"));
       case CpuTextureHydro.LOGIC -> edit(input, 2, Set.of(INIT));
       case ROCKS, CpuTextureHydro.DISTANT -> edit(input, 2, Set.of("<clinit>()V"));
       case TERRAIN ->
         edit(input, 4, Set.of("<clinit>()V", "<init>(Ldata/scripts/combat/hydrofoil/CombatLogicScript;)V"));
-      default -> name.startsWith(WRAPPER + "$") && Boolean.getBoolean("noStubs") ? boxFlags(input, false) : null;
+      default -> name.startsWith(WRAPPER + "$") && Boolean.getBoolean("noStubs") ? boxFlags(input, false)
+          : LazyFontBuffers.apply(name, input);
     };
   }
 
@@ -193,13 +190,6 @@ public final class BootGraphics implements ClassFileTransformer {
     return ins instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESPECIAL
         && i.owner().asInternalName().equals(owner) && i.name().equalsString("<init>")
         && i.type().equalsString(descriptor);
-  }
-
-  // LazyFont keeps this id private and logs it on construction and disposal.
-  // No VBO storage is needed for string layout. Actual draw calls stay observable.
-  private static int textId;
-  public static synchronized int newTextId() {
-    return ++textId;
   }
 
   // BoxUtil tests both slots and loads a source for each nonzero id.
@@ -314,14 +304,6 @@ public final class BootGraphics implements ClassFileTransformer {
         }
         case "isCloseRequested()Z", "isFullscreen()Z" -> c.iconst_0();
         case "setVSyncEnabled(Z)V" -> c.pop();
-        default -> {
-          return false;
-        }
-      }
-    } else if (owner.equals("org/lwjgl/opengl/GL15") && (name.equals(TEXT) || name.equals(CLEANUP))) {
-      switch (method) {
-        case "glGenBuffers()I" -> c.invokestatic(HERE, "newTextId", type);
-        case "glDeleteBuffers(I)V" -> c.pop();
         default -> {
           return false;
         }

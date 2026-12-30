@@ -21,7 +21,9 @@ elif [[ "$run" == embedded ]]; then
     stubs=false
     host=Embedded
     agents=(-javaagent:StarsectorPrepatcherHeadless.jar)
-    JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar core
+    library=core
+    if [[ $(wc -l < ../order.txt) -gt 1 ]]; then library=all; fi
+    JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$library"
     /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/Embedded.java /lab/StateTrace.java
 else
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar

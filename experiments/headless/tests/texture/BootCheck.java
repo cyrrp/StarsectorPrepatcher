@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.LazyFontBuffers;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
@@ -180,6 +181,13 @@ public final class BootCheck extends ClassLoader {
   private Class<?> fontClass(String name, String... removed) throws Exception {
     byte[] raw = read(name);
     byte[] out = BootGraphics.apply(name, raw);
+    if (!Arrays.equals(out, LazyFontBuffers.apply(name, raw))) throw new AssertionError("CLI and library differ");
+    try {
+      LazyFontBuffers.apply(name, out);
+      throw new AssertionError("Missing GL15 call accepted");
+    } catch (IllegalStateException expectedFailure) {
+      if (!expectedFailure.getMessage().contains("buffer ID")) throw expectedFailure;
+    }
     var expected = glCalls(raw);
     for (var call : removed) if (!expected.remove(call)) throw new AssertionError(call);
     if (!expected.equals(glCalls(out))) throw new AssertionError("Unexpected font rendering changes");
@@ -188,8 +196,10 @@ public final class BootCheck extends ClassLoader {
 
   private static void font() throws Exception {
     var loader = new BootCheck();
-    var handler = loader.fontClass(BootGraphics.CLEANUP, "checkClean glDeleteBuffers(I)V");
-    var type = loader.fontClass(BootGraphics.TEXT, "<init> glGenBuffers()I", "dispose glDeleteBuffers(I)V");
+    String font = "org/lazywizard/lazylib/ui/LazyFont";
+    if (LazyFontBuffers.apply(font, read(font)) != null) throw new AssertionError("Unrelated font class");
+    var handler = loader.fontClass(font + "$MemoryHandler", "checkClean glDeleteBuffers(I)V");
+    var type = loader.fontClass(font + "$DrawableString", "<init> glGenBuffers()I", "dispose glDeleteBuffers(I)V");
     var create = type.getConstructors()[0];
     var id = type.getDeclaredField("bufferId");
     var queue = handler.getDeclaredField("toClean");

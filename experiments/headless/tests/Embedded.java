@@ -27,7 +27,7 @@ public final class Embedded {
 
   public static void main(String[] args) {
     try {
-      HeadlessAgent.loadCombat(List.of("starsector_prepatcher"));
+      HeadlessAgent.loadCombat(Files.readAllLines(Path.of("../order.txt")));
       var root = Path.of("..");
       run(42, root);
       run(99, Files.createDirectory(root.resolve("battle-2")));

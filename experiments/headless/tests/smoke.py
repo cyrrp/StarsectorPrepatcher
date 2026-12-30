@@ -18,11 +18,11 @@ from run import main as simulate
 from stage import prepare, sandbox, verify_devices
 
 
-def embedded(game, out):
+def embedded(game, out, extra=()):
     """Boot the core without the diagnostic agent, its Java sources or replacements for LWJGL."""
     out.mkdir()
     with tempfile.TemporaryDirectory(dir=out) as folder:
-        work, mounts, _, _ = prepare(game, Path(folder), "core", no_stubs=True)
+        work, mounts, _, _ = prepare(game, Path(folder), "core", extra=extra, no_stubs=True)
         mounts = [(source, dest) for source, dest in mounts if dest != "/lab/src"]
         mounts.extend([(ROOT / "tests/Embedded.java", "/lab/Embedded.java"),
                        (ROOT / "src/StateTrace.java", "/lab/StateTrace.java")])
@@ -42,7 +42,7 @@ def embedded(game, out):
             shutil.copyfile(trace, dest)
     require(filecmp.cmp(out / "state.tsv", out / "battle-3/state.tsv", shallow=False), "Embedded repeat differs")
     require(not filecmp.cmp(out / "state.tsv", out / "battle-2/state.tsv", shallow=False), "Embedded seed ignored")
-    print("Embedded core passed", flush=True)
+    print("Embedded combat passed", flush=True)
 
 
 def smoke(game, out):
@@ -167,8 +167,11 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, help="new directory outside the game")
-    cli.add_argument("--embedded-only", action="store_true", help="only run the standalone core JAR")
+    cli.add_argument("--embedded-only", action="store_true", help="only run the standalone agent")
+    cli.add_argument("--with-mod", action="append", default=[], metavar="ID", help="extra mod for the embedded agent")
     args = cli.parse_args()
+    if args.with_mod and not args.embedded_only:
+        cli.error("--with-mod requires --embedded-only")
     base = args.game.expanduser().resolve(strict=True)
     if args.out:
         dest = args.out.expanduser().resolve()
@@ -179,6 +182,6 @@ if __name__ == "__main__":
         folder.mkdir(exist_ok=True)
         dest = Path(tempfile.mkdtemp(prefix="smoke-", dir=folder))
     if args.embedded_only:
-        embedded(base, dest / "embedded")
+        embedded(base, dest / "embedded", args.with_mod)
     else:
         smoke(base, dest)

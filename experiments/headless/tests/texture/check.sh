@@ -27,7 +27,7 @@ bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv --
     --ro-bind "$game/starsector-core/graphics/ships/astral/astral.png" /astral.png \
     --ro-bind "$pp/agent/StarsectorPrepatcherAgent.jar" /pp.jar --ro-bind "$pp/prepatcher.properties" /pp.properties \
     --ro-bind "$lab/src" /src --ro-bind "$lab/tests/texture" /tests --ro-bind "$lab/tests/images/C.java" /C.java \
-    --ro-bind "$session/core" /core \
+    --ro-bind "$session/core" /core --ro-bind "$session/compat/LazyFontBuffers.java" /LazyFontBuffers.java \
     --bind "$out" /output \
     --setenv LANG C.UTF-8 --chdir /output /bin/bash -euo pipefail <<'CHECK'
 /jdk/bin/javac -proc:none -d classes /core/{CpuTextureLoader,CpuTextureStore,RasterStatistics}.java
@@ -36,7 +36,7 @@ cp="core:classes:/libgame/fs.common_obf.jar:/libgame/log4j-1.2.9.jar"
 for main in PrepareCore CoreTextureCheck; do
     /jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "$cp" "$main"
 done
-/jdk/bin/javac -proc:none -cp classes -d classes /core/{StartupDevice,TextureExport,ImageDecodeQueue}.java /src/{RunPhase,Counts}.java
+/jdk/bin/javac -proc:none -cp classes -d classes /core/{StartupDevice,TextureExport,ImageDecodeQueue}.java /LazyFontBuffers.java /src/{RunPhase,Counts}.java
 /jdk/bin/javac --release 17 -proc:none -cp classes -d stubs /src/stubs/opengl/GL11.java
 /jdk/bin/javac --release 17 -proc:none -d caps /src/stubs/opengl/ContextCapabilities.java
 /jdk/bin/javac -proc:none -cp "classes:stubs:/libgame/*" -d classes /src/{CpuTexture*,DirectImages,ImagePrefetch,LoadTiming,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,StubSymbols}.java /tests/*.java
