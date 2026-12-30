@@ -38,7 +38,13 @@ public final class GameResources {
     mods.sort(Comparator
         .comparing(m -> m.getSortString() == null || m.getSortString().isEmpty() ? m.getName() : m.getSortString()));
     List<String> ids = mods.stream().map(m -> m.getId()).toList();
-    if (!ids.equals(expectedOrder)) throw new IllegalStateException("Mod IDs/order differ from the expected profile");
+    if (!ids.equals(expectedOrder)) {
+      int i = 0;
+      while (i < ids.size() && i < expectedOrder.size() && ids.get(i).equals(expectedOrder.get(i))) i++;
+      throw new IllegalStateException("Mod IDs/order differ at " + i + ", expected "
+          + (i < expectedOrder.size() ? expectedOrder.get(i) : "<end>") + ", got "
+          + (i < ids.size() ? ids.get(i) : "<end>"));
+    }
     StarfarerSettings.class.getMethod("ÓO0000", boolean.class).invoke(null,
         mods.stream().anyMatch(m -> m.isTotalConversion()));
     @SuppressWarnings("unchecked") // RC10's mutable list of JAR paths, returned through reflection.

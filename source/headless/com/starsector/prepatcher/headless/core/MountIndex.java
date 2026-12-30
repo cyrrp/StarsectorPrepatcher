@@ -6,7 +6,7 @@ import java.util.*;
 import java.nio.file.*;
 
 /**
- * Linux RC10 read-only mounts only. Keep the existing root order, classpath,
+ * RC10 read-only mounts only. Keep the existing root order, classpath,
  * cwd, filtering, single/merged reads and returned stream types. Only a
  * single directory lookup is accelerated. Index names, never file contents.
  */
@@ -45,15 +45,15 @@ public final class MountIndex {
   }
   static Map<String, String> scan(Path dir, boolean core) {
     var result = new HashMap<String, String>();
-    // Files.find exposes the attributes from traversal. A symlinked directory has unvisited
+    // Files.find does not follow directory links. A symlink or a Windows junction has unvisited
     // children, so that root cannot prove absence and keeps RC10's ordinary lookups.
     boolean[] incomplete = {false};
     try (var names = Files.find(dir, Integer.MAX_VALUE, (path, attrs) -> {
-      if (attrs.isSymbolicLink() && Files.isDirectory(path)) incomplete[0] = true;
+      if ((attrs.isSymbolicLink() || attrs.isOther()) && Files.isDirectory(path)) incomplete[0] = true;
       return true;
     })) {
       names.forEach(p -> {
-        String relative = dir.relativize(p).toString();
+        String relative = dir.relativize(p).toString().replace(File.separatorChar, '/');
         if (relative.isEmpty()) return;
         if (core
             && !(relative.startsWith("graphics/") || relative.startsWith("sounds/") || relative.startsWith("data/")))
@@ -124,7 +124,8 @@ public final class MountIndex {
       if (hi > lo && key.charAt(hi - 1) == '.') hi--;
       if (hi > lo && key.charAt(hi - 1) == '/') hi--;
       key = key.substring(lo, hi);
-      if (key.startsWith("./") || key.contains("//") || key.contains("/./")) key = Path.of(key).normalize().toString();
+      if (key.startsWith("./") || key.contains("//") || key.contains("/./"))
+        key = Path.of(key).normalize().toString().replace(File.separatorChar, '/');
       lastKey = key.toLowerCase(Locale.ROOT);
       if (!CONTROL) lastOwner = owners.get(lastKey);
       lastInput = name;
@@ -158,7 +159,7 @@ public final class MountIndex {
       if (!Files.isDirectory(root)) return path;
       base = root.toString();
     }
-    String rel = root.relativize(abs).toString();
+    String rel = root.relativize(abs).toString().replace(File.separatorChar, '/');
     String actual = find(base, rel);
     if (actual == null || rel.equals(actual)) return path;
     return path.endsWith(rel) ? path.substring(0, path.length() - rel.length()) + actual : base + "/" + actual;

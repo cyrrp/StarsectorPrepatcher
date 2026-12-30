@@ -1,0 +1,150 @@
+#pragma once
+#include <windowsx.h>
+
+// WSI and input run on the same thread. Keep the HWND alive until Vulkan releases the surface.
+struct PlatformWindow {
+    static constexpr auto extension = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+    struct Closed {};
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    ATOM klass{};
+    HWND id{};
+    VkSurfaceKHR surface{};
+    VkExtent2D extent{};
+    bool dirty = true, closed{};
+    PilotInput* controls{};
+    int wheel{};
+    std::exception_ptr failure;
+
+    ~PlatformWindow() {
+        if (id) DestroyWindow(id);
+        if (klass) UnregisterClassW(L"PrepatcherScene", instance);
+    }
+
+    void open(PilotInput* controller = nullptr) {
+        controls = controller;
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = dispatch;
+        wc.hInstance = instance;
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        wc.lpszClassName = L"PrepatcherScene";
+        klass = RegisterClassW(&wc);
+        RECT r{0,0,width,height};
+        if (!klass || !AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE))
+            throw std::runtime_error("Cannot initialize Win32 window");
+        id = CreateWindowExW(0, wc.lpszClassName, controls ? L"Prepatcher | Flight" : L"scene-vk",
+            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right-r.left, r.bottom-r.top,
+            nullptr, nullptr, instance, this);
+        if (!id) throw std::runtime_error("Cannot create Win32 window");
+        ShowWindow(id, SW_SHOW);
+        events();
+    }
+
+    void attach(VkInstance api) {
+        VkWin32SurfaceCreateInfoKHR info{.sType=VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,
+            .hinstance=instance, .hwnd=id};
+        ::check(vkCreateWin32SurfaceKHR(api, &info, nullptr, &surface));
+    }
+
+    void events() {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) closed = true;
+            if (closed) break;
+            DispatchMessageW(&msg);
+        }
+        if (failure) std::rethrow_exception(failure);
+        if (closed) throw Closed{};
+    }
+
+    void wait(int ms) {
+        if (MsgWaitForMultipleObjectsEx(0, nullptr, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
+            throw std::runtime_error("Cannot wait for Win32 events");
+        events();
+    }
+
+private:
+    static LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+        if (msg == WM_NCCREATE)
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, LONG_PTR(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams));
+        auto* self = reinterpret_cast<PlatformWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (self) try {
+            if (msg == WM_CLOSE || msg == WM_DESTROY) {
+                self->closed = true;
+                return 0;
+            }
+            if (msg == WM_SIZE) {
+                self->dirty = true;
+                if (self->controls) self->controls->resize(LOWORD(l), HIWORD(l));
+            }
+            if (self->controls) self->input(hwnd, msg, w, l);
+        } catch (...) {
+            self->failure = std::current_exception(); // Never unwind through user32.
+        }
+        return DefWindowProcW(hwnd, msg, w, l);
+    }
+
+    // Set 1 make codes for ordinary physical keys coincide with evdev. Extended keys
+    // need separate codes, or e.g. right Alt can masquerade as a normal key.
+    static int key(unsigned scan) {
+        if (scan > 0 && scan <= 88) return int(scan)+8;
+        switch (scan) {
+            case 0x11c: return 104; case 0x11d: return 105; case 0x135: return 106;
+            case 0x137: return 107; case 0x138: return 108;
+            case 0x147: return 110; case 0x148: return 111; case 0x149: return 112;
+            case 0x14b: return 113; case 0x14d: return 114;
+            case 0x14f: return 115; case 0x150: return 116; case 0x151: return 117;
+            case 0x152: return 118; case 0x153: return 119;
+            default: return 0;
+        }
+    }
+
+    void input(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+        using P = PilotInput;
+        if (msg == WM_KILLFOCUS) {
+            controls->blur();
+            wheel = 0;
+            if (GetCapture() == hwnd) ReleaseCapture();
+        } else if (msg == WM_SETFOCUS) {
+            for (unsigned scan=1; scan<=88; ++scan) {
+                UINT vk = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX);
+                if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan));
+            }
+        } else if (msg == WM_CAPTURECHANGED && reinterpret_cast<HWND>(l)) {
+            controls->blur();
+        } else if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+            bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            int k = key(HIWORD(l)&511);
+            if (!k || (press && (l & (1L<<30)))) return; // Windows marks repeats explicitly.
+            POINT p{};
+            GetCursorPos(&p);
+            ScreenToClient(hwnd,&p);
+            controls->event({press ? P::keyDown : P::keyUp, k, p.x, p.y, modifiers(), 0});
+        } else if (msg >= WM_MOUSEMOVE && msg <= WM_MOUSEWHEEL) {
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            auto send = [&](int type, int code) { controls->event({type,code,p.x,p.y,modifiers(),0}); };
+            if (msg == WM_MOUSEMOVE) send(P::motion, 0);
+            else if (msg == WM_MOUSEWHEEL) {
+                ScreenToClient(hwnd, &p);
+                wheel += GET_WHEEL_DELTA_WPARAM(w);
+                while (std::abs(wheel) >= WHEEL_DELTA) {
+                    int button = wheel > 0 ? 4 : 5;
+                    send(P::buttonDown, button);
+                    send(P::buttonUp, button);
+                    wheel += wheel > 0 ? -WHEEL_DELTA : WHEEL_DELTA;
+                }
+            } else {
+                int button = msg <= WM_LBUTTONDBLCLK ? 1 : msg <= WM_RBUTTONDBLCLK ? 3 : 2;
+                bool press = msg == WM_LBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_RBUTTONDOWN;
+                if (press) SetCapture(hwnd);
+                send(press ? P::buttonDown : P::buttonUp, button);
+                if (!press && !(w & (MK_LBUTTON|MK_MBUTTON|MK_RBUTTON)) && GetCapture() == hwnd)
+                    ReleaseCapture();
+            }
+        }
+    }
+
+    static int modifiers() {
+        return (GetKeyState(VK_SHIFT)<0) | ((GetKeyState(VK_CONTROL)<0)<<2) | ((GetKeyState(VK_MENU)<0)<<3)
+            | ((GetKeyState(VK_LBUTTON)<0)<<8) | ((GetKeyState(VK_MBUTTON)<0)<<9) | ((GetKeyState(VK_RBUTTON)<0)<<10);
+    }
+};

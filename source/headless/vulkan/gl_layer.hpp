@@ -1,5 +1,6 @@
 #pragma once
 #include "gl_wire.hpp"
+#include "gl_overlay.hpp"
 #include <vulkan/vulkan.h>
 #include <algorithm>
 #include <utility>
@@ -7,25 +8,11 @@
 #include <string>
 #include <vector>
 namespace glbridge {
-inline void checkVk(VkResult r) {
-    if (r!=VK_SUCCESS) throw std::runtime_error("GL layer VkResult="+std::to_string(r));
-}
-
 // One slot, reused after Scene's previous submission fence. No GL dependency in this process.
-class Layer {
+class Layer : public Overlay {
     Channel peer;
     Device id{};
-    VkDevice dev{};
-    VkImage image{};
-    VkImageView view{};
-    VkDeviceMemory memory{};
-    VkSampler sampler{};
     VkSemaphore ready{},painted{};
-    VkDescriptorSetLayout desc{};
-    VkDescriptorPool descriptors{};
-    VkDescriptorSet set{};
-    VkPipelineLayout layout{};
-    VkPipeline pipeline{};
     std::span<const std::byte> packet;
     uint32_t family{};
     uint64_t seq{};
@@ -88,40 +75,6 @@ class Layer {
         require(peer.send(offer,{},&h) && peer.receive(ack,5000)==0 && !ack.sequence && !ack.mask,
                 "GL image import not acknowledged");
     }
-public:
-    VkShaderModule vert{}, frag{};
-    // Inherit Scene's viewport, triangle topology and render target, but use an independent sampler.
-    void graphics(VkGraphicsPipelineCreateInfo info) {
-        VkSamplerCreateInfo sci{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        checkVk(vkCreateSampler(dev,&sci,nullptr,&sampler));
-        auto type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        VkDescriptorSetLayoutBinding binding{0,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
-        VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,nullptr,0,1,&binding};
-        checkVk(vkCreateDescriptorSetLayout(dev,&di,nullptr,&desc));
-        VkDescriptorPoolSize ps{type,1};
-        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,nullptr,0,1,1,&ps};
-        checkVk(vkCreateDescriptorPool(dev,&pc,nullptr,&descriptors));
-        VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,descriptors,1,&desc};
-        checkVk(vkAllocateDescriptorSets(dev,&alloc,&set));
-        VkDescriptorImageInfo im{sampler,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,0,0,1,type,&im,nullptr,nullptr};
-        vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
-        VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,1,&desc,0,nullptr};
-        checkVk(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
-        VkPipelineShaderStageCreateInfo ss[]={
-            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vert,"main",nullptr},
-            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,frag,"main",nullptr}};
-        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        VkPipelineColorBlendAttachmentState blend{.colorWriteMask=15};
-        VkPipelineColorBlendStateCreateInfo bs{.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-            .attachmentCount=1, .pAttachments=&blend};
-        info.stageCount=2;
-        info.pStages=ss;
-        info.pVertexInputState=&vi;
-        info.pColorBlendState=&bs;
-        info.layout=layout;
-        checkVk(vkCreateGraphicsPipelines(dev,VK_NULL_HANDLE,1,&info,nullptr,&pipeline));
-    }
 private:
     // The widget must see the actual RGB below it. Send this frame, including scene primitives,
     // before inviting the legacy callback. No wait on untrusted future GPU work here.
@@ -182,6 +135,7 @@ public:
         return active() && loaded;
     }
     uint64_t reply() const { return mask; }
+    std::span<const std::byte> response() const { return {}; }
     // Borrow one optional packet through Scene::draw only. Caller owns the contents.
     void frame(std::span<const std::byte> bytes) {
         require(bytes.size()<=maxBytes, "oversized GL layer packet");
@@ -205,6 +159,10 @@ public:
         VkImageFormatProperties2 xp{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,&xe};
         return vkGetPhysicalDeviceImageFormatProperties2(gpu,&qi,&xp)==VK_SUCCESS &&
                (xe.externalMemoryProperties.externalMemoryFeatures&VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT);
+    }
+    template<class Scene>
+    void open(Scene& scene,uint32_t queueFamily,VkExtent2D size) {
+        open(scene.gpu,scene.device,queueFamily,scene.outputFormat,size);
     }
     void open(VkPhysicalDevice gpu, VkDevice device, uint32_t queueFamily, VkFormat target, VkExtent2D size) {
         dev=device;
@@ -236,14 +194,7 @@ public:
             .image=image, .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                              0,0,nullptr,0,nullptr,1,&acquire);
-        auto color=*rendering.pColorAttachments;
-        color.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        rendering.pColorAttachments=&color;
-        vkCmdBeginRendering(cmd,&rendering);
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
-        vkCmdDraw(cmd,3,1,0,0);
-        vkCmdEndRendering(cmd);
+        compose(cmd,rendering);
     }
     void sync(VkSubmitInfo& s) {
         // Preserve the XCB image-availability wait, if present.
@@ -256,14 +207,8 @@ public:
     void close() {
         peer.close();
         if (!dev) return;
-        vkDestroyPipeline(dev,pipeline,nullptr);
-        vkDestroyShaderModule(dev,vert,nullptr); vkDestroyShaderModule(dev,frag,nullptr);
-        vkDestroyPipelineLayout(dev,layout,nullptr);
-        vkDestroyDescriptorPool(dev,descriptors,nullptr); vkDestroyDescriptorSetLayout(dev,desc,nullptr);
-        vkDestroySampler(dev,sampler,nullptr);
         vkDestroySemaphore(dev,ready,nullptr); vkDestroySemaphore(dev,painted,nullptr);
-        vkDestroyImageView(dev,view,nullptr); vkDestroyImage(dev,image,nullptr); vkFreeMemory(dev,memory,nullptr);
-        dev={};
+        release();
     }
 };
 }

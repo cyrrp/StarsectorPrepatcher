@@ -1,9 +1,11 @@
 #pragma once
 #include "pilot_input.hpp"
 
-// Optional Linux WSI. The only source image is the renderer's existing transfer source.
-struct Window : std::streambuf {
-    static constexpr VkFormat surfaceFormat = VK_FORMAT_B8G8R8A8_UNORM;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+#include "win32.hpp"
+#else
+struct PlatformWindow : std::streambuf {
+    static constexpr auto extension = VK_KHR_XCB_SURFACE_EXTENSION_NAME;
     struct Closed {};
     xcb_connection_t* x{};
     xcb_window_t id{};
@@ -11,15 +13,11 @@ struct Window : std::streambuf {
     std::streambuf* input{};
     char buffer[32768];
     VkSurfaceKHR surface{};
-    VkSwapchainKHR chain{};
-    VkSemaphore acquired{};
     VkExtent2D extent{};
-    std::vector<VkImage> images;
-    uint32_t index{};
     bool dirty = true;
     PilotInput* controls{};
 
-    ~Window() {
+    ~PlatformWindow() {
         if (input) {
             std::cin.exceptions(std::ios::goodbit);
             std::cin.rdbuf(input);
@@ -102,16 +100,26 @@ struct Window : std::streambuf {
         }
     }
 
-    void check(VkResult rc) {
-        // XDestroyWindow during a present may be reported by Vulkan first.
-        if (rc == VK_ERROR_SURFACE_LOST_KHR) events();
-        ::check(rc);
-    }
-
     void attach(VkInstance api) {
         VkXcbSurfaceCreateInfoKHR info{.sType=VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR,
             .connection=x, .window=id};
-        check(vkCreateXcbSurfaceKHR(api, &info, nullptr, &surface));
+        ::check(vkCreateXcbSurfaceKHR(api, &info, nullptr, &surface));
+    }
+};
+#endif
+
+// Both platforms blit from the renderer's existing transfer source.
+struct Window : PlatformWindow {
+    static constexpr VkFormat surfaceFormat = VK_FORMAT_B8G8R8A8_UNORM;
+    VkSwapchainKHR chain{};
+    VkSemaphore acquired{};
+    std::vector<VkImage> images;
+    uint32_t index{};
+
+    void check(VkResult rc) {
+        // Window loss during a present may be reported by Vulkan first.
+        if (rc == VK_ERROR_SURFACE_LOST_KHR) events();
+        ::check(rc);
     }
 
     bool supported(VkPhysicalDevice gpu, uint32_t family, VkFormat& output) {
@@ -156,8 +164,9 @@ struct Window : std::streambuf {
         check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps));
         if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
             !(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
-            throw std::runtime_error("X11 surface does not support opaque transfers");
+            throw std::runtime_error("Surface does not support opaque transfers");
         extent = caps.currentExtent;
+        if (!extent.width || !extent.height) return;
         VkSwapchainCreateInfoKHR info{.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface=surface, .minImageCount=caps.minImageCount, .imageFormat=surfaceFormat,
             .imageColorSpace=VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageExtent=extent, .imageArrayLayers=1,
@@ -180,6 +189,7 @@ struct Window : std::streambuf {
         for (;;) {
             events();
             if (dirty) create(gpu, device);
+            if (!chain) return; // A minimized window can have zero extent. Keep servicing the pilot.
             auto rc = vkAcquireNextImageKHR(device, chain, 50000000, acquired, VK_NULL_HANDLE, &index);
             if (rc == VK_TIMEOUT || rc == VK_NOT_READY) continue;
             dirty = rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR;
@@ -225,6 +235,7 @@ struct Window : std::streambuf {
 
     void present(VkQueue queue) {
         // Scene already waited for this submission's fence before reusing its resources.
+        if (!chain) return;
         VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
         auto rc = vkQueuePresentKHR(queue, &info);

@@ -6,7 +6,13 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+#include <thread>
+#else
 #include <dlfcn.h>
+#endif
 #include <vector>
 
 // Construct only for the pilot session. All public calls belong to the client thread.
@@ -14,6 +20,35 @@ struct PilotAudio {
     enum Cue { Fire, Impact, Explosion, Phase, Shield, Click };
 
     PilotAudio() {
+#ifdef _WIN32
+        ready = CreateEventW(nullptr,FALSE,FALSE,nullptr);
+        WAVEFORMATEX format{WAVE_FORMAT_PCM,2,rate,rate*4,4,16,0};
+        if (!ready || waveOutOpen(&device,WAVE_MAPPER,&format,reinterpret_cast<DWORD_PTR>(ready),
+                                  0,CALLBACK_EVENT)!=MMSYSERR_NOERROR) return;
+        synthesize();
+        for (size_t i=0;i<buffers.size();++i) {
+            auto& header=buffers[i];
+            header.lpData=reinterpret_cast<char*>(pcm[i].data());
+            header.dwBufferLength=sizeof(pcm[i]);
+            if (waveOutPrepareHeader(device,&header,sizeof header)!=MMSYSERR_NOERROR) {
+                release();
+                return;
+            }
+        }
+        pump=std::jthread([this](std::stop_token stop) {
+            std::array<float,block*2> samples;
+            while (!stop.stop_requested()) {
+                for (auto& h:buffers) {
+                    if (h.dwFlags & WHDR_INQUEUE) continue;
+                    mix(samples.data(),block);
+                    auto dst=reinterpret_cast<int16_t*>(h.lpData);
+                    for (float v:samples) *dst++=int16_t(std::clamp(v,-1.f,1.f)*32767);
+                    if (waveOutWrite(device,&h,sizeof h)!=MMSYSERR_NOERROR) return;
+                }
+                WaitForSingleObject(ready,100);
+            }
+        });
+#else
         if (!lib) return;
         auto init = reinterpret_cast<int (*)(uint32_t)>(dlsym(lib, "SDL_InitSubSystem"));
         auto open = reinterpret_cast<uint32_t (*)(const char*, int, const Spec*, Spec*, int)>(
@@ -29,12 +64,23 @@ struct PilotAudio {
         device = open(nullptr, 0, &spec, nullptr, 0);
         if (device) start(device, 0);
         else quit(audio);
+#endif
     }
     PilotAudio(const PilotAudio&) = delete;
     PilotAudio& operator=(const PilotAudio&) = delete;
     ~PilotAudio() {
+#ifdef _WIN32
+        if (pump.joinable()) {
+            pump.request_stop();
+            SetEvent(ready);
+            pump.join();
+        }
+        release();
+        if (ready) CloseHandle(ready);
+#else
         if (device) { close(device); quit(audio); }
         if (lib) dlclose(lib);
+#endif
     }
     bool available() const { return device != 0; }
 
@@ -57,6 +103,23 @@ struct PilotAudio {
     void pause(bool value) { set(paused, value); }
 
 private:
+    static constexpr int rate = 48000;
+#ifdef _WIN32
+    // Three 10 ms blocks. WinMM is part of Windows, no external audio DLL is required.
+    static constexpr int block=rate/100;
+    HWAVEOUT device{};
+    HANDLE ready{};
+    std::jthread pump;
+    std::array<WAVEHDR,3> buffers{};
+    std::array<std::array<int16_t,block*2>,3> pcm{};
+    void release() {
+        if (!device) return;
+        waveOutReset(device);
+        for (auto& b:buffers) if (b.dwFlags&WHDR_PREPARED) waveOutUnprepareHeader(device,&b,sizeof b);
+        waveOutClose(device);
+        device=nullptr;
+    }
+#else
     // Stable SDL2 audio ABI. No SDL headers, linker dependency, video or event loop.
     struct Spec {
         int frequency;
@@ -67,11 +130,12 @@ private:
         void (*fill)(void*, uint8_t*, int);
         void* context;
     };
-    static constexpr int rate = 48000, audio = 0x10;
+    static constexpr int audio = 0x10;
     void* lib = dlopen("libSDL2-2.0.so.0", RTLD_LOCAL | RTLD_NOW);
     uint32_t device{};
     void (*close)(uint32_t){};
     void (*quit)(uint32_t){};
+#endif
 
     struct Sound {
         std::vector<float> clip;

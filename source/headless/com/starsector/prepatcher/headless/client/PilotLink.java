@@ -7,13 +7,17 @@ import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.Channels;
+import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.nio.channels.WritableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.zip.Deflater;
@@ -41,7 +45,9 @@ public final class PilotLink implements AutoCloseable {
   private record Ack(int sequence, int tick, boolean paused) {
   }
 
-  private final SocketChannel socket;
+  private final ReadableByteChannel commands;
+  private final WritableByteChannel display;
+  private final Process child;
   private final Thread owner = Thread.currentThread(), reader, sender;
   private final FrameSampler.VisibleMaterials materials;
   private final Path directory;
@@ -60,15 +66,29 @@ public final class PilotLink implements AutoCloseable {
     try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
       listener.bind(UnixDomainSocketAddress.of(endpoint));
       try {
-        return new PilotLink(listener.accept(), directory, materials);
+        var client = listener.accept();
+        return new PilotLink(client, client, null, directory, materials);
       } finally {
         Files.deleteIfExists(endpoint);
       }
     }
   }
 
-  private PilotLink(SocketChannel socket, Path directory, FrameSampler.VisibleMaterials materials) {
-    this.socket = socket;
+  /** Local client with two private pipes. Only the child's stderr is a log. */
+  public static PilotLink launch(Path executable, Path directory, FrameSampler.VisibleMaterials materials)
+      throws IOException {
+    var child = new ProcessBuilder(executable.toAbsolutePath().toString(), "--play", "-")
+        .directory(executable.toAbsolutePath().getParent().toFile())
+        .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    return new PilotLink(Channels.newChannel(child.getInputStream()),
+        Channels.newChannel(child.getOutputStream()), child, directory, materials);
+  }
+
+  private PilotLink(ReadableByteChannel commands, WritableByteChannel display, Process child, Path directory,
+      FrameSampler.VisibleMaterials materials) {
+    this.commands = commands;
+    this.display = display;
+    this.child = child;
     this.materials = materials;
     this.directory = directory;
     reader = Thread.ofPlatform().name("Pilot commands").inheritInheritableThreadLocals(false).start(() -> {
@@ -127,7 +147,7 @@ public final class PilotLink implements AutoCloseable {
     while (!done) {
       b.clear();
       while (b.hasRemaining()) {
-        if (socket.read(b) >= 0) continue;
+        if (commands.read(b) >= 0) continue;
         if (b.position() != 0) throw new EOFException("Incomplete control");
         return;
       }
@@ -148,7 +168,12 @@ public final class PilotLink implements AutoCloseable {
 
   private void write(ByteBuffer... parts) throws IOException {
     try {
-      while (parts[parts.length - 1].hasRemaining()) socket.write(parts);
+      if (display instanceof SocketChannel socket) {
+        while (parts[parts.length - 1].hasRemaining()) socket.write(parts);
+      } else {
+        for (var b : parts) while (b.hasRemaining()) display.write(b);
+        child.getOutputStream().flush();
+      }
     } catch (IOException failure) {
       // Closing after QUIT can wake the blocked writer before the control reader.
       // Let the reader consume its final packet. Do not mask an encoding error or
@@ -245,11 +270,20 @@ public final class PilotLink implements AutoCloseable {
   public void close() throws IOException {
     done = true;
     LockSupport.unpark(sender);
-    socket.close();
     try {
+      if (child != null) {
+        // QUIT precedes window destruction. Give the client time to release the GPU.
+        // On host failure the reader or sender may still be blocked in a native pipe.
+        if (!child.waitFor(3, TimeUnit.SECONDS)) child.destroyForcibly().waitFor();
+      }
+      display.close();
+      commands.close();
       reader.join();
       sender.join();
+      if (child != null && child.exitValue() != 0)
+        throw new IOException("Vulkan client exited with status " + child.exitValue());
     } catch (InterruptedException stopped) {
+      if (child != null) child.destroyForcibly();
       Thread.currentThread().interrupt();
       throw new IOException(stopped);
     }

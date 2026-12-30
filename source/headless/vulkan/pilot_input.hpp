@@ -1,6 +1,8 @@
 #pragma once
 
+#ifndef VK_USE_PLATFORM_WIN32_KHR
 #include <xcb/xcb.h>
+#endif
 #include <algorithm>
 #include <cstdint>
 #include <cmath>
@@ -9,9 +11,17 @@
 #include <cstring>
 
 struct PilotInput {
+    // Retain X11 evdev codes and event numbers on the pilot/legacy boundary.
+    enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion };
+    struct Event {
+        int kind, detail, x, y, state;
+        uint32_t time;
+    };
+#ifndef VK_USE_PLATFORM_WIN32_KHR
     static constexpr uint32_t mask = XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
         XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION |
         XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_KEYMAP_STATE | XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+#endif
 
     uint32_t held{}, pressed{};
     int group = -1;
@@ -24,30 +34,20 @@ struct PilotInput {
         return {(w-fittedWidth)/2,(h-fittedHeight)/2,fittedWidth,fittedHeight};
     }
 
-    void init(xcb_connection_t* x, xcb_window_t window) {
-        id = window;
-        if (auto* size = xcb_get_geometry_reply(x, xcb_get_geometry(x, id), nullptr)) {
-            resize(size->width, size->height);
-            std::free(size);
-        }
-    }
-
     void sent() { pressed = 0; group = -1; }
 
     // Let old UI plugins consume input before applying it as a flight command. The first
     // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
     struct LegacyEvent { int32_t type, code, x, y, modifiers; };
     bool route{};
-    std::deque<xcb_generic_event_t> queue;
+    std::deque<Event> queue;
     size_t routed{};
     size_t collect(LegacyEvent* dst) {
         routed=std::min<size_t>(56,queue.size());
         for (size_t i=0;i<routed;i++) {
-            // Button, motion and key events share this part of the X11 wire layout.
-            xcb_key_press_event_t k{};
-            std::memcpy(&k,&queue[i],sizeof k);
-            int x=k.event_x-viewport.x, y=k.event_y-viewport.y;
-            dst[i]={k.response_type&127,k.detail,int(std::floor(x*1024./viewport.w)),
+            auto& k=queue[i];
+            int x=k.x-viewport.x, y=k.y-viewport.y;
+            dst[i]={k.kind,k.detail,int(std::floor(x*1024./viewport.w)),
                     639-int(std::floor(y*640./viewport.h)),k.state};
         }
         return routed;
@@ -56,8 +56,8 @@ struct PilotInput {
     void resume(uint64_t mask) {
         if (!routed) return;
         for (size_t i=0;i<routed;i++) {
-            auto kind=queue.front().response_type&127;
-            if (!(mask & (1ull<<i)) || kind==XCB_KEY_RELEASE || kind==XCB_BUTTON_RELEASE)
+            auto kind=queue.front().kind;
+            if (!(mask & (1ull<<i)) || kind==keyUp || kind==buttonUp)
                 event(queue.front(),true);
             queue.pop_front();
         }
@@ -67,12 +67,24 @@ struct PilotInput {
         if (mask & (1ull<<58)) toggle(false);
     }
 
-    void event(const xcb_generic_event_t& e, bool dispatch=false) {
-        unsigned kind = e.response_type & 127;
-        if (route && !dispatch && kind>=XCB_KEY_PRESS && kind<=XCB_MOTION_NOTIFY) {
-            if (kind==XCB_MOTION_NOTIFY && queue.size()>routed &&
-                (queue.back().response_type&127)==XCB_MOTION_NOTIFY) queue.back()=e;
-            else queue.push_back(e);
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+    xcb_window_t id{};
+    bool syncKeys{};
+    void init(xcb_connection_t* x, xcb_window_t window) {
+        id = window;
+        if (auto* size = xcb_get_geometry_reply(x, xcb_get_geometry(x, id), nullptr)) {
+            resize(size->width, size->height);
+            std::free(size);
+        }
+    }
+
+    void event(const xcb_generic_event_t& e) {
+        int kind = e.response_type & 127;
+        if (kind >= keyDown && kind <= motion) {
+            // Key, button and motion events share this part of the X11 wire layout.
+            xcb_key_press_event_t k{};
+            std::memcpy(&k, &e, sizeof k);
+            if (k.event == id) event(Event{kind, k.detail, k.event_x, k.event_y, k.state, k.time});
             return;
         }
         if (kind == XCB_CONFIGURE_NOTIFY) {
@@ -87,43 +99,61 @@ struct PilotInput {
             for (int k = 8; k < 256; ++k) down[k] = (m.keys[k/8-1] >> (k%8)) & 1;
         } else if (kind == XCB_FOCUS_OUT) {
             if (reinterpret_cast<const xcb_focus_out_event_t&>(e).event != id) return;
-            routed=0;
-            queue.clear();
-            paused = true;
-            dragging = false;
-            held = 0;
-            sent();
-            for (auto& k : down) k = 0;
-            released = 0;
-        } else if (kind == XCB_KEY_PRESS || kind == XCB_KEY_RELEASE) {
-            auto& k = reinterpret_cast<const xcb_key_press_event_t&>(e);
-            if (k.event == id) key(k, kind == XCB_KEY_PRESS);
-        } else if (kind == XCB_MOTION_NOTIFY) {
-            auto& m = reinterpret_cast<const xcb_motion_notify_event_t&>(e);
-            if (m.event == id) pointer(m.event_x, m.event_y);
-        } else if (kind == XCB_BUTTON_PRESS || kind == XCB_BUTTON_RELEASE) {
-            auto& b = reinterpret_cast<const xcb_button_press_event_t&>(e);
-            if (b.event != id) return;
-            pointer(b.event_x, b.event_y);
-            bool press = kind == XCB_BUTTON_PRESS;
-            if (b.detail == 2) dragging = press && inside;
-            if (!press && b.detail == 1) held &= ~(1u << 8);
+            blur();
+        }
+    }
+#endif
+
+    void blur() {
+        routed=0;
+        queue.clear();
+        paused = true;
+        dragging = false;
+        held = 0;
+        sent();
+        for (auto& k : down) k = 0;
+        released = 0;
+    }
+
+    void event(const Event& e, bool dispatch=false) {
+        auto kind=e.kind;
+        if (route && !dispatch) {
+            if (kind==motion && queue.size()>routed && queue.back().kind==motion) queue.back()=e;
+            else queue.push_back(e);
+            return;
+        }
+        if (kind == keyDown || kind == keyUp) {
+            key(e, kind == keyDown);
+        } else if (kind == motion) {
+            pointer(e.x, e.y);
+        } else {
+            pointer(e.x, e.y);
+            bool press = kind == buttonDown;
+            if (e.detail == 2) dragging = press && inside;
+            if (!press && e.detail == 1) held &= ~(1u << 8);
             if (!press || !inside) return;
-            if (b.detail == 4) ++scroll;
-            if (b.detail == 5) --scroll;
+            if (e.detail == 4) ++scroll;
+            if (e.detail == 5) --scroll;
             if (paused || tactical) return;
-            if (b.detail == 1) { held |= 1u << 8; pressed |= 1u << 8; }
-            if (b.detail == 3) pressed |= 1u << 9;
+            if (e.detail == 1) { held |= 1u << 8; pressed |= 1u << 8; }
+            if (e.detail == 3) pressed |= 1u << 9;
         }
     }
 
+    void resize(unsigned w, unsigned h) {
+        if (!w || !h) return;
+        viewport=fit(w,h);
+        dragging=false;
+        if (positioned) pointer(lastX,lastY);
+    }
+    void heldOnFocus(int k) { down[k] = 1; }
+
 private:
-    xcb_window_t id{};
     Fit viewport{0,0,1024,640};
     int lastX{},lastY{};
-    bool dragging{}, inside{}, positioned{}, syncKeys{};
+    bool dragging{}, inside{}, positioned{};
     uint8_t down[256]{}, released{}, previous{};
-    xcb_timestamp_t when{};
+    uint32_t when{};
 
     void toggle(bool pause) {
         if (pause) paused = !paused;
@@ -134,12 +164,6 @@ private:
         for (auto& state : down) if (state) state = 1;
     }
 
-    void resize(unsigned w, unsigned h) {
-        if (!w || !h) return;
-        viewport=fit(w,h);
-        dragging=false;
-        if (positioned) pointer(lastX,lastY);
-    }
     void pointer(int x, int y) {
         lastX=x;
         lastY=y;
@@ -152,9 +176,9 @@ private:
     }
 
     // Xorg/Xwayland evdev positions. The same physical keys work in both US and RU.
-    void key(const xcb_key_press_event_t& e, bool press) {
+    void key(const Event& e, bool press) {
         auto k = e.detail;
-        if (k < 8) return;
+        if (k < 8 || k > 255) return;
         constexpr uint8_t codes[]{25,39,38,40,24,26,50,53,0,0,41,55,52}; // WSAD QE Shift X .. FVZ
         uint32_t action = 0;
         for (unsigned i = 0; i < sizeof codes; ++i)
@@ -166,12 +190,14 @@ private:
             return;
         }
         if (down[k]) return;
+#ifndef VK_USE_PLATFORM_WIN32_KHR
         // Core X11 auto-repeat is a release/press pair stamped with the same time.
         if (k == released && when == e.time && previous) {
             down[k] = previous;
             if (previous == 2) held |= action;
             return;
         }
+#endif
         down[k] = 1;
         switch (k) {
             case 9: quit = true; return;

@@ -1,5 +1,5 @@
 // Offscreen Vulkan 1.3. stdout is a sequence of P6 RGB images.
-// build.sh OUT --window adds --stream/--views --window. GPU blit to X11, silent unless
+// build.sh OUT --window adds --stream/--views --window. GPU blit to the window, silent unless
 // --no-readback is explicit, in which case the same uint32 completion counts go to stdout.
 // Single frame: [TXR1] count instances. Camera on command line.
 // --stream: 0 or TXR1 once, then (x y span count instances)*. All words are little endian.
@@ -10,8 +10,24 @@
 // --stream --no-readback: same input, one uint32 instance count after each completed frame.
 // --stream --profile: add warm-frame host and queue timings to stderr, with either output mode.
 // style.w is the shield arc for glyph 2, otherwise -1 selects additive blending.
+#if defined(VK_USE_PLATFORM_XCB_KHR) || defined(VK_USE_PLATFORM_WIN32_KHR)
+#define SCENE_WINDOW
+#endif
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#endif
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+#include "views.hpp"
+#include "mapped_layer.hpp"
+#else
 #include "latest.hpp"
 #include "gl_layer.hpp"
+#endif
 #include <optional>
 #include <algorithm>
 #include <vulkan/vulkan.h>
@@ -36,14 +52,14 @@ static void check(VkResult r) {
     if (r != VK_SUCCESS) throw std::runtime_error("Vulkan error " + std::to_string(r));
 }
 
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
 #include "window.hpp"
 #endif
 
 struct Scene {
     struct Camera { float x, y, scaleX, scaleY, pixel; };
     VkFormat outputFormat = rgbaFormat;
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
     std::optional<Window> window;
 #endif
     glbridge::Layer layer;
@@ -89,7 +105,7 @@ struct Scene {
         if (device) {
             vkDeviceWaitIdle(device);
             layer.close();
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
             if (window) {
                 vkDestroySemaphore(device, window->acquired, nullptr);
                 vkDestroySwapchainKHR(device, window->chain, nullptr);
@@ -118,7 +134,7 @@ struct Scene {
             for (auto mem : {texture, upload, download, staged, atlasMemory}) vkFreeMemory(device, mem, nullptr);
             vkDestroyDevice(device, nullptr);
         }
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
         if (window && window->surface) vkDestroySurfaceKHR(api, window->surface, nullptr);
 #endif
         if (api) vkDestroyInstance(api, nullptr);
@@ -127,15 +143,15 @@ struct Scene {
     void open() {
         VkApplicationInfo app{.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion=VK_API_VERSION_1_3};
         VkInstanceCreateInfo info{.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo=&app};
-#ifdef VK_USE_PLATFORM_XCB_KHR
-        const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XCB_SURFACE_EXTENSION_NAME};
+#ifdef SCENE_WINDOW
+        const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, Window::extension};
         if (window) {
             info.enabledExtensionCount = 2;
             info.ppEnabledExtensionNames = extensions;
         }
 #endif
         check(vkCreateInstance(&info, nullptr, &api));
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
         if (window) window->attach(api);
 #endif
         uint32_t count = 0;
@@ -156,7 +172,7 @@ struct Scene {
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, families.data());
             for (uint32_t i = 0; i < count; ++i) {
                 if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
                 if (window && !window->supported(candidate, i, outputFormat)) continue;
 #endif
                 gpu = candidate;
@@ -166,7 +182,7 @@ struct Scene {
                 VkDeviceCreateInfo create{.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                     .pNext=&dyn, .queueCreateInfoCount=1, .pQueueCreateInfos=&q};
                 const char* names[3]{};
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
                 if (window) names[create.enabledExtensionCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 #endif
                 if (layer.active())
@@ -174,7 +190,7 @@ struct Scene {
                 create.ppEnabledExtensionNames = names;
                 check(vkCreateDevice(gpu, &create, nullptr, &device));
                 vkGetDeviceQueue(device, i, 0, &queue);
-                if (layer.active()) layer.open(gpu, device, i, outputFormat, {width, height});
+                if (layer.active()) layer.open(*this,i,{width,height});
                 VkCommandPoolCreateInfo commands{.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex=i};
                 check(vkCreateCommandPool(device, &commands, nullptr, &pool));
                 const auto bits = families[i].timestampValidBits;
@@ -233,20 +249,26 @@ struct Scene {
         check(vkCreateImageView(device, &iv, nullptr, &iview));
     }
 
+    void flightAtlas(Views& views) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(gpu, &props);
+        atlasSize.depth=1;
+        views.repack({},props.limits.maxImageDimension2D,atlasSize.width,atlasSize.height);
+        createAtlas([](void* dst,size_t bytes) { std::memset(dst,0,bytes); });
+    }
+
+#ifndef VK_USE_PLATFORM_WIN32_KHR
     static uint32_t word() {
         uint32_t v;
         if (!std::cin.read(reinterpret_cast<char*>(&v), 4)) throw std::runtime_error("Truncated header");
         return v;
     }
 
-    void readAtlas(Views& views, Latest* source, bool empty = false) {
+    void readAtlas(Views& views, Latest* source) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(gpu, &props);
         auto limit = props.limits.maxImageDimension2D;
-        if (empty) {
-            atlasSize.depth = 1;
-            views.repack({}, limit, atlasSize.width, atlasSize.height);
-        } else if (source) {
+        if (source) {
             atlasSize.depth = 1;
             // On-demand publication starts with an empty index. The first visible IDs
             // are already committed together before the first snapshot we open.
@@ -259,21 +281,29 @@ struct Scene {
             if (!id || !atlasSize.width || !atlasSize.height || atlasSize.width > limit || atlasSize.height > limit)
                 throw std::runtime_error("Invalid TXR1 image");
         }
+        createAtlas([&](void* dst,size_t bytes) {
+            if (!source) {
+                std::cin.read(static_cast<char*>(dst),bytes);
+                return;
+            }
+            std::memset(dst,0,bytes);
+            for (auto r : views.regions()) {
+                auto img=source->load(r);
+                writeRegion(dst,r,img.pitch,img.pixels.data());
+            }
+        });
+        if (!source && !std::cin) throw std::runtime_error("Truncated packet");
+    }
+#endif
+
+    template<class Fill>
+    void createAtlas(Fill fill) {
         auto bytes = size_t(atlasSize.width) * atlasSize.height * 4;
         buffer(staging, staged, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         void* dst;
         check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
-        if (empty) std::memset(dst, 0, bytes);
-        else if (!source) std::cin.read(static_cast<char*>(dst), bytes);
-        else {
-            std::memset(dst, 0, bytes);
-            for (auto r : views.regions()) {
-                auto img = source->load(r);
-                writeRegion(dst, r, img.pitch, img.pixels.data());
-            }
-        }
+        fill(dst,bytes);
         vkUnmapMemory(device, staged);
-        if (!empty && !source && !std::cin) throw std::runtime_error("Truncated packet");
         makeImage(atlasSize, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, atlas, atlasMemory, atlasView);
 
         VkSamplerCreateInfo si{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -311,6 +341,7 @@ struct Scene {
             std::memcpy(static_cast<uint32_t*>(dst) + (r.y+y)*atlasSize.width+r.x, src + y*pitch, r.w*4);
     }
 
+#ifndef VK_USE_PLATFORM_WIN32_KHR
     void update(Views& views, Latest& source) {
         for (auto r : source.index(false)) {
             if (auto old = views.material(r.id)) {
@@ -322,6 +353,7 @@ struct Scene {
         }
     }
 
+#endif
     // Append on shelves. Keep existing UV origins until a repack. Grow the staging area
     // geometrically and only upload individual regions between growth steps.
     void append(Views& views, uint32_t id, uint32_t w, uint32_t h, uint32_t pitch, const uint32_t* src) {
@@ -631,7 +663,7 @@ struct Scene {
             if (timestamps && !first) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 2);
         }
         VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
         if (window) window->blit(gpu, device, cmd, image, submit);
 #endif
         if (composite && layer.active()) layer.sync(submit);
@@ -639,7 +671,7 @@ struct Scene {
         auto submitting = Clock::now();
         check(vkQueueSubmit(queue, 1, &submit, ready));
         check(vkWaitForFences(device, 1, &ready, VK_TRUE, UINT64_MAX));
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
         if (window) window->present(queue);
 #endif
         auto done = Clock::now();
@@ -689,22 +721,37 @@ struct Scene {
     }
 };
 
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
 #include "pilot.hpp"
 #endif
 
 int main(int argc, char** argv) try {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
     if (argc >= 3 && std::string_view(argv[1]) == "--play") {
         Pilot pilot;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        if (argc == 5 && std::string_view(argv[3]) == "--panel")
+            pilot.scene.layer.connect(argv[4]);
+        else if (argc != 3) throw std::runtime_error("Expected --play - [--panel FILE]");
+        // Resolve shaders next to the executable even on a non-ASCII installation path.
+        std::wstring name(32768,L'\0');
+        auto n=GetModuleFileNameW(nullptr,name.data(),DWORD(name.size()));
+        if (!n || n>=name.size()) throw std::runtime_error("Cannot locate executable");
+        name.resize(n);
+        return pilot.run(argv[2],std::filesystem::path(name).parent_path());
+#else
         if (argc == 5 && std::string_view(argv[3]) == "--layer")
             pilot.scene.layer.connect(std::stoi(argv[4]));
         else if (argc != 3) throw std::runtime_error("Expected --play SOCKET [--layer FD]");
         return pilot.run(argv[2], std::filesystem::canonical(argv[0]).parent_path());
+#endif
     }
 #endif
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    throw std::runtime_error("Launch the pilot with Play.cmd");
+#else
     bool views = argc >= 2 && std::string_view(argv[1]) == "--views";
     bool atlas = false, materials = false;
     std::filesystem::path run;
@@ -719,10 +766,10 @@ int main(int argc, char** argv) try {
         std::string_view arg(argv[i]);
         if (arg == "--no-readback") scene.readback = false;
         else if (arg == "--window") {
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
             scene.window.emplace();
 #else
-            throw std::runtime_error("Build with build.sh OUT --window for X11 presentation");
+            throw std::runtime_error("Build with build.sh OUT --window for window presentation");
 #endif
         } else if (arg == "--profile") scene.profile = true;
         else if (views && arg == "--atlas") atlas = true;
@@ -755,7 +802,7 @@ int main(int argc, char** argv) try {
         y = argument(argc - 2);
         span = argument(argc - 1);
     }
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#ifdef SCENE_WINDOW
     if (scene.window) {
         silent = scene.readback;
         scene.readback = false;
@@ -851,7 +898,8 @@ int main(int argc, char** argv) try {
         }
     }
     return 0;
-#ifdef VK_USE_PLATFORM_XCB_KHR
+#endif
+#ifdef SCENE_WINDOW
 } catch (const Window::Closed&) {
     return 0;
 #endif

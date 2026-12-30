@@ -1,16 +1,14 @@
 #pragma once
 #include "pilot_audio.hpp"
 #include "pilot_hud.hpp"
-#include <sys/socket.h>
-#include <sys/un.h>
+#include "pilot_stream.hpp"
 #include <thread>
 #include <unordered_set>
 
-// Linux zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
+// zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
 extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*, unsigned long*);
 
-// POS1 carries a cockpit and a complete HLV5. The same stream works over a forwarded Unix socket.
-// Neither side needs a shared filesystem. X events and short socket reads never wait for the other.
+// POS1 carries a cockpit and a complete HLV5. Input stays responsive during partial frames.
 struct Pilot {
     PilotInput input;
     PilotAudio sound;
@@ -20,7 +18,7 @@ struct Pilot {
     Views views, previous;
     std::vector<Instance> overlay;
     std::unordered_set<uint64_t> shots, nextShots;
-    int fd = -1;
+    PilotStream stream;
     int32_t sequence{}, acknowledged{}, gap{};
     bool following = true, frozen = true;
     float offsetX{}, offsetY{}, zoom=1400;
@@ -59,17 +57,6 @@ struct Pilot {
         f.count=input.collect(f.events);
         auto bytes=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         scene.layer.frame(std::as_bytes(std::span{&f,1}).first(bytes));
-    }
-
-    ~Pilot() { if (fd >= 0) ::close(fd); }
-
-    void connect(const char* path) {
-        sockaddr_un address{.sun_family=AF_UNIX};
-        if (std::strlen(path) >= sizeof(address.sun_path)) throw std::runtime_error("Pilot socket path too long");
-        std::strcpy(address.sun_path, path);
-        fd = ::socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0);
-        if (fd < 0 || ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0)
-            throw std::system_error(errno, std::generic_category(), "Pilot connection");
     }
 
     struct Bytes {
@@ -197,11 +184,10 @@ struct Pilot {
             bool header=have<sizeof(prefix);
             char* p=header ? reinterpret_cast<char*>(&prefix)+have : payload.data()+(have-sizeof(prefix));
             auto n=(header ? sizeof(prefix) : sizeof(prefix)+payload.size())-have;
-            auto got=::recv(fd,p,n,MSG_DONTWAIT);
-            if (got<0 && errno==EINTR) continue;
-            if (got<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
-            if (got<=0) {
-                if (got<0 || have) throw std::runtime_error("Interrupted pilot stream");
+            auto got=stream.read(p,n);
+            if (got<0) break;
+            if (!got) {
+                if (have) throw std::runtime_error("Interrupted pilot stream");
                 return false;
             }
             have+=got;
@@ -268,19 +254,16 @@ struct Pilot {
             sent=0;
             lastSend=now;
         }
-        auto n=::send(fd,reinterpret_cast<char*>(&command)+sent,sizeof(command)-sent,MSG_DONTWAIT|MSG_NOSIGNAL);
-        if (n>0) sent+=n;
-        else if (n<0 && errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR && !quit)
-            throw std::system_error(errno,std::generic_category(),"Pilot controls");
+        sent+=stream.write(reinterpret_cast<char*>(&command)+sent,sizeof(command)-sent,quit);
     }
 
     int run(const char* path,const std::filesystem::path& shaders) {
-        connect(path);
+        stream.connect(path);
         scene.readback=false;
         scene.window.emplace().open(&input);
         scene.open();
         scene.dynamicAtlas=true;
-        scene.readAtlas(views,nullptr,true);
+        scene.flightAtlas(views);
         scene.resources(capacity);
         scene.graphics(shaders);
         std::cerr<<"Flight audio="<<sound.available()<<"\n";
@@ -293,8 +276,7 @@ struct Pilot {
                 sound.pause(input.paused);
                 if (!receive()) break;
                 if (views.tick()<0) {
-                    pollfd ready{fd,POLLIN,0};
-                    scene.window->wait(ready,16);
+                    stream.wait(*scene.window,false,16);
                     continue;
                 }
                 camera();
@@ -328,20 +310,12 @@ struct Pilot {
                 int idle=state.paused ? 80 : 8;
                 int spent=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
                 if (spent<idle) {
-                    pollfd ready{fd,short(POLLIN|(sent<sizeof(command) ? POLLOUT : 0)),0};
-                    scene.window->wait(ready,idle-spent);
+                    stream.wait(*scene.window,sent<sizeof(command),idle-spent);
                 }
             }
         } catch (const Window::Closed&) {}
         transmit(true);
-        // A forwarding process may still be delivering frames when it sees QUIT.
-        // Keep the read side open until the host has stopped sending or the link stalls.
-        ::shutdown(fd,SHUT_WR);
-        auto deadline=Clock::now()+std::chrono::seconds(1);
-        char drain[16384];
-        pollfd active{fd,POLLIN,0};
-        while (Clock::now()<deadline && ::poll(&active,1,100)>0)
-            if (::recv(fd,drain,sizeof drain,MSG_DONTWAIT)<=0) break;
+        stream.finish();
         std::cerr<<"Flight tick="<<state.tick<<" snapshots="<<received<<" presents="<<frames
                  <<" inputs="<<sequence<<" ack="<<acknowledged<<"\n";
         return 0;

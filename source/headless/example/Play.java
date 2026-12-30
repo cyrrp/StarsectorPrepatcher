@@ -166,7 +166,8 @@ public final class Play {
       try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
         var deployment = deploy(scope, seed, args[1], args[2], distance, true);
         System.out.printf("Pilot ready seed=%d player=%s opponent=%s%n", seed, args[1], args[2]);
-        try (var link = PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish);
+        try (var link = args.length > 6 ? PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish)
+                : PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish);
             var events = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
           if (textures == null) TextureCapture.stream(link::image);
           new Play(deployment, signals, link, events).run();
