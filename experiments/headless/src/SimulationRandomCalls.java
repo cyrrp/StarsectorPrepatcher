@@ -360,6 +360,7 @@ final class SimulationRandomCalls implements ClassFileTransformer {
       }
       if (!relevant) return null;
       boolean[] edited = {false};
+      int[] glow = name.equals("com/fs/starfarer/combat/entities/G$Oo") ? new int[1] : null;
       int[] queueReads = {0};
       int[] surround = SURROUND.equals(name) ? new int[2] : null;
       int[] splitReads = {0};
@@ -378,6 +379,8 @@ final class SimulationRandomCalls implements ClassFileTransformer {
         }
         var lane = methodDomain(name, method, body, domain);
         boolean excelsior = excelsiorPick(name, method, body);
+        boolean engineGlow = glow != null && method.equals("<init>")
+            && body.parent().orElseThrow().methodType().equalsString("(Lcom/fs/starfarer/combat/entities/G;)V");
         boolean coords = coordsSeeds != null && method.equals("<init>")
             && body.parent().orElseThrow().methodType().equalsString("(IFFFF)V");
         boolean explosion = explosionSeeds != null && method.equals("<init>") && body.parent().orElseThrow()
@@ -394,6 +397,12 @@ final class SimulationRandomCalls implements ClassFileTransformer {
           int intervalSite;
           @Override
           public void accept(CodeBuilder b, CodeElement e) {
+            if (engineGlow && calls(e, "java/lang/Math", "random", "()D")) {
+              glow[0]++;
+              b.invokestatic(HERE, "engineGlowPhase", sig("()D"));
+              edited[0] = true;
+              return;
+            }
             if ((launch || target) && calls(e, "java/lang/Object", "hashCode", "()I")) {
               if (launch) b.aload(2).invokestatic(HERE, "surroundMissile",
                   sig("(Ljava/lang/Object;Lcom/fs/starfarer/api/combat/ShipAPI;)I"));
@@ -479,6 +488,7 @@ final class SimulationRandomCalls implements ClassFileTransformer {
       byte[] result = cf.transformClass(model, plan);
       if (MISSILE_FACTORY.equals(name) && draws(cf.parse(result), "super", MAKE_MISSILE) != 1)
         throw new IllegalStateException("Expected one RC10 bomb launch direction");
+      if (glow != null && glow[0] != 1) throw new IllegalStateException("Expected one RC10 engine glow phase");
       if (coordsSeeds != null && coordsSeeds[0] != 1)
         throw new IllegalStateException("Expected one Hydrofoil coordinate table RNG, got " + coordsSeeds[0]);
       if (explosionSeeds != null && explosionSeeds[0] != 1)

@@ -105,6 +105,7 @@ record CombatSetup(CombatEngine engine, List<ShipAPI> deployed) {
     ce.executeRemoves();
     ce.executeAdds();
     ce.computeFleetStrengths();
+    SimulationRandom.deployed();
   }
 
   private static void observe(String phase) {

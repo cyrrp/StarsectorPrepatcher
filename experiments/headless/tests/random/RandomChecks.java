@@ -312,6 +312,29 @@ public final class RandomChecks {
     MathUtils.getRandomNumberInRange(0f, 1f);
   }
 
+  // Rendering can lazily initialize an engine glow before the weapon update. With
+  // no display the update can run first. Both must see the same numeric inputs.
+  static void engineGlow() {
+    long seed = 379;
+    long fingerprint = 0;
+    for (boolean renderFirst : new boolean[]{true, false}) {
+      var core = SimulationRandomStream.named(seed, "ENGINE");
+      var fx = SimulationRandomStream.named(seed, "RENDER");
+      SimulationRandom.start(seed);
+      try {
+        require(SimulationRandom.engineGlowPhase() == core.nextDouble());
+        SimulationRandom.deployed();
+        if (renderFirst) require(SimulationRandom.engineGlowPhase() == fx.nextDouble());
+        require(SimulationRandom.draw(SimulationRandom.Domain.ENGINE.ordinal()) == core.nextDouble());
+        if (!renderFirst) require(SimulationRandom.engineGlowPhase() == fx.nextDouble());
+        if (renderFirst) fingerprint = SimulationRandom.fingerprint();
+        else require(SimulationRandom.fingerprint() == fingerprint);
+      } finally {
+        SimulationRandom.report();
+      }
+    }
+  }
+
   static long[] run(long seed, boolean observe, boolean extraFx) throws Exception {
     var original = MathUtils.getRandom();
     original.setSeed(302L);
@@ -374,6 +397,8 @@ public final class RandomChecks {
   }
 
   public static void main(String[] args) throws Exception {
+    require(inspect("com/fs/starfarer/combat/entities/G$Oo", "engineGlowPhase") == 1);
+    engineGlow();
     inspect("com/fs/starfarer/api/util/Misc", "gameId");
     inspect("com/fs/starfarer/renderers/JitterRenderer", "gameSeed");
     inspect("com/fs/starfarer/renderers/damage/ExplosionParticleSystem", "nextSeed");

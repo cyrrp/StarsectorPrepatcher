@@ -19,6 +19,7 @@ public final class SimulationRandom {
   private final SimulationRandomStream[] streams = new SimulationRandomStream[DOMAINS.length * KINDS.length];
   private final long seed;
   private int suspended;
+  private boolean deployed;
   private int traceTick;
   private String intervalCaller;
   private IntervalUtil queueClock;
@@ -206,7 +207,7 @@ public final class SimulationRandom {
         if (s.calls != 0) usage.append(' ').append(name(i)).append('=').append(s.calls);
       }
       if (battle.stingerDraws != 0) usage.append(" STINGER=").append(battle.stingerDraws);
-      System.out.printf("[Probe] RNG v14 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
+      System.out.printf("[Probe] RNG v15 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
           SimulationRandomCalls.classes.get(), usage);
     } finally {
       current = null;
@@ -259,6 +260,18 @@ public final class SimulationRandom {
       if (TRACE_TIMERS > 0) intervalCaller(null);
     }
     return battle.queueClock;
+  }
+
+  static void deployed() {
+    requireOwner().deployed = true;
+  }
+
+  // RC10 initializes the missile engine glow on its first render or advance. Both paths
+  // consume the same draw, but in different order relative to weapon timers.
+  // Keep the original setup sequence until the fleets have been deployed.
+  public static double engineGlowPhase() {
+    if (!active()) return Math.random();
+    return draw(requireOwner().deployed ? Domain.RENDER.ordinal() : Domain.ENGINE.ordinal());
   }
 
   public static double draw(int slot) {
