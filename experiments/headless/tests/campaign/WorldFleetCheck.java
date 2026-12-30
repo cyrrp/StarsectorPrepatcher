@@ -153,6 +153,7 @@ public final class WorldFleetCheck extends ClassLoader {
     var loader = new WorldFleetCheck();
     loader.checkDemeter();
     loader.captain("org/magiclib/campaign/MagicCaptainBuilder");
+    loader.route("org/magiclib/bounty/intel/BountyBoardIntelPlugin", 5, 0, 0);
     loader.captain("data/scripts/util/MagicCampaign");
     loader.route("neon/tll/data/scripts/tll_system2", 2, 0, 0);
     var magic = loader.route("org/magiclib/campaign/MagicFleetBuilder", 0, 0, 2);

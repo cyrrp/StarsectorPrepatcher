@@ -77,6 +77,9 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       "randomCondition()Lcom/fs/starfarer/api/impl/campaign/rulecmd/salvage/special/"
           + "ShipRecoverySpecial$ShipCondition;";
   private static final Map<String, Set<String>> GENERATORS = Map.ofEntries(entry(EXECUTIVES, Set.of("generate()V")),
+      // The board can create a fleet in shouldShow() while checking personal bounty offers.
+      entry("org/magiclib/bounty/intel/BountyBoardIntelPlugin",
+          Set.of("advance(F)V", "getCurrMaxPersonalBounties()I")),
       // MagicLib recomputes numAsteroids after super.init. The clock/id seed
       // used later when placing the actual asteroids is explicit.
       entry("org/magiclib/terrain/MagicAsteroidFieldTerrainPlugin",

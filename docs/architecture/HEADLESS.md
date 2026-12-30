@@ -512,6 +512,10 @@ Hydrofoil создаёт текстуры из нескольких изобра
 [Правила модов](../../source/headless/com/starsector/prepatcher/headless/compat/ModCampaignRandomCalls.java)
 расширяют этот проход. [Адаптеры библиотек](../../source/headless/com/starsector/prepatcher/headless/compat/ModCampaignRandom.java)
 используют те же фазы и владельца потоков.
+На доске заказов MagicLib потоки кампании задают вероятность проверки персонального заказа
+и лимит таких заказов. В `BountyBoardIntelPlugin.advance(float)` и `getCurrMaxPersonalBounties()`
+учтены вызовы `Math.random()`. Проверка доступности может создать флот ещё до проверки лимита.
+Порядок проверок, явные генераторы и выбор из списка средствами Kotlin сохраняются.
 Для прямых реализаций `EconomyTickListener` в модах дополнительно проверяются
 `reportEconomyTick(int)` и `reportEconomyMonthEnd()`. На потоке симуляции сектора
 конструктор `Random()` получает значение из потока этого обработчика. Методы с явным seed,
