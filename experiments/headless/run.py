@@ -12,7 +12,7 @@ import tempfile
 from stage import HERE, digest, prepare, sandbox, verify_original
 
 
-def arguments():
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="Starsector Linux install with its JDK 28")
     parser.add_argument("--out", type=Path, help="new directory for log and simulation output")
@@ -110,7 +110,7 @@ def arguments():
     parser.add_argument("--trace-rng-sites", action="store_true", help="list transformed RNG calls when each combat class is loaded")
     parser.add_argument("--fr-plugin-order", action="store_true", help="register RC10 plugins in Fast Rendering script order")
     parser.add_argument("--trace-streams", action="store_true", help="record counts and digests for every stream at every combat step")
-    opt = parser.parse_args()
+    opt = parser.parse_args(argv)
     if opt.no_stubs:
         if opt.strict_tick or opt.trace_callers or opt.control_textures:
             parser.error("--no-stubs has no stub diagnostics or GL texture control")
@@ -236,7 +236,24 @@ def arguments():
     return opt
 
 
-def run(opt, out):
+def smoke_build(builds, key, work, cmd, flags, log):
+    # Only the smoke parent holds these bytes. Never collect files from a game process.
+    core = work / "starsector-core"
+    if key not in builds:
+        subprocess.run([*cmd, "compile", *flags], stdout=log, stderr=subprocess.STDOUT, check=True)
+        files = [core / "StarsectorPrepatcherHeadless.jar", core / "backend.jar"]
+        for directory in ("classes", "nullgl"):
+            files.extend((core / directory).rglob("*.class"))
+        builds[key] = {p.relative_to(core): p.read_bytes() for p in files}
+    else:
+        print("Reusing smoke compilation", file=log, flush=True)
+        for relative, data in builds[key].items():
+            target = core / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+
+def run(opt, out, *, builds=None):
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as tmp:
         campaign = opt.scenario == "campaign"
         work, mounts, hashes, mods = prepare(opt.game, Path(tmp), opt.profile, campaign, opt.with_mod,
@@ -312,12 +329,14 @@ def run(opt, out):
         flags = [f"-D{k}={str(v).lower() if isinstance(v, bool) else v}" for k, v in props.items()]
         if opt.sample:
             flags.append("-XX:StartFlightRecording=settings=profile,maxsize=192m,dumponexit=true,filename=../samples.jfr")
-        cmd = ["taskset", "-c", ",".join(map(str, cores)), *sandbox(work, mounts, opt.profile),
-               "simulation", *flags]
+        cmd = ["taskset", "-c", ",".join(map(str, cores)), *sandbox(work, mounts, opt.profile)]
         staged = work.parent
         source = [p for tree in ("src", "headless") for p in (staged / tree).rglob("*") if p.is_file()]
         source.append(staged / "jvm.sh")
         hashes["source"] = {str(f.relative_to(staged)): digest(f) for f in sorted(source)}
+        if builds is not None:
+            # Campaign overlays and mods never enter javac's classpath.
+            key = (opt.game, opt.no_stubs, hashes["jdk"], tuple(hashes["classpath"]), tuple(hashes["source"].items()))
         scripts = [HERE / f for f in ("stage.py", "run.py")]
         if campaign:
             scripts.extend(f for f in (HERE / "campaign").iterdir() if f.is_file())
@@ -326,7 +345,11 @@ def run(opt, out):
         (out / "run.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")
         print(f"Starting {opt.profile} ({len(mods)} mods), {opt.steps} ticks", flush=True)
         with (out / "build.log").open("w") as stream:
-            result = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT)
+            launch = "simulation"
+            if builds is not None:
+                smoke_build(builds, key, work, cmd, flags, stream)
+                launch = "prepared"
+            result = subprocess.run([*cmd, launch, *flags], stdout=stream, stderr=subprocess.STDOUT)
         for file in ("simulation.log", "original.log", "scene.tsv", "sector.tsv", "state.tsv", "frames.tsv", "view.hlv", "world-streams.tsv", "order.txt", "samples.jfr",
                      "tmp/loaded-mods.tsv", "tmp/loaded-jars.tsv", "textures.txt"):
             src = work / file
@@ -382,8 +405,8 @@ def run(opt, out):
             raise RuntimeError(f"Prepatcher error. See {log}")
 
 
-if __name__ == "__main__":
-    opt = arguments()
+def main(argv=None, *, builds=None):
+    opt = arguments(argv)
     out = opt.out or HERE / ".build"
     out = out.expanduser().resolve()
     if out.is_relative_to(opt.game):
@@ -392,4 +415,8 @@ if __name__ == "__main__":
     if not opt.out:
         out = Path(tempfile.mkdtemp(prefix=opt.profile + "-", dir=out))
     print("Output", out, flush=True)
-    run(opt, out)
+    run(opt, out, builds=builds)
+
+
+if __name__ == "__main__":
+    main()

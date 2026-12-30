@@ -2,8 +2,8 @@
 """Fresh sandboxed JVMs to exercise the simulation with and without a scene subscriber."""
 import argparse
 import filecmp
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
@@ -11,15 +11,18 @@ from replay import identical, require, validate, rows
 from sector import validate as validate_sector
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from run import main as simulate
 
 
 def smoke(game, out):
+    builds = {}
+
     def run(name, *args):
         path = out / name
         print("Starting", path, flush=True)
-        with (out / (name + ".log")).open("w") as log:
-            subprocess.run([sys.executable, "-B", ROOT / "run.py", game, "--out", path, *args],
-                           stdout=log, stderr=subprocess.STDOUT, check=True)
+        with (out / (name + ".log")).open("w") as log, redirect_stdout(log), redirect_stderr(log):
+            simulate([str(game), "--out", str(path), *map(str, args)], builds=builds)
         return path
 
     mission = ("--profile", "core", "--scenario", "damage", "--strict-tick", "--steps", "1800")

@@ -13,16 +13,22 @@ stubs=true
 for flag in "$@"; do
     if [[ "$flag" == -DnoStubs=true ]]; then stubs=false; fi
 done
-if [[ ! -f backend.jar ]]; then
+if [[ "$run" == prepared ]]; then
+    run=simulation
+else
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
-    /jdk/bin/javac -encoding UTF-8 -proc:none -cp "$cp" -d classes /lab/src/*.java
+    /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/src/*.java
     agent=Backend
     if "$stubs"; then
         agent=StubBackend
-        /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -cp "$cp" -d nullgl /lab/src/stubs/*/*.java
+        /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d nullgl /lab/src/stubs/*/*.java
     fi
     printf 'Premain-Class: %s\nCan-Retransform-Classes: true\n' "$agent" > premain.mf
     /jdk/bin/jar --create --file backend.jar --manifest premain.mf -C classes .
+    if [[ "$run" == compile ]]; then
+        rm -- premain.mf
+        exit 0
+    fi
 fi
 
 # Java compatibility options used in the installed RC10 launcher.
