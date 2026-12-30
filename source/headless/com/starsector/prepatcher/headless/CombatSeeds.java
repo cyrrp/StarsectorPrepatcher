@@ -1,9 +1,11 @@
 package com.starsector.prepatcher.headless;
 
+import static com.starsector.prepatcher.headless.SimulationRandomStream.mix;
+
 import java.util.Random;
 
 /**
- * Experiment 1. The owner of a battle allocates stable simulation ids.
+ * The owner of a battle allocates stable simulation ids.
  * Bind a new gameplay stream once, when a weapon is created. Keep it with the weapon.
  * A client can derive an effect seed from a published event in any order.
  */
@@ -35,12 +37,5 @@ public final class CombatSeeds {
   public long effectSeed(long tick, long sourceId, int kind, int occurrence) {
     long source = mix(mix(mix(combat + EFFECT) + tick) + sourceId);
     return mix(source + ((long) kind << 32) + Integer.toUnsignedLong(occurrence));
-  }
-
-  // Stafford variant 13, as used in SplittableRandom. Only runs at binding or event expansion.
-  private static long mix(long x) {
-    x = (x ^ (x >>> 30)) * 0xbf58476d1ce4e5b9L;
-    x = (x ^ (x >>> 27)) * 0x94d049bb133111ebL;
-    return x ^ (x >>> 31);
   }
 }

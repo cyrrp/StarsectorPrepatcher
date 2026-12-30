@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LoadInstruction;

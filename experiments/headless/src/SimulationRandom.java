@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.util.IntervalUtil;
 import java.lang.instrument.Instrumentation;
@@ -95,7 +96,7 @@ public final class SimulationRandom {
     var battle = requireOwner();
     long result = SimulationRandomStream.mix(battle.seed);
     for (SimulationRandomStream s : battle.streams)
-      if (s.calls != 0) result ^= SimulationRandomStream.mix(s.digest + s.calls);
+      if (s.calls() != 0) result ^= SimulationRandomStream.mix(s.digest() + s.calls());
     if (battle.surroundWarheads != 0)
       result ^= SimulationRandomStream.mix(battle.surroundDigest + battle.surroundWarheads);
     if (battle.stingerDraws != 0) result ^= SimulationRandomStream.mix(battle.stingerDigest + battle.stingerDraws);
@@ -117,8 +118,8 @@ public final class SimulationRandom {
       line.append(" STINGER=").append(battle.stingerDraws).append('/').append(Long.toHexString(battle.stingerDigest));
     for (int i = 0; i < battle.streams.length; i++) {
       SimulationRandomStream stream = battle.streams[i];
-      if (stream.calls != 0) line.append(' ').append(name(i)).append('=').append(stream.calls).append('/')
-          .append(Long.toHexString(stream.digest));
+      if (stream.calls() != 0) line.append(' ').append(name(i)).append('=').append(stream.calls()).append('/')
+          .append(Long.toHexString(stream.digest()));
     }
     System.out.println(line);
     if (battle.weaponCalls != null && tick <= TRACE_LIMIT) {
@@ -159,7 +160,7 @@ public final class SimulationRandom {
     if (!active()) return;
     var battle = requireOwner();
     if (battle.traceTick == 0) return;
-    long draws = battle.streams[DOMAINS.length + Domain.MOD.ordinal()].calls;
+    long draws = battle.streams[DOMAINS.length + Domain.MOD.ordinal()].calls();
     System.out.println("[ModSeed] tick=" + battle.traceTick + " draw=" + (draws + 1) + " caller=" + site);
   }
 
@@ -191,7 +192,7 @@ public final class SimulationRandom {
     if (!active()) return;
     var battle = requireOwner();
     if (!battle.traceTimers()) return;
-    long index = battle.streams[Domain.TIMER.ordinal()].calls / 2 + 1;
+    long index = battle.streams[Domain.TIMER.ordinal()].calls() / 2 + 1;
     System.out.println("[Timer] tick=" + battle.traceTick + " draw=" + index + " " + method + " " + min + " " + max
         + " " + duration + " " + elapsed + " caller=" + battle.intervalCaller);
   }
@@ -204,7 +205,7 @@ public final class SimulationRandom {
       var usage = new StringBuilder();
       for (int i = 0; i < battle.streams.length; i++) {
         SimulationRandomStream s = battle.streams[i];
-        if (s.calls != 0) usage.append(' ').append(name(i)).append('=').append(s.calls);
+        if (s.calls() != 0) usage.append(' ').append(name(i)).append('=').append(s.calls());
       }
       if (battle.stingerDraws != 0) usage.append(" STINGER=").append(battle.stingerDraws);
       System.out.printf("[Probe] RNG v16 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
@@ -290,10 +291,10 @@ public final class SimulationRandom {
     }
     var battle = requireOwner();
     var source = battle.streams[2 * DOMAINS.length + slot];
-    long start = source.calls;
+    long start = source.calls();
     Collections.shuffle(list, source);
     if (TRACE_LIMIT > 0 && battle.setup != null && slot == Domain.MOD.ordinal())
-      battle.setup.record("MOD.shuffle", source.calls - start);
+      battle.setup.record("MOD.shuffle", source.calls() - start);
   }
 
   public static long nextSeed(int slot) {
@@ -303,7 +304,7 @@ public final class SimulationRandom {
     if (TRACE_LIMIT > 0 && slot == Domain.RENDER.ordinal() && battle.traceTick <= TRACE_LIMIT) {
       var origin = StackWalker.getInstance().walk(s -> s.skip(1).limit(10)
           .map(f -> f.getClassName() + "." + f.getMethodName() + "@" + f.getByteCodeIndex()).toList());
-      System.out.printf("[VisualSeed] tick=%d draw=%d caller=%s%n", battle.traceTick, source.calls / 2 + 1, origin);
+      System.out.printf("[VisualSeed] tick=%d draw=%d caller=%s%n", battle.traceTick, source.calls() / 2 + 1, origin);
     }
     return source.nextLong();
   }

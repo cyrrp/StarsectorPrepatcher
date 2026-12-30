@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.campaign.PlanetAPI;
 import com.fs.starfarer.api.impl.campaign.procgen.themes.BaseThemeGenerator.EntityLocation;
 import com.fs.starfarer.api.impl.campaign.procgen.themes.BaseThemeGenerator.OrbitGap;
@@ -387,8 +388,8 @@ public final class CampaignGenerators implements ClassFileTransformer {
       if (nomadCalls++ == 2048) System.out.println("[NomadCall] truncated=true");
       return;
     }
-    System.out.printf("[NomadCall] n=%d index=%d directCalls=%d system=%s%n", sequence + 1, nomadCalls++, stream.calls,
-        String.valueOf(system.getBaseName()).replace('\n', ' ').replace('\r', ' '));
+    System.out.printf("[NomadCall] n=%d index=%d directCalls=%d system=%s%n", sequence + 1, nomadCalls++,
+        stream.calls(), String.valueOf(system.getBaseName()).replace('\n', ' ').replace('\r', ' '));
   }
 
   // Observe successful setter calls only. Do not query or initialize entity memory.

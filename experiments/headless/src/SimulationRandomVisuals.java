@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.util.IntervalUtil;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;

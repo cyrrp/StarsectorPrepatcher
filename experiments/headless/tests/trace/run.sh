@@ -10,6 +10,6 @@ jdk="$game/jdk-28+13-linux/bin"
 core="$game/starsector-core"
 cp="$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/lwjgl.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/fs.common_obf.jar"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
-    "$session"/{CombatEffects,CombatEvent,CombatSeeds,MagicMotion}.java \
+    "$session"/{CombatEffects,CombatEvent,CombatSeeds,SimulationRandomStream,MagicMotion}.java \
     "$tests"/../../src/{StateTrace,SimulationRandom*,ScriptHierarchy}.java "$tests/TraceCheck.java"
 "$jdk/java" -Xverify:all -Xmx128m -cp "classes:$cp" TraceCheck

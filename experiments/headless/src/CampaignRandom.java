@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.instrument.Instrumentation;
@@ -102,10 +103,10 @@ public final class CampaignRandom {
         String name = phase == scope.generation ? "generation" : phase == scope.reload ? "reload" : "simulation";
         // Empty or singleton shuffles ask for a generator but draw no bits. Only
         // streams actually consumed belong in the table and in its row counts.
-        phase.values().removeIf(s -> s.calls == 0);
+        phase.values().removeIf(s -> s.calls() == 0);
         for (var pair : phase.entrySet()) {
           SimulationRandomStream s = pair.getValue();
-          writer.write(name + "\t" + pair.getKey() + "\t" + s.calls + "\t" + Long.toHexString(s.digest) + "\n");
+          writer.write(name + "\t" + pair.getKey() + "\t" + s.calls() + "\t" + Long.toHexString(s.digest()) + "\n");
         }
       }
     } catch (IOException error) {
@@ -148,7 +149,7 @@ public final class CampaignRandom {
     String prefix = "org/lazywizard/lazylib/MathUtils.getRandomNumberInRange" + desc + "/direct@";
     long total = 0;
     for (var entry : owner().generation.entrySet())
-      if (entry.getKey().startsWith(prefix)) total += entry.getValue().calls;
+      if (entry.getKey().startsWith(prefix)) total += entry.getValue().calls();
     return total;
   }
 
@@ -156,19 +157,19 @@ public final class CampaignRandom {
     if (!active()) return 0;
     var ids = owner().active.get("Misc.genUID");
     // entityId draws two longs, each consuming two next(32) calls.
-    return ids == null ? 0 : ids.calls / 4;
+    return ids == null ? 0 : ids.calls() / 4;
   }
 
   static long draws(String site) {
     if (!active()) return 0;
     var source = owner().active.get(site);
-    return source == null ? 0 : source.calls;
+    return source == null ? 0 : source.calls();
   }
 
   static long draws() {
     if (!active()) return 0;
     long total = 0;
-    for (SimulationRandomStream stream : owner().active.values()) total += stream.calls;
+    for (SimulationRandomStream stream : owner().active.values()) total += stream.calls();
     return total;
   }
 
@@ -181,8 +182,8 @@ public final class CampaignRandom {
     if (!TRACE_CALLERS || tick > 3 && tick != 60 && tick != 120) return;
     var trace = new StringBuilder();
     owner().simulation.forEach((key, stream) -> {
-      if (stream.calls != 0) trace.append("[WorldRoll] tick=").append(tick).append(" calls=").append(stream.calls)
-          .append(" digest=").append(Long.toHexString(stream.digest)).append(" site=").append(key).append('\n');
+      if (stream.calls() != 0) trace.append("[WorldRoll] tick=").append(tick).append(" calls=").append(stream.calls())
+          .append(" digest=").append(Long.toHexString(stream.digest())).append(" site=").append(key).append('\n');
     });
     System.out.print(trace);
   }
@@ -213,10 +214,10 @@ public final class CampaignRandom {
     if (source == null || !active()) return source;
     String key = consumer(site);
     var result = stream(key);
-    if (TRACE_CALLERS && result.calls < 4 && key.contains("(II)I/direct@data.hullmods.")) {
+    if (TRACE_CALLERS && result.calls() < 4 && key.contains("(II)I/direct@data.hullmods.")) {
       var stack = CALLERS.walk(frames -> frames.filter(f -> !wrapper(f.getClassName())).limit(15)
           .map(f -> f.getClassName() + "." + f.getMethodName()).toList());
-      System.out.printf("[LazyCall] site=%s bitsCalls=%d stack=%s%n", key, result.calls, stack);
+      System.out.printf("[LazyCall] site=%s bitsCalls=%d stack=%s%n", key, result.calls(), stack);
     }
     return result;
   }
@@ -351,8 +352,8 @@ public final class CampaignRandom {
     var source = stream("Misc.genUID");
     var id = source.entityId();
     if (scope.active == scope.generation) {
-      if (scope.uidCallback != 0) scope.traceId(source.calls / 4, id);
-      else if (scope.uidGapStart >= 0 && source.calls / 4 - scope.uidGapStart <= 4096) scope.traceGapId();
+      if (scope.uidCallback != 0) scope.traceId(source.calls() / 4, id);
+      else if (scope.uidGapStart >= 0 && source.calls() / 4 - scope.uidGapStart <= 4096) scope.traceGapId();
     }
     return id;
   }

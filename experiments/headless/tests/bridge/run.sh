@@ -13,7 +13,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
     "$here"/../../src/{CampaignRandom,SimulationRandom,SimulationRandomCalls}.java "$here"/*.java \
-    "$base"/src/{CampaignRandomCalls,SimulationRandomStream,SimulationRandomVisuals,ScriptHierarchy,ArcGeometry}.java "$session"/CombatEvent.java \
+    "$base"/src/{CampaignRandomCalls,SimulationRandomVisuals,ScriptHierarchy,ArcGeometry}.java "$session"/{CombatEvent,SimulationRandomStream}.java \
     "$base"/tests/random/RepairFixture.java \
     "$base"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 printf 'Premain-Class: BridgeCheck\nCan-Retransform-Classes: true\n' > "$tmp/manifest"

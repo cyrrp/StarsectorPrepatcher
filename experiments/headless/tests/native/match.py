@@ -62,8 +62,12 @@ def check_sources(left, right):
     # The reference adds its harness and a separate JVM launcher. The actual
     # producers of the two state traces and all common adapters must be identical.
     common = {k for k in left["source"] if k.startswith(("headless/", "src/"))}
+    # Require the RNG implementation in both the current layout and historical recordings.
+    rng = "headless/com/starsector/prepatcher/headless/SimulationRandomStream.java"
+    if rng not in common:
+        rng = "src/SimulationRandomStream.java"
     for path in ("src/StateTrace.java", "src/CombatSetup.java", "src/SimulationRandom.java",
-                 "src/SimulationRandomCalls.java", "src/SimulationRandomStream.java", "src/Boot.java"):
+                 "src/SimulationRandomCalls.java", rng, "src/Boot.java"):
         require(path in common, "Missing source " + path)
     for path in common:
         require(left["source"][path] == right["source"].get(path), "Different source " + path)

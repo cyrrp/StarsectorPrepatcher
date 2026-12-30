@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.FactoryAPI;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.SectorAPI;
@@ -52,7 +53,7 @@ public final class WorldPolarisCheck {
               : (float) rng.nextDouble() < 6 * .1f - .25f ? "beta_core" : "gamma_core";
           expected.add(id + "=" + core);
         }
-        if (result != market || !expected.equals(assigned) || CampaignRandom.draws(SITE) != rng.calls)
+        if (result != market || !expected.equals(assigned) || CampaignRandom.draws(SITE) != rng.calls())
           throw new AssertionError(assigned);
       }
     } finally {

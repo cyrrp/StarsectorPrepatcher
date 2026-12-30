@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.*;
 import data.hullmods.Jadeite_self_charge;

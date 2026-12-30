@@ -7,5 +7,6 @@ trap 'rm -rf -- "$classes"' EXIT
 cp="$classes:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar"
 cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$mod"
 "$jdk/bin/javac" -proc:none -sourcepath "$classes" -cp "$cp" -d "$classes" \
+    ../../../../source/headless/com/starsector/prepatcher/headless/SimulationRandomStream.java \
     ../../src/{Stake*,Veritas*,SimulationRandom*,ScriptHierarchy}.java TrackerCheck.java
 "$jdk/bin/java" -Xverify:all -Djava.awt.headless=true -cp "$cp" TrackerCheck "$1"

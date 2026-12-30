@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.combat.*;
 import data.scripts.Farsight_Drive_ModPlugin;
 import java.util.ArrayList;
@@ -42,7 +43,7 @@ final class SurroundCheck {
     }
     // Exactly the four pre-existing Math.random() constructor draws.
     var stream = SimulationRandom.stream(SimulationRandom.Domain.MOD.ordinal());
-    RandomChecks.require(((SimulationRandomStream) stream).calls == 8);
+    RandomChecks.require(((SimulationRandomStream) stream).calls() == 8);
     if (SimulationRandom.TRACE_STREAMS) SimulationRandom.dump(0);
     SimulationRandom.report();
     return values;

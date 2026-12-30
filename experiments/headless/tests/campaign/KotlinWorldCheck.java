@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.campaign.StarSystemAPI;
@@ -264,7 +265,7 @@ public final class KotlinWorldCheck extends ClassLoader {
       else CampaignRandom.enterSimulation();
       systems.addAll(List.of(1, 2, 3));
       pick.invoke(null, systems);
-      if (systems.size() != 2 || ((SimulationRandomStream) CampaignRandom.collectionSource(key)).calls != 0)
+      if (systems.size() != 2 || ((SimulationRandomStream) CampaignRandom.collectionSource(key)).calls() != 0)
         throw new AssertionError("Beacon source outside generation");
       systems.clear();
     }

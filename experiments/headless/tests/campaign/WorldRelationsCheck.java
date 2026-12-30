@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.campaign.*;
 import java.util.*;
 import originem.utils.al.MyMath;

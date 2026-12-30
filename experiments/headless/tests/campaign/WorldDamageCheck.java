@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.campaign.*;
 import com.fs.starfarer.api.combat.*;
@@ -139,7 +140,7 @@ public final class WorldDamageCheck extends ClassLoader {
       try {
         CampaignRandom.finish(table);
         var rows = Files.readAllLines(table);
-        if (rows.size() != 2 || !rows.get(1).equals("generation\t" + SITE + "\t6\t" + Long.toHexString(ref.digest)))
+        if (rows.size() != 2 || !rows.get(1).equals("generation\t" + SITE + "\t6\t" + Long.toHexString(ref.digest())))
           throw new AssertionError(rows);
       } finally {
         Files.delete(table);

@@ -23,7 +23,7 @@ cp+=":$mods/Rigel_Security/jars/Rigel_Security.jar"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$here"/../../src/{ArcGeometry,SimulationRandom*,ScriptHierarchy}.java "$session"/CombatEvent.java "$here"/*.java \
+    "$here"/../../src/{ArcGeometry,SimulationRandom*,ScriptHierarchy}.java "$session"/{CombatEvent,SimulationRandomStream}.java "$here"/*.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo 'Premain-Class: RandomChecks' > "$tmp/manifest"
 "$jdk/jar" --create --file "$tmp/test.jar" --manifest "$tmp/manifest" -C "$tmp/classes" .

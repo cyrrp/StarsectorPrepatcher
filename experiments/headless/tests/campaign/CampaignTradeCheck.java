@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
 import com.fs.starfarer.api.util.WeightedRandomPicker;
 import data.kaysaar.aotd.tot.scripts.trade.AoTDSectorExternalIndex;
@@ -95,7 +96,7 @@ public class CampaignTradeCheck {
     exchange("Aa");
     exchange("BB"); // Equal String.hashCode, different market.
     for (int i = 0; i < 4; i++) ref.nextDouble();
-    return name + "\tAoTD.trade/case\t8\t" + Long.toHexString(ref.digest);
+    return name + "\tAoTD.trade/case\t8\t" + Long.toHexString(ref.digest());
   }
 
   private static void phases() throws Exception {
@@ -195,7 +196,7 @@ public class CampaignTradeCheck {
       }
     });
     CampaignRandom.trade(picker, hidden);
-    if (hidden.calls != 0 || inner.calls != 2) throw new AssertionError("Nested non-trade pick captured");
+    if (hidden.calls() != 0 || inner.calls() != 2) throw new AssertionError("Nested non-trade pick captured");
     picker.setRandom(null);
     var error = new IllegalArgumentException();
     try {
@@ -211,7 +212,7 @@ public class CampaignTradeCheck {
       if (ex != error) throw ex;
     }
     other.pick();
-    if (inner.calls != 4) throw new AssertionError("Nested trade source leaked");
+    if (inner.calls() != 4) throw new AssertionError("Nested trade source leaked");
   }
 
   private static List<Integer> session(int prior) throws Exception {

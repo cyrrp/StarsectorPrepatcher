@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.starsector.prepatcher.headless.CombatEffects;
 import com.starsector.prepatcher.headless.CombatSeeds;

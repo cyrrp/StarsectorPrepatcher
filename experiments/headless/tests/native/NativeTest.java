@@ -50,7 +50,7 @@ public final class NativeTest {
     if (sampled == null) sampled = new long[3 * domains.length];
     StringBuilder row = null;
     for (int i = 0; i < sampled.length; i++) {
-      long n = ((SimulationRandomStream) SimulationRandom.stream(i)).calls;
+      long n = ((SimulationRandomStream) SimulationRandom.stream(i)).calls();
       if (n == sampled[i]) continue;
       if (row == null) row = new StringBuilder("[RngPhase] afterStep=").append(steps).append(" phase=").append(phase);
       row.append(" ").append(domains[i % domains.length]).append(switch (i / domains.length) {

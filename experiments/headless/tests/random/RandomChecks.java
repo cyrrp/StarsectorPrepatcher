@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.fs.starfarer.api.util.IntervalUtil;
 import com.fs.starfarer.api.Global;
