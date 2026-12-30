@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.util.IntervalUtil;
 import java.lang.classfile.*;
@@ -40,8 +42,10 @@ public final class BattleStatics implements ClassFileTransformer {
   private static Field autoAssignedRoles;
   private static volatile Throwable failure;
 
-  static void register(Instrumentation inst) {
-    if (System.getProperty("nextSeeds") != null) inst.addTransformer(new BattleStatics());
+  BattleStatics() {}
+
+  public static void register(Instrumentation inst) {
+    inst.addTransformer(new BattleStatics());
   }
 
   @Override
@@ -57,8 +61,8 @@ public final class BattleStatics implements ClassFileTransformer {
       if (TIMERS.containsKey(name)) validateTimers(name, ops);
       else validateField(name, model, ops);
       return cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m == init, (b, e) -> {
-        if (e instanceof ReturnInstruction) b.ldc(model.thisClass()).invokestatic(ClassDesc.of("BattleStatics"),
-            "initialized", MethodTypeDesc.ofDescriptor("(Ljava/lang/Class;)V"));
+        if (e instanceof ReturnInstruction) b.ldc(model.thisClass()).invokestatic(
+            ClassDesc.of(BattleStatics.class.getName()), "initialized", MethodTypeDesc.ofDescriptor("(Ljava/lang/Class;)V"));
         b.with(e);
       }));
     } catch (Throwable problem) {
@@ -187,7 +191,7 @@ public final class BattleStatics implements ClassFileTransformer {
     }
   }
 
-  static synchronized void enter(CombatEngineAPI current) {
+  public static synchronized void enter(CombatEngineAPI current) {
     check();
     try {
       Field engine = loaded.get(FSD);
@@ -197,7 +201,7 @@ public final class BattleStatics implements ClassFileTransformer {
     }
   }
 
-  static synchronized void exit() {
+  public static synchronized void exit() {
     check();
     try {
       for (var group : clocks.values()) for (var clock : group) clock.restore();

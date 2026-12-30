@@ -1,5 +1,6 @@
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
+import com.starsector.prepatcher.headless.compat.BattleStatics;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.state.AppDriver;

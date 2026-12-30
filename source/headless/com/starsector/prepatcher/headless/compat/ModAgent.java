@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.compat;
 
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import java.lang.instrument.Instrumentation;
@@ -12,6 +13,21 @@ public final class ModAgent extends HeadlessAgent.Profile {
 
   public static void premain(String arguments, Instrumentation inst) {
     HeadlessAgent.install(arguments, inst, new ModAgent());
+  }
+
+  @Override
+  protected void install(Instrumentation inst) {
+    BattleStatics.register(inst);
+  }
+
+  @Override
+  protected void beforeInit(CombatEngineAPI engine) {
+    BattleStatics.enter(engine);
+  }
+
+  @Override
+  protected void beforeDestroy() {
+    BattleStatics.exit();
   }
 
   @Override

@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.headless.core;
 
+import com.fs.starfarer.api.combat.CombatEngineAPI;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
@@ -24,6 +25,9 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   /** One set of bindings for startup, class definition and all subsequent combat scopes. */
   public static class Profile {
+    protected void install(Instrumentation inst) {}
+    protected void beforeInit(CombatEngineAPI engine) {}
+    protected void beforeDestroy() {}
     protected byte[] adapt(ClassLoader loader, String name, byte[] input) {
       return null;
     }
@@ -69,6 +73,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
     if (compatibility != null) {
       profile = compatibility;
+      profile.install(inst);
       inst.addTransformer(new HeadlessAgent(profile::adapt));
     }
     if (queries) CollisionQueries.install(inst, true, true, true);

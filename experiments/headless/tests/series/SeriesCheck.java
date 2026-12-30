@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.loading.ProjectileSpecAPI;
@@ -16,8 +18,8 @@ public final class SeriesCheck {
   private static CombatEngineAPI recipient;
   private static ShipAPI source;
 
-  public static void premain(String unused, Instrumentation inst) {
-    BattleStatics.register(inst);
+  public static void premain(String args, Instrumentation inst) {
+    if ("library".equals(args) || System.getProperty("nextSeeds") != null) BattleStatics.register(inst);
   }
 
   private static void check(boolean ok) {
@@ -67,6 +69,7 @@ public final class SeriesCheck {
       case "getId" -> id;
       case "getAllWeapons" -> List.of(weapon);
       case "getHullSpec" -> hull;
+      case "getMaxFlux" -> throw fired;
       case "getHullSize" -> ShipAPI.HullSize.DESTROYER;
       case "getSystem" -> system;
       case "getCustomData" -> data;
@@ -310,6 +313,16 @@ public final class SeriesCheck {
       var targets = intercept(sourceShip, retained);
       var timers = fireBeam(sourceShip, retained);
       var rows = playlist(retained * 11);
+      // With a stale ac >= .45 the real code constructs one extra Random, then calls getMaxFlux().
+      var probe = ship("charge");
+      probe.getCustomData().put("Jadeite_currenthpplating", 1f);
+      probe.getCustomData().put("Jadeite_maxhpplating", 1f);
+      try {
+        advance.invoke(charge.getConstructor().newInstance(), probe, 0f);
+        check(retained == 0);
+      } catch (InvocationTargetException ex) {
+        check(retained != 0 && ex.getCause() == fired);
+      }
       // Exercise the real accumulator on two owners. The null ship short-circuits the damage branch.
       check(timer.getFloat(null) == retained * .5f);
       advance.invoke(charge.getConstructor().newInstance(), null, .25f);

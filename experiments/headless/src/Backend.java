@@ -5,6 +5,7 @@ import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.compat.NoGpuBoxUtil;
 import com.starsector.prepatcher.headless.core.StartupDevice;
 import com.starsector.prepatcher.headless.core.PluginOrder;
+import com.starsector.prepatcher.headless.compat.BattleStatics;
 import com.starsector.prepatcher.headless.compat.MagicWeave;
 import java.lang.instrument.*;
 import java.security.ProtectionDomain;
@@ -56,7 +57,7 @@ public final class Backend implements ClassFileTransformer {
     }
     if (COMBAT) {
       if (Boolean.getBoolean("projectileScan")) ProjectileScan.register(inst);
-      BattleStatics.register(inst);
+      if (System.getProperty("nextSeeds") != null) BattleStatics.register(inst);
       InputClockHooks.register(inst);
       ContrailEvents.register(inst);
     }

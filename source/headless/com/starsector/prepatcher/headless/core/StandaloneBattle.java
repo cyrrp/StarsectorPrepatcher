@@ -81,6 +81,7 @@ public final class StandaloneBattle implements AutoCloseable {
     busy = true;
     try {
       var mission = CombatMission.load(size, placements);
+      HeadlessAgent.profile().beforeInit(mission.engine());
       beforeInit.accept(mission.engine());
       CombatMission.initialize(mission.engine());
       return mission;
@@ -128,7 +129,11 @@ public final class StandaloneBattle implements AutoCloseable {
       GameResources.restore(previous);
       beforeDestroy.run();
     } finally {
-      CombatEngine.destroyInstance();
+      try {
+        HeadlessAgent.profile().beforeDestroy();
+      } finally {
+        CombatEngine.destroyInstance();
+      }
     }
   }
 

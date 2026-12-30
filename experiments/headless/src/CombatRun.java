@@ -7,6 +7,7 @@ import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.client.FrameArchive;
 import com.starsector.prepatcher.headless.client.FrameSampler;
 import com.starsector.prepatcher.headless.client.SceneWriter;
+import com.starsector.prepatcher.headless.compat.BattleStatics;
 import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.compat.DivisionWaves;
 import com.starsector.prepatcher.headless.core.CombatSession.Order;
