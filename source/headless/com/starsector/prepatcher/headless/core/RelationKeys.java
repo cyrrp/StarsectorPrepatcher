@@ -30,6 +30,9 @@ public final class RelationKeys {
     private int size;
     private String last;
     private String[] row;
+    private int index;
+    private final String[] first = new String[LIMIT];
+    private final int[] column = new int[LIMIT];
 
     int find(String id) {
       int p = id.hashCode() & (ids.length - 1);
@@ -40,6 +43,7 @@ public final class RelationKeys {
           if (size == LIMIT) {
             Arrays.fill(ids, null);
             Arrays.fill(keys, null);
+            Arrays.fill(first, null);
             last = null;
             row = null;
             size = 0;
@@ -60,11 +64,21 @@ public final class RelationKeys {
         int i = find(a);
         if (i < 0) return a + "_" + b;
         last = a;
-        if (keys[i] == null) keys[i] = new String[LIMIT];
+        index = i;
         row = keys[i];
       }
       int j = find(b);
       if (j < 0) return a + "_" + b;
+      if (row == null) {
+        // ReputationChangeTracker queries every faction against a single counterpart.
+        if (first[index] == null) {
+          column[index] = j;
+          return first[index] = a + "_" + b;
+        }
+        if (column[index] == j) return first[index];
+        row = keys[index] = new String[LIMIT];
+        row[column[index]] = first[index];
+      }
       String value = row[j];
       if (value == null) row[j] = value = a + "_" + b;
       return value;

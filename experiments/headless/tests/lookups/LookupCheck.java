@@ -131,6 +131,10 @@ public final class LookupCheck {
       check(manager.getRelation("a", id) == live.get("a_" + id));
       check(manager.getRelation(id, "a") == live.get(id + "_a"));
     }
+    var sparse = RelationKeys.key("one-row", "first");
+    check(sparse.equals("one-row_first") && RelationKeys.key(new String("one-row"), "first") == sparse);
+    check(RelationKeys.key("one-row", "second").equals("one-row_second"));
+    check(RelationKeys.key("one-row", "first") == sparse);
     check(RelationKeys.key("a", "b") == RelationKeys.key("a", "b"));
   }
 
