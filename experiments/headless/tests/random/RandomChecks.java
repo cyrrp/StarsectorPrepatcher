@@ -22,8 +22,13 @@ import com.fs.starfarer.api.loading.DamagingExplosionSpec;
 import data.scripts.combat.RandomConsumer;
 import com.fs.starfarer.renderers.VisualConsumer;
 import org.lwjgl.util.vector.Vector2f;
+import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.lang.classfile.ClassTransform;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeTransform;
 import java.lang.classfile.Instruction;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.ClassHierarchyResolver;
@@ -333,6 +338,30 @@ public final class RandomChecks {
     if (name.startsWith("com/fs/") && !requested.contains("intervalCaller")) {
       require(reduced != null && cf.verify(reduced).isEmpty());
       var sites = routes(cf.parse(reduced), CombatRandom.class, CombatRandom.Domain.values());
+      if (name.equals("com/fs/starfarer/combat/ai/attack/AttackAIModule")) {
+        String selection = "(ILcom/fs/starfarer/combat/entities/Ship;)Lcom/fs/starfarer/combat/ai/attack/A;";
+        var target = cf.parse(reduced).methods().stream()
+            .filter(m -> m.methodName().equalsString("super") && m.methodType().equalsString(selection)).findFirst()
+            .orElseThrow();
+        require(target.findAttribute(Attributes.code()).orElseThrow().codeLength() < 8000);
+        require(sites.stream().filter(s -> s.equals("super" + selection + "/draw/AI")).count() == 17);
+        // A preceding transformer can occupy a pair whose second slot would be moved.
+        var wide = cf.transformClass(cf.parse(raw), ClassTransform.transformingMethodBodies(
+            m -> m.methodName().equalsString("super") && m.methodType().equalsString(selection), new CodeTransform() {
+              @Override
+              public void atStart(CodeBuilder b) {
+                b.lconst_0().lstore(64).lload(64).pop2();
+              }
+              @Override
+              public void accept(CodeBuilder b, CodeElement e) {
+                b.with(e);
+              }
+            }));
+        require(cf.verify(wide).isEmpty());
+        var adapted = standalone.transformCombat(loader, name, wide);
+        require(cf.verify(adapted).isEmpty());
+        require(sites.equals(routes(cf.parse(adapted), CombatRandom.class, CombatRandom.Domain.values())));
+      }
       if (name.equals("com/fs/starfarer/renderers/damage/G")) {
         require(sites.stream().filter(s -> s.endsWith("/DAMAGE_LIGHT")).toList()
             .equals(List.of("o00000(FF)V/draw/DAMAGE_LIGHT", "o00000(FF)V/draw/DAMAGE_LIGHT")));
@@ -464,6 +493,7 @@ public final class RandomChecks {
     require(inspect("com/fs/starfarer/combat/entities/G$Oo", "engineGlowPhase") == 1);
     engineGlow();
     inspect("com/fs/starfarer/api/util/Misc", "gameId");
+    inspect("com/fs/starfarer/combat/ai/attack/AttackAIModule", "draw");
     inspect(ArcGeometry.GRAPHIC, "draw");
     inspect("com/fs/starfarer/renderers/JitterRenderer", "gameSeed");
     inspect("com/fs/starfarer/renderers/damage/G", "draw");

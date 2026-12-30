@@ -259,7 +259,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       int slot = slots[methodDomain(name, method, body, domain).ordinal()];
       boolean engineGlow = glow != null && method.equals("<init>")
           && body.parent().orElseThrow().methodType().equalsString("(Lcom/fs/starfarer/combat/entities/G;)V");
-      mb.transformCode(body, wrap(name, body, (b, e) -> {
+      var transform = wrap(name, body, (b, e) -> {
         if (engineGlow && calls(e, "java/lang/Math", "random", "()D")) {
           glow[0]++;
           b.invokestatic(runtime, "engineGlowPhase", sig("()D"));
@@ -278,7 +278,12 @@ public class Rc10RandomCalls implements ClassFileTransformer {
         }
         if (e instanceof InvokeInstruction i && patch(b, i, slot, name, method)) edited[0] = true;
         else b.with(e);
-      }, edited));
+      }, edited);
+      if (name.equals("com/fs/starfarer/combat/ai/attack/AttackAIModule") && method.equals("super")
+          && body.parent().orElseThrow().methodType()
+              .equalsString("(IL" + SHIP + ";)Lcom/fs/starfarer/combat/ai/attack/A;"))
+        transform = attackLocals(body, transform);
+      mb.transformCode(body, transform);
     });
     byte[] result = cf.transformClass(model, plan);
     if (MISSILE_FACTORY.equals(name) && draws(cf.parse(result), "super", MAKE_MISSILE) != 1)
@@ -295,6 +300,53 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       if (name.equals(EXPLOSION)) explosionDamage = draws(cf.parse(result), "explosionSpecForShip", SHIP_SPEC) == 1;
     }
     return result;
+  }
+
+  // Keep the 17 AI draws and every operation in order. Short local opcodes and iconst_1
+  // instead of ldc_w for the channel put RC10's 8195-byte method below HotSpot's 8000-byte limit.
+  private static CodeTransform attackLocals(CodeModel body, CodeTransform rng) {
+    var method = body.parent().orElseThrow();
+    if (method.flags().has(java.lang.reflect.AccessFlag.STATIC) || body.attributes().stream().anyMatch(
+        a -> a.attributeMapper() != Attributes.stackMapTable() && a.attributeMapper() != Attributes.lineNumberTable()))
+      return rng;
+    // Load/store codes have dedicated forms for slots 0..3. Keep this and the Ship parameter in place.
+    int[] uses = new int[256];
+    for (var op : body) {
+      if (op instanceof LoadInstruction l && l.typeKind().slotSize() != 1
+          || op instanceof StoreInstruction s && s.typeKind().slotSize() != 1)
+        return rng;
+      int slot = op instanceof LoadInstruction l ? l.slot() : op instanceof StoreInstruction s ? s.slot() : -1;
+      if (slot > 0 && slot < uses.length) uses[slot]++;
+    }
+    int first = 0, second = 0;
+    for (int k = 4; k < uses.length; k++) {
+      if (uses[k] > uses[first]) {
+        second = first;
+        first = k;
+      } else if (uses[k] > uses[second]) second = k;
+    }
+    if (second == 0 || uses[first] + uses[second] <= uses[1] + uses[3] + 3) return rng;
+    int a = first, c = second;
+    return rng.andThen(new CodeTransform() {
+      private int slot(int k) {
+        return k == 1 ? a : k == a ? 1 : k == 3 ? c : k == c ? 3 : k;
+      }
+
+      @Override
+      public void atStart(CodeBuilder b) {
+        b.iload(1).istore(a); // slot 1 is the incoming weapon group index
+      }
+
+      @Override
+      public void accept(CodeBuilder b, CodeElement e) {
+        if (e instanceof LoadInstruction l) b.loadLocal(l.typeKind(), slot(l.slot()));
+        else if (e instanceof StoreInstruction s) b.storeLocal(s.typeKind(), slot(s.slot()));
+        else if (e instanceof IncrementInstruction i) b.iinc(slot(i.slot()), i.constant());
+        else if (e instanceof ConstantInstruction k && k.constantValue() instanceof Integer n)
+          b.loadConstant(n.intValue());
+        else b.with(e);
+      }
+    });
   }
 
   private static Domain methodDomain(String name, String method, CodeModel body, Domain domain) {
