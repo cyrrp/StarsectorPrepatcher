@@ -78,6 +78,10 @@ final class CombatCapture {
         p.y, v.x, v.y, shot.getFacing()));
   }
 
+  List<ShotSprite> shotSprites(com.fs.starfarer.combat.CombatEngine engine) {
+    return ShotSprites.read(engine, latest, previous);
+  }
+
   CombatView read(CombatEngineAPI engine, int tick) {
     registry.requireActive();
     if (latest != null) {

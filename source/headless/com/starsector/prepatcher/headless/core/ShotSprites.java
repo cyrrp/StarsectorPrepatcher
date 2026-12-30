@@ -1,0 +1,199 @@
+package com.starsector.prepatcher.headless.core;
+
+import com.fs.graphics.Sprite;
+import com.fs.graphics.Texture;
+import com.fs.graphics.particle.DynamicParticleGroup;
+import com.fs.graphics.particle.GenericTextureParticle;
+import com.fs.graphics.particle.SmoothParticle;
+import com.fs.starfarer.api.combat.CombatEngineAPI;
+import com.fs.starfarer.api.combat.DamagingProjectileAPI;
+import com.fs.starfarer.api.loading.ProjectileSpawnType;
+import com.fs.starfarer.combat.CombatEngine;
+import com.fs.starfarer.combat.entities.BallisticProjectile;
+import com.fs.starfarer.combat.entities.BeamWeaponRay;
+import com.fs.starfarer.combat.entities.Missile;
+import com.fs.starfarer.combat.entities.MovingRay;
+import com.fs.starfarer.loading.specs.D;
+import com.starsector.prepatcher.headless.CombatView;
+import com.starsector.prepatcher.headless.CombatView.ShotSprite;
+import com.starsector.prepatcher.headless.CombatView.Surface;
+import java.awt.Color;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import org.lwjgl.util.vector.Vector2f;
+
+/** Read the current RC10 animator and particle values without invoking a renderer or binding a texture. */
+final class ShotSprites {
+  private static final int BODY = 0, ADD = 1, TRAIL = 2, BEAM = 3, TIP = 4, FLASH = 5;
+  private static VarHandle field(Class<?> owner, String name) {
+    try {
+      return MethodHandles.privateLookupIn(owner, MethodHandles.lookup()).unreflectVarHandle(owner.getDeclaredField(name));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  private static final VarHandle PROJECTILE = field(BallisticProjectile.class, "projAnimator"),
+      RAY = field(MovingRay.class, "projAnimator"), PULSE = field(MovingRay.class, "maxPulseLength"),
+      BULLET = field(RAY.varType(), "Ò00000"), TRAIL_TEX = field(RAY.varType(), "Ó00000"),
+      BODY_TEX = field(RAY.varType(), "super"), SCROLL = field(RAY.varType(), "String"),
+      LASER = field(BeamWeaponRay.class, "textureAnimator"), FRINGE = field(LASER.varType(), "String"),
+      CORE = field(LASER.varType(), "super"), F_PHASE = field(LASER.varType(), "Ò00000"),
+      C_PHASE = field(LASER.varType(), "Ó00000"), MULT = field(BeamWeaponRay.class, "coreWidthMult"),
+      PULSE_ANIM = field(MovingRay.class, "textureAnimator"), HIT = field(BeamWeaponRay.class, "hitGlow"),
+      SCALE = field(BeamWeaponRay.class, "scaleGlowBasedOnDamageEffectiveness"),
+      RADIUS = field(BeamWeaponRay.class, "prevGlowMult"),
+      HITS = field(CombatEngine.class, "OÔ0000"), FX = field(GenericTextureParticle.class, "texture"),
+      WIDTH = field(GenericTextureParticle.class, "width"), HEIGHT = field(GenericTextureParticle.class, "height"),
+      SMOOTH = field(SmoothParticle.class, "texture"), OVERRIDE = field(SmoothParticle.class, "override");
+  private final List<ShotSprite> out = new ArrayList<>();
+  private long id;
+
+  static List<ShotSprite> read(CombatEngine engine, CombatView view, IdentityHashMap<Object, Long> ids) {
+    var capture = new ShotSprites();
+    CombatEngineAPI api = engine;
+    int index = 0;
+    for (var list : List.of(api.getProjectiles(), api.getMissiles())) {
+      for (DamagingProjectileAPI p : list) {
+        // Match CombatCapture's order, including missiles occurring in both lists.
+        if (index >= view.shots().size() || view.shots().get(index).id() != ids.get(p)) continue;
+        capture.id = view.shots().get(index++).id();
+        if (p.getClass() == Missile.class) capture.missile((Missile) p);
+        else if (p.getClass() == BallisticProjectile.class || p.getClass() == MovingRay.class) capture.shot(p);
+      }
+    }
+    if (index != view.shots().size()) throw new IllegalStateException("Changed projectile list");
+    for (var beam : api.getBeams()) {
+      if (beam.getClass() != BeamWeaponRay.class) continue;
+      capture.id = ids.get(beam);
+      capture.beam((BeamWeaponRay) beam);
+    }
+    capture.id = 0;
+    capture.flashes((DynamicParticleGroup) HITS.get(engine));
+    capture.flashes(engine.getSmoothParticles());
+    capture.flashes(engine.getExplosionParticles());
+    return List.copyOf(capture.out);
+  }
+
+  private void add(int kind, Texture texture, Color tint, float alpha, float x, float y, float angle,
+      float w, float h, float cycles, float offset) {
+    if (texture == null || texture.getClass() != Texture.class || texture.getTextureID() <= 0 ||
+        !(w > 0 && h > 0 && alpha > 0) || tint == null || tint.getClass() != Color.class) return;
+    int a = (int) (tint.getAlpha() * Math.min(1, alpha));
+    if (a == 0) return;
+    var surface = new Surface(texture.getTextureID(), w, h, w/2, h/2, 0, 0, texture.getWidth(), texture.getHeight());
+    out.add(new ShotSprite(id, kind, a << 24 | tint.getRGB() & 0xffffff, x, y, angle, cycles, offset, surface));
+  }
+
+  private void missile(Missile m) {
+    var s = m.getSprite();
+    if (s == null || s.getClass() != Sprite.class) return;
+    float a = m.getSpriteAlphaOverride();
+    if (a < 0) a = m.getCurrentBaseAlpha();
+    var pos = m.getLocation();
+    float angle = m.getFacing() - 90, dx = s.getWidth()/2 - s.getCenterX(), dy = s.getHeight()/2 - s.getCenterY();
+    double r = Math.toRadians(angle), c = Math.cos(r), sn = Math.sin(r);
+    add(BODY, s.getTexture(), s.getColor(), a, pos.x + (float)(dx*c-dy*sn), pos.y + (float)(dx*sn+dy*c),
+        angle, s.getWidth(), s.getHeight(), 0, 0);
+  }
+
+  // The RC10 beam and projectile renderers quantize the brightness before squaring it.
+  private static float intensity(float brightness) {
+    float a = (int)(brightness * 255) / 255f;
+    return (int)(255 * (double)a * a) / 255f;
+  }
+
+  private void shot(DamagingProjectileAPI p) {
+    if (!(p.getProjectileSpec() instanceof D spec)) return;
+    Vector2f head, tail;
+    float brightness, pulse = 0;
+    Object animator;
+    if (p instanceof MovingRay r) {
+      head = r.getTo();
+      tail = r.getFrom();
+      brightness = r.getBrightness();
+      pulse = (float) PULSE.get(r);
+      animator = RAY.get(r);
+    } else {
+      var ball = (BallisticProjectile) p;
+      head = ball.getLocation();
+      tail = ball.getTailEnd();
+      brightness = ball.getBrightness();
+      animator = PROJECTILE.get(ball);
+    }
+    if (animator == null || tail == null) return;
+    float dx = tail.x-head.x, dy = tail.y-head.y, distance = (float) Math.hypot(dx,dy);
+    if (distance <= .1f) return;
+    if (distance < pulse) brightness *= distance/pulse;
+    float alpha = intensity(brightness), width = spec.getWidth();
+    float angle = (float) Math.toDegrees(Math.atan2(dy,dx));
+    if (p instanceof MovingRay r && spec.getSpawnType() == ProjectileSpawnType.BEAM) {
+      var beam = PULSE_ANIM.get(r);
+      float pitch = 128 * spec.getPixelsPerTexel();
+      if (beam != null && pitch > 0) {
+        float x = head.x+dx/2, y = head.y+dy/2;
+        add(BEAM, (Texture) FRINGE.get(beam), spec.getFringeColor(), alpha,
+            x, y, angle+180, distance, width*brightness, distance/pitch, (float) F_PHASE.get(beam));
+        add(BEAM, (Texture) CORE.get(beam), spec.getCoreColor(), alpha,
+            x, y, angle+180, distance, width*brightness*spec.getCoreWidthMult(), distance/pitch, (float) C_PHASE.get(beam));
+      }
+      return;
+    }
+    var bullet = (Texture) BULLET.get(animator);
+    float nose = bullet == null ? Math.max(width/2, distance*.2f)
+        : width * bullet.getImageHeight() / bullet.getImageWidth();
+    float x = head.x - dx*nose/(2*distance), y = head.y - dy*nose/(2*distance);
+    float core = width * spec.getCoreWidthMult();
+    float phase = (float) SCROLL.get(animator);
+    if (bullet != null) {
+      add(ADD, bullet, spec.getCoreColor(), alpha, x, y, angle+90, core, nose, 0, 0);
+    }
+    var trail = (Texture) TRAIL_TEX.get(animator);
+    add(TRAIL, trail, spec.getFringeColor(), alpha, head.x+dx/2, head.y+dy/2, angle, distance, width, distance/128, phase);
+    add(TRAIL, trail, spec.getFringeColor(), alpha, x, y, angle+180, nose, width, -nose/128, phase);
+    if (bullet == null) {
+      var body = (Texture) BODY_TEX.get(animator);
+      add(TRAIL, body, spec.getCoreColor(), alpha, head.x+dx/2, head.y+dy/2,angle,distance,core,distance/128,phase);
+      add(TRAIL, body, spec.getCoreColor(), alpha, x,y,angle+180,nose,core,-nose/128,phase);
+    }
+  }
+
+  private void beam(BeamWeaponRay b) {
+    float a = b.getBrightness(), w = b.getWidth()*a;
+    var anim = LASER.get(b);
+    if (anim == null || !(w>0)) return;
+    float pitch = 128*b.getPixelsPerTexel();
+    if (!(pitch>0)) return;
+    // Beam endpoints and their interpolation come directly from HLV.
+    add(BEAM, (Texture) FRINGE.get(anim), b.getFringeColor(), intensity(a), 0,0,0, pitch,w,0,(float) F_PHASE.get(anim));
+    add(BEAM, (Texture) CORE.get(anim), b.getCoreColor(), intensity(a), 0,0,0, pitch,w*(float)MULT.get(b),0,(float) C_PHASE.get(anim));
+    var hit = (Sprite) HIT.get(b);
+    float glow = Math.min(a,b.getHitGlowBrightness());
+    if (hit != null && glow>0) {
+      float r = b.getHitGlowRadius();
+      if ((boolean) SCALE.get(b)) r *= (float) RADIUS.get(b);
+      var core = b.getWeapon().getSpec() instanceof com.fs.starfarer.loading.specs.C spec &&
+          spec.isUseGlowColorForHitGlow() ? spec.getGlowColor() : b.getCoreColor();
+      add(TIP,hit.getTexture(),b.getFringeColor(),glow,0,0,0,2*r,2*r,0,0);
+      add(TIP,hit.getTexture(),core,glow,0,0,0,r/2,r/2,0,0);
+    }
+  }
+
+  private void flashes(DynamicParticleGroup group) {
+    for (var p : group.getParticles()) {
+      if (p.getClass() == GenericTextureParticle.class) {
+        var g = (GenericTextureParticle) p;
+        add(FLASH,(Texture)FX.get(g),g.getColor(),g.getBrightness(),g.getX(),g.getY(),g.getAngle(),
+            (float)WIDTH.get(g),(float)HEIGHT.get(g),0,0);
+      } else if (p.getClass() == SmoothParticle.class) {
+        var g = (SmoothParticle) p;
+        var tex = (Texture) OVERRIDE.get(g);
+        add(FLASH,tex == null ? (Texture) SMOOTH.get() : tex,g.getColor(),g.getBrightness(),g.getX(),g.getY(),0,
+            g.getSize(),g.getSize(),0,0);
+      }
+    }
+  }
+}

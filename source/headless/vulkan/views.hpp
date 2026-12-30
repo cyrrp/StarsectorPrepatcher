@@ -97,7 +97,16 @@ private:
     static_assert(sizeof(Jet) == 48);
     std::vector<Jet> jets, plumes;
     Shields shields;
-    bool pilot{}, mixed{};
+    struct Round {
+        uint64_t id;
+        uint32_t kind, argb;
+        float x, y, angle, cycles, offset;
+        uint32_t texture;
+        float w, h, u, v, du, dv;
+    };
+    static_assert(sizeof(Round) == 64);
+    std::vector<Round> ordnance, lights;
+    bool pilot{}, mixed{}, hasShots{};
     struct ShipPose : Ship { uint32_t firstWeapon, firstJet, firstShield; };
     Poses<ShipPose> ships;
     Poses<Shot> shotsById;
@@ -729,6 +738,20 @@ public:
         }
         shields.read(source,*this,capacity);
         mixed |= !shields.samples.empty();
+        ordnance.clear();
+        hasShots = source.startsWith("SHOT");
+        if (hasShots) {
+            if (!source.read(reinterpret_cast<char*>(prefix),sizeof(prefix)) || prefix[0] != 0x544f4853 ||
+                prefix[1] > capacity) throw std::runtime_error("Invalid SHOT header");
+            ordnance.resize(prefix[1]);
+            if (!ordnance.empty() && !source.read(reinterpret_cast<char*>(ordnance.data()),ordnance.size()*sizeof(Round)))
+                throw std::runtime_error("Truncated SHOT");
+            for (const auto& r : ordnance) {
+                validate({r.x,r.y,r.angle,r.cycles,r.offset,r.w,r.h,r.u,r.v,r.du,r.dv});
+                if (r.kind > 5 || (r.kind == 5) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
+                    !r.du || !r.dv || !material(r.texture)) throw std::runtime_error("Invalid SHOT sprite");
+            }
+        }
         // Subsequent POS2 readers consume only their own full tags before HLV5.
         (sections(source), ...);
         read(source);
@@ -790,6 +813,8 @@ public:
         weapons.swap(current.weapons);
         jets.swap(current.jets);
         std::swap(shields,current.shields);
+        ordnance.swap(current.ordnance);
+        hasShots = current.hasShots;
         active = current.active;
         if (current.version == '5' && !current.interval) current.interval.emplace();
         textures = current.textures;
@@ -966,6 +991,16 @@ public:
         std::sort(ids.begin(), ids.end());
         if (std::adjacent_find(ids.begin(), ids.end()) != ids.end())
             throw std::runtime_error("Duplicate HLV1 ship");
+        size_t round = 0;
+        lights.clear();
+        auto render = [&](const Round& r) {
+            UV uv;
+            if (!(target ? target : this)->region({r.texture,r.u,r.v,r.du,r.dv},uv))
+                throw std::runtime_error("Missing SHOT texture");
+            // Scroll within this rectangle, never wrapping into the adjacent atlas material.
+            float glyph = r.kind == 2 || r.kind == 3 ? 10+r.kind+.5f*(r.offset-std::floor(r.offset)) : 5;
+            sprite(r.x,r.y,r.w,r.h,r.angle*radians,rgb(r.argb),(r.argb>>24)/255.f,glyph,r.cycles,uv);
+        };
         for (size_t i = shots; i < beams; i += sizeof(Shot)) {
             auto s = at<Shot>(i);
             if (index) shotsById.add(s);
@@ -979,6 +1014,23 @@ public:
             }
             if (s.missile > 1 || s.pad) throw std::runtime_error("Invalid HLV1 shot");
             validate({s.facing});
+            if (pilot && round < ordnance.size() && ordnance[round].id == s.id) {
+                auto from = at<Shot>(i);
+                double a = (s.facing-from.facing)*radians, c = std::cos(a), sn = std::sin(a);
+                do {
+                    auto r = ordnance[round++];
+                    if (r.kind>3) throw std::runtime_error("Bad SHOT projectile");
+                    float x=r.x-from.x, y=r.y-from.y;
+                    r.x=s.x+x*c-y*sn;
+                    r.y=s.y+x*sn+y*c;
+                    r.angle+=s.facing-from.facing;
+                    if (r.kind == 0) render(r);
+                    else lights.push_back(r);
+                } while (round < ordnance.size() && ordnance[round].id == s.id);
+                continue;
+            }
+            // HLV also retains expired and zero-length shots. SHOT carries only visible layers.
+            if (pilot && hasShots) continue;
             if (flightPixel && !s.missile)
                 sprite(s.x,s.y,std::max(19.f,13*flightPixel),std::max(9.f,7*flightPixel),
                        s.facing*radians,team(s.owner),1,9);
@@ -1001,6 +1053,23 @@ public:
             }
             validate({b.x,b.y,b.toX,b.toY});
             double dx = double(b.toX) - b.x, dy = double(b.toY) - b.y;
+            if (pilot && round < ordnance.size() && ordnance[round].id == b.id) {
+                do {
+                    auto r = ordnance[round++];
+                    if (r.kind == 3) {
+                        float pitch = r.w;
+                        r.x=(double(b.x)+b.toX)/2; r.y=(double(b.y)+b.toY)/2;
+                        r.angle=std::atan2(dy,dx)/radians;
+                        r.w=std::hypot(dx,dy);
+                        r.cycles=r.w/pitch;
+                    } else if (r.kind == 4) {
+                        r.x=b.toX; r.y=b.toY;
+                    } else throw std::runtime_error("Bad SHOT beam");
+                    lights.push_back(r);
+                } while (round < ordnance.size() && ordnance[round].id == b.id);
+                continue;
+            }
+            if (pilot && hasShots) continue;
             sprite((double(b.x)+b.toX)/2, (double(b.y)+b.toY)/2, std::hypot(dx,dy),
                    flightPixel && b.width>0 ? std::max(b.width*3,6*flightPixel) : b.width,
                    std::atan2(dy,dx), {.68f,.93f,1}, b.brightness, flightPixel ? 10 : 0);
@@ -1072,6 +1141,16 @@ public:
             if (e.kind == single && visible(e)) drawSprite(std::bit_cast<SingleSprite>(e.data), time, target);
         if (fakeBeams) for (auto events : {current, incoming}) for (const auto& e : events)
             if (e.kind == fakeBeam) drawBeam(std::bit_cast<FakeBeam>(e.data), time - e.time);
+        for (const auto& r : lights) {
+            if (batch.size() + sampled.size() == capacity) { clipped = true; break; }
+            render(r);
+        }
+        if (pilot) for (; round < ordnance.size(); ++round) {
+            const auto& r = ordnance[round];
+            if (r.kind != 5) throw std::runtime_error("Unmatched or unordered SHOT sprite");
+            if (batch.size() + sampled.size() == capacity) clipped = true;
+            else render(r);
+        }
         // One additive quad per nozzle. Animate in simulation time so pause and replay agree.
         auto fire = [&](bool below) {
             for (const auto& j : plumes) {

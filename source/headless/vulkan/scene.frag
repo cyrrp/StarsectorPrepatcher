@@ -9,6 +9,7 @@ layout(location=2) flat in vec4 tint;
 layout(location=0) out vec4 pixel;
 #ifdef SAMPLED
 layout(location=3) in vec2 uv;
+layout(location=4) flat in vec2 horizontal;
 layout(set=0, binding=0) uniform sampler2D atlas;
 #endif
 
@@ -39,6 +40,13 @@ void main() {
     if (kind == 0 && style.y == 1.0) return; // Flat HUD quad, straight RGBA.
     if (kind == 8) {
         pixel = backgroundPixel(uv, tint, style.y);
+        return;
+    }
+    if (kind == 12 || kind == 13) {
+        float t = 0.5 + 0.5*x;
+        float u = fract(2.0*fract(style.x) + t*style.y);
+        pixel *= textureLod(atlas, vec2(mix(horizontal.x, horizontal.y, u), uv.y), 0.0);
+        if (kind == 12) pixel.a *= 1.0 - t;
         return;
     }
     if (kind == 11) {

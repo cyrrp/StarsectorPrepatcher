@@ -98,7 +98,7 @@ public final class Play {
     if (link == null) return;
     battle.events().forEach(signals::add);
     link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.weaponSprites(),
-        battle.engineJets(), battle.shields());
+        battle.engineJets(), battle.shields(), battle.shotSprites());
   }
 
   void step(Control c) throws ReflectiveOperationException, IOException {

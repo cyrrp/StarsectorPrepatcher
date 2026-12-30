@@ -75,10 +75,11 @@ public final class ShipMaterials {
   }
 
   public static void publish(CombatView view, List<CombatView.WeaponSprite> weapons) throws IOException {
-    publish(view, weapons, List.of());
+    publish(view, weapons, List.of(), List.of());
   }
 
-  public static void publish(CombatView view, List<CombatView.WeaponSprite> weapons, List<CombatView.Shield> shields)
+  public static void publish(CombatView view, List<CombatView.WeaponSprite> weapons, List<CombatView.Shield> shields,
+      List<CombatView.ShotSprite> shots)
       throws IOException {
     var entries = sources;
     if (entries == null) throw new IllegalStateException("Select ship materials before publishing");
@@ -88,6 +89,7 @@ public final class ShipMaterials {
       supply(entries, surface.id());
     }
     for (var weapon : weapons) supply(entries, weapon.surface().id());
+    for (var shot : shots) supply(entries, shot.surface().id());
     for (var shield : shields) {
       supply(entries, shield.inner());
       supply(entries, shield.line());
@@ -106,10 +108,15 @@ public final class ShipMaterials {
   private static void supply(ConcurrentHashMap<Integer, Source> entries, int id) throws IOException {
     var source = entries.get(id);
     if (source == CHANGED) throw new IOException("Reassigned live texture " + id);
-    if (source == null || source.file == null) return;
+    if (source == null || source == SENT) return;
+    // RC10 SmoothParticle uses TextureLoader's bundled resource, outside mounted data.
+    boolean particle = "graphics/particlealpha32sq.png".equals(source.key);
+    if (source.file == null && !particle) return;
     var current = CpuTextureStore.image(id);
     if (current != null && current != source.storage) throw new IOException("Replaced live storage " + id);
-    try (var in = new BufferedInputStream(new FileInputStream(source.file))) {
+    try (var in = source.file != null ? new BufferedInputStream(new FileInputStream(source.file))
+        : Texture.class.getClassLoader().getResourceAsStream(source.key)) {
+      if (in == null) throw new IOException("Missing particle texture " + id);
       var image = ImageIO.read(in);
       if (image == null) throw new IOException("Undecodable live texture " + id);
       TextureCapture.supply(id, source.key, image, source.storage);

@@ -5,6 +5,7 @@ import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.WeaponSprite;
 import com.starsector.prepatcher.headless.CombatView.EngineJet;
 import com.starsector.prepatcher.headless.CombatView.Shield;
+import com.starsector.prepatcher.headless.CombatView.ShotSprite;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
@@ -59,11 +60,11 @@ public final class PilotLink implements AutoCloseable {
 
   @FunctionalInterface
   public interface Materials {
-    void publish(CombatView view, List<WeaponSprite> weapons, List<Shield> shields) throws IOException;
+    void publish(CombatView view, List<WeaponSprite> weapons, List<Shield> shields, List<ShotSprite> shots) throws IOException;
   }
 
   private record Sample(CombatFrame frame, long before, float previous, byte[] console, List<WeaponSprite> weapons,
-      List<EngineJet> jets, List<Shield> shields) {
+      List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots) {
   }
   private record Ack(int sequence, int tick, boolean paused) {
   }
@@ -176,11 +177,11 @@ public final class PilotLink implements AutoCloseable {
   }
 
   public void publish(CombatFrame frame, byte[] console, List<WeaponSprite> weapons,
-      List<EngineJet> jets, List<Shield> shields) {
+      List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
     var sample = new Sample(frame, signals, elapsed, console.clone(), List.copyOf(weapons),
-        List.copyOf(jets), List.copyOf(shields));
+        List.copyOf(jets), List.copyOf(shields), List.copyOf(shots));
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
@@ -193,32 +194,53 @@ public final class PilotLink implements AutoCloseable {
   }
 
   /** Pilot-only section before the unchanged HLV packet. */
-  private static ByteBuffer weapons(List<WeaponSprite> parts) {
+  private ByteBuffer weapons(List<WeaponSprite> parts) {
     if (parts.size() > 65536) throw new IllegalArgumentException("Too many weapon sprites");
+    int count = 0;
     var b = buffer(8 + parts.size() * 64).putInt(0x314e5057).putInt(parts.size());
     for (var part : parts) {
       var s = part.surface();
+      if (!available(s.id())) continue;
+      count++;
       b.putInt(part.ship()).putInt(part.mount()).putInt(s.id()).putInt(part.flags()).putInt(part.argb())
           .putFloat(part.x()).putFloat(part.y()).putFloat(part.angle()).putFloat(s.width()).putFloat(s.height())
           .putFloat(s.cx()).putFloat(s.cy()).putFloat(s.u()).putFloat(s.v()).putFloat(s.du()).putFloat(s.dv());
     }
-    return b.flip();
+    return b.putInt(4, count).flip();
   }
 
   // SHD1 is independent of HLV5. Even an empty list retires all prior pilot shields.
-  private static ByteBuffer shields(List<Shield> shields) {
+  private ByteBuffer shields(List<Shield> shields) {
     long points = 0;
     for (var s : shields) points += s.points();
     if (points > 65536 || shields.size() > 65536) throw new IllegalArgumentException("Too many shield points");
+    int count = 0;
     var b = buffer(8 + shields.size() * 68 + (int) points * 4).putInt(0x31444853).putInt(shields.size());
     for (var s : shields) {
+      if (!available(s.inner()) || !available(s.line())) continue;
+      count++;
       b.putInt(s.ship()).putInt(s.inner()).putInt(s.line()).putInt(s.innerArgb()).putInt(s.ringArgb())
           .putInt(s.additive() ? 1 : 0).putInt(s.points()).putFloat(s.x()).putFloat(s.y()).putFloat(s.facing())
           .putFloat(s.arc()).putFloat(s.radius()).putFloat(s.alpha()).putFloat(s.spin()).putFloat(s.wave())
           .putFloat(s.width()).putFloat(s.amplitude());
       for (int i = 0; i < s.points(); i++) b.putFloat(s.opacity(i));
     }
-    return b.flip();
+    return b.putInt(4, count).flip();
+  }
+
+  private ByteBuffer shots(List<ShotSprite> shots) {
+    if (shots.size() > 65536) throw new IllegalArgumentException("Too many ordnance sprites");
+    int count = 0;
+    var b = buffer(8 + shots.size() * 64).putInt(0x544f4853).putInt(shots.size());
+    for (var shot : shots) {
+      var s = shot.surface();
+      if (!available(s.id())) continue;
+      count++;
+      b.putLong(shot.id()).putInt(shot.kind()).putInt(shot.argb()).putFloat(shot.x()).putFloat(shot.y())
+          .putFloat(shot.angle()).putFloat(shot.cycles()).putFloat(shot.offset()).putInt(s.id())
+          .putFloat(s.width()).putFloat(s.height()).putFloat(s.u()).putFloat(s.v()).putFloat(s.du()).putFloat(s.dv());
+    }
+    return b.putInt(4, count).flip();
   }
 
   private static ByteBuffer engines(List<EngineJet> jets) {
@@ -364,7 +386,7 @@ public final class PilotLink implements AutoCloseable {
 
   private void textures(Sample sample) throws IOException {
     var view = sample.frame.view();
-    materials.publish(view, sample.weapons, sample.shields);
+    materials.publish(view, sample.weapons, sample.shields, sample.shots);
     if (directory == null) return;
     boolean fresh = false;
     for (var ship : view.ships()) {
@@ -373,6 +395,7 @@ public final class PilotLink implements AutoCloseable {
         fresh |= supplied.add(surface.id());
     }
     for (var part : sample.weapons) fresh |= supplied.add(part.surface().id());
+    for (var shot : sample.shots) fresh |= supplied.add(shot.surface().id());
     for (var shield : sample.shields) {
       fresh |= supplied.add(shield.inner());
       fresh |= supplied.add(shield.line());
@@ -416,11 +439,12 @@ public final class PilotLink implements AutoCloseable {
         if (sky != null) write(sky);
         var parts = weapons(last.weapons);
         var jets = engines(last.jets);
+        var ordnance = shots(last.shots);
         var shields = shields(last.shields);
         var packet = codec.packet(batch, first.before, sent);
         var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining()
-            + jets.remaining() + shields.remaining() + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, packet);
+            + jets.remaining() + shields.remaining() + ordnance.remaining() + packet.remaining());
+        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, packet);
       }
       var status = ack.getAndSet(null);
       if (status != null) {

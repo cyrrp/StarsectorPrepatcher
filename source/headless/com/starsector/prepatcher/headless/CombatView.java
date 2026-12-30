@@ -40,6 +40,10 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
   /** Local mount index, in RC10 draw order. Flags: 1 additive, 2 barrel, 4 decorative. */
   public record WeaponSprite(int ship, int mount, int flags, int argb, float x, float y, float angle, Surface surface) {}
 
+  /** SHOT binds a sprite to a transient shot or beam. Free particles have no identity. */
+  public record ShotSprite(long id, int kind, int argb, float x, float y, float angle, float cycles, float offset,
+      Surface surface) {}
+
   public record Mount(String slot, String weapon, float x, float y, float angle, float charge, float cooldown, int ammo,
       boolean disabled) {
   }

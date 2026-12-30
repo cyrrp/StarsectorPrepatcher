@@ -116,6 +116,11 @@ public final class CombatSession {
     return WeaponSprites.read(registry, view());
   }
 
+  public List<CombatView.ShotSprite> shotSprites() {
+    view();
+    return capture.shotSprites(engine);
+  }
+
   public List<CombatView.EngineJet> engineJets() {
     return EngineJets.read(registry, view());
   }
