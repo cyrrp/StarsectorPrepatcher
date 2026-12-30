@@ -1,6 +1,7 @@
+package com.starsector.prepatcher.headless.client;
+
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
-import com.starsector.prepatcher.headless.client.LatestFrames;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.*;
 import java.io.IOException;
@@ -40,17 +41,42 @@ public final class ViewCheck {
     }
     var batch = feed.poll();
     require(batch.lostTicks() == 1 && batch.lostSignals() == 1);
-    new ViewPublisher(path).publish(batch, 1, 4);
+    var live = new ViewPublisher(path, false);
+    live.publish(batch, 1, 4);
     var b = read(Files.readAllBytes(path));
     require(b.getInt(0) == 0x33564c48 && b.getInt(4) == 80 + 3 * 64 && b.getInt(8) == 2);
     require(b.getInt(40) == 0 && b.getInt(44) == 1 && b.getFloat(48) == 0 && b.getInt(52) == 3);
     require(b.getLong(56) == 1 && b.getLong(64) == 4 && b.getLong(72) == 3);
     require(b.getInt(80) == 1 && b.getLong(88) == 101 && b.getInt(140) == 0);
     require(b.getInt(144) == 1 && b.getLong(152) == 102 && b.getInt(204) == 1 && b.getInt(208) == 2);
+    for (int tick = 3; tick <= 9; tick++) {
+      var view = new CombatView(tick, tick * .01f, List.of(), List.of(), List.of());
+      feed.publish(new CombatFrame(view, tick, List.of()));
+      live.publish(feed.poll(), 4, 4);
+      b = read(Files.readAllBytes(path));
+      require(b.getInt(44) == (tick < 9 ? 1 : 9) && b.getLong(56) == (tick < 9 ? 1 : 4));
+      require(b.getInt(52) == (tick < 9 ? 3 : 0));
+    }
+    for (int tick = 10; tick <= 13; tick++) {
+      var view = new CombatView(tick, tick * .01f, List.of(), List.of(), List.of());
+      feed.publish(new CombatFrame(view, tick, tick == 10 ? List.of(first) : List.of()));
+      if (tick == 10) live.publish(feed.poll(), 4, 5);
+    }
+    live.publish(feed.poll(), 5, 5);
+    b = read(Files.readAllBytes(path));
+    require(b.getInt(44) == 12 && b.getInt(52) == 0);
     var many = new java.util.ArrayList<CombatFrame.Signal>();
     for (int i = 0; i < 300; i++) many.add(new CombatFrame.Signal(i, i, arc));
-    System.setProperty("liveEffects", "true");
-    try (var sampler = new FrameSampler(path.resolveSibling("frames.tsv"), 10)) {
+    for (int tick = 14; tick <= 17; tick++) {
+      var view = new CombatView(tick, tick * .01f + (tick >= 16 ? .20f : 0), List.of(), List.of(), List.of());
+      var events = tick == 17 ? many : List.of(first);
+      feed.publish(new CombatFrame(view, tick, events));
+      long before = 5 + tick - 14;
+      live.publish(feed.poll(), before, before + events.size());
+      b = read(Files.readAllBytes(path));
+      require(b.getInt(44) == (tick == 15 ? 14 : tick) && b.getLong(72) == events.size() + (tick == 15 ? 1 : 0));
+    }
+    try (var sampler = FrameSampler.live(path.getParent(), 10, false, true, null)) {
       sampler.publish(new CombatFrame(new CombatView(0, 0, List.of(), List.of(), List.of()), 1, many));
       sampler.complete(0);
     }
@@ -61,7 +87,7 @@ public final class ViewCheck {
 
   public static void main(String[] args) throws Exception {
     Path path = Path.of(args[0], "view.hlv");
-    var sink = new ViewPublisher(path);
+    var sink = new ViewPublisher(path, false);
     var shot = new Shot(3333333333L, true, 1, "test", 8, 7, 0, 0, 45);
     var a = frame(3, null, List.of(shot));
     var b = frame(6, new Surface(777, 60, 25, 30, 20, 0, 0, 1, 1), List.of());
@@ -108,8 +134,25 @@ public final class ViewCheck {
       require(expected.getMessage().contains("Missing surface"));
       require(read(Files.readAllBytes(path)).getInt(8) == 6);
     }
+    Path samples = Files.createDirectory(path.resolveSibling("samples"));
+    try (var reader = new FrameSampler(samples, 10)) {
+      reader.publish(frame(0, null, List.of(shot)));
+      reader.complete(0);
+    }
+    require(Files.readAllLines(samples.resolve("frames.tsv")).size() == 2 && !Files.exists(samples.resolve("view.hlv")));
+    Path boundDir = Files.createDirectory(path.resolveSibling("bound"));
+    Thread owner = Thread.currentThread();
+    try (var reader = FrameSampler.live(boundDir, 10, true, false, () -> {
+      require(Thread.currentThread() != owner && !Files.exists(boundDir.resolve("view.hlv")));
+      Files.createFile(boundDir.resolve("ready"));
+    })) {
+      reader.publish(frame(0, Surface.EMPTY, List.of(shot)));
+      reader.complete(0);
+    }
+    require(Files.exists(boundDir.resolve("ready"))
+        && read(Files.readAllBytes(boundDir.resolve("view.hlv"))).getInt() == 0x32564c48);
     Path aborted = Files.createDirectory(path.resolveSibling("abort")).resolve("frames.tsv");
-    try (var reader = new FrameSampler(aborted, 10)) {
+    try (var reader = FrameSampler.live(aborted.getParent(), 10, false, false, null)) {
       reader.publish(frame(0, null, List.of(shot)));
       try {
         reader.complete(1);
@@ -121,14 +164,14 @@ public final class ViewCheck {
     require(!Files.exists(aborted) && Files.exists(aborted.resolveSibling("view.hlv")));
     Path failed = Files.createDirectory(path.resolveSibling("broken")).resolve("frames.tsv");
     Files.createDirectory(failed.resolveSibling("view.hlv"));
-    try (var reader = new FrameSampler(failed, 10)) {
+    try (var reader = FrameSampler.live(failed.getParent(), 10, false, false, null)) {
       reader.publish(frame(0, null, List.of(shot)));
       reader.complete(0);
     } catch (IOException expected) {
       require(expected.getMessage().contains("Frame consumer failed"));
     }
     require(!Files.exists(failed));
-    try (var reader = new FrameSampler(path.resolveSibling("frames.tsv"), 10)) {
+    try (var reader = FrameSampler.live(path.getParent(), 10, false, false, null)) {
       for (int tick = 0; tick <= 2048; tick++) reader.publish(frame(tick, null, List.of(shot)));
       reader.complete(2048);
       try {

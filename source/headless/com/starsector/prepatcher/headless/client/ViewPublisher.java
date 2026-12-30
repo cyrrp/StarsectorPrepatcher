@@ -1,6 +1,7 @@
+package com.starsector.prepatcher.headless.client;
+
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
-import com.starsector.prepatcher.headless.client.LatestFrames;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -9,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayDeque;
 
 /**
  * An optional latest-value feed for a local consumer. Only the sampler thread writes the file.
@@ -22,9 +24,10 @@ final class ViewPublisher {
   private final boolean bindings;
   private ByteBuffer buffer;
 
-  ViewPublisher(Path out) {
-    this(out, Boolean.getBoolean("captureTextures"));
-  }
+  // Only keep the encoded arcs, never the scene. Drop whole old batches at the
+  // window limit so any truncation belongs exclusively to the newest batch.
+  private record Replay(int first, float previous, long before, float lastArc, byte[] data) {}
+  private final ArrayDeque<Replay> history = new ArrayDeque<>();
 
   ViewPublisher(Path out, boolean bindings) {
     dest = out;
@@ -51,6 +54,11 @@ final class ViewPublisher {
     long total = 0;
     if (batch != null) {
       for (var item : batch.frames()) for (var signal : item.events()) if (signal.payload() instanceof Arc) total++;
+      if (batch.lostTicks() != 0) history.clear();
+      for (var old : history) total += old.data.length / ARC;
+      while (!history.isEmpty() && (total > MAX_ARCS || view.tick() - history.getFirst().first >= 8
+          || (double) view.elapsed() - history.getFirst().lastArc >= .18))
+        total -= history.removeFirst().data.length / ARC;
       bytes += WINDOW + ARC * Math.min(total, MAX_ARCS);
     }
     long maximum = HEADER + stride * CAPACITY + (batch == null ? 0 : WINDOW + ARC * MAX_ARCS);
@@ -61,9 +69,12 @@ final class ViewPublisher {
         .putFloat(view.elapsed()).putLong(frame.fingerprint()).putInt(ships).putInt((int) mounts).putInt(shots)
         .putInt(beams);
     // Cumulative counts let a late reader detect losses at either side of the atomic file.
-    if (batch != null)
-      b.putInt(bindings ? 1 : 0).putInt(batch.frames().getFirst().view().tick()).putFloat(batch.previousElapsed())
-          .putInt((int) Math.min(total, MAX_ARCS)).putLong(before).putLong(through).putLong(total);
+    if (batch != null) {
+      var old = history.peek();
+      b.putInt(bindings ? 1 : 0).putInt(old == null ? batch.frames().getFirst().view().tick() : old.first)
+          .putFloat(old == null ? batch.previousElapsed() : old.previous).putInt((int) Math.min(total, MAX_ARCS))
+          .putLong(old == null ? before : old.before).putLong(through).putLong(total);
+    }
     for (var ship : view.ships()) {
       b.putInt(ship.id()).putInt(ship.owner()).putFloat(ship.x()).putFloat(ship.y()).putFloat(ship.facing());
       var s = ship.surface();
@@ -94,13 +105,22 @@ final class ViewPublisher {
           .putFloat(beam.width()).putFloat(beam.brightness());
     }
     if (total > 0) {
+      for (var old : history) b.put(old.data);
+      int start = b.position();
+      float lastArc = 0;
       long omit = total - MAX_ARCS;
       for (var item : batch.frames()) for (var signal : item.events()) {
         if (!(signal.payload() instanceof Arc a) || omit-- > 0) continue;
-        b.putInt(item.view().tick()).putFloat(item.view().elapsed()).putLong(signal.seed()).putFloat(a.x())
+        lastArc = item.view().elapsed();
+        b.putInt(item.view().tick()).putFloat(lastArc).putLong(signal.seed()).putFloat(a.x())
             .putFloat(a.y()).putFloat(a.toX()).putFloat(a.toY()).putInt(a.fringe()).putInt(a.core()).putFloat(a.width())
             .putFloat(a.segmentLength()).putFloat(a.reduction()).putFloat(a.zigzag()).putFloat(a.flicker())
             .putInt(signal.ordinal());
+      }
+      if (b.position() > start && total <= MAX_ARCS) {
+        byte[] data = new byte[b.position() - start];
+        b.get(start, data);
+        history.add(new Replay(batch.frames().getFirst().view().tick(), batch.previousElapsed(), before, lastArc, data));
       }
     }
     if (b.position() != bytes) throw new IOException("Wrong live snapshot length");

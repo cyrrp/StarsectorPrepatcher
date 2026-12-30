@@ -1,5 +1,6 @@
+package com.starsector.prepatcher.headless.client;
+
 import com.starsector.prepatcher.headless.CombatFrame;
-import com.starsector.prepatcher.headless.client.LatestFrames;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,7 +10,7 @@ import java.util.concurrent.locks.LockSupport;
 
 /** Optional independent frame reader for measuring what remains available to a slow client.
  * This class has no game dependencies. It never schedules a tick or retains an engine. */
-final class FrameSampler implements AutoCloseable {
+public final class FrameSampler implements AutoCloseable {
   private final LatestFrames feed = new LatestFrames(8);
   private final Thread worker;
   private final Path index, partial;
@@ -18,50 +19,54 @@ final class FrameSampler implements AutoCloseable {
   private long events;
   private boolean complete;
 
-  interface Materials {
+  /** Called on the sampler thread before a new view becomes visible. */
+  @FunctionalInterface
+  public interface Materials {
     void publish() throws IOException;
   }
-  private final Materials materials;
 
-  FrameSampler(Path path, int intervalMs) {
-    this(path, intervalMs, null);
+  /** Record frames.tsv alone in a fresh battle directory. */
+  public FrameSampler(Path directory, int intervalMs) {
+    this(directory, intervalMs, null, false, null);
   }
 
-  FrameSampler(Path path, int intervalMs, Materials materials) {
-    this.materials = materials;
+  /** Also publish view.hlv with optional texture bindings and EMP events. */
+  public static FrameSampler live(Path directory, int intervalMs, boolean bindings, boolean effects, Materials materials) {
+    return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), bindings),
+        effects, materials);
+  }
+
+  private FrameSampler(Path directory, int intervalMs, ViewPublisher live, boolean effects, Materials materials) {
     if (intervalMs < 1) throw new IllegalArgumentException("Positive sample interval required");
-    index = path;
-    partial = path.resolveSibling(path.getFileName() + ".part");
+    index = directory.resolve("frames.tsv");
+    partial = directory.resolve("frames.tsv.part");
     worker = Thread.ofPlatform().name("Independent frame reader").inheritInheritableThreadLocals(false)
-        .start(() -> read(TimeUnit.MILLISECONDS.toNanos(intervalMs)));
+        .start(() -> {
+          try {
+            sample(TimeUnit.MILLISECONDS.toNanos(intervalMs), live, effects, materials);
+          } catch (Throwable problem) {
+            failure = problem;
+          }
+        });
   }
 
-  void publish(CombatFrame frame) {
+  /** Publish each commit on the creating thread, starting at tick zero. */
+  public void publish(CombatFrame frame) {
     if (complete) throw new IllegalStateException("Frame after final tick");
     feed.publish(frame);
     count++;
     events += frame.events().size();
   }
 
-  // An encounter can end before its limit. Only its owner knows the actual final tick.
-  void complete(int lastTick) {
+  /** Only mark successful battles complete. Close commits the index after the final snapshot. */
+  public void complete(int lastTick) {
     if (complete || lastTick < 0 || count != lastTick + 1L)
       throw new IllegalStateException("Invalid final tick " + lastTick + " after " + count + " frames");
     complete = true;
   }
 
-  private void read(long interval) {
-    try {
-      sample(partial, index.resolveSibling("view.hlv"), interval);
-    } catch (Throwable problem) {
-      failure = problem;
-    }
-  }
-
-  private void sample(Path path, Path latest, long interval) throws IOException {
-    try (var out = Files.newBufferedWriter(path)) {
-      var live = Boolean.getBoolean("liveView") ? new ViewPublisher(latest) : null;
-      boolean effects = live != null && Boolean.getBoolean("liveEffects");
+  private void sample(long interval, ViewPublisher live, boolean effects, Materials materials) throws IOException {
+    try (var out = Files.newBufferedWriter(partial)) {
       long received = 0, signals = 0, missed = 0, lost = 0, samples = 0;
       out.write("first\tlast\tlostTicks\tlostSignals\tsignals\tpreviousElapsed\telapsed\trng\n");
       while (!feed.finished()) {
@@ -77,7 +82,7 @@ final class FrameSampler implements AutoCloseable {
             n += frame.events().size();
             received++;
           }
-          if (live != null && materials != null) materials.publish();
+          if (materials != null) materials.publish();
           if (effects) live.publish(batch, signals + lost, signals + lost + n);
           else if (live != null) live.publish(last);
           samples++;

@@ -23,8 +23,8 @@ def committed(stream, clocks=None):
         data = head + stream.read(size - HEADER.size)
         tick, elapsed, _, window = unpack(data, with_window=True)
         layout = data[:4], window and window[0]
-        if (version and layout != version) or (window[1] if window else tick) <= last:
-            raise ValueError("Changed live format or overlapping ticks")
+        if (version and layout != version) or tick <= last:
+            raise ValueError("Changed live format or unordered ticks")
         if window:
             _, first, previous, count, _, _, total = window
             clock, at, ordinal = previous, first - 1, -1
@@ -59,7 +59,8 @@ def check(archive, stream, textures=None):
     version = data[:4]
     sent = signals = 0
     elapsed = 0.
-    previous = None
+    history = deque(maxlen=8)
+    arc_count = 0
     arcs = deque(maxlen=256)
     with archive.open(encoding="utf-8") as file:
         rows = csv.reader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
@@ -67,15 +68,14 @@ def check(archive, stream, textures=None):
             tag = row[0]
             if tag == "TICK":
                 tick = int(row[1])
-                if window and tick == window[1]:
-                    previous, before, total = elapsed, signals, 0
-                    arcs.clear()
+                if window:
+                    history.append((tick, elapsed, signals, arc_count))
                 elapsed, rng = float(row[2]), int(row[3], 16)
                 ships, mounts, shots, beams = bytearray(), bytearray(), bytearray(), bytearray()
             elif tag == "EVENT" and window:
                 signals += 1
-                if tick >= window[1] and row[5] == "ARC":
-                    total += 1
+                if row[5] == "ARC":
+                    arc_count += 1
                     arcs.append(ARC.pack(tick, elapsed, int(row[4]) & 0xffffffffffffffff, *map(float, row[6:10]),
                                          int(row[10]) & 0xffffffff, int(row[11]) & 0xffffffff,
                                          *map(float, row[12:]), int(row[3])))
@@ -105,13 +105,19 @@ def check(archive, stream, textures=None):
                 stride = 80 if bound else 60
                 header = HEADER.pack(version, len(data), tick, elapsed, rng, len(ships)//stride, len(mounts)//16,
                                      len(shots)//32, len(beams)//32)
-                if window and previous is None:
-                    raise ValueError(f"Missing start of live window at tick {window[1]}")
-                extra = WINDOW.pack(bound, window[1], previous, len(arcs), before, signals, total) if window else b""
-                if data != header + extra + ships + mounts + shots + beams + b"".join(arcs):
+                extra = payload = b""
+                if window:
+                    n = tick - window[1] + 1
+                    if n > len(history) or history[-n][0] != window[1]:
+                        raise ValueError(f"Missing start of live window at tick {window[1]}")
+                    _, previous, before, prior = history[-n]
+                    total = arc_count - prior
+                    extra = WINDOW.pack(bound, window[1], previous, min(total, 256), before, signals, total)
+                    if total:
+                        payload = b"".join(list(arcs)[-total:])
+                if data != header + extra + ships + mounts + shots + beams + payload:
                     raise ValueError(f"Different live view at tick {tick}")
                 sent += 1
-                previous = None
                 wanted, data, window = next(frames, (None, None, None))
         if wanted is not None or not sent:
             raise ValueError("Missing or incomplete view")

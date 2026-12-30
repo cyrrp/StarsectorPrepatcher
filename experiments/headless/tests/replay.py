@@ -200,7 +200,7 @@ def sampled(records, path, log, options=None):
     previous, cursor = bits(0), 0
     last_sample = -1
     missed = lost = signals = samples = 0
-    clocks = {}
+    clocks, starts = {}, {}
     final_tick = options["steps"] if options and options.get("liveEffects") else -1
     for row in data:
         bad = f"Invalid frame sample after tick {cursor - 1}"
@@ -215,12 +215,16 @@ def sampled(records, path, log, options=None):
         if cursor:
             require(before > last_sample if gap else before == last_sample, bad)
         last_sample = now
+        if 0 <= final_tick - first < 8:
+            if gap:
+                starts.clear()
+            starts[first] = bits(before), signals + lost + skipped
         unseen = seen = 0
         while cursor <= last:
             record = next(frame, None)
             require(record is not None, bad)
             elapsed, rng, *events = record
-            if last == final_tick and cursor >= first:
+            if 0 <= final_tick - cursor < 8 and cursor >= first:
                 clocks[cursor] = elapsed
             if cursor == first and previous is not None:
                 require(previous == bits(float(row[5])), f"Missing previous clock at tick {first}")
@@ -253,9 +257,9 @@ def sampled(records, path, log, options=None):
             require(tick == last and struct.unpack_from("<IQ", record, 12) == (bits(now), int(row[7], 16)),
                     "Live snapshot does not match final sample")
             if window:
-                through = signals + lost
-                require(window[:2] == (bound, first) and bits(window[2]) == bits(before)
-                        and window[4:6] == (through - delivered, through), "Wrong live event window")
+                require(window[0] == bound and starts.get(window[1]) == (bits(window[2]), window[4])
+                        and window[5] == signals + lost and (window[1] == first or 0 < window[3] == window[6]),
+                        "Wrong live event window")
             if options["scene"]:
                 live.seek(0)
                 require(check(path.with_name("scene.tsv"), live) == 1, "Unexpected live history")

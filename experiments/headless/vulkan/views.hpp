@@ -147,28 +147,34 @@ private:
     static constexpr size_t maxArcs = 256;
     static constexpr double lifetime = .18;
     bool effects{}, clipped{};
-    uint64_t signals{}, received{}, lostTicks{}, lostSignals{}, dropped{};
+    uint64_t signals{}, received{}, lostTicks{}, lostSignals{}, dropped{}, nonArcSignals{};
     std::vector<Arc> active;
 
     template<typename Source>
     void advance(Source& source, Window w) {
-        if (w.first <= lastTick || w.first > header.tick || header.tick - w.first >= 8 ||
-            !std::isfinite(w.previous) || w.previous < lastElapsed || w.previous > header.elapsed ||
+        if (w.first < 0 || w.first > header.tick || header.tick - w.first >= 8 ||
+            !std::isfinite(w.previous) || w.previous < 0 || w.previous > header.elapsed ||
             (w.first <= 1) != (w.previous == 0) || (header.tick == 0) != (header.elapsed == w.previous) ||
-            w.before < signals ||
+            (lastTick >= 0 && header.elapsed <= lastElapsed) || w.through < signals ||
             w.before > w.through || w.total > w.through - w.before ||
             w.count != std::min<uint64_t>(w.total, maxArcs))
             throw std::runtime_error("Invalid HLV3 window");
         auto gap = int64_t(w.first) - lastTick - 1;
-        if (gap ? (lastTick >= 0 && w.previous == lastElapsed) : (w.before != signals || w.previous != lastElapsed))
+        if (gap > 0) {
+            if (w.before < signals || (lastTick >= 0 && w.previous <= lastElapsed))
+                throw std::runtime_error("Invalid HLV3 gap");
+            active.clear();
+            lostTicks += gap;
+            lostSignals += w.before - signals;
+        } else if (gap == 0 ? (w.before != signals || w.previous != lastElapsed)
+                            : (w.before > signals || (lastTick > 0 && w.previous >= lastElapsed) || w.total != w.count))
             throw std::runtime_error("Inconsistent HLV3 cursor");
-        if (gap) active.clear();
-        lostTicks += gap;
-        lostSignals += w.before - signals;
-        signals = w.through;
-        received += w.count;
-        dropped += w.total - w.count;
+
         std::erase_if(active, [&](auto& a) { return double(header.elapsed) - a.time >= lifetime; });
+        // The producer repeats whole batches. Verify the still-visible overlap
+        // and only apply events strictly newer than the last accepted snapshot.
+        size_t retained = active.size(), cursor = gap < 0 ? 0 : retained, repeated = 0;
+        while (cursor < retained && active[cursor].tick < w.first) ++cursor;
         Arc prev{}, arcs[maxArcs];
         if (w.count && !source.read(reinterpret_cast<char*>(arcs), sizeof(Arc) * w.count))
             throw std::runtime_error("Truncated HLV3 arc");
@@ -184,8 +190,25 @@ private:
                           : (a.tick && a.time == previous) || a.ordinal > (i ? 0 : w.total - w.count)))
                 throw std::runtime_error("Invalid HLV3 arc order");
             prev = a;
-            if (double(header.elapsed) - a.time < lifetime) active.push_back(a);
+            bool live = double(header.elapsed) - a.time < lifetime;
+            if (a.tick <= lastTick) {
+                ++repeated;
+                if (a.time > lastElapsed || (a.tick == lastTick) != (a.time == lastElapsed) ||
+                    (live && (cursor == retained || std::memcmp(&active[cursor++], &a, sizeof(a)))))
+                    throw std::runtime_error("Changed HLV3 replay");
+            } else {
+                if (lastTick >= 0 && a.time <= lastElapsed) throw std::runtime_error("Late HLV3 event");
+                if (live) active.push_back(a);
+            }
         }
+        auto fresh = w.through - std::max(w.before, signals);
+        if (cursor != retained || (gap < 0 && (!repeated || repeated > signals - w.before)) ||
+            w.total - repeated > fresh)
+            throw std::runtime_error("Invalid HLV3 replay counts");
+        nonArcSignals += fresh - (w.total - repeated);
+        signals = w.through;
+        received += w.count - repeated;
+        dropped += w.total - w.count;
         if (active.size() > maxArcs) {
             dropped += active.size() - maxArcs;
             active.erase(active.begin(), active.end() - maxArcs);
@@ -232,7 +255,8 @@ private:
 public:
     void report(std::ostream& out) const {
         if (effects) out << "arcs=" << received << " lostTicks=" << lostTicks << " lostSignals=" << lostSignals
-                         << " droppedArcs=" << dropped << " clipped=" << clipped << '\n';
+                         << " droppedArcs=" << dropped << " clipped=" << clipped
+                         << " nonArcSignals=" << nonArcSignals << '\n';
     }
 
     void materials(std::istream& source, uint32_t width, uint32_t height) {

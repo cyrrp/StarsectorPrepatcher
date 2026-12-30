@@ -27,7 +27,7 @@ def view(tick, first, before, arcs, *, bound=False):
     return record
 
 
-def follow(renderer, records):
+def follow(renderer, records, replay=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         args = [renderer, "--views", "--follow", root, "--no-readback", "--timeout-ms", "3000", *map(str, CAMERA)]
@@ -43,12 +43,13 @@ def follow(renderer, records):
                 commit(root, "view.hlv", view(1, 1, 1, [arc(1)]))
                 commit(root, "view.hlv", records[1])
                 pipe.send_signal(signal.SIGCONT)
-                output(8)  # Previous arc cleared, two new arcs in tick 2 retained through tick 3.
+                output(16 if replay else 8)
                 commit(root, "view.hlv", records[2])
-                output(8)
+                output(16 if replay else 8)
                 commit(root, "frames.tsv", b"complete\n")
                 data, log = pipe.communicate(timeout=5)
-                require(pipe.returncode == 0 and not data and b"arcs=3 lostTicks=1 lostSignals=1" in log,
+                expect = b"arcs=4 lostTicks=0 lostSignals=0" if replay else b"arcs=3 lostTicks=1 lostSignals=1"
+                require(pipe.returncode == 0 and not data and expect in log,
                         f"Replayed or lost an event: {log}")
             finally:
                 if pipe.poll() is None:
@@ -59,6 +60,20 @@ def check(renderer):
     records = [view(0, 0, 0, [arc(0)]), view(3, 2, 2, [arc(2), arc(2, 1)]),
                view(4, 4, 4, []), view(7, 5, 4, [])]
     follow(renderer, records)
+    # The reader misses the publication at tick 1. Replay it, never apply tick
+    # zero twice, and keep both arcs of tick 2 as the window rolls forward.
+    tail = [arc(1), arc(2), arc(2, 1)]
+    shared = view(3, 0, 0, [arc(0), *tail])
+    later = view(4, 1, 1, tail)
+    follow(renderer, [records[0], shared, later], replay=True)
+    full = records[0] + view(3, 1, 1, tail) + view(4, 4, 4, [])
+    overlap = records[0] + shared + later
+    require(run(renderer, full, readback=True, steps=2)[0] == run(renderer, overlap, readback=True, steps=2)[0],
+            "Replaying an event changed its age, appearance or interpolated onset")
+    for bad in (word(shared, 88, 123), word(shared, 56, 1), view(3, 0, 0, tail)):
+        require(run(renderer, records[0] + bad, fail=True)[0] == struct.pack("<I", 4), "Changed replay accepted")
+    _, log = run(renderer, records[0] + word(shared, 64, 6) + word(later, 64, 6))
+    require("arcs=4 lostTicks=0 lostSignals=0" in log and "nonArcSignals=2" in log, log)
     data, log = run(renderer, b"".join(records), steps=2)
     require(data == struct.pack("<6I", 4, 8, 8, 8, 8, 0) and "arcs=3 lostTicks=1 lostSignals=1" in log,
             f"Interpolated across a lost window: {log}")

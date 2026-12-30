@@ -247,6 +247,12 @@ class Records(unittest.TestCase):
             verify(frame, scene=True)
             initial = record.pack(b"HLV3", 80, 0, 0, 0, 0, 0, 0, 0) + WINDOW.pack(0, 0, 0, 0, 0, 1, 0)
             self.assertEqual(check(archive, BytesIO(initial + frame)), 2)
+            prior = record.pack(b"HLV3", 144, 2, .2, 2, 0, 0, 0, 0) + WINDOW.pack(0, 2, .1, 1, 2, 3, 1) + arc
+            self.assertEqual(check(archive, BytesIO(initial + prior + frame)), 3)
+            log = log.replace("samples=2", "samples=3")
+            (root / "frames.tsv").write_text(index.rsplit("\n", 2)[0] + "\n"
+                + "2\t2\t1\t1\t1\t0.1\t0.2\t2\n3\t3\t0\t0\t1\t0.2\t0.3\t3\n")
+            verify(frame, scene=True)
             for bad in (changed(88, "Q", 0), changed(96, "f", 2)):
                 with self.assertRaisesRegex(ValueError, "Different live view"):
                     verify(bad, scene=True)

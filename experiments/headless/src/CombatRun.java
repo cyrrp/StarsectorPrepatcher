@@ -4,6 +4,7 @@ import com.fs.starfarer.api.combat.ShipCommand;
 import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.client.FrameArchive;
+import com.starsector.prepatcher.headless.client.FrameSampler;
 import com.starsector.prepatcher.headless.client.SceneWriter;
 import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.compat.DivisionWaves;
@@ -105,15 +106,20 @@ final class CombatRun {
     int run(Observers observers) throws Exception;
   }
 
+  private static FrameSampler sampler(Path folder) {
+    if (SAMPLE_MS == 0) return null;
+    if (!Boolean.getBoolean("liveView")) return new FrameSampler(folder, SAMPLE_MS);
+    boolean bindings = Boolean.getBoolean("captureTextures");
+    return FrameSampler.live(folder, SAMPLE_MS, bindings, Boolean.getBoolean("liveEffects"),
+        bindings ? TextureCapture::publishPending : null);
+  }
+
   /** Use one capture path for both missions and engagements in a campaign. */
   static int withObservers(long seed, Path folder, Operation operation) throws Exception {
     var seeds = new CombatSeeds(seed, 1);
     int traceRng = Boolean.getBoolean("traceStreams") ? Integer.MAX_VALUE : Integer.getInteger("traceRng", 0);
     ProjectileScan.start();
-    try (var reader = SAMPLE_MS == 0 ? null
-        : new FrameSampler(folder.resolve("frames.tsv"), SAMPLE_MS,
-            Boolean.getBoolean("liveView") && Boolean.getBoolean("captureTextures") ? TextureCapture::publishPending
-                : null)) {
+    try (var reader = sampler(folder)) {
       int ticks;
       try (var effects = CombatEffects.open(seeds, SimulationRandom::stingerDraw);
           var archive =
