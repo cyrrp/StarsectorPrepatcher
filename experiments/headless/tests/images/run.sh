@@ -2,11 +2,15 @@
 set -euo pipefail
 game=$(realpath "${1:?expected RC10 directory}")
 lab=$(realpath "$(dirname "$0")/../..")
+session="$lab/../../source/headless/com/starsector/prepatcher/headless"
 jdk="$game/jdk-28+13-linux/bin"
 core="$game/starsector-core"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cd "$out"
+# The raster calculation and its oracle must compile and run with the JDK alone.
+"$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$session/RasterStatistics.java" "$lab/tests/RasterCheck.java"
+"$jdk/java" -Djava.awt.headless=true -Xverify:all -Xmx96m -cp classes RasterCheck
 cp="classes:$core/fs.common_obf.jar:$core/log4j-1.2.9.jar"
 # Compile against the installed VFS first. Only the test process supplies the in-memory C.
 "$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/src/{DirectImages,ImagePrefetch,CpuTexturePixels}.java

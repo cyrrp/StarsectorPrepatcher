@@ -3,6 +3,7 @@
 set -euo pipefail
 game=$(realpath "${1:?expected game directory}")
 lab=$(realpath "$(dirname "$0")/../..")
+session="$lab/../../source/headless/com/starsector/prepatcher/headless"
 out=$(mktemp -d)
 echo "Temporary output $out"
 mounts=()
@@ -26,10 +27,11 @@ bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv --
     --ro-bind "$game/starsector-core/graphics/ships/astral/astral.png" /astral.png \
     --ro-bind "$pp/agent/StarsectorPrepatcherAgent.jar" /pp.jar --ro-bind "$pp/prepatcher.properties" /pp.properties \
     --ro-bind "$lab/src" /src --ro-bind "$lab/tests/texture" /tests --ro-bind "$lab/tests/images/C.java" /C.java \
+    --ro-bind "$session/RasterStatistics.java" /RasterStatistics.java \
     --bind "$out" /output \
     --setenv LANG C.UTF-8 --chdir /output /bin/bash -euo pipefail <<'CHECK'
 /jdk/bin/javac --release 17 -proc:none -d stubs /src/{stubs/opengl/GL11,Counts,CpuTextureStore}.java
-/jdk/bin/javac -proc:none -cp "stubs:/libgame/*" -d classes /src/{CpuTexture*,DirectImages,ImagePrefetch,TextureExport,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,Counts,StubSymbols}.java /tests/*.java
+/jdk/bin/javac -proc:none -cp "stubs:/libgame/*" -d classes /RasterStatistics.java /src/{CpuTexture*,DirectImages,ImagePrefetch,TextureExport,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,Counts,StubSymbols}.java /tests/*.java
 /jdk/bin/javac -proc:none -cp "classes:/libgame/*" -d fixture /C.java /tests/worker/WorkerCheck.java
 for mode in rows packed workers verify; do
     jvm=(/jdk/bin/java -Djava.awt.headless=true -DpixelScan="$mode" -DimageWorkers=2 -Xverify:all)

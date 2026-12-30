@@ -1,7 +1,5 @@
+import com.starsector.prepatcher.headless.RasterStatistics;
 import java.awt.image.BufferedImage;
-import java.awt.image.DataBufferByte;
-import java.awt.image.PixelInterleavedSampleModel;
-import java.awt.image.Raster;
 import java.util.Arrays;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -33,19 +31,11 @@ public final class CpuTexturePixels {
   // Called on the image worker before publication. No mutable game handle or filter
   // runs here. Unsupported layouts use the normal path on the loading thread.
   static Prepared prepare(BufferedImage image) {
-    if (!PREPARE || image == null || image.getClass() != BufferedImage.class) return null;
-    int channels = switch (image.getType()) {
-      case BufferedImage.TYPE_3BYTE_BGR -> 3;
-      case BufferedImage.TYPE_4BYTE_ABGR, BufferedImage.TYPE_4BYTE_ABGR_PRE -> 4;
-      default -> 0;
-    };
-    if (channels == 0) return null;
-    var raster = image.getRaster();
-    if (raster.getClass().getClassLoader() != null || raster.getNumBands() != channels) return null;
-    var layout = interleaved(raster, channels);
+    if (!PREPARE || image == null) return null;
+    var layout = RasterStatistics.packed(image);
     if (layout == null) return null;
     float[] hr = new float[256], hg = new float[256], hb = new float[256];
-    var sums = layout.packed(hr, hg, hb);
+    var sums = layout.scan(hr, hg, hb);
     return new Prepared(image, sums, hr, hg, hb);
   }
 
@@ -60,22 +50,10 @@ public final class CpuTexturePixels {
   public static float[] rows(BufferedImage image, float[] hr, float[] hg, float[] hb) {
     Prepared prepared = PREPARE ? pending.get() : null;
     if (prepared != null) discard();
-    if (image.getClass() != BufferedImage.class) return null;
-    int channels = switch (image.getType()) {
-      case BufferedImage.TYPE_3BYTE_BGR, BufferedImage.TYPE_INT_RGB, BufferedImage.TYPE_INT_BGR -> 3;
-      case BufferedImage.TYPE_INT_ARGB, BufferedImage.TYPE_INT_ARGB_PRE, BufferedImage.TYPE_4BYTE_ABGR,
-          BufferedImage.TYPE_4BYTE_ABGR_PRE ->
-        4;
-      default -> 0;
-    };
-    if (channels == 0) return null;
-    Raster raster = image.getRaster();
-    if (raster.getClass().getClassLoader() != null || raster.getNumBands() != channels) return null;
-
-    if (MODE.equals("rows")) return scan(raster, channels, hr, hg, hb);
-    boolean available = prepared != null && prepared.image == image;
-    var layout = available ? null : interleaved(raster, channels);
-    if (!available && layout == null) return scan(raster, channels, hr, hg, hb);
+    if (MODE.equals("rows")) return RasterStatistics.rows(image, hr, hg, hb);
+    boolean available = prepared != null && prepared != READING && prepared.image == image;
+    var layout = available ? null : RasterStatistics.packed(image);
+    if (!available && layout == null) return RasterStatistics.rows(image, hr, hg, hb);
     var refR = VERIFY ? hr.clone() : null;
     var refG = VERIFY ? hg.clone() : null;
     var refB = VERIFY ? hb.clone() : null;
@@ -88,12 +66,12 @@ public final class CpuTexturePixels {
       sums = prepared.sums;
       reused.increment();
     } else {
-      sums = layout.packed(hr, hg, hb);
+      sums = layout.scan(hr, hg, hb);
     }
     scans.increment();
     pixels.add((long) image.getWidth() * image.getHeight());
     if (VERIFY) {
-      var reference = scan(raster, channels, refR, refG, refB);
+      var reference = RasterStatistics.rows(image, refR, refG, refB);
       if (!Arrays.equals(reference, sums) || !Arrays.equals(hr, refR) || !Arrays.equals(hg, refG)
           || !Arrays.equals(hb, refB)) {
         failure = new AssertionError("RGB statistics differ for " + image.getWidth() + "x" + image.getHeight());
@@ -104,80 +82,11 @@ public final class CpuTexturePixels {
     return sums;
   }
 
-  private static Layout interleaved(Raster raster, int channels) {
-    if (raster.getSampleModel().getClass() == PixelInterleavedSampleModel.class
-        && raster.getDataBuffer() instanceof DataBufferByte data && data.getNumBanks() == 1) {
-      var layout = (PixelInterleavedSampleModel) raster.getSampleModel();
-      int width = raster.getWidth(), height = raster.getHeight(), stride = layout.getScanlineStride();
-      long first =
-          -(long) raster.getSampleModelTranslateY() * stride - (long) raster.getSampleModelTranslateX() * channels;
-      long end = first + (long) (height - 1) * stride + (long) width * channels;
-      if (layout.getPixelStride() == channels && stride >= (long) width * channels && first >= 0
-          && end <= data.getSize() && end <= Integer.MAX_VALUE - channels
-          && reversedBands(layout.getBandOffsets(), channels)) {
-        return new Layout(data, (int) first, stride, width, height, channels);
-      }
-    }
-    return null;
-  }
-
-  private static boolean reversedBands(int[] bands, int channels) {
-    if (bands.length != channels) return false;
-    for (int i = 0; i < channels; i++) if (bands[i] != channels - i - 1) return false;
-    return true;
-  }
-
-  // getElem includes the bank offset. No backing array escapes and no row copy is needed.
-  private record Layout(DataBufferByte data, int first, int stride, int width, int height, int channels) {
-    float[] packed(float[] hr, float[] hg, float[] hb) {
-      float r = 0, g = 0, b = 0, n = 0;
-      for (int y = height - 1; y >= 0; y--) {
-        int row = first + y * stride;
-        int end = row + width * channels;
-        for (int i = row + channels - 1; i < end; i += channels) {
-          if (channels == 4 && data.getElem(i - 3) == 0) continue;
-          int red = data.getElem(i), green = data.getElem(i - 1), blue = data.getElem(i - 2);
-          r += red;
-          g += green;
-          b += blue;
-          n++;
-          hr[red]++;
-          hg[green]++;
-          hb[blue]++;
-        }
-      }
-      return new float[]{r, g, b, n};
-    }
-  }
-
   static void report() {
     if (failure != null) throw failure;
     if (MODE.equals("rows")) return;
     if (VERIFY && checked.sum() != scans.sum()) throw new AssertionError("Incomplete RGB verification");
     System.out.printf("[Probe] pixel scan mode=%s images=%d pixels=%d verified=%d reused=%d%n", MODE, scans.sum(),
         pixels.sum(), checked.sum(), reused.sum());
-  }
-
-  private static float[] scan(Raster raster, int channels, float[] hr, float[] hg, float[] hb) {
-    // Float accumulation order matters for large images. Alpha is a mask,
-    // not a weight. The decoder owns the image throughout this scan.
-    float r = 0, g = 0, b = 0, n = 0;
-    int width = raster.getWidth();
-    int[] row = new int[width * channels];
-    for (int y = raster.getHeight() - 1; y >= 0; y--) {
-      raster.getPixels(0, y, width, 1, row);
-      for (int i = 0; i < row.length; i += channels) {
-        if (channels == 4 && row[i + 3] == 0) continue;
-        int red = row[i], green = row[i + 1], blue = row[i + 2];
-        r += red;
-        g += green;
-        b += blue;
-        n++;
-        hr[red]++;
-        hg[green]++;
-        hb[blue]++;
-      }
-    }
-    return new float[]{r, g, b, n};
   }
 }
