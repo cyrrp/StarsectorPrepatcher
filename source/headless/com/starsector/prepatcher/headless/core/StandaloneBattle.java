@@ -6,6 +6,7 @@ import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.state.AppDriver;
 import com.fs.state.AppState;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -67,6 +68,12 @@ public final class StandaloneBattle implements AutoCloseable {
   /** Include sprite bindings only for views that request them. No capture is taken until a reader asks. */
   public Deployment start(long seed, int size, List<CombatMission.Placement> placements, boolean textureBindings)
       throws ReflectiveOperationException {
+    return start(seed, size, placements, textureBindings, null);
+  }
+
+  /** Optional RC10 variant JSON for the first player ship. The buffer position is preserved. */
+  public Deployment start(long seed, int size, List<CombatMission.Placement> placements, boolean textureBindings,
+      ByteBuffer refit) throws ReflectiveOperationException {
     requireOwner();
     if (prepared || seeded || !input) throw new IllegalStateException("Mission already started or stopped");
     HeadlessAgent.profile().startRandom(seed);
@@ -74,7 +81,7 @@ public final class StandaloneBattle implements AutoCloseable {
     registry = HeadlessAgent.profile().openRegistry(seed);
     var events = HeadlessAgent.recording() ? new BattleEvents(registry) : null;
     trails = HeadlessAgent.beginGeometry();
-    var mission = prepare(size, placements);
+    var mission = prepare(size, placements, refit);
     var ships = mission.deploy();
     HeadlessAgent.checkDeployment();
     // Look up IDs before constructing the session. Its initial scan must not hide a missing registration hook.
@@ -84,12 +91,17 @@ public final class StandaloneBattle implements AutoCloseable {
 
   /** Load once and initialize the logical UI. Call deploy on the returned mission before stepping. */
   public CombatMission prepare(int size, List<CombatMission.Placement> placements) throws ReflectiveOperationException {
+    return prepare(size, placements, null);
+  }
+
+  private CombatMission prepare(int size, List<CombatMission.Placement> placements, ByteBuffer refit)
+      throws ReflectiveOperationException {
     requireOwner();
     if (prepared || !input) throw new IllegalStateException("Mission already started or stopped");
     prepared = true;
     busy = true;
     try {
-      var mission = CombatMission.load(size, placements);
+      var mission = CombatMission.load(size, placements, refit);
       HeadlessAgent.profile().beforeInit(mission.engine());
       beforeInit.accept(mission.engine());
       CombatMission.initialize(mission.engine());

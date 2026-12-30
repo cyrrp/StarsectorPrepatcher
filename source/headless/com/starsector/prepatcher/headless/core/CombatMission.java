@@ -7,6 +7,7 @@ import com.fs.starfarer.api.mission.*;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.state.AppDriver;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -40,6 +41,10 @@ public final class CombatMission {
 
   /** Construct the map and fleets before either driver initializes combat plugins. */
   public static CombatMission load(int size, List<Placement> placements) throws ReflectiveOperationException {
+    return load(size, placements, null);
+  }
+
+  static CombatMission load(int size, List<Placement> placements, ByteBuffer refit) throws ReflectiveOperationException {
     if (size <= 0) throw new IllegalArgumentException("Invalid map size");
     float half = size / 2f;
     var roster = List.copyOf(placements);
@@ -47,6 +52,8 @@ public final class CombatMission {
       if (Math.abs(entry.x()) >= half || Math.abs(entry.y()) >= half)
         throw new IllegalArgumentException("Outside map: " + entry);
     }
+    if (refit != null && (roster.isEmpty() || roster.getFirst().side() != 0))
+      throw new IllegalArgumentException("Expected a player ship first");
     MissionDefinitionAPI m =
         (MissionDefinitionAPI) Class.forName("com.fs.starfarer.title.C.for").getConstructor().newInstance();
     m.initFleet(FleetSide.PLAYER, "One", FleetGoal.ATTACK, true);
@@ -56,6 +63,7 @@ public final class CombatMission {
       FleetSide side = entry.side() == 0 ? FleetSide.PLAYER : FleetSide.ENEMY;
       members.add(m.addToFleet(side, entry.variant(), FleetMemberType.SHIP, entry.name(), false));
     }
+    if (refit != null) MissionRefit.apply(members.getFirst(), roster.getFirst().variant(), refit);
     m.initMap(-half, half, -half, half);
 
     m.getClass().getMethod("load").invoke(m);
