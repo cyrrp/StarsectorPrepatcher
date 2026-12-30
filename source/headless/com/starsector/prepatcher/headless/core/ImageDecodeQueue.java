@@ -50,7 +50,7 @@ public final class ImageDecodeQueue implements AutoCloseable {
   private final LinkedHashMap<String, Job> jobs = new LinkedHashMap<>();
   private final CopyOnWriteArrayList<Thread> workers = new CopyOnWriteArrayList<>();
   private ExecutorService pool;
-  private byte[] scratch;
+  private byte[] scratch, previewBytes;
   private boolean issuing, closed;
   private int chars, peak, reserved, submitted, reads, hits, ready;
 
@@ -96,8 +96,12 @@ public final class ImageDecodeQueue implements AutoCloseable {
   // Bound speculation to ordinary 8-bit images. Account for input, decoded raster, scanlines,
   // and ImageIO's in-memory stream. Large and unusual files stay on the original path.
   public static int reservation(byte[] data, boolean prepare) {
-    if (data.length < 45 || data.length > MAX_FILE) return 0;
-    var png = ByteBuffer.wrap(data);
+    return reservation(data, data.length, prepare);
+  }
+
+  private static int reservation(byte[] data, int size, boolean prepare) {
+    if (size < 45 || size > MAX_FILE) return 0;
+    var png = ByteBuffer.wrap(data, 0, size);
     if (png.getChar(0) == 0xffd8) return jpeg(png, prepare);
     if (png.getLong() != 0x89504e470d0a1a0aL || png.getInt() != 13 || png.getInt() != 0x49484452) return 0;
     int width = png.getInt(), height = png.getInt();
@@ -110,7 +114,7 @@ public final class ImageDecodeQueue implements AutoCloseable {
     while (png.remaining() >= 12) {
       int length = png.getInt(), chunk = png.getInt();
       if (length < 0 || length > png.remaining() - 4) return 0;
-      if (chunk == 0x49454e44) return 131072 + width * height * 8 + data.length * 3 + (prepare ? 4096 : 0);
+      if (chunk == 0x49454e44) return 131072 + width * height * 8 + size * 3 + (prepare ? 4096 : 0);
       if (chunk == 0x49484452) return 0;
       png.position(png.position() + length + 4);
     }
@@ -183,23 +187,25 @@ public final class ImageDecodeQueue implements AutoCloseable {
     for (int i = 0; i < slots && jobs.size() < slots && !names.isEmpty(); i++) {
       String name = names.removeFirst();
       if (!name.endsWith(".png") && !name.endsWith(".jpg") && !name.endsWith(".jpeg")) continue;
-      byte[] data;
+      int size;
       try (var in = preview.open(name)) {
         if (in == null) continue;
-        data = in.readNBytes(MAX_FILE + 1);
+        // Only the owner sees this buffer. Read one past the limit, without trusting available().
+        if (previewBytes == null) previewBytes = new byte[MAX_FILE + 1];
+        size = in.readNBytes(previewBytes, 0, previewBytes.length);
       } catch (IOException | RuntimeException unavailable) {
         // Optional assets need not exist. The caller still supplies the real stream.
         continue;
       }
-      int bytes = reservation(data, prepare);
+      int bytes = reservation(previewBytes, size, prepare);
       if (bytes == 0 || bytes > BUDGET) continue;
       if (bytes > BUDGET - reserved) {
-        boolean retain = data.length <= BUDGET - reserved;
-        pending = new Pending(name, retain ? data : null, bytes);
-        if (retain) peak = Math.max(peak, reserved + data.length);
+        boolean retain = size <= BUDGET - reserved;
+        pending = new Pending(name, retain ? Arrays.copyOf(previewBytes, size) : null, bytes);
+        if (retain) peak = Math.max(peak, reserved + size);
         break;
       }
-      submit(name, data, bytes);
+      submit(name, Arrays.copyOf(previewBytes, size), bytes);
     }
   }
 
@@ -295,6 +301,7 @@ public final class ImageDecodeQueue implements AutoCloseable {
     if (closed) return;
     checkOwner();
     closed = true;
+    scratch = previewBytes = null;
     if (pool != null) {
       pool.shutdownNow();
       for (var job : jobs.values()) job.result.cancel(false);

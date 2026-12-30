@@ -170,6 +170,39 @@ final class MountCheck {
     MountIndex.install("second", Map.of(key, key));
     provenance(key, second, provider, provider);
 
+    // A complete miss must reflect the strings seen in this traversal, even if a callback
+    // starts another search or replaces a name between visits to the same mutable root.
+    var nested = new C() {
+      @Override
+      public InputStream Ô00000(String path, C.Oo root) {
+        if (root.Object.equals("первый")) {
+          try {
+            absent("nested.txt");
+          } catch (IOException e) {
+            throw new UncheckedIOException(e);
+          }
+          root.Object = "second";
+        }
+        return null;
+      }
+    };
+    var repeated = new C.Oo(C.o.Ô00000, "первый");
+    Collections.addAll(nested.Ô00000(), repeated, repeated);
+    try {
+      nested.Ô00000("outer.txt");
+      throw new AssertionError("Unexpected hit");
+    } catch (RuntimeException error) {
+      if (!error.getMessage().endsWith("[первый,second]")) throw error;
+    }
+    absent("miss.txt");
+    absent("miss.txt");
+    Collections.reverse(roots);
+    absent("miss.txt");
+    roots.removeFirst();
+    absent("miss.txt");
+    roots.clear();
+    absent("miss.txt");
+
     // A mod-provided implementation can supply a file outside the directory index.
     var custom = new C() {
       @Override

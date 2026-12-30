@@ -54,6 +54,41 @@ final class DecodeCheck {
     }
   }
 
+  private static void preview(byte[] png) throws Exception {
+    byte[] full = Arrays.copyOf(png, 2 << 20);
+    byte[] longer = Arrays.copyOf(full, full.length + 1);
+    // A truncated IEND must not be completed with bytes from the previous preview.
+    var files = new byte[][]{full, Arrays.copyOf(png, png.length - 1), longer, png, png};
+    int[] closed = {0};
+    try (var queue = new ImageDecodeQueue(2, name -> {
+      check(!name.endsWith(".webp"));
+      int id = name.charAt(0) - '0';
+      return new java.io.FilterInputStream(new ByteArrayInputStream(files[id])) {
+        public int available() { return id == 0 ? 1 : Integer.MAX_VALUE; }
+        public int read(byte[] b, int off, int len) throws IOException {
+          return super.read(b, off, Math.min(len, 3001));
+        }
+        public void close() throws IOException {
+          super.close();
+          closed[0]++;
+          if (id == 3) throw new IOException("Preview close failed");
+        }
+      };
+    }, null)) {
+      for (int i = 0; i < files.length; i++) queue.enqueue(i + ".png");
+      queue.enqueue("skipped.webp");
+      queue.start();
+      check(closed[0] == files.length && queue.stats().submitted() == 2);
+      check(queue.stats().peakBytes() == ImageDecodeQueue.reservation(full, false)
+          + ImageDecodeQueue.reservation(png, false));
+      for (int i : new int[]{0, 2, 3, 4}) {
+        check(queue.read(new ByteArrayInputStream(files[i]), i + ".png").getRGB(1, 2) == 0xff123456);
+        queue.issued();
+      }
+      check(queue.stats().hits() == 2);
+    }
+  }
+
   private static void pressure() throws Exception {
     var out = new ByteArrayOutputStream();
     check(ImageIO.write(new BufferedImage(1664, 1664, BufferedImage.TYPE_3BYTE_BGR), "png", out));
@@ -95,6 +130,7 @@ final class DecodeCheck {
     var image = new BufferedImage(4, 8, BufferedImage.TYPE_3BYTE_BGR);
     image.setRGB(1, 2, 0xff123456);
     check(ImageIO.write(image, "png", png));
+    preview(png.toByteArray());
     // ImageIO stops at IEND. Only a full comparison detects a change in the trailing bytes.
     byte[] data = Arrays.copyOf(png.toByteArray(), 16384);
     Thread owner = Thread.currentThread();

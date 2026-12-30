@@ -5,6 +5,7 @@ import java.lang.classfile.instruction.*;
 import java.lang.constant.*;
 import java.lang.instrument.*;
 import java.security.*;
+import java.util.Arrays;
 import java.util.HexFormat;
 
 /** One RC10 VFS transformation. Match single and merged reads once, keeping the filters,
@@ -15,8 +16,7 @@ public final class InitPaths implements ClassFileTransformer {
   private static final String EXPECTED = "687c72164621c1dd3fb9cc981b695d0174bace9623c68b9f1b0b096e8094867f";
   private static final ClassDesc BUILDER = ClassDesc.of("java.lang.StringBuilder");
   private static final ClassDesc MOUNTS = ClassDesc.of("com.starsector.prepatcher.headless.core.MountIndex");
-  private static final ClassDesc JOINER = ClassDesc.of("java.util.StringJoiner");
-  private static final ClassDesc SEQUENCE = ClassDesc.of("java.lang.CharSequence");
+  private static final ClassDesc PATHS = SearchPaths.class.describeConstable().orElseThrow();
 
   private static volatile boolean installed;
   private static volatile Throwable failure;
@@ -28,7 +28,7 @@ public final class InitPaths implements ClassFileTransformer {
     this.scope = scope;
     this.control = control;
     prune = !control && owners;
-    log = control ? BUILDER : JOINER;
+    log = control ? BUILDER : PATHS;
     this.diagnostics = diagnostics;
   }
 
@@ -139,11 +139,39 @@ public final class InitPaths implements ClassFileTransformer {
     return bytes;
   }
 
-  // Only the two exact methods in EXPECTED. The diagnostic slot starts as "".
-  // Replace both "s = new StringBuilder(String.valueOf(s)).append(...).toString()"
-  // sites with an accumulator. The joiner keeps references to the original strings
-  // (including the original separators), copying their characters only on a miss.
-  // Keep the original substring even for the empty path list.
+  // The actual lookup still visits each mount. Reuse only the error text for the same
+  // sequence of immutable strings. A nested lookup can replace last, never our snapshot.
+  public static final class SearchPaths {
+    private record Snapshot(String[] parts, String message) {}
+    private static volatile Snapshot last = new Snapshot(new String[0], null);
+    private final Snapshot prior = last;
+    private String[] parts = prior.parts;
+    private int size;
+
+    public SearchPaths add(String value) {
+      if (parts == prior.parts) {
+        if (size < parts.length && parts[size] == value) {
+          size++;
+          return this;
+        }
+        parts = Arrays.copyOf(parts, size + 8);
+      } else if (size == parts.length) parts = Arrays.copyOf(parts, size * 2);
+      parts[size++] = value;
+      return this;
+    }
+
+    public String finish() {
+      if (parts == prior.parts && size == parts.length && prior.message != null) return prior.message;
+      var exact = Arrays.copyOf(parts, size);
+      var text = String.join("", exact);
+      // Preserve RC10's exception for an empty search list.
+      String result = text.substring(0, text.length() - 1);
+      if (size <= 4096 && result.length() <= 262144) last = new Snapshot(exact, result);
+      return result;
+    }
+  }
+
+  // The two pinned methods build their diagnostics with the same append and trim sequences.
   private final class Accumulator implements CodeTransform {
     private final int slot;
     private final boolean scoped;
@@ -183,9 +211,7 @@ public final class InitPaths implements ClassFileTransformer {
         }
       }
       if (stores == 0 && e instanceof ConstantInstruction k && "".equals(k.constantValue())) {
-        b.new_(log).dup();
-        if (control) b.invokespecial(log, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
-        else b.ldc("").invokespecial(log, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void, SEQUENCE));
+        b.new_(log).dup().invokespecial(log, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
         return;
       }
       if (stores >= 1 && stores <= 2) {
@@ -197,12 +223,18 @@ public final class InitPaths implements ClassFileTransformer {
         }
         if (e instanceof InvokeInstruction i && i.name().equalsString("toString")) return;
         if (!control && e instanceof InvokeInstruction i && i.name().equalsString("append")) {
-          b.invokevirtual(log, "add", MethodTypeDesc.of(log, SEQUENCE));
+          b.invokevirtual(log, "add", MethodTypeDesc.of(log, ConstantDescs.CD_String));
           return;
         }
       }
       if (e instanceof StoreInstruction s && s.slot() == slot) stores++;
       if (e instanceof LoadInstruction l && l.slot() == slot && ++loads == 1) {
+        if (!control) {
+          // Replace s.substring(0, s.length() - 1). The next ASTORE still stores a String.
+          b.aload(slot).invokevirtual(log, "finish", MethodTypeDesc.of(ConstantDescs.CD_String));
+          skip = 6;
+          return;
+        }
         b.aload(slot).invokevirtual(log, "toString", MethodTypeDesc.of(ConstantDescs.CD_String)).astore(slot);
       }
       b.with(e);
@@ -211,7 +243,7 @@ public final class InitPaths implements ClassFileTransformer {
     @Override
     public void atEnd(CodeBuilder b) {
       if (probes != (scoped ? 1 : 0) || opens != 1) throw new IllegalStateException("unexpected RC10 root search");
-      if (stores != 4 || loads != 3 || skip != 0) throw new IllegalStateException("unexpected accumulator");
+      if (stores != 4 || loads != (control ? 3 : 2) || skip != 0) throw new IllegalStateException("unexpected accumulator");
     }
   }
 }
