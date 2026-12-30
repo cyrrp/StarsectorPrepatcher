@@ -10,6 +10,8 @@
 #include <limits>
 #include <numbers>
 #include <span>
+#include <ostream>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
@@ -18,7 +20,7 @@ struct Instance { float rect[4], orientation[4], rgba[4]; };
 static_assert(std::endian::native == std::endian::little && std::numeric_limits<float>::is_iec559 &&
               sizeof(Instance) == 48);
 
-// Both formats contain complete snapshots. HLV2 adds the current logical
+// All formats contain complete snapshots. HLV2 adds the current logical
 // texture binding and UVs to each ship. An atlas belongs only to the client.
 class Views {
     struct Header {
@@ -102,7 +104,115 @@ class Views {
         else sampled.push_back({item, uv});
     }
 
+    // One contiguous window from LatestFrames. Counters span the whole battle,
+    // including other signal types and files missed by a slow native reader.
+    struct Window {
+        uint32_t bound;
+        int32_t first;
+        float previous;
+        uint32_t count;
+        uint64_t before, through, total;
+    };
+    struct Arc {
+        int32_t tick;
+        float time;
+        uint64_t seed;
+        float x, y, tx, ty;
+        uint32_t fringe, core;
+        float width, length, reduction, zigzag, flicker;
+        uint32_t ordinal;
+    };
+    static_assert(sizeof(Window) == 40 && sizeof(Arc) == 64);
+    static constexpr size_t maxArcs = 256;
+    static constexpr double lifetime = .18;
+    bool effects{}, clipped{};
+    uint64_t signals{}, received{}, lostTicks{}, lostSignals{}, dropped{};
+    std::vector<Arc> active;
+
+    template<typename Source>
+    void advance(Source& source, Window w) {
+        if (w.first <= lastTick || w.first > header.tick || header.tick - w.first >= 8 ||
+            !std::isfinite(w.previous) || w.previous < lastElapsed || w.previous > header.elapsed ||
+            (w.first <= 1) != (w.previous == 0) || (header.tick == 0) != (header.elapsed == w.previous) ||
+            w.before < signals ||
+            w.before > w.through || w.total > w.through - w.before ||
+            w.count != std::min<uint64_t>(w.total, maxArcs))
+            throw std::runtime_error("Invalid HLV3 window");
+        auto gap = int64_t(w.first) - lastTick - 1;
+        if (gap ? (lastTick >= 0 && w.previous == lastElapsed) : (w.before != signals || w.previous != lastElapsed))
+            throw std::runtime_error("Inconsistent HLV3 cursor");
+        if (gap) active.clear();
+        lostTicks += gap;
+        lostSignals += w.before - signals;
+        signals = w.through;
+        received += w.count;
+        dropped += w.total - w.count;
+        std::erase_if(active, [&](auto& a) { return double(header.elapsed) - a.time >= lifetime; });
+        Arc prev{}, arcs[maxArcs];
+        if (w.count && !source.read(reinterpret_cast<char*>(arcs), sizeof(Arc) * w.count))
+            throw std::runtime_error("Truncated HLV3 arc");
+        for (size_t i = 0; i < w.count; i++) {
+            const Arc& a = arcs[i];
+            validate({a.time,a.x,a.y,a.tx,a.ty,a.width,a.length,a.reduction,a.zigzag,a.flicker});
+            const bool sameTick = i && prev.tick == a.tick;
+            const float previous = i ? prev.time : w.previous;
+            if (a.tick < w.first || a.tick > header.tick || a.time < previous || a.time > header.elapsed ||
+                (a.tick == header.tick) != (a.time == header.elapsed) || (a.tick == 0) != (a.time == 0) ||
+                (i && a.tick < prev.tick) ||
+                (sameTick ? a.time != previous || a.ordinal != uint64_t(prev.ordinal) + 1
+                          : (a.tick && a.time == previous) || a.ordinal > (i ? 0 : w.total - w.count)))
+                throw std::runtime_error("Invalid HLV3 arc order");
+            prev = a;
+            if (double(header.elapsed) - a.time < lifetime) active.push_back(a);
+        }
+        if (active.size() > maxArcs) {
+            dropped += active.size() - maxArcs;
+            active.erase(active.begin(), active.end() - maxArcs);
+        }
+    }
+
+    // Same bounds, fade and two layers as frame.py. Jitter is native to this
+    // renderer. Rebuilding the same tick never consumes the event again.
+    void draw(const Arc& a) {
+        double age = double(header.elapsed) - a.time;
+        double dx = double(a.tx) - a.x, dy = double(a.ty) - a.y, dist = std::hypot(dx, dy);
+        if (!dist || a.width <= 0) return;
+        dx /= dist;
+        dy /= dist;
+        dist = std::min(dist, 8192.);
+        int n = std::clamp(int(std::ceil(dist / std::max(4., 28. * a.length))), 2, 32);
+        auto layers = int(a.fringe >> 24 != 0) + int(a.core >> 24 != 0);
+        if (batch.size() + sampled.size() + n * layers > capacity) { clipped = true; return; }
+        double spread = std::min(100., dist * .12) * std::clamp(a.zigzag, 0.f, 3.f) *
+                        std::max(0.f, 1 - std::abs(a.reduction));
+        uint32_t phase = uint32_t(age * 24 * std::clamp(a.flicker, 0.f, 8.f));
+        std::minstd_rand rng(uint32_t(a.seed ^ (a.seed >> 32)) + phase);
+        struct Point { double x, y; };
+        Point p[33]{{a.x, a.y}};
+        for (int i = 1; i <= n; i++) {
+            double at = dist * i / n;
+            double offset = i == n ? 0 : (2. * rng() / rng.max() - 1) * spread * std::sin(std::numbers::pi * i / n);
+            p[i] = {a.x + dx * at - dy * offset, a.y + dy * at + dx * offset};
+        }
+        for (int layer = 0; layer < 2; layer++) {
+            uint32_t color = layer ? a.core : a.fringe;
+            if (!(color >> 24)) continue;
+            RGB tint{((color >> 16) & 255) / 255.f, ((color >> 8) & 255) / 255.f, (color & 255) / 255.f};
+            for (int i = 1; i <= n; i++) {
+                auto from = p[i-1], to = p[i];
+                sprite((from.x + to.x)/2, (from.y + to.y)/2, std::hypot(to.x-from.x, to.y-from.y),
+                       std::min(a.width, 256.f) * (layer ? .32 : 1), std::atan2(to.y-from.y, to.x-from.x),
+                       tint, (color >> 24) / 255. * (1 - age/lifetime));
+            }
+        }
+    }
+
 public:
+    void report(std::ostream& out) const {
+        if (effects) out << "arcs=" << received << " lostTicks=" << lostTicks << " lostSignals=" << lostSignals
+                         << " droppedArcs=" << dropped << " clipped=" << clipped << '\n';
+    }
+
     void materials(std::istream& source, uint32_t width, uint32_t height) {
         uint32_t count;
         if (!width || !height || !source.read(reinterpret_cast<char*>(&count), sizeof(count)) ||
@@ -130,22 +240,29 @@ public:
         if (!source.read(reinterpret_cast<char*>(&header), sizeof(header)))
             throw std::runtime_error("Truncated HLV1 header");
         // The layout is fixed and only valid on the little-endian 64-bit target.
-        const bool bound = !std::memcmp(header.magic, "HLV2", 4);
+        const bool extended = !std::memcmp(header.magic, "HLV3", 4);
+        Window w{};
+        if (extended && (!source.read(reinterpret_cast<char*>(&w), sizeof(w)) || w.bound > 1 || w.count > maxArcs))
+            throw std::runtime_error("Invalid HLV3 header");
+        const bool bound = extended ? w.bound : !std::memcmp(header.magic, "HLV2", 4);
         const size_t stride = sizeof(Ship) + (bound ? sizeof(Binding) : 0);
-        if ((!bound && (std::memcmp(header.magic, "HLV1", 4) || atlasW)) ||
-            (shipStride && shipStride != stride))
+        if ((!bound && ((!extended && std::memcmp(header.magic, "HLV1", 4)) || atlasW)) ||
+            (shipStride && (shipStride != stride || effects != extended)))
             throw std::runtime_error("Unexpected live format");
         shipStride = stride;
         const uint64_t bytes = sizeof(Header) + uint64_t(header.ships) * stride
                 + uint64_t(header.mounts) * sizeof(Mount) + uint64_t(header.shots) * sizeof(Shot)
                 + uint64_t(header.beams) * sizeof(Beam);
-        if (bytes != header.size || bytes > sizeof(Header) + capacity * stride)
+        size_t extra = extended ? sizeof(w) + sizeof(Arc) * w.count : 0;
+        if (bytes + extra != header.size || bytes > sizeof(Header) + capacity * stride)
             throw std::runtime_error("Invalid live layout");
         if (header.tick <= lastTick || !std::isfinite(header.elapsed) || header.elapsed < lastElapsed)
             throw std::runtime_error("Invalid HLV1 tick or time");
         body.resize(bytes - sizeof(Header));
         if (!body.empty() && !source.read(body.data(), body.size()))
             throw std::runtime_error("Truncated HLV1 body");
+        effects = extended;
+        if (extended) advance(source, w);
         lastTick = header.tick;
         lastElapsed = header.elapsed;
     }
@@ -211,6 +328,7 @@ public:
             sprite((double(b.x)+b.toX)/2, (double(b.y)+b.toY)/2, std::hypot(dx,dy), b.width,
                    std::atan2(dy,dx), {.68f,.93f,1}, b.brightness);
         }
+        for (const auto& arc : active) draw(arc);
         if (!atlasW) return std::as_bytes(std::span(batch));
         return std::as_bytes(std::span(sampled));
     }

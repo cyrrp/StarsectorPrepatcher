@@ -51,6 +51,7 @@ final class FrameSampler implements AutoCloseable {
   private void sample(Path path, Path latest, long interval) throws IOException {
     try (var out = Files.newBufferedWriter(path)) {
       var live = Boolean.getBoolean("liveView") ? new ViewPublisher(latest) : null;
+      boolean effects = live != null && Boolean.getBoolean("liveEffects");
       long received = 0, signals = 0, missed = 0, lost = 0, samples = 0;
       out.write("first\tlast\tlostTicks\tlostSignals\tsignals\tpreviousElapsed\telapsed\trng\n");
       while (!feed.finished()) {
@@ -58,7 +59,6 @@ final class FrameSampler implements AutoCloseable {
         if (batch != null) {
           var first = batch.frames().getFirst().view();
           var last = batch.latest();
-          if (live != null) live.publish(last);
           long n = 0;
           missed += batch.lostTicks();
           lost += batch.lostSignals();
@@ -67,6 +67,8 @@ final class FrameSampler implements AutoCloseable {
             n += frame.events().size();
             received++;
           }
+          if (effects) live.publish(batch, signals + lost, signals + lost + n);
+          else if (live != null) live.publish(last);
           samples++;
           signals += n;
           out.write(first.tick() + "\t" + last.view().tick() + "\t" + batch.lostTicks() + "\t" + batch.lostSignals()

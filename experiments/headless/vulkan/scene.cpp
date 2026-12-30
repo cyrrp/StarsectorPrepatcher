@@ -1,7 +1,7 @@
 // Offscreen Vulkan 1.3. stdout is a sequence of P6 RGB images.
 // Single frame: [TXR1] count instances. Camera on command line.
 // --stream: 0 or TXR1 once, then (x y span count instances)*. All words are little endian.
-// --views [--atlas] [--profile] [--no-readback] x y span: HLV1 or HLV2 snapshots.
+// --views [--atlas] [--profile] [--no-readback] x y span: HLV1/2 snapshots or HLV3 with EMP arcs.
 // --views --follow RUN [--battle N] [--timeout-ms N] reads live snapshots, optional atlas on stdin.
 // --atlas prefixes HLV2 with TXR1 then count + sorted (id, x, y, w, h) rectangles.
 // --stream --no-readback: same input, one uint32 instance count after each completed frame.
@@ -561,6 +561,7 @@ int main(int argc, char** argv) try {
         if (frames) scene.outputTime += Clock::now() - writing;
         ++frames;
     } while (stream && (latest || std::cin.peek() != EOF));
+    if (views) snapshots.report(std::cerr);
     if (latest) std::cerr << "views=" << frames << " skipped=" << uint64_t(snapshots.tick())+1-frames
                           << " last=" << snapshots.tick() << '\n';
     if (stream) {

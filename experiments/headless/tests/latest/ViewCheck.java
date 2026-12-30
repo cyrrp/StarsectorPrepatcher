@@ -1,4 +1,6 @@
 import com.starsector.prepatcher.headless.CombatFrame;
+import com.starsector.prepatcher.headless.CombatEvent.Arc;
+import com.starsector.prepatcher.headless.LatestFrames;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.*;
 import java.io.IOException;
@@ -25,6 +27,36 @@ public final class ViewCheck {
 
   private static ByteBuffer read(byte[] data) {
     return ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+  }
+
+  private static void effects(Path path) throws Exception {
+    var arc = new Arc(2, 4, 30, 4, 0xffff0000, -1, 2, 1, 0, 1, 1);
+    var first = new CombatFrame.Signal(0, 101, arc);
+    var second = new CombatFrame.Signal(1, 102, arc);
+    var feed = new LatestFrames(2);
+    for (int tick = 0; tick <= 2; tick++) {
+      var view = new CombatView(tick, tick * .01f, List.of(), List.of(), List.of());
+      feed.publish(new CombatFrame(view, tick, tick == 1 ? List.of(first, second) : List.of(first)));
+    }
+    var batch = feed.poll();
+    require(batch.lostTicks() == 1 && batch.lostSignals() == 1);
+    new ViewPublisher(path).publish(batch, 1, 4);
+    var b = read(Files.readAllBytes(path));
+    require(b.getInt(0) == 0x33564c48 && b.getInt(4) == 80 + 3 * 64 && b.getInt(8) == 2);
+    require(b.getInt(40) == 0 && b.getInt(44) == 1 && b.getFloat(48) == 0 && b.getInt(52) == 3);
+    require(b.getLong(56) == 1 && b.getLong(64) == 4 && b.getLong(72) == 3);
+    require(b.getInt(80) == 1 && b.getLong(88) == 101 && b.getInt(140) == 0);
+    require(b.getInt(144) == 1 && b.getLong(152) == 102 && b.getInt(204) == 1 && b.getInt(208) == 2);
+    var many = new java.util.ArrayList<CombatFrame.Signal>();
+    for (int i = 0; i < 300; i++) many.add(new CombatFrame.Signal(i, i, arc));
+    System.setProperty("liveEffects", "true");
+    try (var sampler = new FrameSampler(path.resolveSibling("frames.tsv"), 10)) {
+      sampler.publish(new CombatFrame(new CombatView(0, 0, List.of(), List.of(), List.of()), 1, many));
+      sampler.complete(0);
+    }
+    var full = read(Files.readAllBytes(path));
+    require(full.getInt(52) == 256 && full.getLong(72) == 300 && full.getInt(140) == 44);
+    require(full.remaining() == 80 + 64 * 256 && full.getInt(full.limit() - 4) == 299);
   }
 
   public static void main(String[] args) throws Exception {
@@ -109,6 +141,7 @@ public final class ViewCheck {
     }
     require(Files.exists(path.resolveSibling("frames.tsv")) && !Files.exists(path.resolveSibling("frames.tsv.part")));
     require(read(Files.readAllBytes(path)).getInt(8) == 2048);
+    effects(Files.createDirectory(path.resolveSibling("effects")).resolve("view.hlv"));
     System.out.println("Live snapshots passed atomic replacement, dimensions, mounts, projectiles, beams and delivery");
   }
 }

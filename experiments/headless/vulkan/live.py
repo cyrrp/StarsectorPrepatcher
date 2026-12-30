@@ -12,19 +12,34 @@ import time
 
 HEADER = struct.Struct("<4sIifQ4I")
 CAPACITY = 65536
-MAX_BYTES = HEADER.size + CAPACITY * 80
+WINDOW = struct.Struct("<IifI3Q")
+ARC = struct.Struct("<ifQ4f2I5fI")
+MAX_BYTES = HEADER.size + CAPACITY * 80 + WINDOW.size + 256 * ARC.size
 
 
-def unpack(data):
+def unpack(data, *, with_window=False):
     if not HEADER.size <= len(data) <= MAX_BYTES:
         raise ValueError("Invalid live snapshot length")
     magic, size, tick, elapsed, rng, ships, mounts, shots, beams = HEADER.unpack_from(data)
-    stride = {b"HLV1": 60, b"HLV2": 80}.get(magic)
+    extra, window = 0, None
+    if magic == b"HLV3":
+        if len(data) < HEADER.size + WINDOW.size:
+            raise ValueError("Missing HLV3 window")
+        window = WINDOW.unpack_from(data, HEADER.size)
+        bound, first, previous, count, before, through, total = window
+        if (bound > 1 or not 0 <= first <= tick < first + 8 or not 0 <= previous <= elapsed
+                or (first <= 1) != (previous == 0) or (tick == 0) != (elapsed == previous)
+                or total > through - before or count != min(total, 256)):
+            raise ValueError("Invalid HLV3 window")
+        extra = WINDOW.size + ARC.size * count
+        stride = 80 if bound else 60
+    else:
+        stride = {b"HLV1": 60, b"HLV2": 80}.get(magic)
     if (not stride or size != len(data) or tick < 0 or not math.isfinite(elapsed) or elapsed < 0
-            or size > HEADER.size + stride * CAPACITY or shots + beams + mounts > CAPACITY
-            or size != HEADER.size + stride * ships + 16 * mounts + 32 * (shots + beams)):
+            or size > HEADER.size + extra + stride * CAPACITY or shots + beams + mounts > CAPACITY
+            or size != HEADER.size + extra + stride * ships + 16 * mounts + 32 * (shots + beams)):
         raise ValueError("Invalid live snapshot header")
-    return tick, elapsed, rng
+    return (tick, elapsed, rng, window) if with_window else (tick, elapsed, rng)
 
 
 def atlas_header(atlas):
@@ -37,7 +52,7 @@ def atlas_header(atlas):
 
 def upload(directory, record):
     from capture import CapturedAtlas
-    if record[:4] != b"HLV2":
+    if record[:4] != b"HLV2" and not (record[:4] == b"HLV3" and WINDOW.unpack_from(record, HEADER.size)[0]):
         raise ValueError("A live atlas requires --texture in the simulation")
     # Both before and after the output directory is moved, use the same
     # immutable index, even if additional images have been decoded meanwhile.

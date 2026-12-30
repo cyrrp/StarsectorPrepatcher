@@ -191,7 +191,7 @@ def scene(path, seed, with_events=False):
     print(f"{path.parent.name} snapshots={tick} assets={len(assets)} events={dict(kinds)}")
 
 
-def sampled(records, path, log):
+def sampled(records, path, log, options=None):
     """Reconcile a slow reader with every commit, including the signals in missed frames."""
     data = rows(path)
     require(next(data, None) == "first last lostTicks lostSignals signals previousElapsed elapsed rng".split(),
@@ -200,6 +200,8 @@ def sampled(records, path, log):
     previous, cursor = bits(0), 0
     last_sample = -1
     missed = lost = signals = samples = 0
+    clocks = {}
+    final_tick = options["steps"] if options and options.get("liveEffects") else -1
     for row in data:
         bad = f"Invalid frame sample after tick {cursor - 1}"
         require(len(row) == 8, bad)
@@ -218,6 +220,8 @@ def sampled(records, path, log):
             record = next(frame, None)
             require(record is not None, bad)
             elapsed, rng, *events = record
+            if last == final_tick and cursor >= first:
+                clocks[cursor] = elapsed
             if cursor == first and previous is not None:
                 require(previous == bits(float(row[5])), f"Missing previous clock at tick {first}")
             if events:
@@ -239,6 +243,22 @@ def sampled(records, path, log):
     expected = f"[Sampler] samples={samples} received={cursor-missed} missed={missed} signals={signals} lost={lost}"
     require([line for line in log.splitlines() if line.startswith("[Sampler]")] == [expected],
             "Incorrect frame sampling summary")
+    if options and options.get("liveView"):
+        from view import check, committed
+        with path.with_name("view.hlv").open("rb") as live:
+            (tick, record, window), = committed(live, clocks)
+            bound = bool(options.get("captureTextures"))
+            magic = b"HLV3" if options.get("liveEffects") else b"HLV2" if bound else b"HLV1"
+            require(record[:4] == magic, "Wrong live format")
+            require(tick == last and struct.unpack_from("<IQ", record, 12) == (bits(now), int(row[7], 16)),
+                    "Live snapshot does not match final sample")
+            if window:
+                through = signals + lost
+                require(window[:2] == (bound, first) and bits(window[2]) == bits(before)
+                        and window[4:6] == (through - delivered, through), "Wrong live event window")
+            if options["scene"]:
+                live.seek(0)
+                require(check(path.with_name("scene.tsv"), live) == 1, "Unexpected live history")
 
 
 def compare(first, second, what):
@@ -352,6 +372,8 @@ def validate_battle(run, folder, opt, log):
         require("[Probe] firstHit input=150.0 callbacks=1/1" in log, "First hit")
     streams = []
     sampling = bool(opt.get("sampleFrames"))
+    require(not opt.get("liveView") or sampling, "Live output needs an active frame consumer")
+    require(not opt.get("liveEffects") or opt.get("liveView"), "Live effects need a live view")
     if opt.get("finalState"):
         require(not opt.get("traceState"), "Ambiguous state trace")
         final = list(states(folder / "state.tsv", steps))
@@ -372,7 +394,7 @@ def validate_battle(run, folder, opt, log):
         streams.append(repeat((None, None), steps + 1))
     require(streams, "Enable --trace-state, --scene, --sample-frames or --trace-streams")
     if sampling:
-        streams[0] = sampled(streams[0], folder / "frames.tsv", log)
+        streams[0] = sampled(streams[0], folder / "frames.tsv", log, opt)
     if full_trace and opt.get("traceStreams"):
         def verify_streams(records):
             dumps = stream_records(StringIO(log), opt["seed"])
@@ -386,18 +408,6 @@ def validate_battle(run, folder, opt, log):
     if opt.get("finalState") and opt.get("traceStreams"):
         last, _ = deque(stream_records(StringIO(log), opt["seed"]), maxlen=1)[0]
         require(last == final[0][1], "Final RNG fingerprint does not match the trace")
-    if opt.get("liveView"):
-        from view import check, committed
-        require(sampling, "Live output needs an active frame consumer")
-        with (folder / "view.hlv").open("rb") as live:
-            (tick, record), = committed(live)
-            require(record[:4] == (b"HLV2" if opt.get("captureTextures") else b"HLV1"), "Wrong live format")
-            sample = list(rows(folder / "frames.tsv"))[-1]
-            require(tick == steps and struct.unpack_from("<IQ", record, 12) ==
-                    (bits(float(sample[6])), int(sample[7], 16)), "Live snapshot does not match final sample")
-            if opt["scene"]:
-                live.seek(0)
-                require(check(folder / "scene.tsv", live) == 1, "Unexpected live history")
     scope = "" if full_trace else " diagnostics only, no physics trace"
     print(f"{folder.name} steps={steps} mods={run['mods']} seed={opt['seed']} OK{scope}")
 

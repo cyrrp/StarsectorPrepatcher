@@ -23,11 +23,11 @@ MARK = "SPLINTER\t0\t2\t4\t6\t45\t1"
 BEAM = "MAGIC\tBEAM\t2\t0.4\t21\t12\t45\t60\t420\t-1\t65535"
 
 
-def event(number, text, serial=0, source=1):
-    seed = event_seed(42, 0, source, number, serial)
+def event(number, text, serial=0, source=1, tick=0):
+    seed = event_seed(42, tick, source, number, serial)
     if seed >= 1 << 63:
         seed -= 1 << 64
-    return f"EVENT\t0\t{source}\t{serial}\t{seed}\t{text}\n"
+    return f"EVENT\t{tick}\t{source}\t{serial}\t{seed}\t{text}\n"
 
 
 def end(events=0):
@@ -123,6 +123,59 @@ class Records(unittest.TestCase):
                 (root / "frames.tsv").write_text(bad)
                 with self.assertRaises(ValueError):
                     validate_battle(run, root, opts, log)
+
+    def test_live_effects(self):
+        from view import HEADER as record, WINDOW, ARC, check
+        opts = dict(scenario="combat", scene=False, traceState=False, sampleFrames=8,
+                    liveView=True, liveEffects=True, seed=42, steps=3)
+        run = dict(profile="core", mods=1)
+        log = "[Sampler] samples=2 received=3 missed=1 signals=3 lost=1"
+        index = ("first\tlast\tlostTicks\tlostSignals\tsignals\tpreviousElapsed\telapsed\trng\n"
+                 "0\t0\t0\t0\t1\t0\t0\t0\n2\t3\t1\t1\t2\t0.1\t0.3\t3\n")
+        text = "ARC\t1\t2\t3\t4\t-1\t0\t7\t1\t0\t1\t1"
+        arc = ARC.pack(2, .2, event_seed(42, 2, 0, 9, 0), 1, 2, 3, 4, 0xffffffff, 0, 7, 1, 0, 1, 1, 0)
+        head = record.pack(b"HLV3", 144, 3, .3, 3, 0, 0, 0, 0)
+        frame = head + WINDOW.pack(0, 2, .1, 1, 2, 4, 1) + arc
+        plain = record.pack(b"HLV1", 40, 3, .3, 3, 0, 0, 0, 0)
+
+        def changed(offset, fmt, value):
+            data = bytearray(frame)
+            struct.pack_into("<" + fmt, data, offset, value)
+            return data
+
+        with TemporaryDirectory() as work, redirect_stdout(StringIO()):
+            root = Path(work)
+            (root / "frames.tsv").write_text(index)
+
+            def verify(data, **updates):
+                (root / "view.hlv").write_bytes(data)
+                validate_battle(run, root, opts | updates, log)
+
+            verify(frame)
+            with self.assertRaises(ValueError):
+                verify(frame, liveEffects=False)
+            for bad in (plain, changed(40, "I", 1), changed(44, "i", 1), changed(48, "f", .11),
+                        changed(56, "Q", 1), changed(64, "Q", 5), changed(72, "Q", 2),
+                        changed(84, "f", float("nan")), changed(84, "f", .3), changed(140, "I", 1)):
+                with self.assertRaises(ValueError):
+                    verify(bad)
+            trace = "\t".join(FIELDS) + "\n"
+            trace += "".join(f"{i}\t{bits(i / 10):x}\t{i}\t0\t0\t0\t0\t0\t0\n" for i in range(4))
+            (root / "state.tsv").write_text(trace)
+            verify(frame, traceState=True)
+            with self.assertRaisesRegex(ValueError, "Invalid live arc"):
+                verify(changed(84, "f", .21), traceState=True)
+            archive = root / "scene.tsv"
+            archive.write_text(HEADER + event(8, BEAM) + end(1)
+                               + "TICK\t1\t0.1\t1\n" + event(9, text, source=0, tick=1) + "END\t1\t1\n"
+                               + "TICK\t2\t0.2\t2\n" + event(9, text, source=0, tick=2) + "END\t2\t1\n"
+                               + "TICK\t3\t0.3\t3\n" + event(8, BEAM, tick=3) + "END\t3\t1\n")
+            verify(frame, scene=True)
+            initial = record.pack(b"HLV3", 80, 0, 0, 0, 0, 0, 0, 0) + WINDOW.pack(0, 0, 0, 0, 0, 1, 0)
+            self.assertEqual(check(archive, BytesIO(initial + frame)), 2)
+            for bad in (changed(88, "Q", 0), changed(96, "f", 2)):
+                with self.assertRaisesRegex(ValueError, "Different live view"):
+                    verify(bad, scene=True)
 
     def test_battle_lifetimes(self):
         opts = dict(steps=123, seed=-1, nextSeeds="82,-1")
