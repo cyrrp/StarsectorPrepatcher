@@ -15,23 +15,21 @@ final class Impact {
     for (float[] row : victim.getArmorGrid().getGrid()) for (float v : row) total += v;
     return total;
   }
-  static void attach(CombatEngineAPI engine, ShipAPI source, ShipAPI victim) throws Exception {
-    tick = applied = 0;
-    firstHE = -1;
+  static Class<?> pluginType(CombatEngineAPI engine) {
     Object plugin = engine.getCustomData().get("KadurSplinterPlugin");
     if (plugin == null) throw new AssertionError("Vayra plugin not installed");
     var type = plugin.getClass();
+    if (!type.getName().equals("data.scripts.plugins.VayraSplinterPlugin"))
+      throw new AssertionError("Unexpected Vayra plugin " + type);
+    return type;
+  }
+  static void attach(CombatEngineAPI engine, ShipAPI source, ShipAPI victim) throws Exception {
+    var type = pluginType(engine);
     boolean moved =
         java.util.Arrays.stream(type.getDeclaredMethods()).anyMatch(m -> m.getName().equals("advanceSplinters"));
     if (!moved) throw new AssertionError("Vayra detonation was not bound to the simulation");
     System.out.println("[Probe] Vayra timer in sim=" + moved);
-    try (var stream = plugin.getClass().getResourceAsStream("VayraSplinterPlugin.class")) {
-      String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(stream.readAllBytes()));
-      System.out.printf("IMPACT plugin=%s originalResourceSHA256=%s%n", plugin.getClass().getName(), digest);
-    }
-    initialArmor = armor(victim);
-    initialHP = victim.getHitpoints();
-    victim.addListener((DamageListener) (param, target, result) -> {
+    inject(engine, source, victim, type, (param, target, result) -> {
       if (target == victim && result.getType() == DamageType.HIGH_EXPLOSIVE && StackWalker.getInstance().walk(s -> s
           .anyMatch(f -> f.getClassName().equals(type.getName()) && f.getMethodName().equals("advanceSplinters")))) {
         applied++;
@@ -42,6 +40,20 @@ final class Impact {
             result.getDamageToHull(), result.getDamageToShields());
       }
     });
+  }
+
+  // Shared stimulus only. Each runner watches the actual callback on its own side of the comparison.
+  static void inject(CombatEngineAPI engine, ShipAPI source, ShipAPI victim, Class<?> type, DamageListener listener)
+      throws Exception {
+    tick = applied = 0;
+    firstHE = -1;
+    try (var stream = type.getResourceAsStream("VayraSplinterPlugin.class")) {
+      String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(stream.readAllBytes()));
+      System.out.printf("IMPACT plugin=%s originalResourceSHA256=%s%n", type.getName(), digest);
+    }
+    initialArmor = armor(victim);
+    initialHP = victim.getHitpoints();
+    victim.addListener(listener);
     var projectile = (DamagingProjectileAPI) Proxy.newProxyInstance(Impact.class.getClassLoader(),
         new Class<?>[]{DamagingProjectileAPI.class}, (p, m, a) -> switch (m.getName()) {
           case "getSource" -> source;
@@ -49,8 +61,8 @@ final class Impact {
           case "getDamageAmount" -> 60f;
           default -> throw new AssertionError(m);
         });
-    var effect = (OnHitEffectPlugin) plugin.getClass().getClassLoader()
-        .loadClass("data.scripts.weapons.VayraSplinterOnHitEffect").getConstructor().newInstance();
+    var effect = (OnHitEffectPlugin) type.getClassLoader().loadClass("data.scripts.weapons.VayraSplinterOnHitEffect")
+        .getConstructor().newInstance();
     var point = new Vector2f(victim.getLocation());
     effect.onHit(projectile, victim, point, false, null, engine);
     System.out.printf(Locale.ROOT, "IMPACT start armor=%.6f hp=%.6f%n", initialArmor, initialHP);

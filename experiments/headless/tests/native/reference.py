@@ -66,7 +66,7 @@ def run(opt):
             "--ro-bind-try", "/etc/alternatives/awk", "/etc/alternatives/awk",
             "xvfb-run", "-a", "-e", "/dev/stderr", "-s", "-screen 0 1280x1024x24 +extension GLX -nolisten tcp",
         ]
-        props = dict(mode="combat", scenario="combat", steps=opt.steps, seed=opt.seed, distance=opt.distance,
+        props = dict(mode="combat", scenario=opt.scenario, steps=opt.steps, seed=opt.seed, distance=opt.distance,
                      mapSize=8000, a=opt.a, b=opt.b, traceStreams=not opt.final_state, traceState=not opt.final_state,
                      finalState=opt.final_state, frTest=opt.fr, split=opt.split, center=opt.center,
                      traceRngSites=opt.trace_rng_sites, tracePluginOrder=opt.trace_rng_sites,
@@ -97,6 +97,7 @@ if __name__ == "__main__":
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, required=True, help="New directory outside the installation")
     cli.add_argument("--profile", choices=("core", "mini"), default="core")
+    cli.add_argument("--scenario", choices=("combat", "splinter"), default="combat")
     cli.add_argument("--steps", type=int, default=360)
     cli.add_argument("--seed", type=int, default=42)
     cli.add_argument("--distance", type=int, default=600)
@@ -118,4 +119,8 @@ if __name__ == "__main__":
         cli.error("--trace-rng requires a per-step trace and a value in [0, steps]")
     if args.profile == "mini" and not args.fr:
         cli.error("--profile mini requires Faster Rendering")
+    if args.scenario == "splinter":
+        if args.profile != "mini" or args.steps < 180 or args.final_state or not args.trace_rng_sites:
+            cli.error("splinter requires --profile mini, 180+ traced steps and --trace-rng-sites")
+        args.distance = 2400
     run(args)

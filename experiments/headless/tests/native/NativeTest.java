@@ -1,6 +1,8 @@
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.GameState;
+import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.combat.CombatEngine;
+import java.util.Locale;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.state.AppDriver;
@@ -65,6 +67,32 @@ public final class NativeTest {
   static long preDraw;
   static String drawing;
   static final class Limit extends RuntimeException {}
+  static final boolean splinter = "splinter".equals(Boot.scenario);
+  static double armorBeforeDraw;
+  static float hpBeforeDraw;
+
+  // Same on-hit input as Impact.attach. The reference leaves the original
+  // renderInWorldCoords in charge of the timer and listens for its own HE callback.
+  static void attachSplinter(ShipAPI source, ShipAPI victim) throws Exception {
+    var engine = setup.engine();
+    var type = Impact.pluginType(engine);
+    require(java.util.Arrays.stream(type.getDeclaredMethods()).noneMatch(m -> m.getName().equals("advanceSplinters")),
+        "Expected Vayra's native callback");
+    Impact.inject(engine, source, victim, type, (param, target, result) -> {
+      if (target == victim && result.getType() == DamageType.HIGH_EXPLOSIVE && StackWalker.getInstance().walk(s -> s
+          .anyMatch(f -> f.getClassName().equals(type.getName()) && f.getMethodName().equals("renderInWorldCoords")))) {
+        // CombatState.traverse calls B.new(CombatViewport) just after CombatEngine.render.
+        require("new".equals(drawing), "Vayra HE outside native world drawing");
+        Impact.applied++;
+        // RC10 renders before advancing, so this is the next recorded state.
+        if (Impact.firstHE < 0) Impact.firstHE = steps + 1;
+        System.out.printf(Locale.ROOT,
+            "IMPACT step=%d phase=draw.new time=%.6f type=%s armorDamage=%.6f hullDamage=%.6f shield=%.6f%n", steps + 1,
+            engine.getTotalElapsedTime(false), result.getType(), result.getTotalDamageToArmor(),
+            result.getDamageToHull(), result.getDamageToShields());
+      }
+    });
+  }
   static void require(boolean ok, String message) {
     if (!ok) throw new IllegalStateException(message, NativeAgent.issue);
   }
@@ -105,6 +133,7 @@ public final class NativeTest {
     ce.getProjectiles();
     ce.getMissiles();
     ce.getBeams();
+    if (splinter) attachSplinter(setup.deployed().get(0), setup.deployed().get(1));
     boundary("setup");
     record();
   }
@@ -133,17 +162,36 @@ public final class NativeTest {
   public static void after() throws Exception {
     boundary("advance");
     steps++;
+    if (splinter && Impact.firstHE == steps) {
+      var victim = setup.deployed().get(1);
+      System.out.printf(Locale.ROOT, "IMPACT afterAdvance=%d armor=%.6f hp=%.6f%n", steps, Impact.armor(victim),
+          victim.getHitpoints());
+    }
     record();
   }
   public static void drawStart(String method) {
     require(setup != null && drawing == null, "Wrong draw phase");
     boundary("outside");
     drawing = method;
+    if (splinter && method.equals("new") && Impact.firstHE < 0) {
+      var victim = setup.deployed().get(1);
+      armorBeforeDraw = Impact.armor(victim);
+      hpBeforeDraw = victim.getHitpoints();
+      if (steps < 2) System.out.printf(Locale.ROOT, "IMPACT draw=%d afterStep=%d dt=%.9f%n", draws, steps,
+          setup.engine().getElapsedInLastFrame());
+    }
     if (!finalOnly) preDraw = SimulationRandom.fingerprint();
   }
   public static void drawEnd() {
     boundary("draw." + drawing);
     if (drawing.equals("render")) draws++;
+    if (splinter && drawing.equals("new") && Impact.firstHE == steps + 1) {
+      var victim = setup.deployed().get(1);
+      System.out.printf(Locale.ROOT,
+          "IMPACT draw=%d afterStep=%d dt=%.9f armorBefore=%.6f hpBefore=%.6f armorAfter=%.6f hpAfter=%.6f%n", draws,
+          steps, setup.engine().getElapsedInLastFrame(), armorBeforeDraw, hpBeforeDraw, Impact.armor(victim),
+          victim.getHitpoints());
+    }
     if (finalOnly) {
       drawing = null;
       return;
@@ -221,6 +269,7 @@ public final class NativeTest {
         ui.traverse();
         throw new IllegalStateException("Incomplete reference");
       } catch (Limit stop) {}
+      if (splinter) Impact.end(setup.deployed().get(1));
       if (split) require(starsUsed > 0 && Isolate.skyInstalled, "No visual split");
       System.out.println("[Reference] stars=" + starsUsed);
       if (jitter) require(Isolate.jitterInstalled && jitterSeeds > 0, "No jitter split");

@@ -118,6 +118,31 @@ def check_profile(a, data, ref, original):
         require(re.fullmatch(r"[a-f0-9]{64}", configured.get(key, "")), "Missing GraphicsLib configuration " + key)
 
 
+def impact(log, phase, steps):
+    (plugin,) = re.findall(r"^IMPACT plugin=data\.scripts\.plugins\.VayraSplinterPlugin "
+                           r"originalResourceSHA256=([0-9a-f]{64})$", log, re.M)
+    (start,) = re.findall(r"^IMPACT start armor=([0-9.]+ hp=[0-9.]+)$", log, re.M)
+    (event,) = re.findall(r"^IMPACT step=(\d+) phase=(\S+) time=(\d+\.\d+) type=HIGH_EXPLOSIVE "
+                          r"armorDamage=(\d+\.\d+) hullDamage=(\d+\.\d+) shield=(\d+\.\d+)$", log, re.M)
+    step = int(event[0])
+    require(1 <= step <= steps and event[1] == phase and log.count("IMPACT step=") == 1, "Invalid HE callback")
+    require(re.findall(r"^\[Probe\] first HE damage at step=(\d+)$", log, re.M) == [str(step)], "First HE step")
+    require(float(event[2]) > 0 and float(event[3]) > 0, "Missing elapsed time or HE armor damage")
+    (end,) = re.findall(r"^IMPACT end calls=1 (armor=\d+\.\d+ hp=\d+\.\d+ lostArmor=-?\d+\.\d+ lostHP=-?\d+\.\d+)$",
+                        log, re.M)
+    if phase == "draw.new":
+        (draw,) = re.findall(r"^IMPACT draw=(\d+) afterStep=(\d+) dt=(\d+\.\d+) armorBefore=(\d+\.\d+) "
+                             r"hpBefore=(\d+\.\d+) armorAfter=(\d+\.\d+) hpAfter=(\d+\.\d+)$", log, re.M)
+        (after,) = re.findall(r"^IMPACT afterAdvance=(\d+) armor=(\d+\.\d+) hp=(\d+\.\d+)$", log, re.M)
+        require(int(draw[0]) == step + 1 and int(draw[1]) == step - 1 and int(after[0]) == step,
+                "Invalid render/advance sequence")
+        require(float(draw[2]) > 0 and float(draw[3]) > float(draw[5]), "No armor change during world draw")
+        require(float(after[1]) < float(draw[3]), "No recorded armor loss after the next advance")
+        print("World draw", draw, "after advance", after)
+    print("Vayra HE", phase, "first state", step, "time", event[2], "damage (armor/hull/shields)", event[3:], end)
+    return (plugin, start), step, event[2:], end
+
+
 def compare(a, b, original=False):
     options = validate(a)
     data, ref = [json.loads((p / "run.json").read_text()) for p in (a, b)]
@@ -153,9 +178,21 @@ def compare(a, b, original=False):
         if reordered:
             print("First different registration", first[prefix:prefix+1], second[prefix:prefix+1])
     changed = []
+    impacts = []
+    if options["scenario"] == "splinter":
+        require(data["profile"] == "mini" and options["distance"] == 2400 and options["steps"] >= 180
+                and options["traceRngSites"] and not options["finalState"], "Expected traced mini splinter")
+        impacts = [impact(log, phase, options["steps"]) for log, phase in zip(logs, ("sim", "draw.new"))]
+        require(impacts[0][0] == impacts[1][0], "Different Vayra class resource or initial armor/HP")
+        for line in logs[1].splitlines():
+            if line.startswith("[RngPhase] ") and " phase=draw.new " in line:
+                print(line)
     if options["traceRngSites"]:
         left, right = [sites(log, report[2]) for log, report in zip(logs, reports)]
         shared = left.keys() & right.keys()
+        if impacts:
+            owner = "data/scripts/plugins/VayraSplinterPlugin"
+            require(owner in shared and left[owner] and right[owner], "Missing Vayra RNG sites")
         changed = sorted(k for k in shared if left[k] != right[k])
         print("Common RNG adapters", len(shared), "shared invocations", sum(len(left[k]) for k in shared))
         print("Headless only", sorted(left.keys() - shared), "native only", sorted(right.keys() - shared))
@@ -170,8 +207,17 @@ def compare(a, b, original=False):
     final = other["finalState"]
     require(other["traceStreams"] == other["traceState"] == (not final), "Ambiguous record format")
     fields, streams = {}, {}
+    if impacts:
+        if impacts[0][1:] != impacts[1][1:]:
+            fields["HE"] = (impacts[0][1:], impacts[1][1:])
+        checkpoints = {0, 1, options["steps"]} | {t for _, tick, *_ in impacts for t in (tick - 1, tick)}
     batches = [records(p, options, log, report[1]) for p, log, report in zip((a, b), logs, reports)]
     for tick, ((r1, s1), (r2, s2)) in enumerate(zip(*batches, strict=True), options["steps"] if final else 0):
+        if impacts and tick in checkpoints:
+            for label, row, calls in (("simulation", r1, s1), ("native", r2, s2)):
+                counts = {key: calls.get(key, (0,))[0] for key in
+                          ("TIMER", "SPLINTER_ARC", "SPLINTER_MUZZLE", "MOD", "ARC_GEOMETRY", "PICKER", "RENDER")}
+                print(label, tick, "armor", row[FIELDS.index("armor")], "RNG calls", counts)
         for f, x, y in zip(FIELDS, r1, r2, strict=True):
             if x != y:
                 fields.setdefault(f, (tick, x, y))

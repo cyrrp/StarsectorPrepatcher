@@ -35,6 +35,26 @@ def end(events=0):
 
 
 class Records(unittest.TestCase):
+    def test_native_splinter_boundary(self):
+        from runpy import run_path
+        impact = run_path(str(Path(__file__).parent / "native/match.py"))["impact"]
+        log = (f"IMPACT plugin=data.scripts.plugins.VayraSplinterPlugin originalResourceSHA256={'b'*64}\n"
+               "IMPACT start armor=100.0 hp=200.0\n"
+               "IMPACT step=122 phase=draw.new time=2.016665 type=HIGH_EXPLOSIVE "
+               "armorDamage=25.0 hullDamage=0.0 shield=0.0\n"
+               "IMPACT draw=123 afterStep=121 dt=0.016666668 armorBefore=100.0 hpBefore=200.0 "
+               "armorAfter=75.0 hpAfter=200.0\n"
+               "IMPACT afterAdvance=122 armor=75.0 hp=200.0\n"
+               "[Probe] first HE damage at step=122\n"
+               "IMPACT end calls=1 armor=75.0 hp=200.0 lostArmor=25.0 lostHP=0.0\n")
+        with redirect_stdout(StringIO()):
+            self.assertEqual(impact(log, "draw.new", 360)[1], 122)
+        for field, altered in (("draw.new", "sim"), ("afterStep=121", "afterStep=122"),
+                               ("afterAdvance=122", "afterAdvance=121"), ("calls=1", "calls=2"),
+                               ("armorAfter=75", "armorAfter=100"), ("dt=0.016666668", "dt=0.0")):
+            with self.assertRaises(ValueError):
+                impact(log.replace(field, altered), "draw.new", 360)
+
     def test_plugin_order(self):
         from replay import plugin_order
         log = "[PluginOrder] size=2\n[Plugin] b.Second\n[Plugin] a.First\n"
