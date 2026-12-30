@@ -67,14 +67,24 @@ final class TextCheck extends ClassLoader {
       var bytes = in.readAllBytes();
       original = new TextCheck().reader(bytes);
       var merged = Spreadsheet.apply(bytes);
+      try {
+        Spreadsheet.requirePreserved(java.lang.classfile.ClassFile.of().parse(bytes));
+        throw new AssertionError("Original spreadsheet method accepted as indexed");
+      } catch (IllegalStateException expected) {
+        if (!expected.getMessage().contains("CSV index")) throw expected;
+      }
       var transformed = new TextScratch().transform(TextCheck.class.getClassLoader(), NAME, null, null, merged);
       TextScratch.report();
-      if ((transformed == null) != control) throw new AssertionError("Unexpected reader mode");
-      pooled = new TextCheck().reader(control ? merged : transformed);
+      boolean originalText = control && !Boolean.getBoolean("literalCR");
+      if ((transformed == null) != originalText) throw new AssertionError("Unexpected reader mode");
+      pooled = new TextCheck().reader(originalText ? merged : transformed);
     }
     byte[] cached = compare("\uFEFFПривет\r\n\uFEFF\r");
     for (String value : List.of("", "x".repeat((1 << 20) - 1) + "ж", "中".repeat(900000), "short"))
       if ((compare(value) == cached) == control) throw new AssertionError("Unexpected reuse");
+    for (String value : List.of("\r", "\r\r\n\r", "\r\uFEFF\uFEFF\r", "\\r\r\n\\r", "\r".repeat(8192), "🛰\r𐐷\n\r",
+        "x".repeat((1 << 20) - 1) + "\r\n\r\uFEFF"))
+      compare(value);
     var thread = new java.util.concurrent.FutureTask<>(() -> compare("another thread"));
     Thread.ofPlatform().start(thread);
     if (thread.get() == cached) throw new AssertionError("Shared buffer between threads");

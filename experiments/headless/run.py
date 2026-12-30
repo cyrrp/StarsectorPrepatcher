@@ -38,6 +38,7 @@ def arguments():
                         help="calculate BGR/ABGR statistics on the main thread or during decode, or verify both paths")
     parser.add_argument("--control-lookup", action="store_true", help="run the original MagicLib and SCVE per-mod lookups")
     parser.add_argument("--control-scratch", action="store_true", help="allocate a fresh RC10 text buffer on every read")
+    parser.add_argument("--literal-cr", action="store_true", help="remove carriage returns without compiling a regex per text file")
     parser.add_argument("--control-mounts", action="store_true", help="search each VFS mount and eagerly build loader diagnostics")
     parser.add_argument("--image-workers", type=int, default=0, choices=range(4),
                         help="CPU prefetch workers, 0 selects synchronous decoding")
@@ -226,7 +227,7 @@ def run(opt, out):
                  "distance": opt.distance, "mapSize": opt.map_size, "scenario": opt.scenario,
                  "imageWorkers": opt.image_workers, "scopedLookup": not opt.control_lookup,
                  "pixelScan": opt.pixel_scan,
-                 "controlScratch": opt.control_scratch, "controlMounts": opt.control_mounts,
+                 "controlScratch": opt.control_scratch, "literalCR": opt.literal_cr, "controlMounts": opt.control_mounts,
                  "contours": opt.contours != "off", "contourVerify": opt.contours == "verify",
                  "contourCompare": opt.contours == "compare",
                  "traceCallers": opt.trace_callers, "strictTick": opt.strict_tick, "cpuTextures": not opt.control_textures, "scene": opt.scene,

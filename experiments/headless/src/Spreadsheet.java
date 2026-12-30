@@ -13,6 +13,7 @@ public final class Spreadsheet implements ClassFileTransformer {
   static final String TARGET = "com/fs/starfarer/loading/LoadingUtils";
   private static final String MERGE = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/json/JSONArray;";
   private static volatile boolean installed;
+  private static volatile byte[] indexedMerge;
   private static volatile Throwable failure;
 
   public static void register(Instrumentation inst) {
@@ -38,6 +39,17 @@ public final class Spreadsheet implements ClassFileTransformer {
     }
   }
 
+  private static byte[] body(ClassModel model) {
+    return model.methods().stream()
+        .filter(m -> m.methodName().equalsString("Ò00000") && m.methodType().equalsString(MERGE)).findFirst()
+        .orElseThrow().findAttribute(Attributes.code()).orElseThrow().codeArray();
+  }
+
+  // Both edits use a shared constant pool. Text loading must leave the entire CSV merge untouched.
+  static void requirePreserved(ClassModel model) {
+    if (!Arrays.equals(indexedMerge, body(model))) throw new IllegalStateException("Lost the RC10 CSV index");
+  }
+
   static byte[] apply(byte[] input) {
     // Offsets and local slots below belong to the unmodified RC10 class, before PP.
     try {
@@ -53,7 +65,7 @@ public final class Spreadsheet implements ClassFileTransformer {
     var method = model.methods().stream()
         .filter(m -> m.methodName().equalsString("Ò00000") && m.methodType().equalsString(MERGE)).findFirst()
         .orElseThrow();
-    return cf.transformClass(model,
+    byte[] result = cf.transformClass(model,
         ClassTransform.transformingMethods(m -> m == method, MethodTransform.transformingCode(new CodeTransform() {
           int slot, offset;
 
@@ -79,6 +91,8 @@ public final class Spreadsheet implements ClassFileTransformer {
             b.with(e);
           }
         })));
+    indexedMerge = body(cf.parse(result));
+    return result;
   }
 
   public static final class Index {
