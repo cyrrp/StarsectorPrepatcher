@@ -141,7 +141,8 @@ struct PilotInput {
     void event(const Event& e, bool dispatch=false) {
         auto kind=e.kind;
         if (route && !dispatch) {
-            if (kind==motion && queue.size()>routed && queue.back().kind==motion) queue.back()=e;
+            if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state)
+                queue.back()=e;
             else queue.push_back(e);
             return;
         }

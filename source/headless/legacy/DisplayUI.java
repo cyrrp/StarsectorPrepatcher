@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.*;
 
 /** One isolated LWJGL 2 display thread. No window swap or gameplay tick in draw(). */
@@ -133,6 +134,74 @@ public final class DisplayUI implements AutoCloseable {
     finally { hidden.dispose(); }
   }
 
+  private static final class RefitInput {
+    private final Constructor<?> event;
+    private final Method poll, shift, ctrl, alt, dx, dy;
+    private final Field mouseX = Mouse.class.getDeclaredField("x"), mouseY = Mouse.class.getDeclaredField("y");
+    private int lastX, lastY;
+    private boolean positioned;
+
+    RefitInput() throws Exception {
+      // RC10's concrete event type and input pump live in the same obfuscated package.
+      var type = Arrays.stream(com.fs.starfarer.ui.newui.String.class.getMethods())
+          .filter(m -> m.getName().equals("fleetMemberClicked")).findFirst().orElseThrow().getParameterTypes()[2];
+      event = type.getConstructor(InputEventClass.class, InputEventType.class, int.class, int.class, int.class, char.class);
+      String pkg = type.getPackageName();
+      poll = Class.forName(pkg + pkg.substring(pkg.lastIndexOf('.'))).getMethod("Ó00000");
+      shift = type.getMethod("setShiftDown", boolean.class);
+      ctrl = type.getMethod("setCtrlDown", boolean.class);
+      alt = type.getMethod("setAltDown", boolean.class);
+      dx = type.getMethod("setDX", int.class);
+      dy = type.getMethod("setDY", int.class);
+      mouseX.setAccessible(true);
+      mouseY.setAccessible(true);
+    }
+
+    void reset() throws ReflectiveOperationException {
+      var focus = Global.getFocusManager();
+      if (focus.getAllEventsFocusOwner() instanceof com.fs.starfarer.ui.g scroll) {
+        // RC10's scroller inherits an empty focusLost(). End a thumb or content drag
+        // through its scroll handler alone: a short drag can replay a click to children.
+        var list = poll.getReturnType();
+        var release = com.fs.starfarer.ui.g.class.getMethod("processScrollInputOnly", list, boolean.class);
+        for (int button = 0; button <= 1 && focus.getAllEventsFocusOwner() == scroll; ++button) {
+          var events = list.getConstructor().newInstance();
+          list.getMethod("add", Object.class).invoke(events, event.newInstance(InputEventClass.MOUSE_EVENT,
+              InputEventType.MOUSE_UP, lastX, lastY, button, '\0'));
+          release.invoke(scroll, events, false);
+        }
+      }
+      // W cancels an armed button without triggering its action.
+      focus.clear();
+      positioned = false;
+    }
+
+    InputEventAPI make(InputEventClass source, InputEventType type, int x, int y, int value, char ch, int mods)
+        throws ReflectiveOperationException {
+      var e = (InputEventAPI) event.newInstance(source, type, x, y, value, ch);
+      shift.invoke(e, (mods & 1) != 0);
+      ctrl.invoke(e, (mods & 4) != 0);
+      alt.invoke(e, (mods & 8) != 0);
+      if (source == InputEventClass.MOUSE_EVENT) {
+        if (type == InputEventType.MOUSE_MOVE && positioned) {
+          dx.invoke(e, x - lastX);
+          dy.invoke(e, y - lastY);
+        }
+        lastX = x;
+        lastY = y;
+        positioned = true;
+      }
+      return e;
+    }
+
+    void syncPointer() throws IllegalAccessException {
+      // RC10 reads Mouse.getX/Y directly for scroll track clicks. Restore the LWJGL 2
+      // cache after each hidden device poll, without warping the desktop cursor.
+      mouseX.setInt(null, positioned ? lastX : -1);
+      mouseY.setInt(null, positioned ? lastY : -1);
+    }
+  }
+
   private final class Refit {
     private static final int W = WIDTH, H = 768;
     private final List<String> ids;
@@ -140,8 +209,7 @@ public final class DisplayUI implements AutoCloseable {
     private final interfacenew root = new interfacenew(W, H);
     private final p core = p.getMissionInstance();
     private final G tab = (G) core.getCurrentTabData().Ò00000;
-    private final Constructor<?> event;
-    private final Method poll;
+    private final RefitInput input;
     private FleetMember picked;
     private final com.fs.starfarer.title.B title = new com.fs.starfarer.title.B(item -> {});
     private int enemy = -1;
@@ -164,12 +232,7 @@ public final class DisplayUI implements AutoCloseable {
       this.ids = ids;
       if (ids.isEmpty() || ids.size() > 254) throw new IllegalArgumentException("Invalid ship catalogue");
       fleet = ids.stream().map(Refit::ship).toList();
-      // RC10's concrete event type and input pump live in the same obfuscated package.
-      var type = Arrays.stream(com.fs.starfarer.ui.newui.String.class.getMethods())
-          .filter(m -> m.getName().equals("fleetMemberClicked")).findFirst().orElseThrow().getParameterTypes()[2];
-      event = type.getConstructor(InputEventClass.class, InputEventType.class, int.class, int.class, int.class, char.class);
-      String pkg = type.getPackageName();
-      poll = Class.forName(pkg + pkg.substring(pkg.lastIndexOf('.'))).getMethod("Ó00000");
+      input = new RefitInput();
       root.add(title);
       title.getPosition().inMid();
       title.show();
@@ -228,25 +291,26 @@ public final class DisplayUI implements AutoCloseable {
           .putInt(player).putInt(enemy).put(bytes).flip();
     }
 
-    private void dispatch(List<InputEventAPI> events) {
+    private void dispatch(List<InputEventAPI> events) throws IllegalAccessException {
+      input.syncPointer();
       Global.getFocusManager().processInput(events);
       root.processInput(events);
     }
 
-    private void input(ByteBuffer packet, int count, int left, int size) throws Exception {
-      poll.invoke(null); // reset RC10's per-frame click guard and drain private device events
+    private void processInput(ByteBuffer packet, int count, int left, int size) throws Exception {
+      input.poll.invoke(null); // reset RC10's per-frame click guard and drain private device events
       var events = new ArrayList<InputEventAPI>(count);
       boolean pressed = false;
       for (int i = 0; i < count; ++i) {
         int kind = packet.getInt(), detail = packet.getInt();
         int x = Math.floorDiv((packet.getInt() - left) * W, size);
         int y = Math.floorDiv(packet.getInt() * H, HEIGHT);
-        packet.getInt(); // modifiers
+        int mods = packet.getInt();
         if (kind == 2 || kind == 3) {
           // The stock picker accepts Enter even with no selection. Reserve it for the launch button.
           if (detail == 9 && kind == 2) cancelled = true;
-          if (detail == 36 && core.getPlugin() != null) events.add((InputEventAPI) event.newInstance(InputEventClass.KEYBOARD_EVENT,
-              kind == 2 ? InputEventType.KEY_DOWN : InputEventType.KEY_UP, x, y, Keyboard.KEY_RETURN, '\r'));
+          if (detail == 36 && core.getPlugin() != null) events.add(input.make(InputEventClass.KEYBOARD_EVENT,
+              kind == 2 ? InputEventType.KEY_DOWN : InputEventType.KEY_UP, x, y, Keyboard.KEY_RETURN, '\r', mods));
         } else if (kind == 6 || (kind == 4 || kind == 5) && detail >= 1 && detail <= (kind == 4 ? 5 : 3)) {
           if (kind == 5 && pressed) {
             // The RC10 vents/capacitors controls read their pressed state in advance().
@@ -259,8 +323,8 @@ public final class DisplayUI implements AutoCloseable {
           if (kind == 4 && detail <= 3) pressed = true;
           var type = kind == 6 ? InputEventType.MOUSE_MOVE : detail >= 4 ? InputEventType.MOUSE_SCROLL
               : kind == 4 ? InputEventType.MOUSE_DOWN : InputEventType.MOUSE_UP;
-          int value = kind == 6 ? 0 : detail == 2 ? 2 : detail == 3 ? 1 : detail == 4 ? 120 : detail == 5 ? -120 : 0;
-          events.add((InputEventAPI) event.newInstance(InputEventClass.MOUSE_EVENT, type, x, y, value, '\0'));
+          int value = kind == 6 ? -1 : detail == 2 ? 2 : detail == 3 ? 1 : detail == 4 ? 120 : detail == 5 ? -120 : 0;
+          events.add(input.make(InputEventClass.MOUSE_EVENT, type, x, y, value, '\0', mods));
         }
       }
       dispatch(events);
@@ -272,7 +336,8 @@ public final class DisplayUI implements AutoCloseable {
       int flags = packet.getInt(), count = packet.getInt();
       if (count < 0 || count > 56) throw new IllegalArgumentException("Invalid input count");
       if ((flags & 8) == 0) return 0;
-      input(packet, count, left, size);
+      if ((flags & 16) != 0) input.reset();
+      processInput(packet, count, left, size);
       long now = System.nanoTime();
       root.advance(Math.min(.05f, (now - last) * 1e-9f));
       last = now;

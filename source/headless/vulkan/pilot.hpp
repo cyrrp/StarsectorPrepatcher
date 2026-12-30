@@ -56,6 +56,13 @@ struct Pilot {
         f.mouseX=state.mouseX;
         f.mouseY=height-1-state.mouseY;
         f.flags=state.paused | state.tactical<<1 | state.help<<2 | fitting<<3;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        // Deliver cancellation even on an empty batch, before any input after focus returns.
+        if (fitting && scene.window->cancelPanelInput) {
+            f.flags |= 16;
+            scene.window->cancelPanelInput=false;
+        }
+#endif
         f.count=input.collect(f.events);
         auto bytes=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         scene.layer.frame(std::as_bytes(std::span{&f,1}).first(bytes));

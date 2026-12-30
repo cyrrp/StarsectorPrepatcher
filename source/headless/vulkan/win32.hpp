@@ -13,6 +13,7 @@ struct PlatformWindow {
     bool dirty = true, closed{};
     PilotInput* controls{};
     int wheel{};
+    bool captured{}, cancelPanelInput{};
     std::exception_ptr failure;
 
     ~PlatformWindow() {
@@ -100,7 +101,12 @@ private:
 
     void input(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         using P = PilotInput;
-        if (msg == WM_KILLFOCUS) {
+        constexpr WPARAM buttons = MK_LBUTTON | MK_MBUTTON | MK_RBUTTON;
+        // A lost release can leave us with capture even though no button is down.
+        bool lostRelease = msg == WM_MOUSEMOVE && captured && !(w & buttons);
+        if (msg == WM_KILLFOCUS || (msg == WM_CAPTURECHANGED && (captured || l)) || lostRelease) {
+            captured = false;
+            cancelPanelInput = true;
             controls->blur();
             wheel = 0;
             if (GetCapture() == hwnd) ReleaseCapture();
@@ -109,8 +115,6 @@ private:
                 UINT vk = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX);
                 if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan));
             }
-        } else if (msg == WM_CAPTURECHANGED && reinterpret_cast<HWND>(l)) {
-            controls->blur();
         } else if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP) {
             bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             int k = key(HIWORD(l)&511);
@@ -121,7 +125,10 @@ private:
             controls->event({press ? P::keyDown : P::keyUp, k, p.x, p.y, modifiers(), 0});
         } else if (msg >= WM_MOUSEMOVE && msg <= WM_MOUSEWHEEL) {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-            auto send = [&](int type, int code) { controls->event({type,code,p.x,p.y,modifiers(),0}); };
+            // Use the state attached to this message, including during drags and wheel events.
+            int state = bool(w & MK_SHIFT) | (bool(w & MK_CONTROL)<<2) | ((GetKeyState(VK_MENU)<0)<<3)
+                | (bool(w & MK_LBUTTON)<<8) | (bool(w & MK_MBUTTON)<<9) | (bool(w & MK_RBUTTON)<<10);
+            auto send = [&](int type, int code) { controls->event({type,code,p.x,p.y,state,0}); };
             if (msg == WM_MOUSEMOVE) send(P::motion, 0);
             else if (msg == WM_MOUSEWHEEL) {
                 ScreenToClient(hwnd, &p);
@@ -135,10 +142,15 @@ private:
             } else {
                 int button = msg <= WM_LBUTTONDBLCLK ? 1 : msg <= WM_RBUTTONDBLCLK ? 3 : 2;
                 bool press = msg == WM_LBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_RBUTTONDOWN;
-                if (press) SetCapture(hwnd);
+                if (press) {
+                    SetCapture(hwnd);
+                    captured = GetCapture() == hwnd;
+                }
                 send(press ? P::buttonDown : P::buttonUp, button);
-                if (!press && !(w & (MK_LBUTTON|MK_MBUTTON|MK_RBUTTON)) && GetCapture() == hwnd)
+                if (!press && !(w & buttons) && GetCapture() == hwnd) {
+                    captured = false; // Our own WM_CAPTURECHANGED must preserve the queued release.
                     ReleaseCapture();
+                }
             }
         }
     }
