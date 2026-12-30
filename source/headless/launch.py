@@ -73,8 +73,9 @@ def configure_mod(mid, source, root, campaign):
     if campaign and mid == "weapon_tooltip_preview":
         dest = root / "configured" / source.name
         private_copy(source, dest)
+        # The same master switch is labelled "Enable previews" in 0.4.2 and "Enable Mod" in 0.4.3.
         configure(dest / "data/config/LunaSettings.csv",
-                  rb'(?m)^(WeaponTooltipPreview_enablePreviews,Enable previews,Boolean,)(true|false),', rb'\g<1>false,')
+                  rb'(?m)^(WeaponTooltipPreview_enablePreviews,[^,\r\n]+,Boolean,)(true|false),', rb'\g<1>false,')
         return dest
     if mid in ("shaderLib", "particleengine"):
         dest = root / "configured" / source.name

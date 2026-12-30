@@ -8,7 +8,8 @@ trap 'rm -rf -- "$temp"' EXIT
 cd "$temp"
 jdk="$game/jdk-28+13-linux/bin"
 core="$game/starsector-core"
-cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/*:$game/mods/Starship Legends-2.7.1/jars/StarshipLegends.jar"
+legends=$(python3 -B "$tests/../mod_jar.py" "$game" sun_starship_legends StarshipLegends.jar)
+cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/*:$legends"
 "$jdk/javac" -proc:none -d classes -cp "$cp" "$tests"/../../../../source/headless/com/starsector/prepatcher/headless/compat/AutofitIndex.java "$tests"/*.java \
     "$tests"/../random/RepairFixture.java \
     "$tests"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
