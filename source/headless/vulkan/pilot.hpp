@@ -420,7 +420,7 @@ struct Pilot {
                 || stream.write(reinterpret_cast<const char*>(result.data()),result.size(),false)!=result.size())
                 throw std::runtime_error("Incomplete refit");
             fitting=false;
-            input.blur();
+            input.stopRouting();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
             SetWindowTextW(scene.window->id,L"Prepatcher | Loading");
 #endif
@@ -442,17 +442,17 @@ struct Pilot {
         try {
             while (!input.quit) {
                 auto start=Clock::now();
-                bool wasRouting=input.route;
                 bool ready=scene.layer->running();
-                input.route=ready && (fitting || (panels && views.tick()>=0));
-                input.stock=ready && nativeHud && !fitting && !hudData.empty();
-                if (fitting && input.route && !wasRouting) {
+                if (fitting && ready && !input.route) {
+                    input.route=true;
                     input.blur();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
                     SetWindowTextW(scene.window->id,L"Prepatcher | Refit");
 #endif
                 }
+                // Events collected by wait() or still pending belong to the last displayed panel.
                 scene.window->events();
+                if (input.route && !ready) input.stopRouting();
                 sound.mute(input.muted);
                 sound.pause(input.paused);
                 if (!receive()) break;
@@ -468,6 +468,7 @@ struct Pilot {
                     SetWindowTextW(scene.window->id,L"Prepatcher | Flight");
 #endif
                 }
+                input.route=ready && panels;
                 input.stock=ready && nativeHud && !hudData.empty();
                 auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
                 bool interpolate=!(input.paused || frozen) && t<1 && previous.continuous(views);
@@ -490,11 +491,7 @@ struct Pilot {
                 scene.draw(state.cameraX,state.cameraY,state.span);
                 if (input.route) {
                     if (scene.layer->active()) input.resume(scene.layer->reply());
-                    else {
-                        input.queue.clear();
-                        input.routed=0;
-                        input.blur();
-                    }
+                    else input.stopRouting();
                     transmit(false);
                 }
                 ++frames;

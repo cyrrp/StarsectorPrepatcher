@@ -128,6 +128,11 @@ struct PilotInput {
     }
 #endif
 
+    void stopRouting() {
+        route=false;
+        blur();
+    }
+
     void blur() {
         cancelPanel=true;
         routed=0;
