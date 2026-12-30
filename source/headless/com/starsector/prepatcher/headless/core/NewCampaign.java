@@ -104,7 +104,7 @@ public class NewCampaign {
   }
 
   // Keep the verifier from resolving RC10 hierarchy edges while the agent is being installed.
-  private static final class Rc10 {
+  static final class Rc10 {
     static CharacterCreationData character(Seed seed, Consumer<CharacterCreationData> configure) {
       var cc = new OOoO();
       configure.accept(cc);

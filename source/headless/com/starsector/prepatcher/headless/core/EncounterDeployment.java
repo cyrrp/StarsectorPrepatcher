@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.fs.starfarer.api.combat.CombatFleetManagerAPI;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.fleet.FleetMemberAPI;
@@ -32,13 +34,13 @@ final class EncounterDeployment {
     manager.setFirstDeployment(false);
   }
 
-  static void finish(CombatEngine ce, List<FleetMemberAPI> player, List<FleetMemberAPI> enemy) {
+  static void finish(CombatEngine ce, List<FleetMemberAPI> player, List<FleetMemberAPI> enemy,
+      CampaignBattle battle) {
     var own = ce.getFleetManager(0);
     if (player.size() > 1) {
       // Recheck the live reserves after preCombat. deployAll itself ignores the UI's DP limit.
       int cost = checkSelection(own, player);
-      System.out.printf("[Deployment] selected=%d cost=%d available=%d%n", player.size(), cost,
-          own.getAvailableFleetPoints());
+      battle.selection(player.size(), cost, own.getAvailableFleetPoints());
       deploy(ce, own);
       ce.executeRemoves();
       ce.executeAdds();

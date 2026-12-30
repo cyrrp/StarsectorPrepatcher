@@ -32,6 +32,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
 
   protected final ClassDesc runtime;
   private final int[] slots = new int[Domain.values().length];
+  private String campaign;
   private volatile boolean shipDamage, randomSign, explosionDamage;
   private volatile Throwable failure;
 
@@ -43,6 +44,13 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   protected <D extends Enum<D>> Rc10RandomCalls(ClassDesc runtime, Class<D> channels) {
     this.runtime = runtime;
     for (var domain : Domain.values()) slots[domain.ordinal()] = Enum.valueOf(channels, domain.name()).ordinal();
+  }
+
+  /** Before registration, bind the preceding campaign transformer's runtime for shared encounter sites. */
+  public final void afterCampaign(ClassDesc owner) {
+    if (campaign != null || !owner.isClassOrInterface()) throw new IllegalArgumentException("Expected one campaign owner");
+    var descriptor = owner.descriptorString();
+    campaign = descriptor.substring(1, descriptor.length() - 1);
   }
 
   /** Call after transformer registration and before loading scripts. */
@@ -101,7 +109,8 @@ public class Rc10RandomCalls implements ClassFileTransformer {
 
   protected boolean relevant(Utf8Entry u) {
     return u.equalsString("random") || u.equalsString("shuffle") || u.equalsString("java/util/Random")
-        || u.equalsString("genRandomSeed") || u.equalsString("randomUUID");
+        || u.equalsString("genRandomSeed") || u.equalsString("randomUUID")
+        || campaign != null && u.equalsString(campaign);
   }
 
   protected void draw(CodeBuilder b, int slot, String owner, String method) {
@@ -110,9 +119,28 @@ public class Rc10RandomCalls implements ClassFileTransformer {
 
   protected void beforeSeed(CodeBuilder b, int slot, String owner, String method, String source) {}
 
+  // Keep the campaign call and its exact consumer key outside combat. Random() still
+  // has its original inactive branch, and Misc.genRandomSeed still exposes its source.
+  private boolean shared(CodeBuilder b, InvokeInstruction i, int slot, String owner, String method) {
+    if ((i.name().equalsString("draw") || i.name().equalsString("libraryDraw"))
+        && i.type().equalsString("(Ljava/lang/String;)D")) {
+      b.invokestatic(runtime, "active", sig("()Z")).ifThenElse(yes -> draw(yes.pop(), slot, owner, method),
+          no -> no.with(i));
+    } else if (i.name().equalsString("shuffle") && i.type().equalsString("(Ljava/util/List;Ljava/lang/String;)V")) {
+      b.invokestatic(runtime, "active", sig("()Z")).ifThenElse(
+          yes -> yes.pop().ldc(slot).invokestatic(runtime, "shuffle", sig("(Ljava/util/List;I)V")), no -> no.with(i));
+    } else if (owner.equals(MISC) && method.equals("genUID") && i.name().equalsString("gameId")
+        && i.type().equalsString("()Ljava/util/UUID;")) {
+      b.invokestatic(runtime, "active", sig("()Z"))
+          .ifThenElse(yes -> yes.invokestatic(runtime, "gameId", i.typeSymbol()), no -> no.with(i));
+    } else return false;
+    return true;
+  }
+
   protected boolean patch(CodeBuilder b, InvokeInstruction i, int slot, String owner, String method) {
     String target = i.owner().asInternalName();
     if (i.opcode() == Opcode.INVOKESTATIC) {
+      if (target.equals(campaign)) return shared(b, i, slot, owner, method);
       // These points feed spawnMine (Rift) or spawnEmpArcVisual (Shock, Disruptor).
       // Select RC10's explicit-Random overload, leaving the shared Misc.random alone.
       if ((owner.equals(RIFT) || owner.equals(SHOCK) || owner.equals(DISRUPTOR)) && method.equals("pickNoTargetDest")
@@ -169,7 +197,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
 
   @Override
   public final byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
-    if (name == null || loader == null || previous != null) return null;
+    if (name == null || loader == null || previous != null && campaign == null) return null;
     try {
       return transformCombat(loader, name, input);
     } catch (RuntimeException | LinkageError problem) {

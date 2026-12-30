@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.fs.starfarer.api.combat.CombatFleetManagerAPI;
 import com.fs.starfarer.api.combat.DeployedFleetMemberAPI;
 import com.fs.starfarer.api.combat.ShipAPI;
@@ -5,7 +7,6 @@ import com.fs.starfarer.api.fleet.FleetMemberAPI;
 import com.fs.starfarer.api.fleet.FleetMemberType;
 import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatFleetManager.DeploymentSpec;
-import com.starsector.prepatcher.headless.core.CampaignRoster;
 import java.lang.reflect.Proxy;
 import java.util.List;
 

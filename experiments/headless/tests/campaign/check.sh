@@ -58,8 +58,8 @@ done
 fox="$work/foxtwo.jar"
 cp "$game/mods/(TESTING)(ANNOYING) FoxTwo Ship Pack!/src/gcsJar.jar" "$fox"
 cd "$work"
-"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder}.java "$session"/{core/Campaign*,core/NewCampaign,compat/NexCampaign,core/GameResources,core/StartupDevice,core/PluginOrder,core/ScriptHierarchy,compat/ModCampaignRandom*,compat/CampaignTrade,compat/CampaignBudget,compat/CampaignDialogs,compat/CampaignModDevices,SimulationRandomStream}.java \
-    "$lab/src/EncounterDeployment.java" "$lab/tests/random/RepairFixture.java" "$lab/tests/campaign/"*.java
+"$j/javac" -proc:none -sourcepath "$session/../../../.." -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder}.java "$session"/{core/Campaign*,core/NewCampaign,compat/NexCampaign,core/GameResources,core/StartupDevice,core/PluginOrder,core/ScriptHierarchy,compat/ModCampaignRandom*,compat/CampaignTrade,compat/CampaignBudget,compat/CampaignDialogs,compat/CampaignModDevices,SimulationRandomStream}.java \
+    "$lab/tests/random/RepairFixture.java" "$lab/tests/campaign/"*.java
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" PromotionCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" CampaignBootCheck
 for reload in false true; do
@@ -77,7 +77,7 @@ done
 printf 'Premain-Class: CampaignObservationCheck$Agent\nCan-Retransform-Classes: true\n' > observation-manifest
 "$j/jar" --create --file observation.jar --manifest observation-manifest -C classes .
 "$j/java" -Djava.awt.headless=true -Dlog4j.defaultInitOverride=true -Xverify:all \
-    -javaagent:observation.jar -cp "$cp" DeploymentCheck
+    -javaagent:observation.jar -cp "$cp" com.starsector.prepatcher.headless.core.DeploymentCheck
 for trace in false true; do
     "$j/java" -Djava.awt.headless=true -DtraceCallers="$trace" -Dlog4j.defaultInitOverride=true -Xverify:all \
         -javaagent:observation.jar -cp "$cp" CampaignObservationCheck
