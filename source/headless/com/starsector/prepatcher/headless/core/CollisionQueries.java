@@ -13,7 +13,8 @@ public final class CollisionQueries implements ClassFileTransformer {
   private final Diagnostics diagnostics;
   private static volatile Throwable failure;
 
-  record Diagnostics(boolean verifyContours, boolean verifyRays, ClassDesc comparison) {}
+  record Diagnostics(boolean verifyContours, boolean verifyRays, ClassDesc comparison) {
+  }
 
   private CollisionQueries(boolean contours, boolean rays, boolean ai, Diagnostics diagnostics) {
     this.contours = contours;
@@ -26,7 +27,8 @@ public final class CollisionQueries implements ClassFileTransformer {
     install(inst, contours, rays, ai, null);
   }
 
-  static synchronized void install(Instrumentation inst, boolean contours, boolean rays, boolean ai, Diagnostics tests) {
+  static synchronized void install(Instrumentation inst, boolean contours, boolean rays, boolean ai,
+      Diagnostics tests) {
     if (ai && !rays) throw new IllegalArgumentException("AI queries require ray cells");
     if (!contours && !rays) return;
     if (installed != null) throw new IllegalStateException("Collision adapters already installed");
@@ -68,8 +70,9 @@ public final class CollisionQueries implements ClassFileTransformer {
   public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
     if (loader != CollisionQueries.class.getClassLoader()) return null;
     boolean shape = contours && (ContourFilter.TARGET.equals(name) || ContourFilter.MATH.equals(name));
-    boolean cells = rays && (RayCells.GRID.equals(name) || RayCells.RAYS.equals(name)
-        || ai && (RayCells.DEFENSE.equals(name) || RayCells.FIRE.equals(name)));
+    boolean cells =
+        rays && (RayCells.GRID.equals(name) || RayCells.RAYS.equals(name) || ai && (RayCells.DEFENSE.equals(name)
+            || RayCells.FIRE.equals(name) || RayCells.PILOT.equals(name) || RayCells.FIGHTER.equals(name)));
     if (!shape && !cells) return null;
     try {
       if (previous != null) throw new IllegalStateException("Late collision transformer");

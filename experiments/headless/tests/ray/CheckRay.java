@@ -204,9 +204,9 @@ public final class CheckRay {
   public static void main(String[] args) throws Throwable {
     Class.forName("com.fs.starfarer.combat.E.A");
     check(RayAgent.confirmed);
-    for (String name : List.of(RayCells.DEFENSE, RayCells.FIRE))
+    for (String name : List.of(RayCells.DEFENSE, RayCells.FIRE, RayCells.PILOT, RayCells.FIGHTER))
       Class.forName(name.replace('/', '.'), false, CheckRay.class.getClassLoader()).getDeclaredMethods();
-    check(RayAgent.checked == 2);
+    check(RayAgent.checked == 4);
     try (var vanilla = ClassLoader.getSystemResourceAsStream(RayCells.RAYS + ".class")) {
       try {
         ContourFilter.requirePreserved(java.lang.classfile.ClassFile.of().parse(vanilla.readAllBytes()));
@@ -231,8 +231,11 @@ public final class CheckRay {
       g.addObject(a, CENTER, 500, 500);
       var first = RayCells.assess(g, CENTER, 800, 800);
       check(drain(RayCells.assess(g, CENTER, 800, 800)).equals(List.of(a)));
+      var nearby = RayCells.avoid(g, CENTER, 800, 800);
       g.addObject(b, CENTER, 100, 100);
       check(drain(RayCells.target(g, CENTER, 800, 800)).equals(List.of(a, b)));
+      check(drain(RayCells.avoid(g, CENTER, 800, 800)).equals(List.of(a, b)));
+      check(drain(nearby).equals(List.of(a)));
       check(drain(first).equals(List.of(a)));
       if (RayCells.COUNT) check(RayCells.defense.hits == 1 && RayCells.fire.misses == 1);
       var custom = new Key();

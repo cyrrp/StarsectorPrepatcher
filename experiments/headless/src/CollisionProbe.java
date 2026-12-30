@@ -29,14 +29,15 @@ public final class CollisionProbe {
     if (AI) {
       report(RayCells.defense);
       report(RayCells.fire);
+      report(RayCells.avoidance);
     }
     CollisionQueries.check();
-    if (!RayCells.gridInstalled || !RayCells.raysInstalled)
-      throw new AssertionError("Ray cell query unavailable");
+    if (!RayCells.gridInstalled || !RayCells.raysInstalled) throw new AssertionError("Ray cell query unavailable");
     if (RayCells.VERIFY && RayCells.rays.hits == 0)
       throw new AssertionError("Ray cell verification requires a repeated query and complete accounting");
-    if (AI && RayCells.VERIFY && (RayCells.defense.checked == 0 || RayCells.fire.checked == 0))
-      throw new AssertionError("Both AI queries must be verified");
+    if (AI && RayCells.VERIFY
+        && (RayCells.defense.checked == 0 || RayCells.fire.checked == 0 || RayCells.avoidance.checked == 0))
+      throw new AssertionError("Defense, fire and avoidance queries must all be verified");
   }
 
   private static void report(RayCells.Stats s) {

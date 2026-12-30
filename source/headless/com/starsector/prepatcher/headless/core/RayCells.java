@@ -22,6 +22,8 @@ public final class RayCells {
   static final boolean VERIFY = COUNT && CollisionQueries.diagnostics().verifyRays();
   static volatile boolean gridInstalled, raysInstalled;
   static final String DEFENSE = "com/fs/starfarer/combat/ai/Object", FIRE = "com/fs/starfarer/combat/ai/O00O";
+  static final String PILOT = "com/fs/starfarer/combat/ai/BasicShipAI",
+      FIGHTER = "com/fs/starfarer/combat/ai/FighterAI";
   static final class Stats {
     final String name;
     long calls, hits, misses, fallback, checked, entries;
@@ -33,6 +35,7 @@ public final class RayCells {
   static final Stats pairs = COUNT ? new Stats("PairCells") : null;
   static final Stats defense = COUNT ? new Stats("DefenseCells") : null;
   static final Stats fire = COUNT ? new Stats("FireCells") : null;
+  static final Stats avoidance = COUNT ? new Stats("AvoidanceCells") : null;
 
   private RayCells(boolean cache) {
     keys = cache ? new long[SIZE] : null;
@@ -105,7 +108,8 @@ public final class RayCells {
   }
 
   static byte[] apply(ClassLoader loader, String name, byte[] input, boolean afterContours) {
-    boolean ai = DEFENSE.equals(name) || FIRE.equals(name);
+    boolean steering = PILOT.equals(name) || FIGHTER.equals(name);
+    boolean ai = steering || DEFENSE.equals(name) || FIRE.equals(name);
     var cf =
         ai ? ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.ofResourceParsing(loader)))
             : ClassFile.of();
@@ -173,8 +177,21 @@ public final class RayCells {
       gridInstalled = true;
       return out;
     }
+    if (steering) {
+      // Only these private RC10 scans consume snapshots via Iterator.hasNext and next.
+      boolean pilot = PILOT.equals(name);
+      int[] edits = new int[4];
+      var plan = gridQuery("avoidMissiles", "()V", "avoid", false, edits, 0);
+      if (pilot) plan = plan.andThen(gridQuery("avoidShipCollisions", "()V", "avoid", false, edits, 1))
+          .andThen(gridQuery("avoidAsteroidCollisions", "()V", "avoid", false, edits, 2))
+          .andThen(gridQuery("checkForPotentialMineTriggers", "()V", "avoid", false, edits, 3));
+      var out = cf.transformClass(model, plan);
+      if (edits[0] != 1 || pilot && (edits[1] != 1 || edits[2] != 1 || edits[3] != 2))
+        throw new IllegalStateException("RC10 avoidance grid queries in " + name);
+      return out;
+    }
     if (!ai && afterContours) ContourFilter.requirePreserved(model);
-    // The two RC10 AI loops consume a private snapshot using only next and hasNext.
+    // Both remaining AI loops use only next and hasNext.
     // Leave the separate missile selection loop and the public grid interface alone.
     String descriptor = DEFENSE.equals(name) ? "(FLcom/fs/starfarer/combat/ai/Object$o;FFFZ)F"
         : FIRE.equals(name) ? "()V" : "(Ljava/util/List;Ljava/util/List;F)V";
@@ -182,9 +199,9 @@ public final class RayCells {
     // Only the contour plan checks the exact RC10 collision loop and projection routine.
     boolean filter = !ai && afterContours;
     int[] edits = {0, 0, 0};
-    var plan = gridQuery(descriptor, helper, filter, edits, 0);
+    var plan = gridQuery("o00000", descriptor, helper, filter, edits, 0);
     // The pair loop removes each body before querying. Each snapshot is used once.
-    if (!ai) plan = plan.andThen(gridQuery("(Ljava/util/List;F)V", "pairs", false, edits, 2));
+    if (!ai) plan = plan.andThen(gridQuery("o00000", "(Ljava/util/List;F)V", "pairs", false, edits, 2));
     var out = cf.transformClass(model, plan);
     if (edits[0] != 1 || edits[1] != (filter ? 1 : 0) || edits[2] != (ai ? 0 : 1))
       throw new IllegalStateException("RC10 grid site in " + name);
@@ -194,9 +211,10 @@ public final class RayCells {
     return out;
   }
 
-  private static ClassTransform gridQuery(String descriptor, String helper, boolean filter, int[] edits, int index) {
+  private static ClassTransform gridQuery(String method, String descriptor, String helper, boolean filter, int[] edits,
+      int index) {
     return ClassTransform.transformingMethodBodies(
-        m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(descriptor), (b, e) -> {
+        m -> m.methodName().equalsString(method) && m.methodType().equalsString(descriptor), (b, e) -> {
           if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEVIRTUAL
               && i.owner().asInternalName().equals(GRID) && i.name().equalsString("getCheckIterator")
               && i.type().equalsString(QUERY)) {
@@ -367,6 +385,10 @@ public final class RayCells {
 
   public static Iterator<Object> assess(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
     return query(grid, p, w, h, defense, true);
+  }
+
+  public static Iterator<Object> avoid(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
+    return query(grid, p, w, h, avoidance, true);
   }
 
   public static Iterator<Object> target(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
