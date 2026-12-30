@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.client.FrameArchive;
+import com.starsector.prepatcher.headless.client.SceneWriter;
 import com.fs.starfarer.api.combat.*;
 import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.CombatSeeds;
@@ -29,7 +31,6 @@ final class ObserverCheck {
     try (var effects = CombatEffects.open(seeds);
         var archive = watch ? new FrameArchive(new SceneWriter(Path.of("scene.tsv"))) : null;
         var view = watch ? new SceneEvents(effects, seeds) : null) {
-      SplinterEvents.identifyWith(effects::id);
       try {
         effects.id(a);
         throw new AssertionError("Reader allocated an id");
@@ -47,8 +48,6 @@ final class ObserverCheck {
             view.commit(new CombatView(0, 0f, List.of(), List.of(), List.of()), SimulationRandom.fingerprint()));
       }
       return new Result(effects.id(a), effects.id(b), CombatEffects.chance(shot), CombatEffects.damage(10f, 5f, shot));
-    } finally {
-      SplinterEvents.identifyWith(null);
     }
   }
 

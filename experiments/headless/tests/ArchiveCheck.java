@@ -1,3 +1,6 @@
+import com.starsector.prepatcher.headless.client.FrameArchive;
+import com.starsector.prepatcher.headless.client.ScenePayload;
+import com.starsector.prepatcher.headless.client.SceneWriter;
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatEvent.*;
 import com.starsector.prepatcher.headless.CombatFrame;

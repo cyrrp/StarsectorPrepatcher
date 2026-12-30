@@ -1,8 +1,9 @@
+import com.starsector.prepatcher.headless.client.FrameArchive;
 import com.starsector.prepatcher.headless.CombatEvent.Splinter;
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.*;
-import com.starsector.prepatcher.headless.LatestFrames;
+import com.starsector.prepatcher.headless.client.LatestFrames;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.*;

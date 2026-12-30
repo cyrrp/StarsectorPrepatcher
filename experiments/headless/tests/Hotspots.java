@@ -38,7 +38,7 @@ public final class Hotspots {
       case "com.fs.starfarer.campaign.CampaignEngine.advance" -> "campaign";
       case "CampaignSetup.generate" -> "generate";
       case "Boot.boot" -> "boot";
-      case "SceneWriter.commit" -> "scene";
+      case "SceneWriter.commit", "com.starsector.prepatcher.headless.client.SceneWriter.commit" -> "scene";
       case "StateTrace.commit" -> "state";
       case "CombatSetup.prepare" -> "deploy";
       default -> null;

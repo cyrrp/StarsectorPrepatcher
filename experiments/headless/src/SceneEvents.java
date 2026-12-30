@@ -2,7 +2,7 @@ import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatSeeds;
-import com.starsector.prepatcher.headless.CombatSignals;
+import com.starsector.prepatcher.headless.client.CombatSignals;
 import com.starsector.prepatcher.headless.CombatView;
 
 /** Attach the experimental event producers only while a recording or live reader is active. */
@@ -13,6 +13,8 @@ final class SceneEvents implements AutoCloseable {
   SceneEvents(CombatEffects effects, CombatSeeds seeds) {
     this.effects = effects;
     signals = new CombatSignals(seeds);
+    SplinterEvents.identifyWith(effects::id);
+    MagicEvents.identifyWith(effects::knownId);
     DebrisEvents.observe(signals::add);
     SplinterEvents.observe(signals::add);
     MagicEvents.observe(signals::add);
@@ -39,6 +41,8 @@ final class SceneEvents implements AutoCloseable {
     DebrisEvents.observe(null);
     SplinterEvents.observe(null);
     MagicEvents.observe(null);
+    SplinterEvents.identifyWith(null);
+    MagicEvents.identifyWith(null);
     ArcGeometry.recording(false);
     effects.observe(null);
   }

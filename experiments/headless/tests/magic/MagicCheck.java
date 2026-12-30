@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.client.ScenePayload;
 import com.starsector.prepatcher.headless.CombatEvent.Magic;
 import com.fs.graphics.Texture;
 import com.fs.starfarer.api.Global;

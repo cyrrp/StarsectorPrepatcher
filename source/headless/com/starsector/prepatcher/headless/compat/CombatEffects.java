@@ -132,8 +132,8 @@ public final class CombatEffects extends CombatRegistry {
   private static void emit(int kind, CombatEntityAPI entity, float level, float heading, DamagingProjectileAPI shot,
       Vector2f hit) {
     var battle = current(CombatEffects.class);
-    int source = entity instanceof ShipAPI ship ? battle.id(ship) : 0;
     if (battle.sink == null) return;
+    int source = entity instanceof ShipAPI ship ? battle.id(ship) : 0;
     var pos = entity.getLocation();
     var vel = entity.getVelocity();
     var speed = shot == null ? null : shot.getVelocity();

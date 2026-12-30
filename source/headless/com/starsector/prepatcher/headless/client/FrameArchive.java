@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.client;
+
 import com.starsector.prepatcher.headless.CombatFrame;
 import java.io.IOException;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -7,8 +9,8 @@ import java.util.concurrent.TimeUnit;
  * Lossless recording on a separate thread. A slow disk may throttle an explicit recording,
  * but the writer never asks the game to step, acquires live state or runs any display code.
  */
-final class FrameArchive implements AutoCloseable {
-  interface Sink extends AutoCloseable {
+public final class FrameArchive implements AutoCloseable {
+  public interface Sink extends AutoCloseable {
     void commit(CombatFrame frame) throws IOException;
     @Override
     void close() throws IOException;
@@ -21,7 +23,7 @@ final class FrameArchive implements AutoCloseable {
   private volatile Throwable failure;
   private boolean closed;
 
-  FrameArchive(Sink sink) {
+  public FrameArchive(Sink sink) {
     worker =
         Thread.ofPlatform().name("Combat recording").inheritInheritableThreadLocals(false).start(() -> write(sink));
   }
@@ -43,7 +45,7 @@ final class FrameArchive implements AutoCloseable {
     if (failure != null) throw new IOException("Combat recording failed", failure);
   }
 
-  void publish(CombatFrame frame) throws IOException {
+  public void publish(CombatFrame frame) throws IOException {
     check();
     if (closed) throw new IllegalStateException("Recording closed");
     try {

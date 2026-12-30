@@ -7,7 +7,7 @@ jdk="${1:?Pass the RC10 mod pack directory}/jdk-28+13-linux/bin"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$tmp" -d "$tmp" \
-    "$here"/../../src/{FrameArchive,FrameSampler,ViewPublisher}.java "$session"/{CombatEvent,CombatFrame,CombatView,LatestFrames}.java \
+    "$here"/../../src/{FrameSampler,ViewPublisher}.java "$session"/{CombatEvent,CombatFrame,CombatView,client/{FrameArchive,LatestFrames}}.java \
     "$here"/{LatestCheck,ViewCheck}.java
 "$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx48m -cp "$tmp" LatestCheck
 "$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx48m -DliveView=true -cp "$tmp" ViewCheck "$tmp"

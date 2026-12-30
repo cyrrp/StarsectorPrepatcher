@@ -1,6 +1,6 @@
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
-import com.starsector.prepatcher.headless.LatestFrames;
+import com.starsector.prepatcher.headless.client.LatestFrames;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.*;
 import java.io.IOException;

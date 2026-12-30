@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.client.FrameArchive;
+import com.starsector.prepatcher.headless.client.SceneWriter;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipCommand;
@@ -135,12 +137,8 @@ final class CombatRun {
               Boolean.getBoolean("scene") ? new FrameArchive(new SceneWriter(folder.resolve("scene.tsv"))) : null;
           var view = reader == null && archive == null ? null : new SceneEvents(effects, seeds);
           var trace = Boolean.getBoolean("traceState") ? new StateTrace(folder.resolve("state.tsv")) : null) {
-        SplinterEvents.identifyWith(effects::id);
-        MagicEvents.identifyWith(effects::knownId);
         ticks = operation.run(new Observers(effects, view, archive, reader, trace, traceRng, folder));
       } finally {
-        SplinterEvents.identifyWith(null);
-        MagicEvents.identifyWith(null);
         ProjectileScan.report();
       }
       if (reader != null) reader.complete(ticks);

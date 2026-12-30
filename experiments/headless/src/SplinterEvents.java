@@ -24,22 +24,20 @@ public final class SplinterEvents implements ClassFileTransformer {
   }
 
   public static void hit(Map<String, Object> data, ShipAPI ship) {
+    var sink = listener;
+    if (sink == null) return;
     // The engine assigns identity on addition, even before the first post-step enumeration.
     int source = identify.applyAsInt(ship);
-    var sink = listener;
-    if (sink != null) sink
-        .accept(new Hit(source, (float) data.get("relativex"), (float) data.get("relativey"), (float) data.get("width"),
-            (float) data.get("height"), (float) data.get("relativeangle"), (float) data.get("ttl")));
+    sink.accept(new Hit(source, (float) data.get("relativex"), (float) data.get("relativey"), (float) data.get("width"),
+        (float) data.get("height"), (float) data.get("relativeangle"), (float) data.get("ttl")));
   }
 
   public static void removed(Object target, Map<?, ?> remaining) {
-    if (target == null) return;
-    int source = identify.applyAsInt((ShipAPI) target);
     var sink = listener;
-    if (sink == null) return;
+    if (sink == null || target == null) return;
     // The plugin groups by ship identity. There can be several entries for one ship.
     for (var ship : remaining.values()) if (ship == target) return;
-    sink.accept(new Drop(source));
+    sink.accept(new Drop(identify.applyAsInt((ShipAPI) target)));
   }
 
   static void register(Instrumentation inst) {

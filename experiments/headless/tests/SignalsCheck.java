@@ -3,12 +3,12 @@ import com.starsector.prepatcher.headless.CombatEvent.Exhaust;
 import com.starsector.prepatcher.headless.CombatEvent.Splinter;
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatSeeds;
-import com.starsector.prepatcher.headless.CombatSignals;
+import com.starsector.prepatcher.headless.client.CombatSignals;
 import com.starsector.prepatcher.headless.CombatView;
 import java.util.List;
 import java.util.concurrent.FutureTask;
 
-/** Run with the session JAR alone. No engine, adapters or renderer. */
+/** Run with the client JAR alone. No engine, adapters or renderer. */
 final class SignalsCheck {
   private static final CombatSeeds SEEDS = new CombatSeeds(42, 77);
 

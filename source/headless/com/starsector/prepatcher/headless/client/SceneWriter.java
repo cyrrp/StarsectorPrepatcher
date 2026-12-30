@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.client;
+
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.Surface;
@@ -8,13 +10,13 @@ import java.nio.file.*;
 import java.util.*;
 
 /** A pure consumer of published frames. An END line commits the tick after its state. */
-final class SceneWriter implements FrameArchive.Sink {
+public final class SceneWriter implements FrameArchive.Sink {
   private final BufferedWriter out;
   private final BitSet declared = new BitSet();
   private final Map<Integer, Surface> surfaces = new HashMap<>();
   private int tick;
 
-  SceneWriter(Path output) throws IOException {
+  public SceneWriter(Path output) throws IOException {
     out = Files.newBufferedWriter(output, StandardOpenOption.CREATE_NEW);
   }
 

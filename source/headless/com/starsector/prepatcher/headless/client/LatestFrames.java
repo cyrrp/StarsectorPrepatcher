@@ -1,4 +1,6 @@
-package com.starsector.prepatcher.headless;
+package com.starsector.prepatcher.headless.client;
+
+import com.starsector.prepatcher.headless.CombatFrame;
 
 import java.util.ArrayList;
 import java.util.List;

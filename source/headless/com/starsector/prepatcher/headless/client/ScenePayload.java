@@ -1,9 +1,12 @@
+package com.starsector.prepatcher.headless.client;
+
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatEvent.*;
 
 /** SCENE 1 event fields. The archive worker owns all number formatting and escaping. */
-final class ScenePayload {
-  static String format(CombatEvent event) {
+public final class ScenePayload {
+  private ScenePayload() {}
+  public static String format(CombatEvent event) {
     return switch (event) {
       case Effect e -> effect(e);
       case Debris.Hit h -> "DEBRIS\t" + h.x() + "\t" + h.y() + "\t" + h.vx() + "\t" + h.vy() + "\t" + h.angle() + "\t"
