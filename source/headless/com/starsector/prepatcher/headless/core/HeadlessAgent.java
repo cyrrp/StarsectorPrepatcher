@@ -1,16 +1,21 @@
 package com.starsector.prepatcher.headless.core;
 
+import com.fs.starfarer.api.characters.CharacterCreationData;
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import java.lang.constant.ClassDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
 
-/** Entry point for an isolated combat host. Install before Prepatcher in a fresh RC10 process. */
+/** Entry point for an isolated combat or campaign host. Install before Prepatcher in a fresh RC10 process. */
 public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static Rc10RandomCalls calls;
+  private static CampaignRandomCalls worldCalls;
+  private static boolean campaignMode;
   private static int imageWorkers;
   private static boolean frPluginOrder;
   private static boolean queries;
@@ -26,7 +31,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     byte[] apply(ClassLoader loader, String name, byte[] input);
   }
 
-  /** One set of bindings for startup, class definition and all subsequent combat scopes. */
+  /** One set of bindings for startup, class definition and simulation scopes. */
   public static class Profile {
     protected boolean option(String value) {
       return false;
@@ -42,6 +47,18 @@ public final class HeadlessAgent implements ClassFileTransformer {
     protected void beforeDestroy() {}
     protected byte[] adapt(ClassLoader loader, String name, byte[] input) {
       return null;
+    }
+    protected final boolean campaign() {
+      return campaignMode;
+    }
+    protected CampaignRandom worldRandom(long seed) {
+      return new CampaignRandom(seed);
+    }
+    protected CampaignRandomCalls worldCalls(ClassDesc runtime) {
+      return new CampaignRandomCalls(runtime);
+    }
+    protected NewCampaign newCampaign() {
+      return new NewCampaign();
     }
     protected Rc10RandomCalls calls() {
       return new Rc10RandomCalls();
@@ -78,6 +95,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
           imageWorkers = Integer.parseInt(option.substring("workers=".length()));
         }
         case "fr-plugin-order" -> frPluginOrder = true;
+        case "campaign" -> campaignMode = true;
         case "queries" -> queries = true;
         case "indexed-assets" -> indexedAssets = true;
         case "defer-trails" -> deferTrails = true;
@@ -89,6 +107,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       }
     }
     instrumentation = inst;
+    if (campaignMode) inst.addTransformer(new CampaignCreation());
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
     if (indexedAssets) {
       InitPaths.register(inst, profile.lookupOwner(), false, true, false);
@@ -103,12 +122,19 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (queries) CollisionQueries.install(inst, true, true, true);
   }
 
-  private static synchronized void start() {
+  private static synchronized void start(CampaignRandom world) {
     if (instrumentation == null) throw new IllegalStateException("Missing headless -javaagent");
-    if (calls != null) throw new IllegalStateException("Headless resources already started");
-    DebrisEvents.register(instrumentation, events);
-    calls = profile.calls();
-    instrumentation.addTransformer(calls);
+    if (calls != null || worldCalls != null) throw new IllegalStateException("Headless resources already started");
+    if (campaignMode != (world != null)) throw new IllegalStateException("Wrong headless campaign option");
+    if (campaignMode) {
+      // Prepatcher selects seeded terrain paths first. Route only the remaining implicit choices.
+      worldCalls = profile.worldCalls(world.getClass().describeConstable().orElseThrow());
+      instrumentation.addTransformer(worldCalls, true);
+    } else {
+      DebrisEvents.register(instrumentation, events);
+      calls = profile.calls();
+      instrumentation.addTransformer(calls);
+    }
     // See the current class after Prepatcher. No class in LWJGL itself is replaced.
     instrumentation.addTransformer(
         new HeadlessAgent((loader, name, input) -> InputQueries.apply(loader, name, input, null)), true);
@@ -116,13 +142,39 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */
   public static void loadCombat(List<String> expectedOrder) throws Exception {
-    start();
+    load(expectedOrder, null);
+  }
+
+  /** One fresh sector per private process. The host owns the campaign streams until process exit. */
+  public static CampaignSession loadCampaign(List<String> expectedOrder, long seed,
+      Consumer<CharacterCreationData> configure) throws Exception {
+    Objects.requireNonNull(configure);
+    var world = profile.worldRandom(seed);
+    load(expectedOrder, world);
+    CampaignRandom.activate(world);
     try {
-      var resources = GameResources.configure(expectedOrder, (mods, jars) -> calls.resources(jars));
+      var session = profile.newCampaign().create(seed, configure);
+      CampaignRandom.enterSimulation();
+      check();
+      return session;
+    } catch (Exception | Error failure) {
+      CampaignRandom.finish();
+      throw failure;
+    }
+  }
+
+  private static void load(List<String> expectedOrder, CampaignRandom world) throws Exception {
+    start(world);
+    try {
+      if (campaignMode) CampaignMarkets.requireHooks();
+      var resources = GameResources.configure(expectedOrder, (mods, jars) -> {
+        if (campaignMode) ScriptHierarchy.resources(jars);
+        else calls.resources(jars);
+      });
       check();
       if (indexedAssets) InitPaths.requireInstalled();
       if (queries && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
-      resources.load(false);
+      resources.load(campaignMode);
       if (indexedAssets) Spreadsheet.requireInstalled();
       PluginOrder.check(frPluginOrder);
     } finally {
@@ -140,6 +192,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     profile.check(indexedAssets);
     if (queries) CollisionQueries.check();
     if (calls != null) calls.check();
+    if (worldCalls != null) worldCalls.check();
   }
 
   static void checkDeployment() {
@@ -165,6 +218,10 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   private static byte[] core(ClassLoader loader, String name, byte[] input) {
     if (name == null) return null;
+    if (campaignMode) {
+      var guarded = CampaignDevice.apply(loader, name, input);
+      if (guarded != null) return guarded;
+    }
     return switch (name) {
       case DirectImages.TARGET -> imageWorkers == 0 ? null : DirectImages.apply(input, imageWorkers);
       case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input, imageWorkers != 0);

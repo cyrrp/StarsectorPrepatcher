@@ -22,12 +22,14 @@ def embedded(game, out, extra=(), profile="core", options=()):
     """Boot the core without the diagnostic agent, its Java sources or replacements for LWJGL."""
     out.mkdir()
     with tempfile.TemporaryDirectory(dir=out) as folder:
-        work, mounts, _, _ = prepare(game, Path(folder), profile, extra=extra, no_stubs=True)
+        campaign = "campaign" in options
+        host, writer = ("EmbeddedCampaign", "SectorWriter") if campaign else ("Embedded", "StateTrace")
+        work, mounts, _, _ = prepare(game, Path(folder), profile, campaign=campaign, extra=extra, no_stubs=True)
         mounts = [(source, dest) for source, dest in mounts if dest != "/lab/src"]
-        mounts.extend([(ROOT / "tests/Embedded.java", "/lab/Embedded.java"),
-                       (ROOT / "src/StateTrace.java", "/lab/StateTrace.java")])
+        mounts.extend([(ROOT / f"tests/{host}.java", f"/lab/{host}.java"),
+                       (ROOT / f"src/{writer}.java", f"/lab/{writer}.java")])
         with (out / "build.log").open("w") as log:
-            command = [*sandbox(work, mounts, profile), "embedded"]
+            command = [*sandbox(work, mounts, profile), "embedded-campaign" if campaign else "embedded"]
             if options:
                 command.append(",".join(options))
             result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
@@ -35,14 +37,30 @@ def embedded(game, out, extra=(), profile="core", options=()):
             if (work / name).is_file():
                 shutil.copyfile(work / name, out / name)
         result.check_returncode()
+        events = (out / "original.log").read_text()
+        require(f"Initializing '{host}'" in events and "Initializing 'org/lwjgl/util/vector/Vector2f'" in events
+                and "Loaded library /jdk/lib/libinstrument.so" in events, "Missing class or library audit")
+        verify_devices(events)
+        if campaign:
+            shutil.copyfile(work / "sector.tsv", out / "sector.tsv")
+            # Mods write preferences and achievement data to saves/common even on startup.
+            saves = work / "saves"
+            for entry in saves.iterdir():
+                require(entry.name == "common" and entry.is_dir() and not entry.is_symlink(),
+                        f"Unexpected campaign slot {entry.name}")
+            require(not any(p.name in {"campaign.xml", "campaign.zip", "descriptor.xml"}
+                            or p.name.endswith(".inprogress") for p in saves.rglob("*")), "Unexpected sector save")
+            end = (out / "embedded.log").read_text().splitlines()
+            summary = [line for line in end if line.startswith("Sector tick=")]
+            require(len(summary) == 1, "Missing final sector step")
+            if profile != "pack" and not extra:
+                require("tick=600 stop=READY elapsedMs=86400000 " in summary[0], "Expected one complete day")
+            print("Embedded campaign passed", summary[0], flush=True)
+            return
         counts = [int(line.rsplit("events=", 1)[1]) for line in (out / "embedded.log").read_text().splitlines()
                   if line.startswith("Completed seed=")]
         require(len(counts) == 3 and all((count > 0) == ("events" in options) for count in counts),
                 f"Unexpected combat event subscription: {counts}")
-        events = (out / "original.log").read_text()
-        require("Initializing 'Embedded'" in events and "Initializing 'org/lwjgl/util/vector/Vector2f'" in events
-                and "Loaded library /jdk/lib/libinstrument.so" in events, "Missing class or library audit")
-        verify_devices(events)
         for trace in work.glob("**/state.tsv"):
             dest = out / trace.relative_to(work)
             dest.parent.mkdir(exist_ok=True)
@@ -113,6 +131,10 @@ def smoke(game, out):
     campaign = run("campaign", "--profile", "core", "--scenario", "campaign", "--steps", "600",
                    "--strict-tick", "--seed", "123456", "--world-streams", "--scene")
     validate_sector(campaign)
+    autonomous = out / "embedded-campaign"
+    embedded(game, autonomous, options=("campaign",))
+    require(filecmp.cmp(campaign / "sector.tsv", autonomous / "sector.tsv", shallow=False),
+            "Embedded campaign differs from the instrumented run")
     log = (campaign / "simulation.log").read_text(errors="replace")
     require("[Campaign] stop=limit" in log and "elapsedMs=86400000 " in log and "groups=600 ticks=600 " in log,
             "The 600 campaign groups must complete one day")
@@ -180,6 +202,7 @@ if __name__ == "__main__":
     cli.add_argument("--image-workers", type=int, choices=range(4), default=0, help="decode ahead during embedded startup")
     for option, description in (
             ("fr-plugin-order", "use FR's combat plugin order"),
+            ("campaign", "create and advance a new sector in the standalone agent"),
             ("queries", "enable accelerated combat lookups"),
             ("projectile-scan", "share mod projectile filters in the all agent"),
             ("defer-trails", "omit simulation-side engine trail geometry"),

@@ -338,8 +338,6 @@ def run(opt, out, *, builds=None):
             # Campaign overlays and mods never enter javac's classpath.
             key = (opt.game, opt.no_stubs, hashes["jdk"], tuple(hashes["classpath"]), tuple(hashes["source"].items()))
         scripts = [HERE / f for f in ("stage.py", "run.py")]
-        if campaign:
-            scripts.extend(f for f in (HERE / "campaign").iterdir() if f.is_file())
         hashes["source"].update({str(f.relative_to(HERE)): digest(f) for f in sorted(scripts)})
         metadata = dict(profile=opt.profile, mods=len(mods), options=props, hashes=hashes, cores=cores, sample=opt.sample)
         (out / "run.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")

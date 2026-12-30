@@ -8,8 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/tmp" "$work/classes" "$work/mods/StarsectorPrepatcher/agent"
 agent="$work/mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar"
-cp "$lab/../../agent/StarsectorPrepatcherAgent.jar" "$agent"
-bash "$lab/campaign/overlay.sh" "$game" "$work"
+bash "$lab/../../source/headless/campaign/build.sh" "$game" "$agent"
 j="$game/jdk-28+13-linux/bin"
 cp="$work/classes:$agent:$game/mods/CPG/jars/CPG.jar:$game/mods/MnemonicSensors-0.2.3/jars/MnemonicSensors.jar"
 cp+=":$game/mods/QoL Pack-1.5.2/jars/QoLPack.jar:$game/mods/LazyLib/jars/LazyLib.jar"

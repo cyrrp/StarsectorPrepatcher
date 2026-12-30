@@ -117,7 +117,12 @@ def prepare(game, root, profile, campaign=False, extra=(), *, no_stubs=False):
         (work / folder).mkdir(parents=True, exist_ok=True)
     (root / "hosts").write_text("127.0.0.1 localhost lab\n")
     stage = mods / "StarsectorPrepatcher"
-    for name in ("agent", "jars", "lib"):
+    if campaign:
+        agent = stage / "agent/StarsectorPrepatcherAgent.jar"
+        subprocess.run(["bash", str(PROJECT / "source/headless/campaign/build.sh"), str(game), str(agent)], check=True)
+    else:
+        shutil.copytree(PROJECT / "agent", stage / "agent")
+    for name in ("jars", "lib"):
         shutil.copytree(PROJECT / name, stage / name)
     for name in ("mod_info.json", "prepatcher.properties"):
         shutil.copyfile(PROJECT / name, stage / name)
@@ -126,9 +131,6 @@ def prepare(game, root, profile, campaign=False, extra=(), *, no_stubs=False):
               b"patch.followDefaultAudioDevice=false")
     configure(config, rb'(?m)^patch\.graphicsLibPerSpriteNormalCache=(?:true|false)$',
               b"patch.graphicsLibPerSpriteNormalCache=false")
-
-    if campaign:
-        subprocess.run(["bash", str(HERE / "campaign/overlay.sh"), str(game), str(work)], check=True)
 
     # Read the classpath as data. Never execute the desktop launcher.
     script = (game / "Starsector-Linux.sh").read_text()

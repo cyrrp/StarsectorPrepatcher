@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Build the two opt-in market hooks against the staged agent. Never modify a source or installed JAR.
+# Build a separate Prepatcher agent for a private RC10 campaign process.
 set -euo pipefail
 here=$(realpath "$(dirname "$0")")
 project=$(realpath "$here/../../..")
-game=$(realpath "$1")
-work=$(realpath "$2")
-agent="$work/mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar"
-if [[ "$work" == "$game" || "$work" == "$game/"* || "$work" == "$project" ||
-      ! -d "$work/tmp" || "$(realpath "$agent")" != "$agent" || ! -f "$agent" ]]; then
-    echo "Expected a disposable stage with its own agent copy" >&2
+game=$(realpath "${1:?Pass the RC10 game directory}")
+output=${2:?Pass a new JAR path}
+dir=$(realpath -m -- "$(dirname -- "$output")")
+if [[ "$dir" == "$game" || "$dir" == "$game/"* || "$dir" == "$project/agent" ]]; then
+    echo "Expected a new campaign agent outside the game and release agent directories" >&2
     exit 1
 fi
-build=$(mktemp -d "$work/tmp/campaign.XXXXXXXX")
+mkdir -p -- "$dir"
+build=$(mktemp -d "$dir/.campaign.XXXXXXXX")
+trap 'rm -rf -- "$build"' EXIT
+agent="$project/agent/StarsectorPrepatcherAgent.jar"
 src=source/agent/com/fs/starfarer/api
 mkdir -p "$build/$src" "$build/classes"
 for file in "$src"/StarsectorPrepatcher{Hooks,MarketScheduler}.java; do
@@ -27,7 +29,6 @@ flags=(-J-Xmx384m -J-XX:ActiveProcessorCount=2 -J-XX:-UsePerfData -J-Djava.io.tm
 cp "$agent" "$build/agent.jar"
 "$j/jar" "${flags[@]}" --update --file "$build/agent.jar" --date=2026-01-01T00:00:00Z -C "$build/classes" .
 python3 -B - "$agent" "$build/agent.jar" <<'PY'
-import os
 import sys
 import zipfile
 
@@ -40,6 +41,7 @@ with zipfile.ZipFile(original) as a, zipfile.ZipFile(trial) as b:
     expected = {base + name + ".class" for name in ("MarketScheduler", "Hooks")}
     if not expected <= delta or any(not k.startswith(base + "MarketScheduler$") for k in delta - expected):
         raise RuntimeError(f"Unexpected campaign overlay {delta}")
-    print(f"[Probe] Campaign market overlay updated {len(delta)} classes in the temporary agent")
-os.replace(trial, original)
+    print(f"Campaign market overlay updated {len(delta)} classes in the temporary agent")
 PY
+# Publish only the validated artifact, never replace an existing file.
+ln -T -- "$build/agent.jar" "$output"

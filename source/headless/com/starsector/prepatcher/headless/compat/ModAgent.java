@@ -72,8 +72,10 @@ public final class ModAgent extends HeadlessAgent.Profile {
     if (compat != null) return compat;
     var drawing = Presentation.apply(name, input);
     if (drawing != null) return drawing;
-    var resources = ModDevices.apply(name, input, true);
-    if (resources != null) return resources;
+    var guarded = campaign() ? CampaignModDevices.apply(loader, name, input) : null;
+    // The QoL clock and constructor adaptations both apply to the same class.
+    var resources = ModDevices.apply(name, guarded == null ? input : guarded, true);
+    if (resources != null || guarded != null) return resources != null ? resources : guarded;
     var magic = MagicWeave.apply(name, input);
     if (magic != null) return magic;
     var mixed = MixedCallbacks.apply(name, input);
@@ -87,6 +89,21 @@ public final class ModAgent extends HeadlessAgent.Profile {
     } catch (NoSuchAlgorithmException error) {
       throw new IllegalStateException(error);
     }
+  }
+
+  @Override
+  protected ModCampaignRandom worldRandom(long seed) {
+    return new ModCampaignRandom(seed);
+  }
+
+  @Override
+  protected ModCampaignRandomCalls worldCalls(ClassDesc runtime) {
+    return new ModCampaignRandomCalls(runtime);
+  }
+
+  @Override
+  protected NexCampaign newCampaign() {
+    return new NexCampaign();
   }
 
   @Override

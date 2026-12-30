@@ -3,17 +3,32 @@ package com.starsector.prepatcher.headless.core;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
-/** Entry points exist only in the temporary agent built by campaign/overlay.sh. */
+/** Entry points exist only in the temporary agent built by source/headless/campaign/build.sh. */
 final class CampaignMarkets {
   private final Method runGroup;
   private final long token;
   private final Number groups, ticks, fast, nested, failures, capture, inputs, full;
   private final long initialGroups, initialTicks, initialInputs, initialFull, initialFast, initialNested;
 
+  private record Hooks(Method claim, Method run) {
+  }
+
+  private static Hooks hooks() throws ReflectiveOperationException {
+    var type =
+        Class.forName("com.fs.starfarer.api.StarsectorPrepatcherHooks", false, CampaignMarkets.class.getClassLoader());
+    return new Hooks(type.getMethod("claimCampaignMarketGroups", Object.class),
+        type.getMethod("runCampaignMarketGroup", long.class, int.class, Runnable.class));
+  }
+
+  // Check the private Prepatcher build before the host pays for asset and sector generation.
+  static void requireHooks() throws ReflectiveOperationException {
+    hooks();
+  }
+
   CampaignMarkets(Object engine) throws ReflectiveOperationException {
-    var hooks = Class.forName("com.fs.starfarer.api.StarsectorPrepatcherHooks");
-    runGroup = hooks.getMethod("runCampaignMarketGroup", long.class, int.class, Runnable.class);
-    token = (long) hooks.getMethod("claimCampaignMarketGroups", Object.class).invoke(null, engine);
+    var hooks = hooks();
+    runGroup = hooks.run();
+    token = (long) hooks.claim().invoke(null, engine);
     groups = counter("RENDER_BATCHES");
     ticks = counter("SIMULATION_TICKS");
     fast = counter("FAST_FORWARD_TICKS");

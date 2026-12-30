@@ -17,6 +17,7 @@
 H=experiments/headless
 OUT=$(mktemp -d)
 bash source/headless/build.sh "$GAME" "$OUT/StarsectorPrepatcherHeadless.jar"
+bash source/headless/campaign/build.sh "$GAME" "$OUT/CampaignAgent.jar"
 bash "$H/tests/check.sh" "$GAME"
 python3 -B "$H/tests/smoke.py" "$GAME" --out "$OUT/smoke"
 python3 -B "$H/run.py" "$GAME" --profile pack --scenario mixed --steps 900 \
@@ -286,6 +287,15 @@ Tania с таймером. Измерять суммарную стоимост�
 клавиш, движение указателя, отпускание кнопок и сброс. Сравнить контрольный бой с тем же TSV
 при `--no-stubs` и с заглушками. Совпадение боя без фактической реакции на команды само по себе
 не подтверждает работу ввода.
+
+Автономный запуск новой кампании проверять через
+`python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --campaign --out "$OUT/new-sector"`.
+Повторить с `--profile mini` для сборки с модами. Для стандартного старта сверить все 601
+снимок `sector.tsv` с запуском стенда на том же профиле с `--scenario campaign --steps 600
+--seed 123456 --world-streams --scene`. Сверить число входов и доставок рынков. Временный
+каталог `saves/common` может содержать настройки и достижения модов. Слот кампании, дескриптор,
+данные сектора или незаконченная запись недопустимы. В полном паке пример хоста
+останавливается на первом запросе ввода или после 600 тактов.
 
 Кампания создаёт новый сектор. Для первого прогона можно остановиться на ближайшем выборе.
 При повторе передавать `--campaign-command` по одному разу на каждое решение в порядке поступления.

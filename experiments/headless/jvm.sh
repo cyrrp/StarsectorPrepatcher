@@ -17,15 +17,22 @@ for flag in "$@"; do
 done
 if [[ "$run" == prepared ]]; then
     run=simulation
-elif [[ "$run" == embedded ]]; then
+elif [[ "$run" == embedded || "$run" == embedded-campaign ]]; then
     stubs=false
     host=Embedded
+    output=StateTrace
+    if [[ "$run" == embedded-campaign ]]; then
+        host=EmbeddedCampaign
+        output=SectorWriter
+        run=embedded
+    fi
     agents=("-javaagent:StarsectorPrepatcherHeadless.jar${1:+=${1}}")
     if (( $# )); then shift; fi
+    if [[ "$host" == EmbeddedCampaign ]]; then set -- -DworldStreams=true "$@"; fi
     library=core
     if [[ $(wc -l < ../order.txt) -gt 1 ]]; then library=all; fi
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$library"
-    /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/Embedded.java /lab/StateTrace.java
+    /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes "/lab/$host.java" "/lab/$output.java"
 else
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
     /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/src/*.java
