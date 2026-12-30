@@ -1,10 +1,11 @@
 import com.fs.graphics.Texture;
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
+import com.starsector.prepatcher.headless.core.TextureExport;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
-import probe.CpuTextureStore;
 
 /** Explicit recording of selected post-filter images. No VFS replay or deferred loads. */
 public final class TextureCapture {

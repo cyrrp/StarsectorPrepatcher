@@ -16,8 +16,8 @@ import javax.imageio.ImageIO;
 import org.lwjgl.opengl.GL11;
 import com.fs.graphics.Texture;
 import com.fs.graphics.TextureLoader;
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import com.starsector.prepatcher.headless.core.RasterStatistics;
-import probe.CpuTextureStore;
 
 /** Run only a loader and Sprite in each JVM. No game entry point or window. */
 public final class TextureCheck {

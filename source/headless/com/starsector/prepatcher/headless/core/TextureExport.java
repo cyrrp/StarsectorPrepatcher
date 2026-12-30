@@ -1,7 +1,8 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import probe.CpuTextureStore;
 
 /** Explicit client-side snapshot. CPU loader metadata remains pixel-free. */
 public final class TextureExport {
@@ -18,8 +19,8 @@ public final class TextureExport {
     return rgba8(logicalId, decoded, CpuTextureStore.image(logicalId));
   }
 
-  // A recorded texture can have been unloaded by the time the scene is written.
-  static ByteBuffer rgba8(int logicalId, BufferedImage decoded, CpuTextureStore.Image storage) {
+  /** Export with the recorded metadata even if the loader has since unloaded the texture. */
+  public static ByteBuffer rgba8(int logicalId, BufferedImage decoded, CpuTextureStore.Image storage) {
     if (logicalId <= 0 || storage == null || storage.compressed())
       throw new IllegalArgumentException("Expected uncompressed CPU texture " + logicalId);
     int width = storage.width(), height = storage.height();

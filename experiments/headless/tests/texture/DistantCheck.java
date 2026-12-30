@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -9,7 +10,6 @@ import java.util.List;
 import java.util.Random;
 import org.lwjgl.opengl.GL11;
 import probe.Counts;
-import probe.CpuTextureStore;
 
 /** Run Hydrofoil's real background compositor against the LWJGL test doubles and the numeric adapter. */
 public final class DistantCheck extends ClassLoader {

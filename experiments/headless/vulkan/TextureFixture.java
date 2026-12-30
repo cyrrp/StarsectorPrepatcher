@@ -1,6 +1,7 @@
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
+import com.starsector.prepatcher.headless.core.TextureExport;
 import java.awt.image.BufferedImage;
 import java.nio.channels.Channels;
-import probe.CpuTextureStore;
 
 /** Generate the entire atlas here. No files or game classes are needed. */
 public final class TextureFixture {
@@ -27,8 +28,10 @@ public final class TextureFixture {
     CpuTextureStore.define(0x8058, 8, 4, false);
     var data = TextureExport.rgba8(id, image);
     if (!data.isReadOnly() || !data.isDirect()) throw new AssertionError("Buffer contract");
-    image.setRGB(1, 0, 0);
+    var storage = CpuTextureStore.image(id);
     CpuTextureStore.delete(id);
+    if (!data.equals(TextureExport.rgba8(id, image, storage))) throw new AssertionError("Recorded texture");
+    image.setRGB(1, 0, 0);
     reject(id, image);
     var output = Channels.newChannel(System.out);
     while (data.hasRemaining()) output.write(data);

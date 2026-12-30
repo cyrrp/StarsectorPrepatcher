@@ -27,13 +27,13 @@ bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv --
     --ro-bind "$game/starsector-core/graphics/ships/astral/astral.png" /astral.png \
     --ro-bind "$pp/agent/StarsectorPrepatcherAgent.jar" /pp.jar --ro-bind "$pp/prepatcher.properties" /pp.properties \
     --ro-bind "$lab/src" /src --ro-bind "$lab/tests/texture" /tests --ro-bind "$lab/tests/images/C.java" /C.java \
-    --ro-bind "$session/core/RasterStatistics.java" /RasterStatistics.java \
-    --ro-bind "$session/core/ImageDecodeQueue.java" /ImageDecodeQueue.java \
+    --ro-bind "$session/core" /core \
     --bind "$out" /output \
     --setenv LANG C.UTF-8 --chdir /output /bin/bash -euo pipefail <<'CHECK'
-/jdk/bin/javac --release 17 -proc:none -d stubs /src/{stubs/opengl/GL11,RunPhase,Counts,CpuTextureStore}.java
+/jdk/bin/javac -proc:none -d classes /core/{CpuTextureStore,TextureExport,RasterStatistics,ImageDecodeQueue}.java /src/{RunPhase,Counts}.java
+/jdk/bin/javac --release 17 -proc:none -cp classes -d stubs /src/stubs/opengl/GL11.java
 /jdk/bin/javac --release 17 -proc:none -d caps /src/stubs/opengl/ContextCapabilities.java
-/jdk/bin/javac -proc:none -cp "stubs:/libgame/*" -d classes /RasterStatistics.java /ImageDecodeQueue.java /src/{CpuTexture*,DirectImages,ImagePrefetch,LoadTiming,TextureExport,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,RunPhase,Counts,StubSymbols}.java /tests/*.java
+/jdk/bin/javac -proc:none -cp "classes:stubs:/libgame/*" -d classes /src/{CpuTexture*,DirectImages,ImagePrefetch,LoadTiming,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,StubSymbols}.java /tests/*.java
 /jdk/bin/javac -proc:none -cp "classes:/libgame/*" -d fixture /C.java /tests/worker/WorkerCheck.java
 for mode in rows packed workers verify; do
     jvm=(/jdk/bin/java -Djava.awt.headless=true -DpixelScan="$mode" -DimageWorkers=2 -Xverify:all)
@@ -47,7 +47,7 @@ for mode in rows packed workers verify; do
     esac
 done
 /jdk/bin/java -Xverify:all -cp "classes:/libgame/*:/hydro.jar" HydroCheck
-/jdk/bin/javac -proc:none -cp "stubs:/libgame/*" -d hydro-stubs /src/stubs/opengl/{Display,GL30}.java
+/jdk/bin/javac --release 17 -proc:none -cp "classes:stubs:/libgame/*" -d hydro-stubs /src/stubs/opengl/{Display,GL30}.java
 for mode in control cpu; do
     /jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "classes:hydro-stubs:stubs:/libgame/*:/hydro.jar" DistantCheck "$mode" > "hydro-$mode.log"
 done

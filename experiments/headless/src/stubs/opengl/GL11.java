@@ -1,6 +1,6 @@
 package org.lwjgl.opengl;
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.nio.*;
-import probe.CpuTextureStore;
 public final class GL11 {
   public static String glGetString(int n) {
     probe.Counts.hit("GL11.glGetString");

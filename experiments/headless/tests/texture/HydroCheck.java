@@ -1,14 +1,15 @@
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.List;
 import java.util.Set;
 import java.awt.image.BufferedImage;
 import java.nio.BufferOverflowException;
-import probe.CpuTextureStore;
 
 public final class HydroCheck {
   public static void main(String[] args) throws Exception {
     bindings();
+    var store = CpuTextureStore.class.describeConstable().orElseThrow();
     for (String name : List.of(CpuTextureHydro.LOGIC, CpuTextureHydro.SETTINGS, CpuTextureHydro.ATLAS,
         CpuTextureHydro.CORVUS)) {
       try (var in = HydroCheck.class.getResourceAsStream("/" + name + ".class")) {
@@ -38,7 +39,7 @@ public final class HydroCheck {
             if (owner.startsWith("org/lwjgl/opengl/") || owner.equals("java/nio/ByteBuffer")) {
               throw new AssertionError(method.methodName() + " calls " + owner + "." + call.name());
             }
-            if (owner.startsWith("CpuTexture") || owner.equals("probe/CpuTextureStore")) redirected = true;
+            if (owner.startsWith("CpuTexture") || call.owner().asSymbol().equals(store)) redirected = true;
           }
           if (redirected) changed++;
         }

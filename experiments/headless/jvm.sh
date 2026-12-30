@@ -15,13 +15,12 @@ for flag in "$@"; do
 done
 if [[ ! -f backend.jar ]]; then
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
+    /jdk/bin/javac -encoding UTF-8 -proc:none -cp "$cp" -d classes /lab/src/*.java
     agent=Backend
     if "$stubs"; then
         agent=StubBackend
-        /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -cp "$cp" -d nullgl \
-            /lab/src/stubs/*/*.java /lab/src/{RunPhase,Counts,HeldInput,CpuTextureStore}.java
+        /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -cp "$cp" -d nullgl /lab/src/stubs/*/*.java
     fi
-    /jdk/bin/javac -encoding UTF-8 -proc:none -cp "$cp" -d classes /lab/src/*.java
     printf 'Premain-Class: %s\nCan-Retransform-Classes: true\n' "$agent" > premain.mf
     /jdk/bin/jar --create --file backend.jar --manifest premain.mf -C classes .
 fi

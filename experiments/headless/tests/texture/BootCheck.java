@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -6,7 +7,6 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.Proxy;
 import java.util.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
-import probe.CpuTextureStore;
 
 /** Run the real atlas layout and BoxUtil width consumer without a GL context. */
 public final class BootCheck extends ClassLoader {

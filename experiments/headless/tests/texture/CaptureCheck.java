@@ -1,5 +1,6 @@
 import com.fs.graphics.Texture;
 import com.fs.graphics.TextureLoader;
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.classfile.ClassFile;
@@ -8,7 +9,6 @@ import java.nio.*;
 import java.nio.file.*;
 import java.util.*;
 import javax.imageio.ImageIO;
-import probe.CpuTextureStore;
 
 final class CaptureCheck {
   private static final String NAME = "graphics/Мод/Корабль.png";

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -11,7 +12,6 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.security.ProtectionDomain;
 import java.util.Set;
-import probe.CpuTextureStore;
 
 /** Explicit queries made while loading RC10 resources and initializing combat plugins. */
 public final class BootGraphics implements ClassFileTransformer {
@@ -36,6 +36,7 @@ public final class BootGraphics implements ClassFileTransformer {
   static final String CLEANUP = "org/lazywizard/lazylib/ui/LazyFont$MemoryHandler";
   private static final String INIT = "init(Lcom/fs/starfarer/api/combat/CombatEngineAPI;)V";
   private static final ClassDesc HERE = ClassDesc.of("BootGraphics");
+  private static final ClassDesc STORE = CpuTextureStore.class.describeConstable().orElseThrow();
   private static final ClassDesc CPU = ClassDesc.of("CpuTexture");
   private static volatile boolean resources;
   private static volatile Throwable failure;
@@ -329,7 +330,7 @@ public final class BootGraphics implements ClassFileTransformer {
       switch (method) {
         case "glGetString(I)Ljava/lang/String;" -> c.invokestatic(HERE, "rendererInfo", type);
         case "glGetTexLevelParameteri(III)I" -> c.invokestatic(CPU, "dimension", type);
-        case "glGenTextures()I" -> c.invokestatic(ClassDesc.of("probe.CpuTextureStore"), "allocate", type);
+        case "glGenTextures()I" -> c.invokestatic(STORE, "allocate", type);
         case "glGenTextures(Ljava/nio/IntBuffer;)V" -> c.invokestatic(HERE, "generate", type);
         case "glBindTexture(II)V" -> c.invokestatic(CPU, "bind", type);
         case "glTexImage2D(IIIIIIIILjava/nio/ByteBuffer;)V" -> c.invokestatic(HERE, "image", type);

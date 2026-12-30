@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -10,7 +11,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Map;
-import probe.CpuTextureStore;
 
 /** Hydrofoil 1.24. Keep sprite selection, VFS reads, identifiers and level-zero replacements. */
 public final class CpuTextureHydro {
@@ -28,7 +28,7 @@ public final class CpuTextureHydro {
           "a56f89f24d720858b58e75786be6a5390723abd3337ad323aec86122dcb26419", LOGIC,
           "efae522a09b9c6def22ece2cf8a7fbe8ef26a280e5b2551d73782d47e38d07e0", SETTINGS,
           "554f6fffd387a846e34ec6d482f6635338e5bda82f953bc85d782a562f4d9044");
-  private static final ClassDesc STORE = ClassDesc.of("probe.CpuTextureStore");
+  private static final ClassDesc STORE = CpuTextureStore.class.describeConstable().orElseThrow();
   private static final ClassDesc HERE = ClassDesc.of("CpuTextureHydro");
 
   public static void checkSize(int width, int height) {

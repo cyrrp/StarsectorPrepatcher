@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.lang.classfile.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -7,7 +8,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.ProtectionDomain;
 import java.util.HexFormat;
-import probe.CpuTextureStore;
 
 import static java.lang.constant.ConstantDescs.CD_int;
 
@@ -17,7 +17,7 @@ public final class CpuTexture implements ClassFileTransformer {
   // Instruction offsets below are for this exact input only.
   private static final String SHA = "5ab39bddb75d327c352f9803bdc678f8fc544a28aba86c428402371030e213e2";
   private static final ClassDesc TEXTURE = ClassDesc.of("com.fs.graphics.Texture");
-  private static final ClassDesc STORE = ClassDesc.of("probe.CpuTextureStore");
+  private static final ClassDesc STORE = CpuTextureStore.class.describeConstable().orElseThrow();
   private static final ClassDesc ADAPTER = ClassDesc.of("CpuTexture");
   private static final boolean CAPTURE = Boolean.getBoolean("captureTextures");
   private static final ClassDesc EXPORT = ClassDesc.of("TextureCapture");
