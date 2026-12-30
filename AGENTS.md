@@ -90,6 +90,26 @@ Full equivalence to vanilla is not a prerequisite. Approval covers only the desc
 Keep all other documented guarantees in force. Fallbacks, version pins, hash pins and allowlists
 in the mod require explicit approval before integration.
 
+## Verification and testing
+
+Prefer oracle-based, differential, and deterministic simulation testing (DST) over unit tests of
+internal classes. When the same agent writes both implementation and mock-heavy unit tests, those
+tests mirror internal structure, break on refactoring, and rarely catch real behavioral defects.
+
+- **Primary gate — differential and DST runs:** compare against an external oracle (original RC10
+  with native GL, unoptimized baseline, repeated runs in one JVM, observer attached vs detached,
+  save/load continuity). Run fast focused mod subsets during iteration; run the full modpack in
+  batches at milestone boundaries or for pack-only issues.
+- **Keep small standalone tests only for external contracts or hard-to-trigger edges:**
+  1. Property/differential checks comparing an optimized algorithm against a naive oracle on
+     generated inputs.
+  2. Targeted regression tests for rare numerical, edge-case, or bytecode defects that E2E cannot
+     trigger reliably (e.g., `Ship.setFacing` non-terminating float loops).
+  3. Cross-process or wire-format contract tests (e.g., Java-to-Vulkan snapshot/event encoding).
+- Do not add fixture-heavy unit tests that merely restate internal helper behavior. Delete
+  superseded prototype scripts and fixtures once their behavior is covered in the library and DST
+  runs.
+
 ## Uncertainty
 
 1. Local technical choices inside an agreed approach, with no change to external behavior, patch
