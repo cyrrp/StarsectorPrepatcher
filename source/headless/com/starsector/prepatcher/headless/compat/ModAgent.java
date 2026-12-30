@@ -19,6 +19,10 @@ public final class ModAgent extends HeadlessAgent.Profile {
     if (name == null) return null;
     var resources = ModDevices.apply(name, input, true);
     if (resources != null) return resources;
+    var magic = MagicWeave.apply(name, input);
+    if (magic != null) return magic;
+    var mixed = MixedCallbacks.apply(name, input);
+    if (mixed != null) return mixed;
     try {
       return MagicHud.apply(name, input);
     } catch (NoSuchAlgorithmException error) {

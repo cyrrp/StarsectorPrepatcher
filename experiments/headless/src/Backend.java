@@ -1,6 +1,7 @@
 import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.compat.NoGpuBoxUtil;
 import com.starsector.prepatcher.headless.core.StartupDevice;
+import com.starsector.prepatcher.headless.compat.MagicWeave;
 import java.lang.instrument.*;
 import java.security.ProtectionDomain;
 import probe.RunPhase;
@@ -8,6 +9,7 @@ import probe.RunPhase;
 /** RC10-only transformer order. The regular Prepatcher agent is still installed by the launcher. */
 public final class Backend implements ClassFileTransformer {
   static Instrumentation inst;
+  static final java.util.Set<String> magicQueues = new java.util.concurrent.ConcurrentSkipListSet<>();
   private static volatile Throwable failure;
   private static final boolean COMBAT = "combat".equals(System.getProperty("mode")) || Boolean.getBoolean("encounter");
   private static final boolean MOD_INDEX = COMBAT && Boolean.getBoolean("modIndex");
@@ -56,7 +58,6 @@ public final class Backend implements ClassFileTransformer {
     }
     inst.addTransformer(new CombatAdapters());
     SplinterEvents.register(inst);
-    MagicEvents.register(inst);
     StakeTick.register(inst);
     VeritasTick.register(inst);
     Solace.register(inst);
@@ -140,6 +141,11 @@ public final class Backend implements ClassFileTransformer {
         return FacingTrace.ENABLED ? FacingTrace.apply(guarded, false) : guarded;
       }
       if (FacingTrace.ENABLED && FacingTrace.BASE.equals(name)) return FacingTrace.apply(input, true);
+      byte[] magic = MagicWeave.apply(name, input);
+      if (magic != null) {
+        magicQueues.add(name);
+        return magic;
+      }
       byte[] boundary = TickBoundary.apply(name, input);
       if (boundary != null) return boundary;
       byte[] compatibility = PackCompat.apply(name, input);

@@ -137,7 +137,8 @@ public class Boot {
       }
       Backend.check();
       SplinterEvents.report();
-      MagicEvents.report();
+      if (!Backend.magicQueues.isEmpty())
+        System.out.println("[Probe] MagicLib visual queues detached " + Backend.magicQueues);
       StakeTick.report();
       VeritasTick.report();
       CombatAdapters.report(scenario.equals("mixed"));

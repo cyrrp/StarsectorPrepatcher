@@ -44,8 +44,12 @@
 при создании текста для LunaLib получает локальный ID вместо выделения видеобуфера.
 Разметка текста, цвет, `dispose` и отложенная очистка сохраняются. Оба пути очистки
 обходят удаление буфера на GPU. Рисование этим адаптером не поддерживается.
-Оба хоста используют [адаптеры загрузки модов](../../source/headless/com/starsector/prepatcher/headless/compat/ModDevices.java)
+Оба хоста используют [адаптеры загрузки модов](../../source/headless/com/starsector/prepatcher/headless/compat/ModDevices.java),
+[обработчики тяги ApproLight и попаданий Stinger](../../source/headless/com/starsector/prepatcher/headless/compat/MixedCallbacks.java)
 и [исключение рисования статусов MagicLib](../../source/headless/com/starsector/prepatcher/headless/compat/MagicHud.java).
+В [точках добавления эффектов MagicLib](../../source/headless/com/starsector/prepatcher/headless/compat/MagicWeave.java)
+движение связанных с кораблём векторов сохраняется и без наблюдателя. Только подписчик
+получает события спрайтов и лучей. В исходных очередях отрисовки данные не накапливаются.
 При старте через `all` профиль подключает общий с диагностическим стендом
 [обработчик RNG модов](../../source/headless/com/starsector/prepatcher/headless/compat/ModRandomCalls.java).
 Он расширяет обработчик RC10, каждый класс проходит один маршрут. Запись вызовов,

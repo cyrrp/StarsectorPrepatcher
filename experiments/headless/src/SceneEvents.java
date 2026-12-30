@@ -1,4 +1,5 @@
 import com.starsector.prepatcher.headless.compat.CombatEffects;
+import com.starsector.prepatcher.headless.compat.MagicEvents;
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatSeeds;
@@ -14,7 +15,6 @@ final class SceneEvents implements AutoCloseable {
     this.effects = effects;
     signals = new CombatSignals(seeds);
     SplinterEvents.identifyWith(effects::id);
-    MagicEvents.identifyWith(effects::knownId);
     DebrisEvents.observe(signals::add);
     SplinterEvents.observe(signals::add);
     MagicEvents.observe(signals::add);
@@ -42,7 +42,6 @@ final class SceneEvents implements AutoCloseable {
     SplinterEvents.observe(null);
     MagicEvents.observe(null);
     SplinterEvents.identifyWith(null);
-    MagicEvents.identifyWith(null);
     ArcGeometry.recording(false);
     effects.observe(null);
   }

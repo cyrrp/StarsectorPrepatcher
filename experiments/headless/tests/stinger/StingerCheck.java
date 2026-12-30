@@ -1,5 +1,8 @@
 import com.starsector.prepatcher.headless.CombatEvent.Effect;
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.SettingsAPI;
+import com.fs.starfarer.api.plugins.ShipSystemStatsScript;
+import com.starsector.prepatcher.headless.compat.MixedCallbacks;
 import com.fs.starfarer.api.SoundPlayerAPI;
 import com.fs.starfarer.api.combat.*;
 import com.starsector.prepatcher.headless.compat.CombatEffects;
@@ -185,15 +188,85 @@ public final class StingerCheck extends ClassLoader {
     SimulationRandom.report();
   }
 
+  private static byte[] adapt(String name, byte[] bytes) {
+    byte[] out = MixedCallbacks.apply(name, bytes);
+    if (!Arrays.equals(out, new CombatAdapters().transform(null, name, null, null, bytes)))
+      throw new AssertionError("CLI and library differ for " + name);
+    if (MixedCallbacks.apply(name + "$Other", bytes) != null) throw new AssertionError("Unexpected target");
+    try {
+      MixedCallbacks.apply(name, out);
+      throw new AssertionError("Reapplied " + name);
+    } catch (IllegalArgumentException expected) {
+      return out;
+    }
+  }
+
+  private static void thrust(ShipSystemStatsScript system) {
+    Global.setSettings(mock(SettingsAPI.class, (method, args) -> switch (method) {
+      case "getBoolean" -> false;
+      case "getInt" -> 1;
+      case "getFloat" -> 1f;
+      case "getColor" -> java.awt.Color.WHITE;
+      default -> throw new AssertionError(method);
+    }));
+    Global.setCombatEngine(mock(CombatEngineAPI.class, (method, args) -> {
+      if (method.equals("isPaused")) return false;
+      throw new AssertionError(method);
+    }));
+    for (boolean observe : new boolean[]{false, true}) {
+      var events = new ArrayList<Effect>();
+      var velocity = new Vector2f();
+      var controller = mock(ShipEngineControllerAPI.class, (method, args) -> method.equals("isAccelerating"));
+      var ship = mock(ShipAPI.class, (method, args) -> switch (method) {
+        case "getEngineController" -> controller;
+        case "getFacing" -> 90f;
+        case "getVelocity" -> velocity;
+        case "getLocation" -> {
+          if (!observe) throw new AssertionError("Unobserved position");
+          yield new Vector2f();
+        }
+        case "getCollisionRadius" -> 10f;
+        default -> throw new AssertionError(method);
+      });
+      var turn = new MutableStat(10f);
+      var rate = new MutableStat(10f);
+      var deceleration = new MutableStat(10f);
+      var stats = mock(MutableShipStatsAPI.class, (method, args) -> switch (method) {
+        case "getEntity" -> ship;
+        case "getTurnAcceleration" -> turn;
+        case "getMaxTurnRate" -> rate;
+        case "getDeceleration" -> deceleration;
+        default -> throw new AssertionError(method);
+      });
+      try (var battle = CombatEffects.open(new CombatSeeds(42, 1))) {
+        battle.register(List.of(ship));
+        if (observe) battle.observe(events::add);
+        system.apply(stats, "test", ShipSystemStatsScript.State.ACTIVE, .5f);
+        if (velocity.x != 0f || velocity.y != 1f || turn.getModifiedValue() != 20f || rate.getModifiedValue() != 40f
+            || deceleration.getModifiedValue() != 260f)
+          throw new AssertionError("Wrong thrust or ship stats");
+        if (events.size() != (observe ? 2 : 0) || observe && (events.getFirst().kind() != CombatEffects.TRAIL
+            || events.getLast().kind() != CombatEffects.JET)) throw new AssertionError(events);
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     observerCheck();
-    try (var in = StingerCheck.class.getResourceAsStream("/" + CombatAdapters.WEAPON + ".class")) {
+    try (var in = StingerCheck.class.getResourceAsStream("/" + MixedCallbacks.WEAPON + ".class")) {
       var bytes = in.readAllBytes();
       var original = load(reference(bytes));
-      var updated = load(CombatAdapters.port(CombatAdapters.WEAPON, bytes));
+      var updated = load(adapt(MixedCallbacks.WEAPON, bytes));
       run(original, updated, 42L);
       run(original, updated, ROUNDS_UP);
     }
+    try (var in = StingerCheck.class.getResourceAsStream("/" + MixedCallbacks.SYSTEM + ".class")) {
+      var bytes = adapt(MixedCallbacks.SYSTEM, in.readAllBytes());
+      var type = new StingerCheck().defineClass(null, bytes, 0, bytes.length);
+      thrust((ShipSystemStatsScript) type.getConstructor().newInstance());
+    }
+    CombatAdapters.report(true);
+    System.out.println("ApproLight thrust and callbacks OK with and without observation");
     System.out.println("Mounted Stinger OK with and without observation, both RNG streams checked");
   }
 }

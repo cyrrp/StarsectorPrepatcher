@@ -1,28 +1,27 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.instrument.ClassFileTransformer;
 import java.lang.reflect.AccessFlag;
-import java.security.ProtectionDomain;
 import java.util.*;
-import java.util.concurrent.ConcurrentSkipListSet;
 
 /** Replace only 1.6.4 queue insertion. All caller-side damage, sprite setup, timers and RNG remain in place. */
-final class MagicWeave implements ClassFileTransformer {
+public final class MagicWeave {
+  private MagicWeave() {}
+
   private static final Set<String> targets =
       Set.of("org/magiclib/plugins/MagicRenderPlugin", "org/magiclib/plugins/MagicFakeBeamPlugin",
           "data/scripts/plugins/MagicRenderPlugin", "data/scripts/plugins/MagicFakeBeamPlugin");
-  private static final Set<String> installed = new ConcurrentSkipListSet<>();
-  private static volatile Throwable failure;
   private static final Map<String, String> bridges = descriptors();
 
   // Resolving method parameter classes while transforming a plugin would load IntervalUtil
   // recursively and prevent the simulation RNG transformer from seeing its definition.
   private static Map<String, String> descriptors() {
-    try (var in = MagicWeave.class.getResourceAsStream("/MagicEvents.class")) {
+    try (var in = MagicWeave.class.getResourceAsStream("MagicEvents.class")) {
       var methods = new HashMap<String, String>();
       for (var m : ClassFile.of().parse(Objects.requireNonNull(in).readAllBytes()).methods()) {
         if (m.flags().has(AccessFlag.STATIC) && m.flags().has(AccessFlag.PUBLIC))
@@ -42,39 +41,27 @@ final class MagicWeave implements ClassFileTransformer {
           new Queue("OBJECTSPACE", "objectspaceData", "object"), "addScreenspace",
           new Queue("SCREENSPACE", "screenspaceData", "screen"), "addBeam", new Queue("BEAMS", "fakeBeamData", "beam"));
 
-  static void report() {
-    if (failure != null) throw new IllegalStateException("MagicLib queue transform failed", failure);
-    if (!installed.isEmpty()) System.out.println("[Probe] MagicLib visual queues detached " + installed);
-  }
-
-  @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> cls, ProtectionDomain domain, byte[] input) {
+  public static byte[] apply(String name, byte[] input) {
     if (name == null || !targets.contains(name)) return null;
-    try {
-      var cf = ClassFile.of();
-      var model = cf.parse(input);
-      require(name.equals(model.thisClass().asInternalName()));
-      Map<String, Integer> counts = new TreeMap<>();
-      byte[] out = cf.transformClass(model,
-          ClassTransform.transformingMethods(m -> m.methodName().stringValue().startsWith("add"), (mb, e) -> {
-            if (!(e instanceof CodeModel body)) {
-              mb.with(e);
-              return;
-            }
-            var method = body.parent().orElseThrow();
-            String key = method.methodName().stringValue();
-            require(queues.containsKey(key) && method.flags().has(AccessFlag.STATIC));
-            counts.merge(key, 1, Integer::sum);
-            mb.withCode(b -> emit(b, body, name, queues.get(key)));
-          }));
-      require(counts.equals(name.endsWith("/MagicFakeBeamPlugin") ? Map.of("addBeam", 1)
-          : Map.of("addSingleframe", 1, "addBattlespace", 2, "addObjectspace", 2, "addScreenspace", 2)));
-      installed.add(name);
-      return out;
-    } catch (RuntimeException | LinkageError problem) {
-      failure = new IllegalStateException(name, problem);
-      throw problem;
-    }
+    var cf = ClassFile.of();
+    var model = cf.parse(input);
+    require(name.equals(model.thisClass().asInternalName()));
+    Map<String, Integer> counts = new TreeMap<>();
+    byte[] out = cf.transformClass(model,
+        ClassTransform.transformingMethods(m -> m.methodName().stringValue().startsWith("add"), (mb, e) -> {
+          if (!(e instanceof CodeModel body)) {
+            mb.with(e);
+            return;
+          }
+          var method = body.parent().orElseThrow();
+          String key = method.methodName().stringValue();
+          require(queues.containsKey(key) && method.flags().has(AccessFlag.STATIC));
+          counts.merge(key, 1, Integer::sum);
+          mb.withCode(b -> emit(b, body, name, queues.get(key)));
+        }));
+    require(counts.equals(name.endsWith("/MagicFakeBeamPlugin") ? Map.of("addBeam", 1)
+        : Map.of("addSingleframe", 1, "addBattlespace", 2, "addObjectspace", 2, "addScreenspace", 2)));
+    return out;
   }
 
   private static void require(boolean valid) {
@@ -114,6 +101,7 @@ final class MagicWeave implements ClassFileTransformer {
         constructor.type().stringValue().replace("Lorg/magiclib/util/MagicRender$positioning;", "Ljava/lang/Enum;")
             .replace("Ldata/scripts/util/MagicRender$positioning;", "Ljava/lang/Enum;");
     require(descriptor.equals(bridges.get(queue.bridge)));
-    b.invokestatic(ClassDesc.of("MagicEvents"), queue.bridge, MethodTypeDesc.ofDescriptor(descriptor)).return_();
+    b.invokestatic(ClassDesc.of(MagicWeave.class.getPackageName(), "MagicEvents"), queue.bridge,
+        MethodTypeDesc.ofDescriptor(descriptor)).return_();
   }
 }

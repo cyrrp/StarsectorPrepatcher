@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.compat.MagicEvents;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.client.ScenePayload;
 import com.starsector.prepatcher.headless.CombatEvent.Magic;
 import com.fs.graphics.Texture;
@@ -157,7 +159,7 @@ public class MagicCheck {
           case "addBattlespace" -> check(s.kind().equals("BATTLE") && s.vx() == 2 && s.gy() == -3);
           case "addScreenspace" -> check(
               s.kind().equals("SCREEN") && s.position().equals("CENTER") && s.vx() == 3 && s.ax() == 4 && s.gy() == -5);
-          case "addObjectspace" -> check(s.kind().equals("OBJECT") && s.parent() && s.fadeOnDeath() && s.source() == 72
+          case "addObjectspace" -> check(s.kind().equals("OBJECT") && s.parent() && s.fadeOnDeath() && s.source() == 1
               && s.anchorFacing() == 44 && s.ax() == 3 && s.vx() == 4 && s.gy() == -5);
           default -> throw new AssertionError(method);
         }
@@ -210,21 +212,18 @@ public class MagicCheck {
     hit();
     var sprite = sprite();
     legacy(sprite);
-    MagicEvents.identifyWith(s -> {
-      check(observed && s == ship);
-      return 72;
-    });
-    queues("org.magiclib", sprite);
-    queues("data.scripts", sprite);
+    try (var registry = CombatRegistry.open()) {
+      registry.register(List.of(ship));
+      queues("org.magiclib", sprite);
+      queues("data.scripts", sprite);
+    }
     lazySprite();
     check(events.size() == (observed ? 3619 : 0));
     MagicEvents.observe(null);
-    MagicEvents.identifyWith(null);
     // A subscriber-free submission must not call a single SpriteAPI method.
     MagicRenderPlugin.addSingleframe(mock(SpriteAPI.class), null, layer);
-    check(MagicProbe.draws == 5 && TickBoundary.failure == null);
+    check(MagicProbe.draws == 5 && MagicProbe.failure == null);
     System.out.println("state final draws=" + MagicProbe.draws + " next=" + MagicProbe.draw());
     System.out.println("MagicLib " + args[0] + " events=" + events.size());
-    MagicEvents.report();
   }
 }

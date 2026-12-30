@@ -3,7 +3,10 @@ import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
 import com.fs.starfarer.api.plugins.ShipSystemStatsScript.State;
-import com.starsector.prepatcher.headless.compat.MagicMotion;
+import com.starsector.prepatcher.headless.CombatSeeds;
+import com.starsector.prepatcher.headless.compat.CombatEffects;
+import com.starsector.prepatcher.headless.compat.MagicEvents;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import data.shipsystems.scripts.AL_PlagueExpulsionStats;
 import java.awt.Color;
 import java.lang.reflect.Proxy;
@@ -31,6 +34,7 @@ public class MagicMotionCheck {
       if (m.getReturnType() == StatBonus.class) return new StatBonus();
       return switch (m.getName()) {
         case "getEntity" -> ship;
+        case "getCustomData" -> Map.of();
         case "getHullSpec" -> hull;
         case "getEngineController" -> controller;
         case "getSpriteName" -> "graphics/probe.png";
@@ -70,17 +74,17 @@ public class MagicMotionCheck {
     Global.setCombatEngine(engine);
     Global.setSettings(mock(SettingsAPI.class));
     var sources = new ArrayList<Integer>();
-    MagicEvents.identifyWith(s -> s == first ? 1 : 2);
+    var effects = CombatEffects.open(new CombatSeeds(42, 1));
     if (observed) MagicEvents.observe(e -> sources.add(e.source()));
     var c = Class.forName("data.scripts.plugins.MagicRenderPlugin");
     var plugin = c.getConstructor().newInstance();
     var reference = c.getDeclaredMethod("render", CombatEngineLayers.class, ViewportAPI.class);
     reference.setAccessible(true);
-    var step = MagicMotion.class.getDeclaredMethod("afterAdvance", CombatEngineAPI.class);
+    var step = CombatEffects.class.getDeclaredMethod("afterAdvance", CombatEngineAPI.class);
     step.setAccessible(true);
     var layer = CombatEngineLayers.JUST_BELOW_WIDGETS;
 
-    MagicMotion.register(first);
+    CombatRegistry.added(first);
     activate();
     Vector2f prior = loc;
     for (int tick = 1; tick <= 100; tick++) {
@@ -90,12 +94,12 @@ public class MagicMotionCheck {
         // New live vectors invalidate a cached identity match. Old references must no longer match.
         loc = new Vector2f(-20, -40);
         vel = new Vector2f(60, 60);
-        MagicMotion.register(first);
+        CombatRegistry.added(first);
         activate();
       }
       if (tick == 43) {
         ship = second;
-        MagicMotion.register(second);
+        CombatRegistry.added(second);
         activate();
       }
       if (tick == 46) {
@@ -114,19 +118,20 @@ public class MagicMotionCheck {
       paused = tick >= 50 && tick <= 55;
       amount = tick >= 49 ? 2f / 60 : 1f / 60;
       if (original) reference.invoke(plugin, layer, null);
-      else step.invoke(null, engine);
+      else step.invoke(effects, engine);
       System.out.println("motion " + tick + " " + loc + " " + prior + " " + spawn);
     }
     if (!original && draws != 0) throw new AssertionError(draws);
     if (!sources.equals(observed ? List.of(1, 1, 2, 1, 0) : List.of())) throw new AssertionError(sources);
     System.out.println("Magic motion " + args[0] + " draws=" + draws + " sources=" + sources);
-    if (!original) {
-      activate();
-      MagicMotion.reset();
+    if (!original) activate();
+    MagicEvents.observe(null);
+    effects.close();
+    try (var next = CombatEffects.open(new CombatSeeds(42, 1))) {
       var before = new Vector2f(loc);
-      step.invoke(null, engine);
+      step.invoke(next, engine);
       if (!loc.equals(before)) throw new AssertionError("Cross-battle move");
     }
-    MagicEvents.report();
+    if (MagicProbe.failure != null) throw new AssertionError(MagicProbe.failure);
   }
 }

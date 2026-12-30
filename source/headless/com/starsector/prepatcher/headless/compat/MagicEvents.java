@@ -1,32 +1,24 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.starsector.prepatcher.headless.CombatEvent.Magic;
 import com.starsector.prepatcher.headless.CombatEvent.Magic.*;
-import com.starsector.prepatcher.headless.compat.MagicMotion;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
 import com.fs.starfarer.api.util.IntervalUtil;
 import java.awt.Color;
-import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
 import java.util.function.Consumer;
-import java.util.function.ToIntFunction;
 import org.lwjgl.util.vector.Vector2f;
 import org.lwjgl.util.vector.Vector3f;
 
 /** MagicLib 1.6.4. Snapshot inputs to the terminal visual queues on the simulation thread. */
 public final class MagicEvents {
   private static volatile Consumer<Magic> listener;
-  private static ToIntFunction<ShipAPI> identify;
   private static Method unwrap;
 
-  static void register(Instrumentation inst) {
-    inst.addTransformer(new MagicWeave());
-  }
-  static void report() {
-    MagicWeave.report();
-  }
-  static void identifyWith(ToIntFunction<ShipAPI> lookup) {
-    identify = lookup;
-  }
+  private MagicEvents() {}
+
   public static void observe(Consumer<Magic> observer) {
     listener = observer;
   }
@@ -117,7 +109,7 @@ public final class MagicEvents {
     if (sink == null || sprite == null) return;
     Image appearance = image(sprite);
     if (appearance == null) return;
-    int source = anchor instanceof ShipAPI ship && identify != null ? identify.applyAsInt(ship) : 0;
+    int source = anchor instanceof ShipAPI ship ? CombatRegistry.registeredId(ship) : 0;
     var noise = new Noise(range, tilt, jitter == null ? 0 : jitter.x, jitter == null ? 0 : jitter.y,
         jitter == null ? 0 : jitter.z, flicker, median, delay != null, delay == null ? 0 : delay.getMinInterval(),
         delay == null ? 0 : delay.getMaxInterval(), delay == null ? 0 : delay.getIntervalDuration(),
