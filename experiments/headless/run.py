@@ -100,6 +100,8 @@ def arguments(argv=None):
     parser.add_argument("--live-view", action="store_true",
                         help="atomically publish the latest combat view, implies --sample-frames 8 unless specified")
     parser.add_argument("--live-effects", action="store_true", help="include EMP arcs and debris in --live-view snapshots (HLV4)")
+    parser.add_argument("--live-magic", action="store_true",
+                        help="experimental growing additive sprites, requires a matching native reader")
     parser.add_argument("--texture", action="append", default=[], metavar="RESOURCE",
                         help="copy selected sprite pixels to TXR1, repeat per resource, implies --scene unless --live-view")
     trace = parser.add_mutually_exclusive_group()
@@ -157,6 +159,8 @@ def arguments(argv=None):
         parser.error("RC10 sector generation applies a seed only when positive")
     if opt.mod_index and opt.scenario == "campaign":
         parser.error("--mod-index requires a combat scenario")
+    if opt.live_magic and not (opt.live_effects and opt.texture):
+        parser.error("--live-magic requires --live-effects and --texture")
     if opt.live_effects and not opt.live_view:
         parser.error("--live-effects requires --live-view")
     if opt.live_view and not opt.sample_frames:
@@ -282,6 +286,7 @@ def run(opt, out, *, builds=None):
                  "traceStreams": opt.trace_streams, "marketTasks": opt.market_tasks, "traceMarketTasks": opt.trace_market_tasks,
                  "worldStreams": opt.world_streams,
                  "sampleFrames": opt.sample_frames, "liveView": opt.live_view, "liveEffects": opt.live_effects,
+                 "liveMagic": opt.live_magic,
                  "specSource": opt.spec_source, "modIndex": opt.mod_index, "relationKeys": opt.relation_keys,
                  "codexLinks": opt.codex_links,
                  "hostility": opt.hostility, "dmodIndex": opt.dmod_index, "demandSources": opt.demand_sources,

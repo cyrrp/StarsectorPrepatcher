@@ -113,10 +113,12 @@ final class CombatRun {
     int run(Observers observers) throws Exception;
   }
 
-  private static FrameSampler sampler(Path folder) {
+  private static FrameSampler sampler(Path folder) throws java.io.IOException {
     if (SAMPLE_MS == 0) return null;
     if (!Boolean.getBoolean("liveView")) return new FrameSampler(folder, SAMPLE_MS);
     boolean bindings = Boolean.getBoolean("captureTextures");
+    if (Boolean.getBoolean("liveMagic")) return FrameSampler.liveMagic(folder, SAMPLE_MS,
+        TextureCapture::publishPending, Set.copyOf(Files.readAllLines(Path.of("../textures.txt"))));
     return FrameSampler.live(folder, SAMPLE_MS, bindings, Boolean.getBoolean("liveEffects"),
         bindings ? TextureCapture::publishPending : null);
   }

@@ -4,6 +4,7 @@ import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.starsector.prepatcher.headless.CombatEvent.Debris;
+import com.starsector.prepatcher.headless.CombatEvent.Magic.Sprite;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -13,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
+import java.util.Set;
 
 /**
  * An optional latest-value feed for a local consumer. Only the sampler thread writes the file.
@@ -24,36 +26,56 @@ final class ViewPublisher {
   private static final int HEADER = 40, WINDOW = 40, EFFECT = 72, MAX_EFFECTS = 256;
   private final Path dest, next;
   private final boolean bindings;
+  private final Set<String> sprites;
   private ByteBuffer buffer;
 
   // Only keep the encoded effects, never the scene. Drop whole old batches at the
   // window limit so any truncation belongs exclusively to the newest batch.
-  private record Replay(int first, float previous, long before, double expires, byte[] data) {}
+  private record Replay(int first, float previous, long before, double expires, int count, byte[] data) {
+  }
   private final ArrayDeque<Replay> history = new ArrayDeque<>();
 
   ViewPublisher(Path out, boolean bindings) {
+    this(out, bindings, Set.of());
+  }
+
+  ViewPublisher(Path out, boolean bindings, Set<String> sprites) {
+    this.sprites = Set.copyOf(sprites);
     dest = out;
     this.bindings = bindings;
     next = out.resolveSibling(out.getFileName() + ".part");
   }
 
-  private static boolean visible(CombatEvent event) {
-    return event instanceof Arc || event instanceof Debris;
+  private boolean visible(CombatEvent event) {
+    if (sprites.isEmpty() || !(event instanceof Sprite s)) return event instanceof Arc || event instanceof Debris;
+    // Only centered, stationary, additive sprites growing from zero. No anchor or noise state.
+    var i = s.image();
+    return s.kind().equals("BATTLE") && s.layer().equals("BELOW_INDICATORS_LAYER") && s.source() == 0 && !s.parent()
+        && !s.fadeOnDeath() && !s.noise().hasDelay() && s.vx() == 0 && s.vy() == 0 && s.gx() > 0 && s.gy() > 0
+        && s.fadeIn() >= 0 && s.full() >= s.fadeIn() && s.fadeOut() > s.full() && i.id() > 0
+        && sprites.contains(i.texture()) && i.width() == 0 && i.height() == 0 && i.cx() == -1 && i.cy() == -1
+        && i.alpha() == 1 && i.u() == 0 && i.v() == 0 && i.du() == 1 && i.dv() == 1 && i.src() == 770 && i.dst() == 1;
   }
 
-  // HLV4 stores twelve little-endian words in record field order. Return the
-  // display lifetime so one short arc cannot evict a longer-lived burst.
-  private static double payload(ByteBuffer b, CombatEvent event) throws IOException {
+  // Encode the fields once for both formats. HLV4 adds padding after this payload.
+  private static double payload(ByteBuffer b, CombatEvent event, float previous, float elapsed) throws IOException {
     return switch (event) {
+      case Sprite s -> {
+        var i = s.image();
+        b.putFloat(s.x()).putFloat(s.y()).putFloat(s.gx()).putFloat(s.gy()).putFloat(i.angle()).putFloat(s.spin())
+            .putFloat(s.fadeIn()).putFloat(s.full()).putFloat(s.fadeOut()).putFloat(previous).putInt(i.argb())
+            .putInt(i.id());
+        yield (double) previous + s.fadeOut() - elapsed;
+      }
       case Arc a -> {
         b.putFloat(a.x()).putFloat(a.y()).putFloat(a.toX()).putFloat(a.toY()).putInt(a.fringe()).putInt(a.core())
             .putFloat(a.width()).putFloat(a.segmentLength()).putFloat(a.reduction()).putFloat(a.zigzag())
-            .putFloat(a.flicker()).putInt(0);
+            .putFloat(a.flicker());
         yield .18;
       }
       case Debris.Hit h -> {
-        b.putFloat(h.x()).putFloat(h.y()).putFloat(h.vx()).putFloat(h.vy()).putFloat(h.angle())
-            .putFloat(h.hpAfter()).putFloat(h.hullDamage()).putLong(0).putLong(0).putInt(0);
+        b.putFloat(h.x()).putFloat(h.y()).putFloat(h.vx()).putFloat(h.vy()).putFloat(h.angle()).putFloat(h.hpAfter())
+            .putFloat(h.hullDamage());
         yield 2;
       }
       case Debris.Burst d -> {
@@ -92,19 +114,20 @@ final class ViewPublisher {
     if (batch != null) {
       for (var item : batch.frames()) for (var signal : item.events()) if (visible(signal.payload())) total++;
       if (batch.lostTicks() != 0) history.clear();
-      for (var old : history) total += old.data.length / EFFECT;
+      for (var old : history) total += old.count;
       while (!history.isEmpty() && (total > MAX_EFFECTS || view.tick() - history.getFirst().first >= 8
           || view.elapsed() >= history.getFirst().expires))
-        total -= history.removeFirst().data.length / EFFECT;
+        total -= history.removeFirst().count;
       bytes += WINDOW + EFFECT * Math.min(total, MAX_EFFECTS);
     }
     long maximum = HEADER + stride * CAPACITY + (batch == null ? 0 : WINDOW + EFFECT * MAX_EFFECTS);
     if (buffer == null || buffer.capacity() < bytes)
       buffer = ByteBuffer.allocate((int) Math.min(maximum, Math.max(4096, bytes * 2))).order(ByteOrder.LITTLE_ENDIAN);
     var b = buffer.clear();
-    b.putInt(batch != null ? 0x34564c48 : bindings ? 0x32564c48 : 0x31564c48).putInt((int) bytes).putInt(view.tick())
-        .putFloat(view.elapsed()).putLong(frame.fingerprint()).putInt(ships).putInt((int) mounts).putInt(shots)
-        .putInt(beams);
+    boolean magic = !sprites.isEmpty();
+    int format = batch != null ? (magic ? 5 : 4) : (bindings ? 2 : 1);
+    b.putInt(0x30564c48 | (format << 24)).putInt((int) bytes).putInt(view.tick()).putFloat(view.elapsed())
+        .putLong(frame.fingerprint()).putInt(ships).putInt((int) mounts).putInt(shots).putInt(beams);
     // Cumulative counts let a late reader detect losses at either side of the atomic file.
     if (batch != null) {
       var old = history.peek();
@@ -144,23 +167,42 @@ final class ViewPublisher {
     if (total > 0) {
       for (var old : history) b.put(old.data);
       int start = b.position();
+      int count = 0;
       double expires = 0;
       long omit = total - MAX_EFFECTS;
-      for (var item : batch.frames()) for (var signal : item.events()) {
-        var event = signal.payload();
-        if (!visible(event) || omit-- > 0) continue;
+      float previous = batch.previousElapsed();
+      for (var item : batch.frames()) {
         var at = item.view();
-        b.putInt(at.tick()).putFloat(at.elapsed()).putLong(signal.seed());
-        expires = Math.max(expires, at.elapsed() + payload(b, event));
-        b.putInt(signal.ordinal()).putInt(event.code());
+        int ordinal = 0;
+        for (var signal : item.events()) {
+          var event = signal.payload();
+          if (!visible(event)) continue;
+          int order = event instanceof Sprite ? ordinal++ : signal.ordinal();
+          if (omit-- > 0) continue;
+          b.putInt(at.tick()).putFloat(at.elapsed()).putLong(signal.seed());
+          // HLV5 prefixes each payload with its type and size so older readers can skip a new effect.
+          if (magic) b.putInt(order).putShort((short) event.code()).putShort((short) 0);
+          int offset = b.position();
+          expires = Math.max(expires, at.elapsed() + payload(b, event, previous, at.elapsed()));
+          if (magic) {
+            b.putShort(offset - 2, (short) (b.position() - offset));
+          } else {
+            while (b.position() < offset + 48) b.putInt(0);
+            b.putInt(order).putInt(event.code());
+          }
+          count++;
+        }
+        previous = at.elapsed();
       }
       if (b.position() > start && total <= MAX_EFFECTS) {
         byte[] data = new byte[b.position() - start];
         b.get(start, data);
-        history.add(new Replay(batch.frames().getFirst().view().tick(), batch.previousElapsed(), before, expires, data));
+        history.add(
+            new Replay(batch.frames().getFirst().view().tick(), batch.previousElapsed(), before, expires, count, data));
       }
     }
-    if (b.position() != bytes) throw new IOException("Wrong live snapshot length");
+    if (magic && b.position() <= bytes) b.putInt(4, b.position());
+    else if (b.position() != bytes) throw new IOException("Wrong live snapshot length");
     return b.flip();
   }
 

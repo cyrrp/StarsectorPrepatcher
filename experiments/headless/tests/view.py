@@ -8,8 +8,9 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vulkan"))
-from live import HEADER, WINDOW, ARC, EFFECT, PAYLOAD, EXTENDED, MAX_BYTES, atlas_header, unpack
+from live import HEADER, WINDOW, ARC, EFFECT, PAYLOAD, TAG, FIELDS, tagged, EXTENDED, MAX_BYTES, atlas_header, unpack
 from capture import CapturedAtlas
+from legacy_magic import _parse as parse_magic
 
 
 def committed(stream, clocks=None):
@@ -29,41 +30,55 @@ def committed(stream, clocks=None):
             _, first, previous, count, _, _, total = window
             clock, at, missing = previous, first - 1, total - count
             orders = {}
+            lower = start = clock
             record = EXTENDED[data[:4]]
             body = memoryview(data)[len(data) - count * record.size:]
-            for i, frame in enumerate(record.iter_unpack(body)):
+            records = tagged(data, count) if record is TAG else record.iter_unpack(body)
+            formats = FIELDS if record is TAG else PAYLOAD
+            for i, frame in enumerate(records):
                 if record is ARC:
                     step, now, _, *fields, order = frame
                     kind = 9
                 else:
                     step, now, _, payload, order, kind = frame
-                    if kind not in PAYLOAD:
+                    if kind not in formats and record is not TAG:
                         raise ValueError("Invalid live effect kind")
-                    fields = PAYLOAD[kind].unpack(payload)
-                    if (payload != PAYLOAD[kind].pack(*fields) or
+                    fields = formats[kind].unpack(payload) if kind in formats else ()
+                    if (kind in formats and payload != formats[kind].pack(*fields) or
+                            kind == 8 and not (0 < fields[11] < 2**31 and min(fields[2:4]) > 0
+                                               and 0 <= fields[6] <= fields[7] < fields[8]
+                                               and (0 <= fields[9] < now or fields[9] == now == 0)) or
                             kind == 5 and (fields[4] > 2 or fields[5] <= 0 or not -1 <= fields[-1] <= 0xffffff)):
                         raise ValueError("Invalid live effect payload")
                 if step != at:
                     orders.clear()
                     if i:
                         missing = 0
+                    lower = clock
+                    start = clock if step <= 1 or step == at + 1 else None
+                if kind == 8:
+                    if (fields[9] != start if start is not None else fields[9] <= lower):
+                        raise ValueError("Invalid live sprite start time")
+                    start = fields[9]
                 expected = clocks.get(step) if clocks else None
+                known = record is not TAG or kind in formats
                 if (not first <= step <= tick or step < at or not clock <= now <= elapsed
                         or (step == tick) != (now == elapsed) or (step == 0) != (now == 0)
                         or (step == at and now != clock) or (step != at and step and now == clock)
-                        or (order != orders[kind] if kind in orders else order > missing)
+                        or known and (order != orders[kind] if kind in orders else order > missing)
                         or (expected is not None and struct.pack("<f", now) != struct.pack("<I", expected))
                         or not all(map(math.isfinite, fields))):
                     raise ValueError("Invalid live effect")
-                if kind not in orders:
-                    missing -= order
-                orders[kind] = order + 1
+                if known:
+                    if kind not in orders:
+                        missing -= order
+                    orders[kind] = order + 1
                 clock, at = now, step
         last, version = tick, layout
         yield tick, data, window
 
 
-def archived_effect(version, tick, elapsed, row):
+def archived_effect(version, tick, elapsed, row, start=0, textures=None, sprite=0):
     prefix = tick, elapsed, int(row[4]) & 0xffffffffffffffff
     ordinal = int(row[3])
     if row[5] == "ARC":
@@ -71,15 +86,33 @@ def archived_effect(version, tick, elapsed, row):
         fields = (*map(float, row[6:10]), int(row[10]) & 0xffffffff, int(row[11]) & 0xffffffff, *map(float, row[12:]))
         if version == b"HLV3":
             return ARC.pack(*prefix, *fields, ordinal)
-    elif version == b"HLV4" and row[5] == "DEBRIS":
+    elif version in (b"HLV4", b"HLV5") and row[5] == "DEBRIS":
         kind, fields = 4, map(float, row[6:])
-    elif version == b"HLV4" and row[5] == "BURST":
+    elif version in (b"HLV4", b"HLV5") and row[5] == "BURST":
         kind = 5
         size = ("SMALL", "MEDIUM", "LARGE").index(row[10])
         fields = (*map(float, row[6:10]), size, int(row[11]), *map(float, row[12:17]),
                   -1 if row[17] == "null" else int(row[17]))
+    elif version == b"HLV5" and row[5:7] == ["MAGIC", "BATTLE"]:
+        s = parse_magic(row)
+        if not (s.layer == "BELOW_INDICATORS_LAYER" and int(row[2]) == 0 and not s.parent and not s.death
+                and not s.delayed and s.vx == s.vy == s.width == s.height == 0 and min(s.gx, s.gy) > 0
+                and 0 <= s.fade_in <= s.full < s.fade_out and s.cx == s.cy == -1 and s.alpha == 1
+                and (s.u, s.v, s.du, s.dv, s.src, s.dst) == (0, 0, 1, 1, 770, 1)):
+            return None
+        if s.texture not in textures:
+            return None
+        key = textures[s.texture]
+        if not key:
+            raise ValueError(f"Need one texture ID to verify {s.texture}")
+        kind, ordinal = 8, sprite
+        fields = (s.x, s.y, s.gx, s.gy, s.angle, s.spin, s.fade_in, s.full, s.fade_out,
+                  start, s.argb & 0xffffffff, key)
     else:
         return None
+    if version == b"HLV5":
+        payload = FIELDS[kind].pack(*fields)
+        return TAG.pack(*prefix, ordinal, kind, len(payload)) + payload
     return EFFECT.pack(*prefix, PAYLOAD[kind].pack(*fields), ordinal, kind)
 
 
@@ -96,6 +129,12 @@ def check(archive, stream, textures=None):
     assets = {}
     surfaces = {}
     version = data[:4]
+    if version == b"HLV5":
+        if textures is None:
+            # Missions in a series share their root atlas. view.hlv itself has no TXR1 prefix.
+            root = archive.parent
+            textures = (root.parent if root.name.startswith("battle-") else root) / "textures"
+        textures = CapturedAtlas(textures).resources
     sent = signals = 0
     elapsed = 0.
     history = deque(maxlen=8)
@@ -109,11 +148,14 @@ def check(archive, stream, textures=None):
                 tick = int(row[1])
                 if window:
                     history.append((tick, elapsed, signals, effect_count))
+                start, sprites = elapsed, 0
                 elapsed, rng = float(row[2]), int(row[3], 16)
                 ships, mounts, shots, beams = bytearray(), bytearray(), bytearray(), bytearray()
             elif tag == "EVENT" and window:
                 signals += 1
-                if effect := archived_effect(version, tick, elapsed, row):
+                if effect := archived_effect(version, tick, elapsed, row, start, textures, sprites):
+                    if row[5] == "MAGIC":
+                        sprites += 1
                     effect_count += 1
                     effects.append(effect)
             elif tag in ("ASSET", "SURFACE"):

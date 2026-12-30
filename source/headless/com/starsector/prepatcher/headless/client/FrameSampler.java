@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
@@ -37,29 +38,38 @@ public final class FrameSampler implements AutoCloseable {
   }
 
   /** Also publish view.hlv with optional texture bindings and EMP events. */
-  public static FrameSampler live(Path directory, int intervalMs, boolean bindings, boolean effects, Materials materials) {
-    return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), bindings),
-        effects, materials == null ? null : view -> materials.publish());
+  public static FrameSampler live(Path directory, int intervalMs, boolean bindings, boolean effects,
+      Materials materials) {
+    return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), bindings), effects,
+        materials == null ? null : view -> materials.publish());
+  }
+
+  /** HLV5 adds selected MagicRender effects to the live stream with explicit materials. */
+  public static FrameSampler liveMagic(Path directory, int intervalMs, Materials materials, Set<String> resources) {
+    java.util.Objects.requireNonNull(materials);
+    if (resources.isEmpty()) throw new IllegalArgumentException("Expected a sprite texture selection");
+    return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), true, resources),
+        true, view -> materials.publish());
   }
 
   /** Only request materials for the scene the reader actually publishes. */
   public static FrameSampler live(Path directory, int intervalMs, boolean effects, VisibleMaterials materials) {
-    return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), true),
-        effects, materials);
+    return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), true), effects,
+        materials);
   }
 
-  private FrameSampler(Path directory, int intervalMs, ViewPublisher live, boolean effects, VisibleMaterials materials) {
+  private FrameSampler(Path directory, int intervalMs, ViewPublisher live, boolean effects,
+      VisibleMaterials materials) {
     if (intervalMs < 1) throw new IllegalArgumentException("Positive sample interval required");
     index = directory.resolve("frames.tsv");
     partial = directory.resolve("frames.tsv.part");
-    worker = Thread.ofPlatform().name("Independent frame reader").inheritInheritableThreadLocals(false)
-        .start(() -> {
-          try {
-            sample(TimeUnit.MILLISECONDS.toNanos(intervalMs), live, effects, materials);
-          } catch (Throwable problem) {
-            failure = problem;
-          }
-        });
+    worker = Thread.ofPlatform().name("Independent frame reader").inheritInheritableThreadLocals(false).start(() -> {
+      try {
+        sample(TimeUnit.MILLISECONDS.toNanos(intervalMs), live, effects, materials);
+      } catch (Throwable problem) {
+        failure = problem;
+      }
+    });
   }
 
   /** Publish each commit on the creating thread, starting at tick zero. */
@@ -77,7 +87,8 @@ public final class FrameSampler implements AutoCloseable {
     complete = true;
   }
 
-  private void sample(long interval, ViewPublisher live, boolean effects, VisibleMaterials materials) throws IOException {
+  private void sample(long interval, ViewPublisher live, boolean effects, VisibleMaterials materials)
+      throws IOException {
     try (var out = Files.newBufferedWriter(partial)) {
       long received = 0, signals = 0, missed = 0, lost = 0, samples = 0;
       out.write("first\tlast\tlostTicks\tlostSignals\tsignals\tpreviousElapsed\telapsed\trng\n");

@@ -71,7 +71,12 @@ public sealed interface CombatEvent {
     }
 
     record Image(String texture, float width, float height, float cx, float cy, float angle, int argb, float alpha,
-        int src, int dst, float u, float v, float du, float dv) {
+        int src, int dst, float u, float v, float du, float dv, int id) {
+      public Image(String texture, float width, float height, float cx, float cy, float angle, int argb, float alpha,
+          int src, int dst, float u, float v, float du, float dv) {
+        this(texture, width, height, cx, cy, angle, argb, alpha, src, dst, u, v, du, dv, 0);
+      }
+
       public Image {
         Objects.requireNonNull(texture);
       }

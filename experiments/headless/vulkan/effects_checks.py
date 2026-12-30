@@ -1,4 +1,4 @@
-"""Offline Vulkan checks for the optional HLV3/4 effect windows."""
+"""Offline Vulkan checks for the optional HLV3–5 effect windows."""
 import argparse
 import os
 from pathlib import Path
@@ -9,7 +9,8 @@ import subprocess
 import tempfile
 
 from follow_checks import commit
-from live import ARC, EFFECT, PAYLOAD, HEADER, WINDOW, unpack
+from capture import CapturedAtlas
+from live import ARC, EFFECT, PAYLOAD, TAG, FIELDS, HEADER, WINDOW, atlas_header, unpack
 from views_checks import CAMERA, encode, require, run, word
 
 
@@ -108,6 +109,42 @@ def debris(renderer):
     print("PASS HLV4 debris, bursts, overlap, expiry, loss, pixels, limits and malformed data")
 
 
+
+def sprites(renderer):
+    def event(kind, data, order=0):
+        return TAG.pack(2, .08, 100, order, kind, len(data)) + data
+
+    def growing(start=.04, key=1, order=0):
+        return event(8, FIELDS[8].pack(0, 0, 800, 800, 5, 90, .02, .1, .5, start, 0xffffffff, key), order)
+
+    def packet(*events, first=2):
+        return view(2, first, 0, events, bound=True, version=b"HLV5")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "index.tsv").write_text("1\t4\t4\ta\n2\t3\t3\tb\n3\t1\t1\tc\n")
+        for key, n in enumerate((4, 3, 1), 1):
+            (root / f"{key}.txr").write_bytes(struct.pack("<4sIII", b"TXR1", key, n, n) + b"\xff"*4*n*n)
+        table = atlas_header(CapturedAtlas(root))
+
+    def pixels(data):
+        return run(renderer, table + data, textured=True, readback=True)
+
+    image = pixels(packet(growing()))[0]
+    blank = pixels(packet())[0]
+    require(image != blank, "Missing HLV5 sprite")
+    for key in (2, 3, 4):
+        require(pixels(packet(growing(key=key)))[0] == blank, "Unsupported or unknown sprite drawn")
+    extra = event(65535, b"abc")
+    after, log = pixels(packet(extra, growing()))
+    require(image == after and "sprites=1 " in log and "otherSignals=1" in log, log)
+    bad_start = packet(growing(), growing(.03, order=1), first=1)
+    for bad in (bad_start, packet(growing(0)), packet(growing(.06)), word(packet(growing()), 100, 8 | (47 << 16)),
+                word(packet(extra), 100, 100 | (4 << 16)), word(packet(growing()), 40, 0)):
+        require(not run(renderer, bad, fail=True)[0], "Malformed HLV5 produced a frame")
+    print("PASS HLV5 sprite pixels, unsupported rectangles, unaligned extensions, clocks and lengths")
+
+
 def check(renderer):
     records = [view(0, 0, 0, [arc(0)]), view(3, 2, 2, [arc(2), arc(2, 1)]),
                view(4, 4, 4, []), view(7, 5, 4, [])]
@@ -170,3 +207,4 @@ if __name__ == "__main__":
     renderer = cli.parse_args().renderer
     check(renderer)
     debris(renderer)
+    sprites(renderer)

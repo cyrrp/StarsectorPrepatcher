@@ -35,16 +35,18 @@ public final class MagicEvents {
 
   private static Image image(SpriteAPI sprite) {
     String texture = "";
+    int id = 0;
     String type = sprite.getClass().getName();
     if (type.equals("com.fs.starfarer.settings.new")) {
       // The RC10 wrapper and Sprite both expose plain field readers. Do not bind a texture,
-      // request a GL name, inspect pixels, or use an absolute path in a scene.
+      // inspect pixels or use an absolute path. Only read an existing ID on the exact RC10 class.
       try {
         if (unwrap == null) unwrap = sprite.getClass().getMethod("getSprite");
         var actual = (com.fs.graphics.Sprite) unwrap.invoke(sprite);
         if (actual == null) return null;
         var backing = actual.getTexture();
         if (backing != null && backing.getResourceName() != null) {
+          if (backing.getClass() == com.fs.graphics.Texture.class) id = backing.getTextureID();
           var path = backing.getResourceName().replace('\\', '/');
           if (!path.startsWith("/") && !path.contains(":") && !path.contains("../")) texture = path;
         }
@@ -58,7 +60,7 @@ public final class MagicEvents {
     return new Image(texture, sprite.getWidth(), sprite.getHeight(), sprite.getCenterX(), sprite.getCenterY(),
         sprite.getAngle(), argb(sprite.getColor()), sprite.getAlphaMult(), lazy ? -1 : sprite.getBlendSrc(),
         lazy ? -1 : sprite.getBlendDest(), sprite.getTexX(), sprite.getTexY(), sprite.getTexWidth(),
-        sprite.getTexHeight());
+        sprite.getTexHeight(), id);
   }
 
   // The following entry points consume the original constructor arguments, including short

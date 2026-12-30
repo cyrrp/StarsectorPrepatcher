@@ -252,8 +252,11 @@ def sampled(records, path, log, options=None):
         with path.with_name("view.hlv").open("rb") as live:
             (tick, record, window), = committed(live, clocks)
             bound = bool(options.get("captureTextures"))
-            formats = (b"HLV3", b"HLV4") if options.get("liveEffects") else (b"HLV2" if bound else b"HLV1",)
-            require(record[:4] in formats, "Wrong live format")
+            if options.get("liveMagic"):
+                require(bound and options.get("liveEffects") and record[:4] == b"HLV5", "Wrong MagicRender format")
+            else:
+                formats = (b"HLV3", b"HLV4") if options.get("liveEffects") else (b"HLV2" if bound else b"HLV1",)
+                require(record[:4] in formats, "Wrong live format")
             require(tick == last and struct.unpack_from("<IQ", record, 12) == (bits(now), int(row[7], 16)),
                     "Live snapshot does not match final sample")
             if window:

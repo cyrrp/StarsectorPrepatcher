@@ -16,8 +16,28 @@ WINDOW = struct.Struct("<IifI3Q")
 ARC = struct.Struct("<ifQ4f2I5fI")
 EFFECT = struct.Struct("<ifQ48sII")
 PAYLOAD = {4: struct.Struct("<7f20x"), 5: struct.Struct("<4fIi5fi"), 9: struct.Struct("<4f2I5f4x")}
-EXTENDED = {b"HLV3": ARC, b"HLV4": EFFECT}
+TAG = struct.Struct("<ifQIHH")
+FIELDS = {4: struct.Struct("<7f"), 5: PAYLOAD[5], 8: struct.Struct("<10f2I"), 9: struct.Struct("<4f2I5f")}
+EXTENDED = {b"HLV3": ARC, b"HLV4": EFFECT, b"HLV5": TAG}
 MAX_BYTES = HEADER.size + CAPACITY * 80 + WINDOW.size + 256 * EFFECT.size
+
+
+def tagged(data, count):
+    """HLV5 has the HLV4 scene, followed by length-delimited events."""
+    _, _, _, _, _, ships, mounts, shots, beams = HEADER.unpack_from(data)
+    offset = HEADER.size + WINDOW.size + 80*ships + 16*mounts + 32*(shots + beams)
+    view = memoryview(data)
+    for _ in range(count):
+        if offset + TAG.size > len(data):
+            raise ValueError("Truncated effect header")
+        tick, now, seed, order, kind, size = TAG.unpack_from(data, offset)
+        offset += TAG.size
+        if not kind or offset + size > len(data) or (kind in FIELDS and size != FIELDS[kind].size):
+            raise ValueError("Invalid effect type or length")
+        yield tick, now, seed, view[offset:offset+size], order, kind
+        offset += size
+    if offset != len(data):
+        raise ValueError("Trailing effect bytes")
 
 
 def unpack(data, *, with_window=False):
@@ -34,8 +54,15 @@ def unpack(data, *, with_window=False):
                 or (first <= 1) != (previous == 0) or (tick == 0) != (elapsed == previous)
                 or total > through - before or count != min(total, 256)):
             raise ValueError("Invalid live window")
-        extra = WINDOW.size + EXTENDED[magic].size * count
         stride = 80 if bound else 60
+        if magic == b"HLV5":
+            extra = size - HEADER.size - stride * ships - 16 * mounts - 32 * (shots + beams)
+            if bound != 1 or not TAG.size*count <= extra - WINDOW.size <= 256*EFFECT.size:
+                raise ValueError("Invalid live extension size")
+            for _ in tagged(data, count):
+                pass
+        else:
+            extra = WINDOW.size + EXTENDED[magic].size * count
     else:
         stride = {b"HLV1": 60, b"HLV2": 80}.get(magic)
     if (not stride or size != len(data) or tick < 0 or not math.isfinite(elapsed) or elapsed < 0
