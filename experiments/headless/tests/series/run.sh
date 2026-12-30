@@ -28,9 +28,8 @@ cp+=":$mods/BoxUtil/jars/BoxUtilMod.jar:$mods/BoxUtil/jars/backends/BoxUtilImpl.
 cp+=":$mods/JP_RC/jars/JunkPirates.jar:$mods/FDS/jars/FDS.jar"
 cp+=":$mods/Erexeus Tech Complex/jars/ETCMOD.jar"
 cp+=":$mods/Yuki's Tactical Display-1.1.3/jars/yukistacticaldisplay.jar"
-for jar in "$mods"/{United\ Aurora\ Federation*,Nightcross\ Armory*}/jars/{UAF,nightcross}.jar; do
-    if [[ -f "$jar" ]]; then cp+=":$jar"; fi
-done
+cp+=":$(python3 -B "$tests/../mod_jar.py" "$game" uaf UAF.jar)"
+cp+=":$(python3 -B "$tests/../mod_jar.py" "$game" Nightcross nightcross.jar)"
 for jar in "$mods"/*/jars/jkf.jar; do cp+=":$jar"; done
 cp+=":$mods/MagicLib/jars/MagicLib.jar:$mods/LazyLib/jars/LazyLib.jar:$mods/LazyLib/jars/internal/Kotlin-Runtime.jar"
 "${java[@]}" -javaagent:test.jar -cp "test.jar:$cp" "$main" unchanged
