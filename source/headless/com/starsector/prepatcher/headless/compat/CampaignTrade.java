@@ -9,7 +9,7 @@ import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 import java.util.List;
 
-/** One implicit exchange stream per commodity. Preserve the AoTD 2.0.2-spp2 matching algorithm. */
+/** One implicit exchange stream per commodity. Preserve the Scheduler Fork matching algorithm. */
 public class CampaignTrade implements ClassFileTransformer {
   protected static final String TRADE = "data/kaysaar/aotd/tot/scripts/trade/";
   public static final String TARGET = TRADE + "tasks/AoTDExternalTradeSolver";

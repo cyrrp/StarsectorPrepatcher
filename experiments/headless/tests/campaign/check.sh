@@ -40,7 +40,9 @@ cp+=":$game/mods/AoTD - Dreams of Past-3.1.0/jars/Cryos.jar"
 cp+=":$game/mods/Knights of Ludd/jars/KnightsOfSelkie.jar:$game/mods/MagicLib/jars/MagicLib.jar"
 cp+=":$game/mods/Lost.Sector1.0.b/jars/Lost.Sector.jar"
 cp+=":$game/mods/Starlords_Temp-master/jars/StarLords.jar"
-cp+=":$game/mods/zz AoTD - Theory of Toolbox - Scheduler Fork-2.0.2-spp2/jars/AoTDToolboxTheory.jar"
+aotd=("$game"/mods/*/jars/AoTDToolboxTheory.jar)
+[[ ${#aotd[@]} == 1 && -f ${aotd[0]} ]] || { echo "Expected one AoTDToolboxTheory.jar" >&2; exit 1; }
+cp+=":${aotd[0]}"
 cp+=":$game/mods/JaydeeProficiencies-2.1.0/jars/JaydeeProficiencies.jar"
 cp+=":$game/mods/Alkemia Armoury-1.0.1/jars/alkemia-armoury.jar"
 cp+=":$game/mods/zz Tahlan Additions/jars/tahlanadditions.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar"

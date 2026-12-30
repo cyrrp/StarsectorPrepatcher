@@ -12,7 +12,7 @@ import java.security.ProtectionDomain;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Disposable campaign experiment for the AoTD 2.0.2-spp2 reach stepper. */
+/** Disposable campaign experiment for the AoTD Scheduler Fork reach stepper. */
 public final class CampaignBudget implements ClassFileTransformer {
   static final String TARGET = "data/kaysaar/aotd/tot/scripts/economy/AoTDEconomyReachStepper";
   private static final String TASK = "com/fs/starfarer/campaign/econ/contract/iter/MultiFrameTask";
