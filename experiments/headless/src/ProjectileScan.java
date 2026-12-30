@@ -17,29 +17,43 @@ import java.security.MessageDigest;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
 /** Reject a projectile loop only when every iteration would take its pure no-match branch. */
 public final class ProjectileScan implements ClassFileTransformer {
-  // All five advance(F,List)V methods have work outside the scan. The audited bytes
+  // These advance(F,List)V methods have work outside the scan. The audited bytes
   // also include yrxp's four private resolvers, which return on any other ID.
   // In particular its IntervalUtil.advance is dominated by the railgun ID check.
   // Never generalize this to loops that tick timers even for unrelated shots.
   private record Loop(int bit, String digest) {
   }
-  private static final int FM = 1, GL = 2, ICE = 4, YRXP = 8, PLSP = 16;
-  private static final Map<String, Loop> LOOPS = Map.of("data/utils/FM_ProjectEffect",
-      new Loop(FM, "2318d14665e6bf9356c4c7c7ac929d31b7ac163b429868818583d874188d2fca"),
-      "data/scripts/plugin/GL_WeaponPlugin",
-      new Loop(GL, "694e824d5db5d33eddcf6eec3b3721bf4f7e4400902256695afb28b6328f56df"),
-      "data/scripts/plugins/SUN_ICE_ProjectilePlugin",
-      new Loop(ICE, "b126b05db1214ef45bfd0e0f81a63dd3b9882bdfc61ef94b935b2ab041628212"),
-      "data/scripts/everyframe/yrxp_SplitterWeaponPlugin",
-      new Loop(YRXP, "c01e2de096dbe4ab8dd894e2070a12179add73800fad163fb27e01cc9f5167eb"),
-      "data/scripts/plugin/PLSP_WeaponPlugin",
-      new Loop(PLSP, "5d5fbdbf64767904e8a8273a6b00f2029ad54803eb667befef58b35c28a4a0d9"));
+  private static final int MAPPED = 0, FM = 1, GL = 2, ICE = 4, YRXP = 8, PLSP = 16, CHAFF = 32;
+  private static final Map<String, Loop> LOOPS = Map.ofEntries(
+      Map.entry("data/utils/FM_ProjectEffect",
+          new Loop(FM, "2318d14665e6bf9356c4c7c7ac929d31b7ac163b429868818583d874188d2fca")),
+      Map.entry("data/scripts/plugin/GL_WeaponPlugin",
+          new Loop(GL, "694e824d5db5d33eddcf6eec3b3721bf4f7e4400902256695afb28b6328f56df")),
+      Map.entry("data/scripts/plugins/SUN_ICE_ProjectilePlugin",
+          new Loop(ICE, "b126b05db1214ef45bfd0e0f81a63dd3b9882bdfc61ef94b935b2ab041628212")),
+      Map.entry("data/scripts/everyframe/yrxp_SplitterWeaponPlugin",
+          new Loop(YRXP, "c01e2de096dbe4ab8dd894e2070a12179add73800fad163fb27e01cc9f5167eb")),
+      Map.entry("data/scripts/plugin/PLSP_WeaponPlugin",
+          new Loop(PLSP, "5d5fbdbf64767904e8a8273a6b00f2029ad54803eb667befef58b35c28a4a0d9")),
+      Map.entry("data/scripts/plugins/KadurProjHandlerPlugin",
+          new Loop(MAPPED, "9934fb02eba30f74ff6b776e392293e0c2560fff575a15dc64bcb502895ffb7d")),
+      Map.entry("data/scripts/plugins/VayraProjHandlerPlugin",
+          new Loop(MAPPED, "2603e68dd65c906a09bdafc8b1f8e1ea6bb01566b585aedce2eb829c9b72f88b")),
+      Map.entry("data/scripts/everyframe/bbplus_BurstQuakePlugin",
+          new Loop(MAPPED, "e6b2a8757909a232b29a072fdd37ac149b2161adba2d45396f64e1b99fc9790d")),
+      Map.entry("data/scripts/RavonCombatHandler",
+          new Loop(MAPPED, "4f6457169458712c9f2a1e40ec9125036471b20329773f7751a195634b26eff5")),
+      Map.entry("data/scripts/tania_CombatPlugin",
+          new Loop(MAPPED, "5af6482c2ecce62d46b83297d7e1f5c9c53cb16806186127872945c7626ddc59")),
+      Map.entry("data/scripts/plugins/VayraElectroChaffAndJunkjetPlugin",
+          new Loop(CHAFF, "ea61619c053eb541b820f3df7c58bf4ce518d3e2a2574a9735f0c69ef6a4b0e0")));
   private static final ClassDesc HERE = ClassDesc.of("ProjectileScan");
   private static final String ENGINE = "com/fs/starfarer/api/combat/CombatEngineAPI";
   private static volatile ProjectileScan current;
@@ -68,7 +82,7 @@ public final class ProjectileScan implements ClassFileTransformer {
 
   private final Thread owner = Thread.currentThread();
   private final ArrayList<Object> snapshot = new ArrayList<>();
-  private final Map<String, Integer> masks = new HashMap<>();
+  private final HashSet<String> ids = new HashSet<>();
   private final ArrayList<Missile> missiles = new ArrayList<>();
   private int matches;
   private int rejectedIndex = -1;
@@ -86,6 +100,7 @@ public final class ProjectileScan implements ClassFileTransformer {
     if (id.startsWith("sun_ice_")) return ICE;
     if (id.startsWith("yrxp_")) return YRXP;
     if (id.startsWith("PLSP_")) return PLSP;
+    if (id.equals("vayra_electrochaff") || id.equals("vayra_junkjet_missile")) return CHAFF;
     return 0;
   }
 
@@ -93,6 +108,7 @@ public final class ProjectileScan implements ClassFileTransformer {
   // specs with constructor-only IDs. Missile IDs come from mutable hulls.
   private int scan(List<?> rows) {
     scans++;
+    ids.clear();
     missiles.clear();
     rejectedIndex = -1;
     rejected = null;
@@ -107,9 +123,10 @@ public final class ProjectileScan implements ClassFileTransformer {
         snapshot.add(value);
         continue;
       }
-      // Exact DamagingExplosion.getProjectileSpecId always returns null. All
-      // five plugins then continue, after at most pure source and location reads.
+      // Exact DamagingExplosion.getProjectileSpecId always returns null. A mutable
+      // PROJ_IDS map can contain that key, unlike the fixed prefix checks.
       if (value.getClass() == DamagingExplosion.class) {
+        ids.add(null);
         snapshot.add(value);
         continue;
       }
@@ -120,9 +137,8 @@ public final class ProjectileScan implements ClassFileTransformer {
       if (spec != previous) {
         previous = (D) spec;
         String id = previous.getId();
-        Integer bit = masks.get(id);
-        if (bit == null) masks.put(id, bit = mask(id));
-        result |= bit;
+        if (id == null) return unsupported(i, value);
+        if (ids.add(id)) result |= mask(id);
       }
       snapshot.add(value);
     }
@@ -131,13 +147,15 @@ public final class ProjectileScan implements ClassFileTransformer {
 
   // Missile IDs come from mutable hulls. Read these again at every loop, even if
   // all list entries are identical. Never dispatch into a mod's getters.
-  private boolean noMissileMatch(int bit) {
+  private boolean noMissileMatch(int bit, Map<?, ?> wanted) {
     for (int i = 0; i < missiles.size(); i++) {
       missileReads++;
       var spec = missiles.get(i).getSpec();
       if (spec == null || spec.getClass() != h.class) return false;
       var hull = spec.getHullSpec();
-      if (hull == null || hull.getClass() != O00o.class || (mask(hull.getHullId()) & bit) != 0) return false;
+      if (hull == null || hull.getClass() != O00o.class) return false;
+      String id = hull.getHullId();
+      if (wanted != null ? wanted.containsKey(id) : (mask(id) & bit) != 0) return false;
     }
     return true;
   }
@@ -152,12 +170,22 @@ public final class ProjectileScan implements ClassFileTransformer {
   }
 
   public static List<?> filtered(Object engine, List<?> rows, int bit) {
+    return filter(engine, rows, bit, null);
+  }
+
+  // The five handlers expose mutable PROJ_IDS. Query each live map, including null keys.
+  public static List<?> filtered(Object engine, List<?> rows, Map<?, ?> wanted) {
+    if (wanted == null || wanted.getClass() != HashMap.class) return rows;
+    return filter(engine, rows, MAPPED, wanted);
+  }
+
+  private static List<?> filter(Object engine, List<?> rows, int bit, Map<?, ?> wanted) {
     var active = current;
     if (active == null || active.owner != Thread.currentThread() || rows == null || rows.getClass() != ArrayList.class
         || rows.size() < 8 || bit != FM && (engine == null || engine.getClass() != CombatEngine.class))
       return rows;
     active.calls++;
-    // A single unknown object forces all five original loops to run. Avoid
+    // A single unknown object forces all original loops to run. Avoid
     // repeating the supported prefix in each one while the object stays put.
     int index = active.rejectedIndex;
     if (index >= 0 && index < rows.size() && rows.get(index) == active.rejected) {
@@ -167,7 +195,9 @@ public final class ProjectileScan implements ClassFileTransformer {
     // Test the whole sequence, including set() and remove+add between plugins.
     // Our snapshot is the left operand, so no mod's equals is ever invoked.
     if (!active.snapshot.equals(rows)) active.matches = active.scan(rows);
-    if ((active.matches & bit) != 0 || !active.noMissileMatch(bit)) return rows;
+    if (active.matches == -1 || (active.matches & bit) != 0) return rows;
+    if (wanted != null) for (String id : active.ids) if (wanted.containsKey(id)) return rows;
+    if (!active.noMissileMatch(bit, wanted)) return rows;
     active.skipped++;
     active.rowsSkipped += rows.size();
     return List.of();
@@ -186,7 +216,8 @@ public final class ProjectileScan implements ClassFileTransformer {
       }
       var cf = ScriptHierarchy.reader(loader);
       int[] sites = {0};
-      var desc = MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/util/List;I)Ljava/util/List;");
+      var arg = loop.bit == MAPPED ? "Ljava/util/Map;" : "I";
+      var desc = MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/util/List;" + arg + ")Ljava/util/List;");
       var out = cf.transformClass(cf.parse(input),
           ClassTransform.transformingMethodBodies(
               m -> m.methodName().equalsString("advance") && m.methodType().equalsString("(FLjava/util/List;)V"),
@@ -197,9 +228,14 @@ public final class ProjectileScan implements ClassFileTransformer {
                     // FM exposes ProjectsThisFrame. Leave the live list in that static field.
                     b.aconst_null().swap().loadConstant(loop.bit).invokestatic(HERE, "filtered", desc);
                     sites[0]++;
-                  } else if (loop.bit != FM && i.owner().asInternalName().equals(ENGINE)
+                  } else if (loop.bit != FM && sites[0] == 0 && i.owner().asInternalName().equals(ENGINE)
                       && i.name().equalsString("getProjectiles") && i.type().equalsString("()Ljava/util/List;")) {
-                        b.dup().with(i).loadConstant(loop.bit).invokestatic(HERE, "filtered", desc);
+                        // Only the first call. The nested Tania loop ticks a timer for every row.
+                        b.dup().with(i);
+                        if (loop.bit == MAPPED)
+                          b.getstatic(ClassDesc.ofInternalName(name), "PROJ_IDS", ClassDesc.of("java.util.Map"));
+                        else b.loadConstant(loop.bit);
+                        b.invokestatic(HERE, "filtered", desc);
                         sites[0]++;
                         return;
                       }

@@ -96,7 +96,7 @@ def arguments():
     parser.add_argument("--ray-cells", choices=("off", "verify", "fast"), default="off",
                         help="reuse ordered beam collision candidates until the grid changes")
     parser.add_argument("--identity-removal", action="store_true", help="scan for stock entities by identity in ObjectRepository.remove")
-    parser.add_argument("--projectile-scan", action="store_true", help="skip five mod loops when no projectile ID matches")
+    parser.add_argument("--projectile-scan", action="store_true", help="skip proven no-match projectile loops in eleven handlers")
     parser.add_argument("--relation-keys", action="store_true", help="reuse faction lookup strings in campaign runs")
     parser.add_argument("--codex-links", nargs="?", const="index", choices=("engine", "index"), default="off",
                         help="measure native Codex linking or index blueprint tags for the campaign pack")

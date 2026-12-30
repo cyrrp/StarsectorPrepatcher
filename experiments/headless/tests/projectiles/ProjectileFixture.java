@@ -11,6 +11,14 @@ public final class ProjectileFixture implements ClassFileTransformer {
   static final boolean APPLY = Boolean.getBoolean("apply");
   static int hooks;
 
+  // All six handlers read the source only after a match. Stop before spawning effects.
+  static final RuntimeException MATCH = new RuntimeException();
+  static boolean probing;
+
+  public static void onSource() {
+    if (probing) throw MATCH;
+  }
+
   private static ClassModel model(String name) throws Exception {
     try (var stream = ProjectileFixture.class.getResourceAsStream("/" + name + ".class")) {
       return ClassFile.of().parse(stream.readAllBytes());
@@ -92,6 +100,16 @@ public final class ProjectileFixture implements ClassFileTransformer {
               code.aload(0).aload(1).putfield(model.thisClass().asSymbol(), "spec", spec.parameterType(0));
             code.return_();
           })));
+    }
+    if (name.equals("com/fs/starfarer/combat/entities/Missile")) {
+      var cf = ClassFile.of();
+      input = cf.transformClass(cf.parse(input),
+          ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString("getSource")
+              && m.methodType().equalsString("()Lcom/fs/starfarer/api/combat/ShipAPI;"), (b, e) -> {
+                if (e instanceof Instruction i && i.opcode() == Opcode.ARETURN)
+                  b.invokestatic(ClassDesc.of("ProjectileFixture"), "onSource", MethodTypeDesc.ofDescriptor("()V"));
+                b.with(e);
+              }));
     }
     return com.starsector.prepatcher.agent.RepairFixture.apply(name, input);
   }

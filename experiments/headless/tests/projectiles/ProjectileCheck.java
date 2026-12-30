@@ -36,6 +36,7 @@ public final class ProjectileCheck {
     ProjectileFixture.rejectTimerAdvance();
     var engine = CombatEngine.class.getConstructor(D.class).newInstance((Object) null);
     Global.setCombatEngine(engine);
+    field(engine, "OÓ0000").set(engine, new MutableStat(1f));
     var repo = new ObjectRepository();
     field(engine, "ÖÓ0000").set(engine, repo);
     field(engine, "ôo0000").set(engine, new HashMap<>());
@@ -64,12 +65,15 @@ public final class ProjectileCheck {
     var plugins = new ArrayList<EveryFrameCombatPlugin>();
     for (String name : List.of("data.utils.FM_ProjectEffect", "data.scripts.plugin.GL_WeaponPlugin",
         "data.scripts.plugins.SUN_ICE_ProjectilePlugin", "data.scripts.everyframe.yrxp_SplitterWeaponPlugin",
-        "data.scripts.plugin.PLSP_WeaponPlugin")) {
+        "data.scripts.plugin.PLSP_WeaponPlugin", "data.scripts.plugins.KadurProjHandlerPlugin",
+        "data.scripts.plugins.VayraProjHandlerPlugin", "data.scripts.everyframe.bbplus_BurstQuakePlugin",
+        "data.scripts.RavonCombatHandler", "data.scripts.tania_CombatPlugin",
+        "data.scripts.plugins.VayraElectroChaffAndJunkjetPlugin")) {
       var plugin = (EveryFrameCombatPlugin) Class.forName(name).getConstructor().newInstance();
       plugin.init(engine);
       plugins.add(plugin);
     }
-    require(ProjectileFixture.hooks == (ProjectileFixture.APPLY ? 5 : 0));
+    require(ProjectileFixture.hooks == (ProjectileFixture.APPLY ? plugins.size() : 0));
     require(IdentityRemoval.installed);
     require(ProjectileScan.filtered(engine, live, 2) == live);
     SimulationRandom.start(42L);
@@ -78,6 +82,24 @@ public final class ProjectileCheck {
     for (var plugin : plugins) plugin.advance(.001f, List.of());
     require(plugins.getFirst().getClass().getField("ProjectsThisFrame").get(null) == live);
     if (ProjectileFixture.APPLY) checkGuards(engine, live);
+
+    var handlers = plugins.subList(5, plugins.size());
+    ProjectileFixture.probing = true;
+    int next = 0;
+    for (String id : List.of("vayra_slowlrm", "vayra_biorifle_goo", "bbplus_thermal_large_shot", "Repulser7s_shot",
+        "tania_porcupine_bomb", "vayra_electrochaff")) {
+      var handler = handlers.get(next++);
+      handler.advance(0f, List.of());
+      hull.setHullId(id);
+      try {
+        handler.advance(0f, List.of());
+        throw new AssertionError("Skipped " + id);
+      } catch (RuntimeException match) {
+        if (match != ProjectileFixture.MATCH) throw match;
+      }
+      hull.setHullId("foiler_type_1_lrm");
+    }
+    ProjectileFixture.probing = false;
 
     var yrxp = plugins.get(3);
     var timer = (IntervalUtil) field(yrxp, "RAILGUN_FX_TIMER").get(null);
@@ -145,7 +167,20 @@ public final class ProjectileCheck {
       live.set(27, standard);
       index++;
     }
+    var wanted = new HashMap<String, Object>();
+    wanted.put("other", null);
+    require(ProjectileScan.filtered(engine, live, wanted).isEmpty());
+    wanted.put(null, null); // DamagingExplosion
+    require(ProjectileScan.filtered(engine, live, wanted) == live);
+    wanted.remove(null);
+    wanted.put("vulcan_shot", null); // map changed, identical list
+    require(ProjectileScan.filtered(engine, live, wanted) == live);
+    wanted.remove("vulcan_shot");
+    require(ProjectileScan.filtered(engine, live, wanted).isEmpty());
+    live.set(27, shot("other"));
+    require(ProjectileScan.filtered(engine, live, wanted) == live);
     live.set(27, null);
+    require(ProjectileScan.filtered(engine, live, wanted) == live);
     require(ProjectileScan.filtered(engine, live, 8) == live);
     var spec = new D("other") {
       @Override

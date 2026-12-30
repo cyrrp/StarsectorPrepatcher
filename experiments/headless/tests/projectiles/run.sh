@@ -13,6 +13,9 @@ cp+=":${fm[0]}:$mods/Gudalanmu/jars/Gudalanmu.jar:$mods/StarsectorICE-EN-master/
 cp+=":$mods/YRXP/jars/yrxp.jar:$mods/StarsectorPolaris-master/jars/Polaris_Prime.jar"
 cp+=":$mods/LazyLib/jars/LazyLib.jar:$mods/Particle Engine/jars/ParticleEngine.jar"
 cp+=":$mods/zz GraphicsLib-1.12.4/jars/Graphics.jar:$mods/MagicLib/jars/MagicLib.jar"
+cp+=":$mods/VayraMerged/jars/VayraMerged.jar:$mods/Sephira Conclave-2.0d/jars/SConclave.jar"
+cp+=":$mods/Rumours of Neoteric Designs - 0.5.1.1/jars/neoteric.jar:$mods/Navarchy of Tania - 1.4.0/jars/tania.jar"
+cp+=":$mods/JP_RC/jars/JunkPirates.jar"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
