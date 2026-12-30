@@ -16,8 +16,8 @@ def require(ok, message):
 def test_stream(renderer, reference, atlas, mini, core, frames):
     # Tick order, camera order and sampling frequency are independent. Repeat older ticks
     # after newer ones to detect accidental accumulation, stale buffer tails or mutated input.
-    marks = {t: s for t, s in snapshots(mini) if t in (0, 60, 120, 121)}
-    require(batch(marks[0], True) != batch(marks[0]) and batch(marks[121], True) == batch(marks[121]),
+    marks = {t: s for t, s in snapshots(mini) if t in (0, 60, 121, 122)}
+    require(batch(marks[0], True) != batch(marks[0]) and batch(marks[122], True) == batch(marks[122]),
             "Expected Vayra hit and drop")
     scenes = {t: s for t, s in snapshots(core) if t in (0, 180, 238)}
     require(238 in scenes, "Expected combat trace through tick 238")
@@ -26,7 +26,7 @@ def test_stream(renderer, reference, atlas, mini, core, frames):
             [["SHIP", "1", "0", "test", 0, 0, 0, 0, 132, 0, 0, "0", "0", 0, 0, 1]], {}, [])
     samples = [(scenes[0], False, (0, 0, 1280)), (scenes[238], False, (12, -32, 800)),
                (marks[0], True, (0, 1200, 250)), (marks[0], False, (0, 1200, 250)),
-               (marks[121], True, (0, 1200, 250)), (tile, False, (-40, 30, 400)),
+               (marks[122], True, (0, 1200, 250)), (tile, False, (-40, 30, 400)),
                (empty, False, (0, 0, 640)), (scenes[0], False, (160, -80, 1280))]
     expected = []
     for snapshot, legacy, camera in samples:

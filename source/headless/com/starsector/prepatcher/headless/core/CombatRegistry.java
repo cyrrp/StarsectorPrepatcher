@@ -36,6 +36,7 @@ public class CombatRegistry implements AutoCloseable {
   }
 
   protected void onRegistered(ShipAPI ship) {}
+  protected void beforeStep(CombatEngineAPI engine) throws ReflectiveOperationException {}
   protected void afterAdvance(CombatEngineAPI engine) throws ReflectiveOperationException {}
   protected void onClose() {}
 

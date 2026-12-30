@@ -376,7 +376,7 @@ def validate(folder):
 def validate_battle(run, folder, opt, log):
     steps = opt["steps"]
     if opt["scenario"] == "splinter" and run["profile"] == "mini":
-        require("[Probe] first HE damage at step=121\n" in log and "IMPACT end calls=1 " in log, "Vayra detonation")
+        require("[Probe] first HE damage at step=122\n" in log and "IMPACT end calls=1 " in log, "Vayra detonation")
     if opt["scenario"] == "mixed":
         require("[Live] PASS 18 damage inputs and callbacks, 9 matched thrust pairs, 117 events" in log, "Mixed effects")
     if opt["scenario"] == "damage":

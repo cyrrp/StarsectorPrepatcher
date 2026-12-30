@@ -47,6 +47,11 @@ public final class CombatEffects extends CombatRegistry {
   }
 
   @Override
+  protected void beforeStep(CombatEngineAPI engine) {
+    DelayedDamage.beforeStep(engine);
+  }
+
+  @Override
   protected void afterAdvance(CombatEngineAPI engine) throws ReflectiveOperationException {
     DivisionWaves.afterAdvance(engine);
     MagicMotion.afterAdvance(engine);
@@ -144,6 +149,7 @@ public final class CombatEffects extends CombatRegistry {
 
   @Override
   protected void onClose() {
+    DelayedDamage.reset();
     MagicMotion.reset();
     sink = null;
     weapons.clear();

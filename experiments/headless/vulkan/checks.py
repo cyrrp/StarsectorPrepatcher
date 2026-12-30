@@ -56,7 +56,7 @@ check(len(packet(start, True)) == len(packet(start)) + 48, "missing splinter")
 plain = render(renderer, packet(start), (0, 1200, 250))
 marked = render(renderer, packet(start, True), (0, 1200, 250))
 check(plain != marked, "Vulkan missed legacy sprite")
-end = tick_at(mini, 121)
+end = tick_at(mini, 122)
 check(packet(end) == packet(end, True), "DROP ignored")
 with tempfile.TemporaryDirectory() as work:
     partial = Path(work) / "partial.tsv"

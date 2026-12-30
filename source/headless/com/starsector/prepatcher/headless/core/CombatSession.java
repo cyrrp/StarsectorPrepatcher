@@ -102,6 +102,7 @@ public final class CombatSession {
     }
 
     stepping = true;
+    registry.beforeStep(engine);
     InputClock.advance(next);
     for (Order order : commands) {
       var ship = registry.ship(order.ship);

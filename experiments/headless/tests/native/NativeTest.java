@@ -79,7 +79,8 @@ public final class NativeTest {
   static void attachSplinter(ShipAPI source, ShipAPI victim) throws Exception {
     var engine = setup.engine();
     var type = Impact.pluginType(engine);
-    require(java.util.Arrays.stream(type.getDeclaredMethods()).noneMatch(m -> m.getName().equals("advanceSplinters")),
+    require(
+        java.util.Arrays.stream(type.getDeclaredMethods()).noneMatch(m -> m.getName().equals("advanceDelayedDamage")),
         "Expected Vayra's native callback");
     Impact.inject(engine, source, victim, type, (param, target, result) -> {
       if (target == victim && result.getType() == DamageType.HIGH_EXPLOSIVE && StackWalker.getInstance().walk(s -> s

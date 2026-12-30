@@ -17,13 +17,17 @@ abstract class StakeWeave implements ClassFileTransformer {
   static final String VIEW = "(" + COMBAT + "ViewportAPI;)V";
   static final String INIT = "init(" + COMBAT + "CombatEngineAPI;)V";
   static final String ADVANCE = "advance(FLjava/util/List;)V";
+  static final ClassDesc RULE = ClassDesc.of("com.starsector.prepatcher.headless.compat.DelayedDamage$Rule");
+  static final ClassDesc LAYER = ClassDesc.of("com.starsector.prepatcher.headless.compat.DelayedDamage$LayerRule");
   static final ClassDesc LIST = ClassDesc.of("java.util.List");
 
   private final String target, hash;
+  private final ClassDesc rule;
   private volatile Throwable failure;
   private volatile boolean applied;
 
-  StakeWeave(String target, String hash) {
+  StakeWeave(String target, String hash, ClassDesc rule) {
+    this.rule = rule;
     this.target = target;
     this.hash = hash;
   }
@@ -58,7 +62,12 @@ abstract class StakeWeave implements ClassFileTransformer {
     }
     var cf = ClassFile.of();
     var model = cf.parse(input);
+    if (!model.interfaces().isEmpty()) throw new IllegalStateException("Unexpected interfaces on " + target);
     return cf.transformClass(model, (c, e) -> {
+      if (e instanceof Interfaces) {
+        c.withInterfaceSymbols(rule);
+        return;
+      }
       if (e instanceof FieldModel f && f.fieldType().equalsString(SPRITE)) return;
       if (e instanceof MethodModel m) edit(c, m, m.methodName().stringValue() + m.methodType().stringValue());
       else c.with(e);
@@ -86,17 +95,14 @@ abstract class StakeWeave implements ClassFileTransformer {
     }
   }
 
-  // Inline only the timer, state checks, detonation and cleanup at the end of the active tick.
-  // The old clock and viewport never enter the simulation. The projectile pass is finished so
-  // the timer can reuse its locals. Both plugins guard null engine and pause before that pass.
-  void timers(CodeBuilder b, MethodModel advance, String method, String entries, IntPredicate keep) {
-    var owner = advance.parent().orElseThrow();
-    var code =
-        owner.methods().stream().filter(m -> m.methodName().equalsString(method) && m.methodType().equalsString(VIEW))
-            .findFirst().orElseThrow().code().orElseThrow();
-    b.aload(0).getfield(owner.thisClass().asSymbol(), entries, LIST)
-        .invokeinterface(LIST, "isEmpty", MethodTypeDesc.ofDescriptor("()Z")).ifThen(CodeBuilder::return_).fload(1);
-    copy(b, code, keep);
+  // The timer is called at the next world boundary, independently of the projectile pass.
+  static void timers(ClassBuilder c, MethodModel render, String entries, BiConsumer<CodeBuilder, CodeModel> edit) {
+    c.withMethodBody("advanceDelayedDamage", MethodTypeDesc.ofDescriptor("(F)V"), ClassFile.ACC_PUBLIC, b -> {
+      var owner = render.parent().orElseThrow().thisClass().asSymbol();
+      b.aload(0).getfield(owner, entries, LIST).invokeinterface(LIST, "isEmpty", MethodTypeDesc.ofDescriptor("()Z"))
+          .ifThen(CodeBuilder::return_).fload(1);
+      edit.accept(b, render.code().orElseThrow());
+    });
   }
 
   void reset(CodeBuilder b, String... names) {

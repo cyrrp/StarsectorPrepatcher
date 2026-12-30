@@ -23,6 +23,7 @@ public class SplinterBytecodeTest {
     int timers = 0;
     for (var m : model.methods()) {
       if (m.methodName().stringValue().startsWith("render")) throw new AssertionError(m);
+      if (m.methodName().equalsString("advanceDelayedDamage") && m.methodType().equalsString("(F)V")) timers++;
       var body = m.code().orElseThrow();
       if (m.methodName().equalsString("explode")) {
         var old =
@@ -33,12 +34,12 @@ public class SplinterBytecodeTest {
       for (var e : body) {
         if (!(e instanceof InvokeInstruction call)) continue;
         switch (call.name().stringValue()) {
-          case "getSprite", "renderAtCenter", "getElapsedInLastFrame" -> throw new AssertionError(call);
-          case "advanceSplinters" -> timers++;
+          case "getSprite", "renderAtCenter", "getElapsedInLastFrame", "advanceDelayedDamage" ->
+            throw new AssertionError(call);
         }
       }
     }
-    if (timers != 1) throw new AssertionError("unexpected timer invocations");
+    if (timers != 1) throw new AssertionError("missing delayed damage callback");
     write(Path.of(args[0]), output);
     // Force success at exactly the same arc chance site in both fixtures, avoiding a flaky arc count.
     var force = ClassTransform.transformingMethodBodies(

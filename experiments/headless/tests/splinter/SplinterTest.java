@@ -1,4 +1,5 @@
 import com.starsector.prepatcher.headless.CombatEvent.Splinter;
+import com.starsector.prepatcher.headless.compat.DelayedDamage;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.api.combat.CombatEntityAPI;
@@ -27,6 +28,8 @@ public class SplinterTest {
   private static boolean reference;
   private static final CombatEngineAPI engine = mock(CombatEngineAPI.class);
   private static boolean paused, phased;
+  private static VayraSplinterPlugin active;
+  private static float elapsed;
   private static int arcs, impacts, explosions, sounds;
   private static float damage;
 
@@ -35,16 +38,14 @@ public class SplinterTest {
       return switch (m.getName()) {
         case "getCustomData" -> data;
         case "isPaused" -> paused;
+        case "getPlugins" -> List.of(active);
         case "getProjectiles" -> List.of();
         case "getLocation" -> obj == second ? new Vector2f(100, 50) : new Vector2f(20, 30);
         case "getSprite" -> {
           check(reference);
           yield mock(SpriteAPI.class);
         }
-        case "getElapsedInLastFrame" -> {
-          check(reference);
-          yield DT;
-        }
+        case "getElapsedInLastFrame" -> elapsed;
         case "setAlphaMult", "setSize", "setAngle", "renderAtCenter" -> {
           check(reference);
           yield null;
@@ -113,7 +114,7 @@ public class SplinterTest {
       continuation(false);
       return;
     }
-    var plugin = new VayraSplinterPlugin();
+    var plugin = active = new VayraSplinterPlugin();
     plugin.advance(DT, List.of());
     for (int count : List.of(1, 7)) {
       for (boolean observe : List.of(false, true)) {
@@ -129,12 +130,17 @@ public class SplinterTest {
           check(hit.source() == 1 && hit.x() == 11.25f && hit.y() == 8.5f && hit.ttl() == 2f);
           check(hit.width() == 7f && hit.height() == 20f && Math.abs(hit.angle()) <= 2.5f);
         }
-        for (int tick = 0; tick < 120; tick++) {
+        elapsed = 0f;
+        for (int tick = 1; tick <= 121; tick++) {
+          DelayedDamage.beforeStep(engine);
           plugin.renderInWorldCoords(null);
           plugin.renderInWorldCoords(null);
           plugin.advance(DT, List.of());
+          elapsed = DT;
         }
         check(impacts == 0);
+        DelayedDamage.beforeStep(engine);
+        check(impacts == count);
         plugin.advance(DT, List.of());
         check(impacts == count && explosions == count && sounds == count);
         check(damage == (count == 1 ? 60f : 840f));
@@ -155,8 +161,14 @@ public class SplinterTest {
     System.out.println("Splinter OK, forced arc chance " + (args.length > 0));
   }
 
+  private static void boundary() {
+    if (reference) active.renderInWorldCoords(null);
+    else DelayedDamage.beforeStep(engine);
+  }
+
   private static void continuation(boolean observe) throws Exception {
-    var plugin = new VayraSplinterPlugin();
+    var plugin = active = new VayraSplinterPlugin();
+    elapsed = DT;
     plugin.init(engine);
     SplinterEvents.observe(observe ? events::add : null);
     endpoints.clear();
@@ -167,19 +179,19 @@ public class SplinterTest {
     plugin.advance(DT, List.of());
     check(impacts == 0 && events.size() == (observe ? 1 : 0));
     paused = false;
+    boundary();
     plugin.advance(DT, List.of());
-    if (reference) plugin.renderInWorldCoords(null);
     check(impacts == 1 && (!observe || events.getLast() instanceof Splinter.Drop));
     checkCleanup(plugin, 1);
     phased = false;
     new VayraSplinterOnHitEffect().onHit(mock(DamagingProjectileAPI.class), second, new Vector2f(105, 56), false, null,
         engine);
+    boundary();
     plugin.advance(DT, List.of());
-    if (reference) plugin.renderInWorldCoords(null);
     check(events.size() == (observe ? 3 : 0));
     check(endpoints.equals(List.of(new Vector2f(111.25f, 58.5f), new Vector2f(105, 56))));
+    boundary();
     plugin.advance(DT, List.of());
-    if (reference) plugin.renderInWorldCoords(null);
     check(endpoints.size() == 2 && impacts == 1);
     System.out.println("Deferred arcs reference=" + reference + " observe=" + observe + " " + endpoints);
   }

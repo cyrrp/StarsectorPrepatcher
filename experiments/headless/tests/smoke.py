@@ -48,7 +48,7 @@ def smoke(game, out):
                    "--trace-state", "--scene", "--strict-tick")
     validate(splinter)
     events = [(r[1], r[5]) for r in rows(splinter / "scene.tsv") if r[0] == "EVENT" and r[5] in ("SPLINTER", "DROP")]
-    require(events == [("0", "SPLINTER"), ("121", "DROP")], f"Unexpected Vayra lifetime {events}")
+    require(events == [("0", "SPLINTER"), ("122", "DROP")], f"Unexpected Vayra lifetime {events}")
 
     commands = out / "manual.tsv"
     commands.write_text("".join(f"{n}\t{index}\tACCELERATE\t0\t0\t0\n" for n in range(1, 121) for index in (0, 2)))

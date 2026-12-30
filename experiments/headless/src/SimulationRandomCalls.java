@@ -552,6 +552,9 @@ final class SimulationRandomCalls implements ClassFileTransformer {
     if (!SPLINTER.equals(name)) return domain;
     return switch (method) {
       case "emitArcs" -> SimulationRandom.Domain.SPLINTER_ARC;
+      case "renderSprite" -> body.parent().orElseThrow().methodType()
+          .equalsString("(Lcom/fs/starfarer/api/graphics/SpriteAPI;FFFFFLcom/fs/starfarer/api/combat/ShipAPI;)V")
+              ? SimulationRandom.Domain.SPLINTER_ARC : domain;
       case "advance" -> SimulationRandom.Domain.SPLINTER_MUZZLE;
       default -> domain;
     };

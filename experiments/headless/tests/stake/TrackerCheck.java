@@ -1,6 +1,7 @@
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
+import com.starsector.prepatcher.headless.compat.DelayedDamage;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
@@ -10,7 +11,7 @@ import java.lang.reflect.Proxy;
 import java.util.*;
 import org.lwjgl.util.vector.Vector2f;
 
-/** Compare actual plugin + one original render per tick to the simulation + any number of stale renders. */
+/** Compare one original pre-step world pass with the same boundary plus any number of stale renders. */
 public class TrackerCheck extends ClassLoader {
   private static boolean stake;
   private static final String LAYER = "data/scripts/plugins/SRD_VeritasRenderer";
@@ -24,8 +25,9 @@ public class TrackerCheck extends ClassLoader {
   private final DamagingProjectileAPI shot = mock(DamagingProjectileAPI.class);
   private final EveryFrameCombatPlugin plugin;
   private CombatLayeredRenderingPlugin layer;
+  private boolean added;
   private boolean paused, phase, piece, hulk, dead, firing, needle;
-  private int damage, spawned, removed, half, arcs, draws, tick;
+  private int damage, spawned, removed, half, arcs, draws, tick, worldSnapshots;
   private float dt;
 
   private static void check(boolean ok) {
@@ -66,19 +68,17 @@ public class TrackerCheck extends ClassLoader {
       check(ClassFile.of().verify(raw).isEmpty());
     } else if (stake) raw = seededReference(raw);
     Class<?> tracker = defineClass(null, raw, 0, raw.length);
-    Class<?> renderer = null;
-    if (!stake) {
+    if (!stake && original) {
       var bytes = read(LAYER);
-      renderer = defineClass(null, bytes, 0, bytes.length);
+      defineClass(null, bytes, 0, bytes.length);
     }
+    // No registration yet. A cached empty plugin list would miss the first late activation.
+    if (!original) DelayedDamage.beforeStep(engine);
     plugin = (EveryFrameCombatPlugin) tracker.getConstructor().newInstance();
     plugin.init(engine);
-    check((layer != null) == (!stake && original));
-    if (!stake && !original && renders > 0) {
-      var ctor = renderer.getDeclaredConstructor(tracker);
-      ctor.setAccessible(true);
-      layer = (CombatLayeredRenderingPlugin) ctor.newInstance(plugin);
-    }
+    check((layer != null) == !stake);
+    check((plugin instanceof DelayedDamage.Rule) == (stake && !original));
+    check((plugin instanceof DelayedDamage.LayerRule) == (!stake && !original));
   }
 
   private <T> T mock(Class<T> type) {
@@ -91,9 +91,13 @@ public class TrackerCheck extends ClassLoader {
           check(original);
           yield mock(SpriteAPI.class);
         }
-        case "getElapsedInLastFrame" -> {
-          check(original);
-          yield dt;
+        case "getElapsedInLastFrame" -> dt;
+        case "getPlugins" -> {
+          check(plugin != null);
+          worldSnapshots++;
+          // A phased target triggers even at dt=0. Only Veritas has run before the world snapshot.
+          if (phase && firing) check(damage == (stake ? 0 : 1));
+          yield List.of(plugin);
         }
         case "setAlphaMult", "setSize", "setAngle", "playSound", "spawnExplosion", "addHitParticle" -> {
           check(original);
@@ -105,7 +109,6 @@ public class TrackerCheck extends ClassLoader {
           yield null;
         }
         case "addLayeredRenderingPlugin" -> {
-          check(original);
           layer = (CombatLayeredRenderingPlugin) a[0];
           yield null;
         }
@@ -153,6 +156,7 @@ public class TrackerCheck extends ClassLoader {
           check((float) a[4] == 0 && (boolean) a[5] && !(boolean) a[6]);
           check(a[7] == (stake ? source : null) && (boolean) a[8] != stake);
           damage++;
+          if (!stake && !original && phase && firing) DelayedDamage.worldHit();
           trace.add("damage " + (a[0] == first) + " " + a[1] + " " + a[2]);
           yield null;
         }
@@ -178,13 +182,16 @@ public class TrackerCheck extends ClassLoader {
   }
 
   private void step(float amount) throws Exception {
-    dt = amount;
     trace.add("tick " + ++tick);
-    plugin.advance(amount, List.of());
+    if (!original) DelayedDamage.beforeStep(engine);
     for (int i = 0; i < renders; i++) {
       if (stake) plugin.renderInWorldCoords(null);
-      else layer.render(CombatEngineLayers.BELOW_INDICATORS_LAYER, null);
+      else if (added) layer.render(CombatEngineLayers.BELOW_INDICATORS_LAYER, null);
     }
+    // Both delayed hits must precede the projectile pass of this step.
+    if (phase && firing) check(damage == 1 && spawned == 0);
+    dt = amount;
+    plugin.advance(amount, List.of());
     var live = (List<?>) field(stake ? "splinters" : "SPIKES");
     check(live.size() == ((Map<?, ?>) field(stake ? "targets" : "SHIPS")).size());
     check(((List<?>) field(stake ? "splintersToRemove" : "toRemove")).isEmpty());
@@ -199,26 +206,41 @@ public class TrackerCheck extends ClassLoader {
   private List<String> run() throws Exception {
     SimulationRandom.start(42L);
     try {
+      if (!stake) {
+        hit(second, .125f, 4);
+        dt = .125f;
+        step(0f); // Queued by init but not yet processed by executeAdds.
+        check(damage == 0);
+        layer.init(mock(CombatEntityAPI.class));
+        added = true;
+        step(.125f);
+        check(damage == 0);
+        step(0f);
+        check(damage == 1);
+        damage = 0;
+      }
+      check(worldSnapshots == 0);
       phase = firing = true;
       hit(first, 1, 3);
       step(.125f);
+      check(worldSnapshots == (original ? 0 : 1));
       check(damage == 1 && (!stake || ((List<?>) field("arcs")).size() == 1));
       phase = false;
       hit(second, .5f, 4);
       step(.125f);
       needle = true;
       paused = true;
-      step(.5f);
+      step(.125f);
       check(damage == 1 && spawned == 2);
       paused = false;
-      step(.125f);
-      firing = false;
       step(.25f);
+      firing = false;
+      step(.125f);
       check(damage == 2 && spawned == 3 && removed == 3 && half == (stake ? 0 : 3));
       for (int i = 0; i < 14; i++) hit(first, i == 13 ? .5f : .25f, i);
       hit(second, .25f, -2);
       step(.125f);
-      step(.125f);
+      step(.25f);
       check(damage == (stake ? 3 : 16));
       step(.25f);
       check(damage == 17);
@@ -235,13 +257,33 @@ public class TrackerCheck extends ClassLoader {
       step(1f);
       check(damage == (stake ? 18 : 19) && (draws > 0) == original && (arcs > 0) == stake);
       check(((List<?>) field(stake ? "splinters" : "SPIKES")).isEmpty());
+      dead = hulk = false;
+      step(.125f);
+      // The collision pass follows plugin.advance. Only the next world boundary sees this hit.
+      hit(second, .375f, 2);
+      int priorDamage = damage;
+      step(.5f);
+      var live = (List<?>) field(stake ? "splinters" : "SPIKES");
+      check(damage == priorDamage && live.size() == 1);
+      check((float) ((Map<?, ?>) live.getFirst()).get(stake ? "ttl" : "t") == .25f);
+      step(0f);
+      check(damage == priorDamage + 1 && live.isEmpty());
+      if (!stake) {
+        layer.cleanup();
+        added = false;
+        hit(second, 0f, 2);
+        step(.5f);
+        check(damage == priorDamage + 1 && live.size() == 1);
+        plugin.init(engine);
+        layer.init(mock(CombatEntityAPI.class));
+        added = true;
+      }
       if (!original) {
-        dead = hulk = false;
         phase = paused = true;
         hit(first, .25f, 2);
         int prior = damage;
         int size = trace.size();
-        step(1);
+        plugin.advance(1, List.of());
         check(damage == prior);
         paused = false;
         step(.125f);
@@ -252,6 +294,7 @@ public class TrackerCheck extends ClassLoader {
       }
       return trace;
     } finally {
+      DelayedDamage.reset();
       SimulationRandom.report();
     }
   }

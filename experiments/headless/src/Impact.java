@@ -26,12 +26,13 @@ final class Impact {
   static void attach(CombatEngineAPI engine, ShipAPI source, ShipAPI victim) throws Exception {
     var type = pluginType(engine);
     boolean moved =
-        java.util.Arrays.stream(type.getDeclaredMethods()).anyMatch(m -> m.getName().equals("advanceSplinters"));
+        java.util.Arrays.stream(type.getDeclaredMethods()).anyMatch(m -> m.getName().equals("advanceDelayedDamage"));
     if (!moved) throw new AssertionError("Vayra detonation was not bound to the simulation");
     System.out.println("[Probe] Vayra timer in sim=" + moved);
     inject(engine, source, victim, type, (param, target, result) -> {
-      if (target == victim && result.getType() == DamageType.HIGH_EXPLOSIVE && StackWalker.getInstance().walk(s -> s
-          .anyMatch(f -> f.getClassName().equals(type.getName()) && f.getMethodName().equals("advanceSplinters")))) {
+      if (target == victim && result.getType() == DamageType.HIGH_EXPLOSIVE
+          && StackWalker.getInstance().walk(s -> s.anyMatch(
+              f -> f.getClassName().equals(type.getName()) && f.getMethodName().equals("advanceDelayedDamage")))) {
         applied++;
         if (firstHE < 0) firstHE = tick;
         System.out.printf(Locale.ROOT,

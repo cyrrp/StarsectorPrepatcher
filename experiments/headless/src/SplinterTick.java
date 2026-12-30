@@ -36,7 +36,7 @@ final class SplinterTick {
     var model = cf.parse(input);
     require(model.thisClass().asInternalName().equals(TARGET));
     Set<String> changed = new HashSet<>();
-    byte[] output = cf.transformClass(model, (builder, e) -> {
+    java.lang.classfile.ClassTransform transform = (builder, e) -> {
       if (e instanceof FieldModel field && field.fieldName().equalsString("splinterSprite")) {
         require(field.fieldType().equalsString("L" + SPRITE + ";"));
         changed.add("splinterSprite");
@@ -49,19 +49,21 @@ final class SplinterTick {
       String name = m.methodName().stringValue();
       switch (name + m.methodType().stringValue()) {
         case "renderInWorldCoords(L" + API + "combat/ViewportAPI;)V" ->
-          builder.withMethodBody("advanceSplinters", TICK, ClassFile.ACC_PRIVATE, b -> moveTimer(m, b));
+          builder.withMethodBody("advanceDelayedDamage", TICK, ClassFile.ACC_PUBLIC, b -> moveTimer(m, b));
         case "renderSprite(L" + SPRITE + ";FFFFF" + SHIP + ")V" ->
           builder.withMethodBody("emitArcs", ARCS, ClassFile.ACC_PRIVATE, b -> moveArcs(m, b));
-        case "<init>()V", "init(L" + ENGINE + ";)V", "advance(FLjava/util/List;)V", "addData" + HIT ->
-          hook(builder, m, name);
+        case "<init>()V", "init(L" + ENGINE + ";)V", "addData" + HIT -> hook(builder, m, name);
         default -> {
           builder.with(m);
           return;
         }
       }
       changed.add(name);
-    });
-    require(changed.size() == 7);
+    };
+    require(model.interfaces().isEmpty());
+    byte[] output = cf.transformClass(model, transform.andThen(java.lang.classfile.ClassTransform.endHandler(
+        b -> b.withInterfaceSymbols(ClassDesc.of("com.starsector.prepatcher.headless.compat.DelayedDamage$Rule")))));
+    require(changed.size() == 6);
     return output;
   }
 
@@ -87,16 +89,12 @@ final class SplinterTick {
           case "init" -> {
             for (String list : List.of("splintersToRemove", "arcs", "arcsToRemove")) clear(b, list);
           }
-          case "advance" -> {
-            // The first return is the original null-engine/paused guard. The second follows projectile handling.
-            if (returns[0] == 2) b.aload(0).fload(1).invokespecial(PLUGIN, "advanceSplinters", TICK);
-          }
           case "addData" -> b.aload(1).aload(2).invokestatic(EVENTS, "hit", MethodTypeDesc.ofDescriptor(HIT));
         }
       }
       b.with(e);
     }));
-    require(!sprite[0] && returns[0] == ("advance".equals(name) ? 2 : 1));
+    require(!sprite[0] && returns[0] == 1);
   }
 
   private static void clear(CodeBuilder b, String list) {

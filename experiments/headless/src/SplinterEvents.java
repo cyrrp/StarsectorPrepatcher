@@ -24,6 +24,7 @@ public final class SplinterEvents implements ClassFileTransformer {
   }
 
   public static void hit(Map<String, Object> data, ShipAPI ship) {
+    com.starsector.prepatcher.headless.compat.DelayedDamage.worldHit();
     var sink = listener;
     if (sink == null) return;
     // The engine assigns identity on addition, even before the first post-step enumeration.
