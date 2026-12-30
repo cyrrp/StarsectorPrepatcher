@@ -11,12 +11,14 @@ import java.util.function.Consumer;
 
 /** One instance per combat. All game objects are confined to the simulation thread. */
 public final class CombatEffects implements AutoCloseable {
-  private static CombatEffects active;
+  private static volatile CombatEffects active;
   public static final int TRAIL = Effect.TRAIL, JET = Effect.JET, IMPACT = Effect.IMPACT;
 
   private record Streams(Random chance, Random damage) {
   }
   private final CombatSeeds seeds;
+  private final Thread owner = Thread.currentThread();
+  private boolean claimed;
   private final IdentityHashMap<ShipAPI, Integer> ships = new IdentityHashMap<>();
   private final ArrayList<ShipAPI> registered = new ArrayList<>();
   private final IdentityHashMap<WeaponAPI, Streams> weapons = new IdentityHashMap<>();
@@ -24,18 +26,31 @@ public final class CombatEffects implements AutoCloseable {
   private Consumer<Effect> sink;
 
   public CombatEffects(CombatSeeds seeds) {
-    if (active != null) throw new IllegalStateException("Another combat is active");
     this.seeds = seeds;
-    active = this;
+    synchronized (CombatEffects.class) {
+      if (active != null) throw new IllegalStateException("Another combat is active");
+      active = this;
+    }
+  }
+
+  /** One authority for this battle, even if preparing it fails partway through. */
+  void claim() {
+    requireActive();
+    if (claimed) throw new IllegalStateException("Combat session already claimed");
+    claimed = true;
   }
 
   /** Registration runs even in a battle with no observer. IDs never come from the client. */
   public void register(List<ShipAPI> deployed) {
+    requireActive();
     for (ShipAPI ship : deployed) registerShip(ship);
   }
 
   public static void added(ShipAPI ship) {
-    if (active != null) active.registerShip(ship);
+    var battle = active;
+    if (battle == null) return;
+    battle.requireActive();
+    battle.registerShip(ship);
   }
 
   private int registerShip(ShipAPI ship) {
@@ -56,11 +71,13 @@ public final class CombatEffects implements AutoCloseable {
   }
 
   void requireActive() {
+    if (Thread.currentThread() != owner) throw new IllegalStateException("Combat thread required");
     if (active != this) throw new IllegalStateException("Inactive combat");
   }
 
   /** Snapshot readers may only look up identities assigned by the authority. */
   public int id(ShipAPI ship) {
+    requireActive();
     if (ship == null) return 0;
     var value = ships.get(ship);
     if (value == null) throw new IllegalStateException("Ship not registered by the simulation");
@@ -69,14 +86,17 @@ public final class CombatEffects implements AutoCloseable {
 
   /** A detached emitter may be obsolete or still pending deployment. Never assign an ID while observing. */
   public int knownId(ShipAPI ship) {
+    requireActive();
     return ships.getOrDefault(ship, 0);
   }
 
   public static int registeredId(ShipAPI ship) {
-    return active == null ? 0 : active.knownId(ship);
+    var battle = active;
+    return battle == null ? 0 : battle.knownId(ship);
   }
 
   private Streams streams(DamagingProjectileAPI shot) {
+    requireActive();
     var weapon = shot.getWeapon();
     var ship = shot.getSource();
     if (weapon == null) {
@@ -115,6 +135,7 @@ public final class CombatEffects implements AutoCloseable {
   }
 
   public void observe(Consumer<Effect> sink) {
+    requireActive();
     this.sink = sink;
   }
 
@@ -133,6 +154,7 @@ public final class CombatEffects implements AutoCloseable {
   private static void emit(int kind, CombatEntityAPI entity, float level, float heading, DamagingProjectileAPI shot,
       Vector2f hit) {
     var battle = active;
+    battle.requireActive();
     int source = entity instanceof ShipAPI ship ? battle.id(ship) : 0;
     if (battle.sink == null) return;
     var pos = entity.getLocation();
@@ -145,13 +167,13 @@ public final class CombatEffects implements AutoCloseable {
 
   @Override
   public void close() {
-    if (active != this) throw new IllegalStateException("Wrong combat");
-    active = null;
+    requireActive();
     MagicMotion.reset();
     sink = null;
     ships.clear();
     registered.clear();
     weapons.clear();
     scripted.clear();
+    active = null;
   }
 }

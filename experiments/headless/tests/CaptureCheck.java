@@ -28,6 +28,13 @@ public final class CaptureCheck {
     } catch (UnsupportedOperationException expected) {}
   }
 
+  private static void reject(Runnable op) {
+    try {
+      op.run();
+      throw new AssertionError("Expected owner guard");
+    } catch (IllegalStateException expected) {}
+  }
+
   public static void main(String[] args) {
     var location = new Vector2f(18f, 20f);
     var velocity = new Vector2f(2f, 4f);
@@ -52,8 +59,23 @@ public final class CaptureCheck {
     var shots = new ArrayList<>(List.of(missile));
     var engine = mock(CombatEngineAPI.class, Map.of("getShips", List.of(ship), "getProjectiles", shots, "getMissiles",
         shots, "getBeams", List.of(beam), "getTotalElapsedTime", .5f));
-    try (var effects = new CombatEffects(new CombatSeeds(42L, 7L))) {
+    var effects = new CombatEffects(new CombatSeeds(42L, 7L));
+    try (effects) {
+      CompletableFuture.runAsync(() -> {
+        reject(effects::claim);
+        reject(() -> effects.register(List.of(ship)));
+        reject(() -> CombatEffects.added(ship));
+        reject(() -> effects.observe(null));
+        reject(effects::close);
+      }).join();
+      effects.claim();
+      reject(effects::claim);
+      reject(() -> new CombatEffects(new CombatSeeds(42L, 8L)));
       effects.register(List.of(ship));
+      CompletableFuture.runAsync(() -> {
+        reject(() -> effects.id(ship));
+        reject(() -> CombatEffects.registeredId(ship));
+      }).join();
       var reader = new CombatCapture(effects, true);
       var original = reader.read(engine, 0);
       int after = reads;
@@ -96,6 +118,11 @@ public final class CaptureCheck {
       }).join();
       if (reads != finalReads) throw new AssertionError("Worker read the engine");
     }
-    System.out.println("PASS immutable combat views, independent readers, dynamic UV binding and shot lifetime");
+    reject(effects::claim);
+    reject(effects::close);
+    try (var next = new CombatEffects(new CombatSeeds(42L, 8L))) {
+      next.claim();
+    }
+    System.out.println("PASS session ownership, immutable views, independent readers, dynamic UV and shot lifetime");
   }
 }

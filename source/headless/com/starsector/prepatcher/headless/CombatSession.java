@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless;
 
 import com.fs.graphics.anim.AnimationManager;
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipCommand;
 import com.fs.starfarer.combat.CombatEngine;
 import java.lang.reflect.Constructor;
@@ -15,7 +16,6 @@ import org.lwjgl.util.vector.Vector2f;
 public final class CombatSession {
   public static final int TICKS_PER_SECOND = 60;
   private static final float DT = 1f / TICKS_PER_SECOND;
-  private final Thread owner = Thread.currentThread();
   private final CombatEngine engine;
   private final Method advance;
   private final Method before;
@@ -33,10 +33,11 @@ public final class CombatSession {
 
   public CombatSession(CombatEngine engine, CombatEffects effects, boolean textureBindings)
       throws ReflectiveOperationException {
-    this.engine = engine;
+    this.engine = Objects.requireNonNull(engine);
     this.effects = effects;
     this.textureBindings = textureBindings;
     checkBoundary();
+    effects.claim();
     // The RC10 map pre-step is named "new", and cannot be called directly from Java source.
     advance = Arrays.stream(CombatEngine.class.getMethods())
         .filter(
@@ -61,9 +62,9 @@ public final class CombatSession {
   }
 
   private void checkBoundary() {
-    if (owner != Thread.currentThread()) throw new IllegalStateException("Combat thread required");
     effects.requireActive();
     if (stepping) throw new IllegalStateException("Combat tick already started");
+    if (Global.getCombatEngine() != engine) throw new IllegalStateException("Different combat engine");
   }
 
   /** The last committed step. A partially advanced world can never be stepped or published again. */
