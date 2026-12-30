@@ -145,7 +145,21 @@ public final class PilotLink implements AutoCloseable {
   }
 
   private void write(ByteBuffer... parts) throws IOException {
-    while (parts[parts.length - 1].hasRemaining()) socket.write(parts);
+    try {
+      while (parts[parts.length - 1].hasRemaining()) socket.write(parts);
+    } catch (IOException failure) {
+      // Closing after QUIT can wake the blocked writer before the control reader.
+      // Let the reader consume its final packet. Do not mask an encoding error or
+      // keep a pilot who stopped reading connected beyond the input timeout.
+      if (!done) {
+        try {
+          reader.join(1000);
+        } catch (InterruptedException stopped) {
+          Thread.currentThread().interrupt();
+        }
+      }
+      throw failure;
+    }
   }
 
   private void textures(CombatFrame frame) throws IOException {

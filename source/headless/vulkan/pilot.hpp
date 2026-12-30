@@ -196,8 +196,8 @@ struct Pilot {
             input.scroll=0;
         }
         if (input.dragX || input.dragY) {
-            offsetX=(following ? state.cameraX : offsetX)-input.dragX*zoom/height;
-            offsetY=(following ? state.cameraY : offsetY)+input.dragY*zoom/height;
+            offsetX=state.cameraX-input.dragX*zoom/height;
+            offsetY=state.cameraY+input.dragY*zoom/height;
             input.dragX=input.dragY=0;
             following=false;
         }
@@ -210,8 +210,8 @@ struct Pilot {
             }
         }
         float edge=state.arena*.5f;
-        state.cameraX=std::clamp(offsetX,-edge,edge);
-        state.cameraY=std::clamp(offsetY,-edge,edge);
+        state.cameraX=offsetX=std::clamp(offsetX,-edge,edge);
+        state.cameraY=offsetY=std::clamp(offsetY,-edge,edge);
         state.span=zoom;
         state.help=input.help;
         state.tactical=input.tactical;
@@ -223,10 +223,12 @@ struct Pilot {
     void transmit(bool quit) {
         if (sent==sizeof(command)) {
             auto now=Clock::now();
-            if (!quit && !input.pressed && input.group<0 && input.held==command.held &&
-                input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(8)) return;
             float x=state.cameraX+(input.mouseX-width*.5f)*zoom/height;
             float y=state.cameraY-(input.mouseY-height*.5f)*zoom/height;
+            bool moved=!input.paused && (command.x!=x || command.y!=y);
+            if (!quit && !input.pressed && input.group<0 && input.held==command.held &&
+                input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(moved?8:100))
+                return;
             if (input.group>=0) sound.cue(PilotAudio::Click,0,.7f);
             command={0x314e4950,++sequence,input.held,input.pressed,input.group,x,y,
                      (input.paused?1u:0u)|(quit?2u:0u)};
@@ -276,11 +278,25 @@ struct Pilot {
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span);
                 scene.draw(state.cameraX,state.cameraY,state.span);
                 ++frames;
-                // Present independently of simulation and X11's own continuous WSI events.
-                std::this_thread::sleep_until(start+std::chrono::microseconds(state.paused ? 25000 : 8333));
+                // Wake early for controls or an arriving state. Paused windows only need
+                // to repaint on demand and keep the host informed that the pilot is here.
+                int idle=state.paused ? 80 : 8;
+                int spent=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
+                if (spent<idle) {
+                    pollfd ready{fd,short(POLLIN|(sent<sizeof(command) ? POLLOUT : 0)),0};
+                    scene.window->wait(ready,idle-spent);
+                }
             }
         } catch (const Window::Closed&) {}
         transmit(true);
+        // A forwarding process may still be delivering frames when it sees QUIT.
+        // Keep the read side open until the host has stopped sending or the link stalls.
+        ::shutdown(fd,SHUT_WR);
+        auto deadline=Clock::now()+std::chrono::seconds(1);
+        char drain[16384];
+        pollfd active{fd,POLLIN,0};
+        while (Clock::now()<deadline && ::poll(&active,1,100)>0)
+            if (::recv(fd,drain,sizeof drain,MSG_DONTWAIT)<=0) break;
         std::cerr<<"Flight tick="<<state.tick<<" snapshots="<<received<<" presents="<<frames
                  <<" inputs="<<sequence<<" ack="<<acknowledged<<"\n";
         return 0;
