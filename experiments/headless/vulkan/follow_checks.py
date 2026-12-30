@@ -159,13 +159,15 @@ def check(renderer, data, *, closed=True, atlas=None, error=None, native=False):
             require(not result.stdout, "Malformed frame committed")
 
 
-def updates(renderer, native):
+def updates(renderer, native, interpolate=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         stage = root / "stage-live/set"
         tex = stage / "textures"
         tex.mkdir(parents=True)
         args = [renderer, "--views", "--follow", root, "--materials" if native else "--atlas", "--timeout-ms", "5000", "0", "0", "250"]
+        if interpolate:
+            args[2:2] = ["--interpolate", "3"]
         index = b""
         commit(tex, "live-index.tsv", index)
         initial = b"" if native else atlas_header(CapturedAtlas(tex, startup=True))
@@ -173,7 +175,11 @@ def updates(renderer, native):
             try:
                 pipe.stdin.write(initial)
                 pipe.stdin.close()
-                ships = b""
+                ships = previous = b""
+                if interpolate:
+                    # An existing ship binds an ID whose pixels arrive one snapshot later.
+                    ships = SHIP.pack(5, 1, 100, 0, 90, 30, 30, 15, 15, 0, 0, 0, 0, 1, 0)
+                    ships += BINDING.pack(2, .75, 0, -.75, 1)
                 for key in range(1, 4):
                     ship = SHIP.pack(key, 1, 50*key-100, 0, 90, 30, 30, 15, 15, 0, 0, 0, 0, 1, 0)
                     ships += ship + BINDING.pack(key, .75, 0, -.75, 1)
@@ -192,9 +198,13 @@ def updates(renderer, native):
                         tex.rename(root / "textures")
                     commit(stage, "view.hlv", data)
                     require(select.select([pipe.stdout], [], [], 10)[0], "No material update")
+                    if interpolate and previous:
+                        require(pipe.stdout.read(2*len(previous)) == previous*2, "Premature late material")
                     require(pipe.stdout.read(len(expected)) == expected, "Late atlas pixels")
+                    previous = expected
                 commit(stage, "frames.tsv", b"ok")
                 require(pipe.wait(10) == 0 and not pipe.stdout.read(), "Incomplete material stream")
+                require(b"views=3 skipped=4 last=6" in pipe.stderr.read(), "Interpolated output counted as input")
             finally:
                 if pipe.poll() is None:
                     pipe.kill()
@@ -269,6 +279,7 @@ if __name__ == "__main__":
         require(invalid.returncode == 1 and not invalid.stdout, "Accepted conflicting material source")
     for native in (False, True):
         updates(args.renderer, native)
+    updates(args.renderer, True, interpolate=True)
     repack(args.renderer, [(1024,1024)]*4 + [(8192,64)], 1)
     repack(args.renderer, [(1,16384)], 0)
     check(args.renderer, b"", closed=False, error="No new view after tick -1")

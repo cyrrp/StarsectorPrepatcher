@@ -8,6 +8,7 @@
 #include <cstring>
 #include <istream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <span>
 #include <ostream>
@@ -60,6 +61,25 @@ private:
     size_t shipStride{};
     int32_t lastTick = -1;
     float lastElapsed = 0;
+
+    // Only populate the tables in interpolation mode. Zero and ambiguous IDs
+    // are not evidence of continuity. Each kind has a separate namespace.
+    template<typename T>
+    struct Poses {
+        std::map<uint64_t, T> values;
+        void add(T item) {
+            auto [it, fresh] = values.emplace(item.id, item);
+            if (!fresh) it->second.id = 0;
+        }
+        const T* match(uint64_t id, const Poses& target) const {
+            auto it = target.values.find(id);
+            if (it == target.values.end() || !it->second.id || !values.at(id).id) return nullptr;
+            return &it->second;
+        }
+    };
+    Poses<Ship> ships;
+    Poses<Shot> shotsById;
+    Poses<Beam> beamsById;
 
     template<typename T>
     T at(size_t offset) const {
@@ -174,8 +194,9 @@ private:
 
     // Same bounds, fade and two layers as frame.py. Jitter is native to this
     // renderer. Rebuilding the same tick never consumes the event again.
-    void draw(const Arc& a) {
-        double age = double(header.elapsed) - a.time;
+    void draw(const Arc& a, double time) {
+        double age = time - a.time;
+        if (age >= lifetime) return;
         double dx = double(a.tx) - a.x, dy = double(a.ty) - a.y, dist = std::hypot(dx, dy);
         if (!dist || a.width <= 0) return;
         dx /= dist;
@@ -333,7 +354,40 @@ public:
         lastElapsed = header.elapsed;
     }
 
-    std::span<const std::byte> instances() {
+    // Retain just the old scene for presentation. Parsing, event cursors and
+    // material updates remain with the reader and advance once per input.
+    void retain(Views& current) {
+        current.clipped |= clipped; // Include overflow while presenting intermediate frames.
+        lostTicks = current.lostTicks;
+        header = current.header;
+        shipStride = current.shipStride;
+        body.swap(current.body);
+        active = current.active;
+        textures = current.textures;
+        atlasW = current.atlasW;
+        atlasH = current.atlasH;
+        ships.values.swap(current.ships.values);
+        shotsById.values.swap(current.shotsById.values);
+        beamsById.values.swap(current.beamsById.values);
+    }
+
+    bool continuous(const Views& target) const {
+        return shipStride && lostTicks == target.lostTicks && target.tick() - header.tick <= 8
+            && target.header.elapsed > header.elapsed && target.header.elapsed - header.elapsed <= .15f;
+    }
+
+    std::span<const std::byte> instances(bool index = false, const Views* target = nullptr, double t = 0) {
+        if (index) {
+            ships.values.clear();
+            shotsById.values.clear();
+            beamsById.values.clear();
+        }
+        auto mix = [t](float x, float y) { return float(std::lerp(double(x), double(y), t)); };
+        auto angle = [t](float x, float y) { return float(x + std::remainder(double(y)-x, 360.) * t); };
+        // Presentation guard against teleports in world units. Shots and beam tips can travel farther.
+        auto near = [](float x, float y, float u, float v, double limit) {
+            return std::hypot(double(u)-x, double(v)-y) <= limit;
+        };
         batch.clear();
         sampled.clear();
         ids.clear();
@@ -344,7 +398,18 @@ public:
         const size_t beams = shots + header.shots * sizeof(Shot);
         size_t next = mounts;
         for (size_t i = 0; i < mounts; i += shipStride) {
-            const auto s = at<Ship>(i);
+            const auto old = at<Ship>(i);
+            auto s = old;
+            if (index) ships.add(s);
+            if (target) {
+                auto p = ships.match(s.id, target->ships);
+                if (p && p->owner == s.owner && near(s.x,s.y,p->x,p->y,128)) {
+                    s.x = mix(s.x,p->x);
+                    s.y = mix(s.y,p->y);
+                    s.facing = angle(s.facing,p->facing);
+                    if (s.flags & p->flags & 2) s.shieldFacing = angle(s.shieldFacing,p->shieldFacing);
+                }
+            }
             ids.push_back(s.id);
             validate({s.x,s.y,s.facing,s.w,s.h,s.cx,s.cy,s.shieldFacing,s.arc,s.radius,s.hp,s.flux});
             if (s.flags & ~3u) throw std::runtime_error("Invalid HLV1 ship flags");
@@ -355,7 +420,8 @@ public:
                 const Binding b = at<Binding>(i + sizeof(Ship));
                 validate({b.u, b.v, b.du, b.dv});
                 // A zero-size sprite does not sample the atlas. Its shield and mounts can still be visible.
-                mapped = s.w && s.h && region(b, uv);
+                // Keep the earlier binding set even if a late upload repacked the atlas.
+                if (s.w && s.h) mapped = target ? material(b.id) && target->region(b, uv) : region(b, uv);
             }
             if (s.w && s.h) {
                 double a = (s.facing - 90.) * radians, dx = s.w * .5 - s.cx, dy = s.h * .5 - s.cy;
@@ -369,8 +435,16 @@ public:
                 sprite(s.x,s.y,2*s.radius,2*s.radius,s.shieldFacing*radians,color,.7f,2,s.arc*radians);
             // Restore SceneWriter's overlap order. Each ship's mounts follow its shield.
             while (next < shots) {
-                const auto m = at<Mount>(next);
+                auto m = at<Mount>(next);
                 if (m.ship != s.id) break;
+                // HLV has no mount IDs. Carry the original mounts with the hull.
+                if (target) {
+                    double turn = double(s.facing) - old.facing, a = turn * radians;
+                    double dx = double(m.x) - old.x, dy = double(m.y) - old.y;
+                    m.x = s.x + dx*std::cos(a) - dy*std::sin(a);
+                    m.y = s.y + dx*std::sin(a) + dy*std::cos(a);
+                    m.angle += turn;
+                }
                 validate({m.angle});
                 sprite(m.x,m.y,7,3,m.angle*radians,{.85f,.95f,1},.8f);
                 next += sizeof(Mount);
@@ -381,20 +455,51 @@ public:
         if (std::adjacent_find(ids.begin(), ids.end()) != ids.end())
             throw std::runtime_error("Duplicate HLV1 ship");
         for (size_t i = shots; i < beams; i += sizeof(Shot)) {
-            const auto s = at<Shot>(i);
+            auto s = at<Shot>(i);
+            if (index) shotsById.add(s);
+            if (target) {
+                auto p = shotsById.match(s.id, target->shotsById);
+                if (p && p->owner == s.owner && p->missile == s.missile && near(s.x,s.y,p->x,p->y,512)) {
+                    s.x = mix(s.x,p->x);
+                    s.y = mix(s.y,p->y);
+                    s.facing = angle(s.facing,p->facing);
+                }
+            }
             if (s.missile > 1 || s.pad) throw std::runtime_error("Invalid HLV1 shot");
             validate({s.facing});
             float length = s.missile ? 20 : 10;
             sprite(s.x,s.y,length,length/4,s.facing*radians,team(s.owner),1);
         }
         for (size_t i = beams; i < body.size(); i += sizeof(Beam)) {
-            const auto b = at<Beam>(i);
+            auto b = at<Beam>(i);
+            if (index) beamsById.add(b);
+            if (target) {
+                auto p = beamsById.match(b.id, target->beamsById);
+                if (p && near(b.x,b.y,p->x,p->y,128) && near(b.toX,b.toY,p->toX,p->toY,512)) {
+                    b.x = mix(b.x,p->x);
+                    b.y = mix(b.y,p->y);
+                    b.toX = mix(b.toX,p->toX);
+                    b.toY = mix(b.toY,p->toY);
+                }
+            }
             validate({b.x,b.y,b.toX,b.toY});
             double dx = double(b.toX) - b.x, dy = double(b.toY) - b.y;
             sprite((double(b.x)+b.toX)/2, (double(b.y)+b.toY)/2, std::hypot(dx,dy), b.width,
                    std::atan2(dy,dx), {.68f,.93f,1}, b.brightness);
         }
-        for (const auto& arc : active) draw(arc);
+        double time = target ? std::lerp(double(header.elapsed), double(target->header.elapsed), t) : header.elapsed;
+        // The target also retains surviving arcs from this snapshot. Only add
+        // later ticks already reached, keeping the newest maxArcs in time order.
+        std::span<const Arc> incoming;
+        if (target) {
+            const auto& arcs = target->active;
+            auto first = std::partition_point(arcs.begin(), arcs.end(), [&](auto& a) { return a.tick <= header.tick; });
+            auto end = std::partition_point(first, arcs.end(), [&](auto& a) { return a.time <= time; });
+            incoming = {first, end};
+        }
+        auto keep = std::min(active.size(), maxArcs - incoming.size());
+        for (const auto& arc : std::span(active).last(keep)) draw(arc, time);
+        for (const auto& arc : incoming) draw(arc, time);
         if (!atlasW) return std::as_bytes(std::span(batch));
         return std::as_bytes(std::span(sampled));
     }

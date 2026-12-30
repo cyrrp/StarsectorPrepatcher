@@ -53,8 +53,10 @@ def reference(data, atlas=None):
     return batch((assets, objects, {}, []), atlas=atlas)
 
 
-def run(renderer, payload, camera=CAMERA, *, readback=False, fail=False, textured=False):
+def run(renderer, payload, camera=CAMERA, *, readback=False, fail=False, textured=False, steps=None):
     args = [renderer, "--views", "--profile"]
+    if steps is not None:
+        args.extend(("--interpolate", str(steps)))
     if textured:
         args.append("--atlas")
     if not readback:
@@ -121,6 +123,10 @@ def materials(renderer, s, t, mount, shot, beam):
     compare(renderer, [first], CAMERA)
     compare(renderer, [first, second], CAMERA, empty)
     table = atlas_header(atlas)
+    # Bindings, mount removal and shot disappearance take effect at the endpoint.
+    expected = run(renderer, table+first+word(first, 8, 6)+second, readback=True, textured=True)[0]
+    require(run(renderer, table+first+second, readback=True, textured=True, steps=2)[0] == expected,
+            "Future material or missing previous object")
     pos = len(atlas.data)
     for bad in (b"", table[:pos], table[:-1], word(table, pos, 0), word(table, pos, 257),
                 word(table, pos + 24, 7), word(table, pos + 8, 2**32-1), word(table, pos + 16, 0)):
@@ -131,7 +137,39 @@ def materials(renderer, s, t, mount, shot, beam):
     print("PASS HLV2 atlas, ID changes, mirrored crops, fallback, malformed data and pixel parity")
 
 
+def interpolate(renderer):
+    def ship(key, x, y, facing, shield=0):
+        return SHIP.pack(key, 0, x, y, facing, 22, 38, 9, 15, 2, shield, 70, 32, 500, .4)
+
+    def shot(x, angle, key=2**63 + 4):
+        return SHOT.pack(key, 0, 1, x, 95, angle, 0)
+
+    def beam(x, width=3):
+        return BEAM.pack(4, x, -95, x+50, -85, width, .8)
+
+    # Reordering, both 360-degree crossings, a half turn with a mount,
+    # teleport, new projectile ID, and independently moving beam endpoints.
+    first = encode(0, ship(4,-30,0,0)+ship(3,-80,-55,350,10)+ship(8,-85,45,20),
+                   MOUNT.pack(4,-12,0,0), shot(-50,350)+shot(55,0,4), beam(-60))
+    last = encode(6, ship(8,85,45,20)+ship(3,0,-55,10,350)+ship(4,30,0,180),
+                  MOUNT.pack(4,12,0,25), shot(80,0,5)+shot(10,10), beam(20,7))
+    mid = encode(3, ship(4,0,0,90)+ship(3,-40,-55,360)+ship(8,-85,45,20),
+                 MOUNT.pack(4,0,18,90), shot(-20,360)+shot(55,0,4), beam(-20))
+    expected = run(renderer, first+mid+last, readback=True)[0]
+    actual, log = run(renderer, first+last, steps=2, readback=True)
+    require(expected == actual and "inputs=2 interpolated=1" in log, log)
+    # No time advance, long gap, malformed endpoint and invalid step counts.
+    data, log = run(renderer, first+word(last,12,0)+encode(17), steps=8)
+    require(data == struct.pack("<3I",10,10,0) and "interpolated=0" in log, log)
+    require(run(renderer, first+word(last,48,0x7fc00000), steps=4, fail=True)[0] == struct.pack("<I",10),
+            "Malformed endpoint produced intermediate frames")
+    for steps in (1,9):
+        require(not run(renderer, first, steps=steps, fail=True)[0], "Invalid interpolation steps")
+    print("PASS HLV interpolation, stable IDs, pivots, mounts, jumps, pause, endpoint validation")
+
+
 def checks(renderer):
+    interpolate(renderer)
     # Ship IDs need not be sorted. A mount under a phased ship tests alpha compositing order.
     s = SHIP.pack(9, 0, 0, 0, 117, 40, 100, 8, 41, 2, 45, 237, 80, 5000, .4)
     t = SHIP.pack(2, 1, -3, 0, 12, 72, 86, 36, 43, 3, 165, 119, 60, 991, .3)

@@ -3,6 +3,7 @@
 // --stream: 0 or TXR1 once, then (x y span count instances)*. All words are little endian.
 // --views [--atlas] [--profile] [--no-readback] x y span: HLV1/2 snapshots or HLV3 with EMP arcs.
 // --views --follow RUN [--battle N] [--timeout-ms N] reads live snapshots, --atlas on stdin or --materials from RUN.
+// --views --interpolate N: present N equal steps per short pair, including the later snapshot.
 // --atlas prefixes HLV2 with TXR1 then count + sorted (id, x, y, w, h) rectangles.
 // --stream --no-readback: same input, one uint32 instance count after each completed frame.
 // --stream --profile: add warm-frame host and queue timings to stderr, with either output mode.
@@ -380,11 +381,8 @@ struct Scene {
         if (!first) uploadTime += Clock::now() - start;
     }
 
-    uint32_t snapshot(Views& views, Milliseconds& preparation) {
-        auto start = Clock::now();
-        auto data = views.instances();
+    uint32_t snapshot(std::span<const std::byte> data) {
         auto upload = Clock::now();
-        if (!first) preparation += upload - start;
         if (data.size() % stride || data.size() / stride > capacity) throw std::runtime_error("Invalid view batch");
         uint32_t count = data.size() / stride;
         runs.clear();
@@ -593,7 +591,7 @@ int main(int argc, char** argv) try {
     bool views = argc >= 2 && std::string_view(argv[1]) == "--views";
     bool atlas = false, materials = false;
     std::filesystem::path run;
-    int battle = 0, timeout = 0;
+    int battle = 0, timeout = 0, steps = 1;
     std::optional<Latest> latest;
     bool stream = views || (argc >= 2 && std::string_view(argv[1]) == "--stream");
     if ((views && argc < 5) || (!stream && argc != 4))
@@ -607,11 +605,15 @@ int main(int argc, char** argv) try {
         else if (views && arg == "--materials") materials = true;
         else if (views && arg == "--follow" && i + 1 < argc - 3 && run.empty() && argv[i+1][0])
             run = argv[++i];
-        else if (views && (arg == "--battle" || arg == "--timeout-ms") && i + 1 < argc - 3) {
+        else if (views && i + 1 < argc - 3 &&
+                 (arg == "--battle" || arg == "--timeout-ms" || arg == "--interpolate")) {
             size_t end;
             int value = std::stoi(argv[++i], &end);
             if (argv[i][end] || value < 1) throw std::runtime_error("Expected positive option");
-            (arg == "--battle" ? battle : timeout) = value;
+            if (arg == "--interpolate") {
+                if (value < 2 || value > 8) throw std::runtime_error("Expected 2..8 interpolation steps");
+                steps = value;
+            } else (arg == "--battle" ? battle : timeout) = value;
         } else throw std::runtime_error("Unknown stream option");
     }
     if (atlas && materials) throw std::runtime_error("Choose --atlas or --materials");
@@ -645,28 +647,15 @@ int main(int argc, char** argv) try {
     if (atlas) snapshots.materials(std::cin, scene.atlasSize.width, scene.atlasSize.height);
     scene.graphics(std::filesystem::canonical(argv[0]).parent_path());
     Milliseconds setup = Clock::now() - started, first{}, warm{}, preparation{};
-    uint64_t frames = 0;
-    do {
-        if (stream && !views) {
-            x = std::bit_cast<float>(Scene::word());
-            y = std::bit_cast<float>(Scene::word());
-            span = std::bit_cast<float>(Scene::word());
-        }
-        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(span) || span <= 0)
-            throw std::runtime_error("Invalid camera");
-        uint32_t count;
-        if (views) {
-            if (latest) {
-                if ((!materials || frames) && !latest->next(snapshots)) break;
-                if (scene.dynamicAtlas) scene.update(snapshots, *latest);
-            } else snapshots.read(std::cin);
-            count = scene.snapshot(snapshots, preparation);
-        } else {
-            count = stream || header == txr1 ? Scene::word() : header;
-            scene.batch(count);
-        }
-        if (!stream && std::cin.peek() != EOF) throw std::runtime_error("Trailing packet data");
-
+    uint64_t frames = 0, received = 0;
+    Views previous;
+    auto prepare = [&](Views& view, const Views* target = nullptr, double t = 0) {
+        auto start = Clock::now();
+        auto data = view.instances(steps > 1 && !target, target, t);
+        if (!scene.first) preparation += Clock::now() - start;
+        return data;
+    };
+    auto present = [&](uint32_t count) {
         auto begin = Clock::now();
         scene.draw(x, y, span);
         // Includes command recording, fence and optional readback + RGB packing. Excludes pipe IO.
@@ -678,9 +667,40 @@ int main(int argc, char** argv) try {
         scene.output(count);
         if (frames) scene.outputTime += Clock::now() - writing;
         ++frames;
+    };
+    do {
+        if (stream && !views) {
+            x = std::bit_cast<float>(Scene::word());
+            y = std::bit_cast<float>(Scene::word());
+            span = std::bit_cast<float>(Scene::word());
+        }
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(span) || span <= 0)
+            throw std::runtime_error("Invalid camera");
+        uint32_t count;
+        if (views) {
+            if (latest) {
+                if ((!materials || received) && !latest->next(snapshots)) break;
+            } else snapshots.read(std::cin);
+            ++received;
+            if (scene.dynamicAtlas) scene.update(snapshots, *latest);
+            // Validate and index the endpoint before publishing intermediate poses.
+            auto data = prepare(snapshots);
+            if (steps > 1 && previous.continuous(snapshots)) {
+                for (int i = 1; i < steps; ++i)
+                    present(scene.snapshot(prepare(previous, &snapshots, double(i)/steps)));
+            }
+            count = scene.snapshot(data);
+            if (steps > 1) previous.retain(snapshots);
+        } else {
+            count = stream || header == txr1 ? Scene::word() : header;
+            scene.batch(count);
+        }
+        if (!stream && std::cin.peek() != EOF) throw std::runtime_error("Trailing packet data");
+        present(count);
     } while (stream && (latest || std::cin.peek() != EOF));
     if (views) snapshots.report(std::cerr);
-    if (latest) std::cerr << "views=" << frames << " skipped=" << uint64_t(snapshots.tick())+1-frames
+    if (steps > 1) std::cerr << "inputs=" << received << " interpolated=" << frames-received << '\n';
+    if (latest) std::cerr << "views=" << received << " skipped=" << uint64_t(snapshots.tick())+1-received
                           << " last=" << snapshots.tick() << '\n';
     if (stream) {
         std::cerr << "setup_ms=" << setup.count() << " first_ms=" << first.count()

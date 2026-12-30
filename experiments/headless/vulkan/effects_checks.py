@@ -59,6 +59,22 @@ def check(renderer):
     records = [view(0, 0, 0, [arc(0)]), view(3, 2, 2, [arc(2), arc(2, 1)]),
                view(4, 4, 4, []), view(7, 5, 4, [])]
     follow(renderer, records)
+    data, log = run(renderer, b"".join(records), steps=2)
+    require(data == struct.pack("<6I", 4, 8, 8, 8, 8, 0) and "arcs=3 lostTicks=1 lostSignals=1" in log,
+            f"Interpolated across a lost window: {log}")
+    # 0 -> 3 without a gap. Retained tick 0 must appear once, and the two
+    # distinct tick 2 arcs must appear together, only after their timestamp.
+    window = view(3, 1, 1, [arc(1), arc(2), arc(2, 1), arc(3)])
+    data, log = run(renderer, records[0] + window, steps=3)
+    require(data == struct.pack("<4I", 4, 8, 16, 20) and "arcs=5 lostTicks=0 lostSignals=0 droppedArcs=0" in log,
+            f"Early, late or repeated interpolated arc: {log}")
+    duplicate = word(window, 80 + 2 * ARC.size + 60, 0)
+    require(run(renderer, records[0] + duplicate, steps=3, fail=True)[0] == struct.pack("<I", 4),
+            "Duplicate ordinal produced intermediate frames")
+    crowded = view(3, 1, 1, [arc(1, i) for i in range(256)])
+    data, log = run(renderer, records[0] + crowded, steps=2)
+    require(data == struct.pack("<3I", 4, 1024, 1024) and "arcs=257 lostTicks=0 lostSignals=0 droppedArcs=1" in log,
+            f"Interpolation changed arc limit or loss counters: {log}")
     data, log = run(renderer, b"".join(records))
     require(data == struct.pack("<4I", 4, 8, 8, 0) and "lostTicks=1 lostSignals=1" in log, log)
     data, log = run(renderer, records[1])
