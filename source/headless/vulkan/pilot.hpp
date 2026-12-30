@@ -279,12 +279,27 @@ struct Pilot {
         case 0x315a4554: image(in,true); break;  // TEZ1
         case 0x31474b42: scene.sky.read(in,views); break; // BKG1
         case 0x32534f50: frame(in); break;  // POS2
-        case 0x31584653: {                 // SFX1
-            auto id=in.get<uint32_t>();
-            float pitch=in.number(), gain=in.number(), x=in.number(), y=in.number();
-            auto hz=in.get<uint32_t>();
-            sound.effect(id,hz,{in.data,in.remaining},pitch,gain,x-state.cameraX,y-state.cameraY);
-            in.remaining=0;
+        case 0x31584653:                  // SFX1
+        case 0x31504f4c: {                // LOP1
+            bool loops=prefix.type==0x31504f4c;
+            auto n=loops ? in.get<uint32_t>() : 1u;
+            if (n>PilotAudio::channels) throw std::runtime_error("Too many engine loops");
+            unsigned used=0;
+            for (unsigned i=0;i<n;++i) {
+                auto channel=loops ? in.get<uint32_t>() : 0u;
+                if (channel>PilotAudio::channels || (loops && !channel) || (used&(1u<<channel)))
+                    throw std::runtime_error("Invalid engine channel");
+                used|=1u<<channel;
+                auto id=in.get<uint32_t>();
+                float pitch=in.number(), gain=in.number(), x=in.number(), y=in.number();
+                auto bytes=loops ? in.get<uint32_t>() : in.remaining;
+                if (bytes<4 || bytes>in.remaining) throw std::runtime_error("Invalid sound size");
+                auto hz=in.get<uint32_t>();
+                sound.effect(id,hz,{in.data,bytes-4},pitch,gain,x-state.cameraX,y-state.cameraY,channel);
+                in.data+=bytes-4;
+                in.remaining-=bytes-4;
+            }
+            if (loops) sound.publishLoops();
             break;
         }
         case 0x314b4341:                   // ACK1
@@ -397,7 +412,6 @@ struct Pilot {
                 return;
             command={0x334e4950,++sequence,0,0,0,x,y,(input.paused?1u:0u)|(quit?2u:0u),{},left,bottom,scale};
             input.drain(command);
-            if (command.pressed & (1023u<<20)) sound.click(0,.7f);
             sent=0;
             lastSend=now;
         }
@@ -488,7 +502,6 @@ struct Pilot {
                 bool interpolate=!(input.paused || frozen) && t<1 && previous.continuous(views);
                 camera(interpolate ? 1-t : 0);
                 if (!input.route) transmit(false);
-                sound.engine(std::clamp(state.speed/220.f+((input.held&15) ? .35f : .04f),0.f,1.f));
                 float pixel = state.span/height;
                 auto packet=interpolate ? previous.instances(false,&views,t,pixel) :
                                           views.instances(false,nullptr,0,pixel);

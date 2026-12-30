@@ -20,10 +20,10 @@ import java.util.List;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
-/** Observe only RC10's already selected positional one-shots. OpenAL stays disabled. */
+/** Observe RC10's already selected effects and engine loops. OpenAL stays disabled. */
 public final class PilotSounds {
   private static final Pattern FILE = Pattern.compile(
-      "sounds/(?:sfx_(?:wpn_guns|wpn_energy|wpn_missiles|impacts|shields|systems)|guns)/"
+      "sounds/(?:sfx_(?:wpn_guns|wpn_energy|wpn_missiles|impacts|shields|systems|engines)|guns)/"
           + "(?!.*(?:loop|ambien|music|background|theme|track))[a-z0-9_-]+[.]ogg", Pattern.CASE_INSENSITIVE);
   private static final ThreadLocal<Session> listener = new ThreadLocal<>();
   private static final Supplier<ByteBuffer> MISSING = () -> null;
@@ -31,7 +31,7 @@ public final class PilotSounds {
 
   @FunctionalInterface
   public interface Sink {
-    void effect(String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm);
+    void effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm);
   }
 
   public static void listen(Sink sink) {
@@ -42,14 +42,42 @@ public final class PilotSounds {
     }
   }
 
+  // An engine controller stays on the owner thread. Only its mixer channel crosses the link.
+  private static final class Engine {
+    Object source;
+    String key;
+    int last;
+    float x, y, pitch;
+
+    float distance2(float ax, float ay) {
+      float dx = x - ax, dy = y - ay;
+      return dx * dx + dy * dy;
+    }
+  }
+
+  public static void beginStep(float cameraX, float cameraY) {
+    var session = listener.get();
+    if (session == null) return;
+    session.cx = cameraX;
+    session.cy = cameraY;
+    session.tick++;
+    // RC10's fade lasts half a second at 60 ticks per second.
+    for (var engine : session.engines)
+      if (session.tick - engine.last > 30) engine.source = null;
+  }
+
   // Enumerate the registered files, never ask a group to pick another random sound.
   private static final class Session {
     final Sink sink;
+    final Engine[] engines = new Engine[10];
+    int tick;
+    float cx, cy;
     final HashMap<String, Supplier<ByteBuffer>> clips = new HashMap<>();
     final HashSet<Path> roots = new HashSet<>();
 
     Session(Sink sink) {
       this.sink = sink;
+      for (int i = 0; i < engines.length; i++) engines[i] = new Engine();
       roots.add(Path.of("").toAbsolutePath().normalize());
       var mods = Path.of(System.getProperty("com.fs.starfarer.settings.paths.mods", "../mods")).toAbsolutePath().normalize();
       for (var mod : ModManager.getInstance().getEnabledMods()) {
@@ -72,6 +100,32 @@ public final class PilotSounds {
       }
     }
 
+    // Match RC10's nearby loop grouping. Renew a voice only on the originating controller.
+    int channel(Object source, String key, float x, float y, float pitch) {
+      float dx = x - cx, dy = y - cy;
+      if (dx * dx + dy * dy > 1800 * 1800) return -1;
+      int slot = -1;
+      for (int i = 0; i < engines.length; i++) {
+        var e = engines[i];
+        if (e.source == null) {
+          if (slot < 0) slot = i;
+        } else if (e.key.equals(key) && Math.abs(e.pitch - pitch) <= .2f && e.distance2(x, y) <= 1050 * 1050) {
+          if (source != e.source || e.last == tick) return -1;
+          slot = i;
+          break;
+        }
+      }
+      if (slot < 0) return -1;
+      var e = engines[slot];
+      e.source = source;
+      e.key = key;
+      e.last = tick;
+      e.x = x;
+      e.y = y;
+      e.pitch = pitch;
+      return slot + 1;
+    }
+
     // Only the owner touches the file loader. Its file lookup leaves one-shot stream filters alone.
     Supplier<ByteBuffer> resolve(String key) {
       try {
@@ -92,35 +146,50 @@ public final class PilotSounds {
     if (!"com/fs/starfarer/String/oO0O".equals(name)) return null;
     var cf = ScriptHierarchy.reader(loader);
     var model = cf.parse(input);
-    String type = "(Lcom/fs/starfarer/loading/specs/whilesuper;FFFFFF)Lsound/Sound;";
-    var target = model.methods().stream().filter(m -> m.methodName().equalsString("o00000")
-        && m.methodType().equalsString(type) && m.flags().has(java.lang.reflect.AccessFlag.STATIC)
-        && m.code().isPresent()).findFirst().orElseThrow();
-    var result = cf.transformClass(model, ClassTransform.transformingMethods(m -> m == target,
-        MethodTransform.transformingCode(new CodeTransform() {
+    String spec = "(Lcom/fs/starfarer/loading/specs/whilesuper;";
+    String shot = spec + "FFFFFF)Lsound/Sound;", loop = spec + "Ljava/lang/Object;FFFFFF)V";
+    var targets = model.methods().stream().filter(m -> m.methodName().equalsString("o00000")
+        && (m.methodType().equalsString(shot) || m.methodType().equalsString(loop))
+        && m.flags().has(java.lang.reflect.AccessFlag.STATIC) && m.code().isPresent()).toList();
+    if (targets.size() != 2) throw new IllegalStateException("Missing RC10 positional sound entries");
+    var hook = MethodTypeDesc.ofDescriptor(spec + "Ljava/lang/Object;FFFF)V");
+    var result = cf.transformClass(model, (builder, item) -> {
+      if (item instanceof MethodModel m && targets.contains(m)) {
+        boolean repeat = m.methodType().equalsString(loop);
+        builder.transformMethod(m, MethodTransform.transformingCode(new CodeTransform() {
           public void accept(CodeBuilder b, CodeElement e) { b.with(e); }
 
           public void atStart(CodeBuilder b) {
-            b.aload(0).fload(1).fload(2).fload(3).fload(4)
-                .invokestatic(PilotSounds.class.describeConstable().orElseThrow(), "event",
-                    MethodTypeDesc.ofDescriptor("(Lcom/fs/starfarer/loading/specs/whilesuper;FFFF)V"));
+            var skip = b.newLabel();
+            if (repeat) b.aload(1).ifnull(skip);
+            b.aload(0);
+            if (repeat) b.aload(1);
+            else b.aconst_null();
+            int i = repeat ? 2 : 1;
+            b.fload(i).fload(i + 1).fload(i + 2).fload(i + 3)
+                .invokestatic(PilotSounds.class.describeConstable().orElseThrow(), "event", hook)
+                .labelBinding(skip);
           }
-        })));
+        }));
+      } else builder.with(item);
+    });
     installed = true;
     return result;
   }
 
-  public static void event(whilesuper spec, float pitch, float gain, float x, float y) {
+  public static void event(whilesuper spec, Object source, float pitch, float gain, float x, float y) {
     var session = listener.get();
     if (session == null || spec == null) return;
     var key = spec.String();
-    if (!session.clips.containsKey(key)) return;
+    if (!session.clips.containsKey(key) || source != null && !key.startsWith("sounds/sfx_engines/")) return;
     pitch *= spec.Ó00000();
     gain *= spec.Ò00000() * StarfarerSettings.öØ0000();
     if (pitch > 0 && gain > 0 && Float.isFinite(pitch) && Float.isFinite(gain)
         && Float.isFinite(x) && Float.isFinite(y)) {
+      int channel = source == null ? 0 : session.channel(source, key, x, y, pitch);
+      if (channel < 0) return;
       var pcm = session.clips.computeIfAbsent(key, session::resolve);
-      if (pcm != MISSING) session.sink.effect(key, pitch, gain, x, y, pcm);
+      if (pcm != MISSING) session.sink.effect(channel, key, pitch, gain, x, y, pcm);
     }
   }
 

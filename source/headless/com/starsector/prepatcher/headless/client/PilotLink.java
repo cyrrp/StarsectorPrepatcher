@@ -73,20 +73,29 @@ public final class PilotLink implements AutoCloseable {
   }
 
   private record Sample(CombatFrame frame, long before, float previous, byte[] console, CombatView.Appearance art,
-      byte[] panels, List<Effect> sounds) {
+      byte[] panels, List<Effect> sounds, List<Effect> loops) {
   }
 
-  private record Effect(String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
+  private record Effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
+    ByteBuffer parameters(ByteBuffer b, int id) {
+      return b.putInt(id).putFloat(pitch).putFloat(gain).putFloat(x).putFloat(y);
+    }
   }
+  private record Clip(int id, ByteBuffer data) {}
   private record Heard(Effect sound, float time) {}
   private final ArrayDeque<Heard> recent = new ArrayDeque<>();
   private final ArrayList<Effect> sounds = new ArrayList<>();
+  private final ArrayList<Effect> loops = new ArrayList<>();
+  private boolean sentLoops;
   private final HashMap<String, Integer> clips = new HashMap<>();
   private int clipBytes;
 
-  public void effect(String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
+  public void effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
-    if (sounds.size() < 32) sounds.add(new Effect(key, pitch, gain, x, y, pcm));
+    if (channel < 0 || channel > 10) throw new IllegalArgumentException("Invalid engine channel");
+    var pending = channel == 0 ? sounds : loops;
+    if (pending.size() < (channel == 0 ? 32 : 10))
+      pending.add(new Effect(channel, key, pitch, gain, x, y, pcm));
   }
 
   // SFX1 carries rate + mono PCM16 LE once, then just zero instead of the rate.
@@ -99,27 +108,55 @@ public final class PilotLink implements AutoCloseable {
       if (s.key.equals(last.key) && Math.abs(last.pitch - s.pitch) < .2f
           && Math.abs(last.gain - s.gain) < .2f && dx * dx + dy * dy <= 300 * 300) return;
     }
+    var clip = clip(s);
+    if (clip == null) return;
+    if (recent.size() == 128) recent.removeFirst();
+    recent.addLast(new Heard(s, time));
+    var header = buffer(28).putInt(0x31584653).putInt(20 + clip.data.remaining());
+    write(s.parameters(header, clip.id).flip(), clip.data);
+  }
+
+  // LOP1 is a complete set for the last transmitted tick. An empty set releases all loops.
+  private void playLoops(List<Effect> active) throws IOException {
+    if (active.isEmpty() && !sentLoops) return;
+    var parts = new ArrayList<ByteBuffer>(1 + active.size() * 2);
+    var header = buffer(12).putInt(0x31504f4c);
+    parts.add(header);
+    int bytes = 4;
+    for (var s : active) {
+      var clip = clip(s);
+      if (clip == null) continue;
+      var part = s.parameters(buffer(28).putInt(s.channel), clip.id).putInt(clip.data.remaining()).flip();
+      parts.add(part);
+      parts.add(clip.data);
+      bytes += part.remaining() + clip.data.remaining();
+    }
+    int count = parts.size() / 2;
+    if (count == 0 && !sentLoops) return;
+    sentLoops = count != 0;
+    header.putInt(bytes).putInt(count).flip();
+    write(parts.toArray(ByteBuffer[]::new));
+  }
+
+  private Clip clip(Effect s) {
     var id = clips.get(s.key);
     ByteBuffer data;
     if (id == null) {
-      if (clips.size() >= 256) return;
+      if (clips.size() >= 256) return null;
       data = s.pcm.get();
       if (data == null || data.remaining() <= 4 || data.remaining() > (1 << 20) + 4
           || clipBytes + data.remaining() - 4 > 32 << 20) {
         clips.put(s.key, 0);
-        return;
+        return null;
       }
       clipBytes += data.remaining() - 4;
       id = clips.size() + 1;
       clips.put(s.key, id);
     } else {
-      if (id == 0) return;
+      if (id == 0) return null;
       data = buffer(4);
     }
-    if (recent.size() == 128) recent.removeFirst();
-    recent.addLast(new Heard(s, time));
-    write(buffer(28).putInt(0x31584653).putInt(20 + data.remaining()).putInt(id)
-        .putFloat(s.pitch).putFloat(s.gain).putFloat(s.x).putFloat(s.y).flip(), data);
+    return new Clip(id, data);
   }
   private record Ack(int sequence, int tick, boolean paused) {
   }
@@ -252,8 +289,9 @@ public final class PilotLink implements AutoCloseable {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
     var sample = new Sample(frame, signals, elapsed, console.clone(), art,
-        panels == null ? NO_PANELS : panels.clone(), List.copyOf(sounds));
+        panels == null ? NO_PANELS : panels.clone(), List.copyOf(sounds), List.copyOf(loops));
     sounds.clear();
+    loops.clear();
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
@@ -558,6 +596,7 @@ public final class PilotLink implements AutoCloseable {
         write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, foreground,
             ByteBuffer.wrap(last.panels), packet);
         for (var sample : frames) for (var effect : sample.sounds) play(effect, sample.frame.view().elapsed());
+        playLoops(last.loops);
       }
       var status = ack.getAndSet(null);
       if (status != null) {

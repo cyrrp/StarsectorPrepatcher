@@ -152,7 +152,10 @@ public final class Play {
     if (link == null) {
       advance.run();
       observe(c.sequence(), HudCommands.Frame.EMPTY);
-    } else observe(c.sequence(), HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
+    } else {
+      PilotSounds.beginStep(c.llx() + 512 * c.zoom(), c.lly() + 384 * c.zoom());
+      observe(c.sequence(), HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
+    }
     if (log != null) {
       var t = deck.target();
       log.write(tick + "\t" + c.sequence() + "\t" + c.held() + "\t" + c.pressed() + "\t" + "P" + java.util.HexFormat.of().formatHex(edges) + "\t" + c.x()

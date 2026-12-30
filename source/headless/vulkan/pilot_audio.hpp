@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <span>
 #include <stdexcept>
 #ifdef _WIN32
@@ -26,7 +27,6 @@ struct PilotAudio {
         WAVEFORMATEX format{WAVE_FORMAT_PCM,2,rate,rate*4,4,16,0};
         if (!ready || waveOutOpen(&device,WAVE_MAPPER,&format,reinterpret_cast<DWORD_PTR>(ready),
                                   0,CALLBACK_EVENT)!=MMSYSERR_NOERROR) return;
-        synthesize();
         for (size_t i=0;i<buffers.size();++i) {
             auto& header=buffers[i];
             header.lpData=reinterpret_cast<char*>(pcm[i].data());
@@ -38,13 +38,17 @@ struct PilotAudio {
         }
         pump=std::jthread([this](std::stop_token stop) {
             std::array<float,block*2> samples;
+            size_t next=0;
             while (!stop.stop_requested()) {
-                for (auto& h:buffers) {
-                    if (h.dwFlags & WHDR_INQUEUE) continue;
+                // A notification can cover several completed buffers, including a wrap.
+                for (size_t n=0; n<buffers.size(); ++n) {
+                    auto& h=buffers[next];
+                    if (h.dwFlags & WHDR_INQUEUE) break;
                     mix(samples.data(),block);
                     auto dst=reinterpret_cast<int16_t*>(h.lpData);
                     for (float v:samples) *dst++=int16_t(std::clamp(v,-1.f,1.f)*32767);
                     if (waveOutWrite(device,&h,sizeof h)!=MMSYSERR_NOERROR) return;
+                    next=(next+1)%buffers.size();
                 }
                 WaitForSingleObject(ready,100);
             }
@@ -58,7 +62,6 @@ struct PilotAudio {
         close = reinterpret_cast<decltype(close)>(dlsym(lib, "SDL_CloseAudioDevice"));
         quit = reinterpret_cast<decltype(quit)>(dlsym(lib, "SDL_QuitSubSystem"));
         if (!init || !open || !start || !close || !quit) return;
-        synthesize();
         if (init(audio) != 0) return;
         Spec spec{rate, std::endian::native == std::endian::little ? 0x8120 : 0x9120,
                 2, 0, 512, 0, 0, callback, this}; // native interleaved F32 stereo
@@ -85,18 +88,9 @@ struct PilotAudio {
     }
     bool available() const { return device != 0; }
 
-    void click(float pan, float gain) {
-        if (!device || muted || paused || !std::isfinite(pan) || !std::isfinite(gain) || gain < .004f) return;
-        auto& pending = group.pending;
-        auto value = uint32_t(std::min(1.f, gain)*65535) << 16;
-        // Only the client writes requests. The callback takes the loudest per cue in each block.
-        if (value >= (pending.load() & 0xffff0000u))
-            pending.store(value | uint32_t((std::clamp(pan, -1.f, 1.f) + 1)*32767.5f));
-    }
-
     // A clip is immutable once published. Repeated events only carry the ID.
     void effect(uint32_t id, unsigned hz, std::span<const char> pcm, float pitch, float gain,
-                float dx, float dy) {
+                float dx, float dy, unsigned channel=0) {
         if (!id || id>clips.size() || !(pitch>0 && gain>0))
             throw std::runtime_error("Invalid sound event");
         auto& clip=clips[id-1];
@@ -112,31 +106,44 @@ struct PilotAudio {
 
         float d2=dx*dx+dy*dy;
         if (!device || muted || paused || d2>1800.f*1800) return;
-        auto w=written.load(std::memory_order_relaxed);
-        if (w-consumed.load(std::memory_order_acquire)>=queue.size()) return;
         // CombatState listens 200 units above the viewport. CombatMain sets linear rolloff.
         float distance=std::sqrt(d2+200.f*200);
         float right=.5f+.5f*dx/distance;
         float volume=std::min(1.f,gain*(2500.f-distance)/(2500.f-200.f));
-        queue[w%queue.size()]={clip.data.data(),clip.data.size(),0,
+        Voice v{clip.data.data(),clip.data.size(),0,
             std::clamp(pitch,.01f,8.f)*clip.hz/rate,volume*std::sqrt(1-right),volume*std::sqrt(right),gate.load()};
+        if (channel) {
+            building.at(channel-1)=v;
+            return;
+        }
+        auto w=written.load(std::memory_order_relaxed);
+        if (w-consumed.load(std::memory_order_acquire)>=queue.size()) return;
+        queue[w%queue.size()]=v;
         written.store(w+1,std::memory_order_release);
     }
 
-    void engine(float level) { throttle.store(std::isfinite(level) ? std::clamp(level, 0.f, 1.f) : 0.f); }
+    // Only the most recent complete set matters. The audio callback never waits for a writer.
+    static constexpr unsigned channels=10;
+    void publishLoops() {
+        std::lock_guard lock(loopLock);
+        pending=building;
+        updated=true;
+        building={};
+    }
     void mute(bool value) { set(muted, value); }
     void pause(bool value) { set(paused, value); }
 
 private:
     static constexpr int rate = 48000;
 #ifdef _WIN32
-    // Three 10 ms blocks. WinMM is part of Windows, no external audio DLL is required.
-    static constexpr int block=rate/100;
+    // WinMM can return several headers at once, up to 40 ms apart on the test laptop.
+    // Keep 60 ms available without coarsening the 10 ms mixer cadence.
+    static constexpr int block=rate/100, blocks=6;
     HWAVEOUT device{};
     HANDLE ready{};
     std::jthread pump;
-    std::array<WAVEHDR,3> buffers{};
-    std::array<std::array<int16_t,block*2>,3> pcm{};
+    std::array<WAVEHDR,blocks> buffers{};
+    std::array<std::array<int16_t,block*2>,blocks> pcm{};
     void release() {
         if (!device) return;
         waveOutReset(device);
@@ -166,11 +173,6 @@ private:
     std::array<Clip,256> clips{};
     size_t clipBytes{};
 
-    struct Sound {
-        std::vector<int16_t> clip;
-        std::atomic<uint32_t> pending{};
-        int gap{}, remaining{};
-    };
     struct Voice {
         const int16_t* p{};
         size_t length{};
@@ -180,40 +182,61 @@ private:
     };
     std::array<Voice,128> queue{};
     std::atomic<unsigned> written{}, consumed{};
-    Sound group;
     std::array<Voice, 128> voices{};
     bool paused{}, muted{};
     std::atomic<unsigned> gate{};
-    std::atomic<float> throttle{};
     unsigned seen{};
-    float drive{}, low{}, mid{};
-    // Retain the noise sequence used by the group click and the engine.
-    uint32_t rng = 0xa16ee62eu;
+    struct Loop {
+        Voice playing;
+        float fade{};
+    };
+    using Targets = std::array<Voice,channels>;
+    Targets building{}, pending{}, targets{};
+    std::mutex loopLock;
+    bool updated{};
+    int age{};
+    std::array<Loop,channels> loops{};
 
     // Drop old triggers even if a pause/resume pair occurs between callbacks.
     void set(bool& state, bool value) {
         if (state == value) return;
         state = value;
-        group.pending.store(0);
         gate.store(((gate.load() + 2u) & ~1u) | unsigned(paused || muted));
     }
-    float noise() {
-        rng ^= rng << 13;
-        rng ^= rng >> 17;
-        rng ^= rng << 5;
-        return float(rng >> 8) * (1.f / 8388608) - 1;
-    }
-
-    void synthesize() {
-        group.gap = rate * 48 / 1000;
-        group.clip.resize(rate * 38 / 1000);
-        float fast = 0, phase = 0;
-        for (size_t i = 0; i < group.clip.size(); ++i) {
-            float t = float(i) / rate, u = float(i) / group.clip.size(), n = noise();
-            fast += .28f * (n - fast);
-            phase += (1730 - 1290*u) * (6.2831853f / rate);
-            float y = .29f*(n-fast) + .12f*std::sin(phase);
-            group.clip[i] = int16_t(y * std::min(1.f, t*1800) * (1-u)*(1-u) * 32767);
+    void mixEngines(float* out, int frames, unsigned current) {
+        {
+            std::unique_lock lock(loopLock,std::try_to_lock);
+            if (lock && updated) {
+                targets=pending;
+                updated=false;
+                age=0;
+            }
+        }
+        // The input watchdog may freeze the host with no further snapshots.
+        age=std::min(age+frames,rate);
+        for (size_t i=0; i<channels; ++i) {
+            auto& loop=loops[i];
+            auto& v=loop.playing;
+            const auto& want=targets[i];
+            bool on=want.p && want.epoch==current && age<rate;
+            if (on && want.p!=v.p) loop={want,.001f};
+            if (!v.p) continue;
+            // Keep the sample cursor across ticks. RC10 uses a 0.5 s fader in both directions.
+            float dl=on ? (want.l-v.l)/frames : 0, dr=on ? (want.r-v.r)/frames : 0;
+            if (on) v.step=want.step;
+            for (int j=0; j<frames; ++j) {
+                loop.fade=std::clamp(loop.fade+(on ? 2.f : -2.f)/rate,0.f,1.f);
+                if (loop.fade<=0) { loop={}; break; }
+                auto k=size_t(v.position);
+                float y=v.p[k+1==v.length ? 0 : k+1];
+                float x=std::lerp(float(v.p[k]),y,float(v.position-k))*loop.fade/32768.f;
+                v.l+=dl;
+                v.r+=dr;
+                out[2*j]+=v.l*x;
+                out[2*j+1]+=v.r*x;
+                v.position+=v.step;
+                if (v.position>=v.length) v.position=std::fmod(v.position,double(v.length));
+            }
         }
     }
 
@@ -228,8 +251,7 @@ private:
         if (current != seen) {
             seen = current;
             voices.fill({});
-            group.remaining = 0;
-            drive = low = mid = 0;
+            loops.fill({});
         }
         while (r!=w) {
             const auto& request=queue[r++%queue.size()];
@@ -239,25 +261,7 @@ private:
         }
         consumed.store(r,std::memory_order_release);
         if (current & 1u) return;
-        auto request = group.pending.exchange(0);
-        group.remaining = std::max(0, group.remaining - frames);
-        if (request && !group.remaining) {
-            float right = (request & 65535) / 65535.f, gain = (request >> 16) / 65535.f;
-            for (auto& v : voices) if (!v.p) {
-                v = {group.clip.data(), group.clip.size(), 0, 1, gain*std::sqrt(1-right), gain*std::sqrt(right)};
-                group.remaining = group.gap;
-                break;
-            }
-        }
-        float target = throttle.load();
-        if (drive > .0001f || target > .0001f) for (int i = 0; i < frames; ++i) {
-            drive += .001f*(target - drive);
-            float n = noise();
-            low += .015f*(n-low);
-            mid += (.045f + .14f*drive)*(n-mid);
-            float hum = drive*(.68f*low + .12f*mid);
-            out[2*i] = out[2*i+1] = hum;
-        }
+        mixEngines(out,frames,current);
         for (auto& v : voices) if (v.p) {
             for (int i=0; i<frames; ++i) {
                 auto k=size_t(v.position);
