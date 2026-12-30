@@ -1,6 +1,8 @@
 package com.starsector.prepatcher.headless.client;
 
 import com.starsector.prepatcher.headless.CombatFrame;
+import com.starsector.prepatcher.headless.CombatView;
+import com.starsector.prepatcher.headless.CombatView.WeaponSprite;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
@@ -16,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -24,7 +27,7 @@ import java.util.zip.Deflater;
 
 /** One local or forwarded full-duplex stream. Only immutable frames pass to the sender. */
 public final class PilotLink implements AutoCloseable {
-  private static final int INPUT = 0x314e4950, FRAME = 0x31534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
+  private static final int INPUT = 0x314e4950, FRAME = 0x32534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
   private static final int COMPRESSED = 0x315a4554; // TEZ1
   private static final int VARIANT = 0x31524156; // VAR1
   private static final int PAUSE = 1, QUIT = 2;
@@ -41,7 +44,12 @@ public final class PilotLink implements AutoCloseable {
     }
   }
 
-  private record Sample(CombatFrame frame, long before, float previous, byte[] console) {
+  @FunctionalInterface
+  public interface Materials {
+    void publish(CombatView view, List<WeaponSprite> weapons) throws IOException;
+  }
+
+  private record Sample(CombatFrame frame, long before, float previous, byte[] console, List<WeaponSprite> weapons) {
   }
   private record Ack(int sequence, int tick, boolean paused) {
   }
@@ -50,7 +58,7 @@ public final class PilotLink implements AutoCloseable {
   private final WritableByteChannel display;
   private final Process child;
   private final Thread owner = Thread.currentThread(), reader, sender;
-  private final FrameSampler.VisibleMaterials materials;
+  private final Materials materials;
   private final Path directory;
   private final AtomicReference<Control> input = new AtomicReference<>(new Control(0, 0, 0, -1, 0, 0, true, 0));
   private final AtomicReference<Ack> ack = new AtomicReference<>();
@@ -65,7 +73,7 @@ public final class PilotLink implements AutoCloseable {
   private long signals;
   private int nextTick;
 
-  public static PilotLink accept(Path endpoint, Path directory, FrameSampler.VisibleMaterials materials)
+  public static PilotLink accept(Path endpoint, Path directory, Materials materials)
       throws IOException {
     try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
       listener.bind(UnixDomainSocketAddress.of(endpoint));
@@ -79,12 +87,12 @@ public final class PilotLink implements AutoCloseable {
   }
 
   /** Local client with two private pipes. Only the child's stderr is a log. */
-  public static PilotLink launch(Path executable, Path directory, FrameSampler.VisibleMaterials materials)
+  public static PilotLink launch(Path executable, Path directory, Materials materials)
       throws IOException {
     return launch(executable, directory, materials, "");
   }
 
-  public static PilotLink launch(Path executable, Path directory, FrameSampler.VisibleMaterials materials, String mode)
+  public static PilotLink launch(Path executable, Path directory, Materials materials, String mode)
       throws IOException {
     var window = new ProcessBuilder(executable.toAbsolutePath().toString(), "--play", "-");
     if (!mode.isEmpty()) {
@@ -97,7 +105,7 @@ public final class PilotLink implements AutoCloseable {
   }
 
   private PilotLink(ReadableByteChannel commands, WritableByteChannel display, Process child, Path directory,
-      FrameSampler.VisibleMaterials materials, boolean refit) {
+      Materials materials, boolean refit) {
     this.commands = commands;
     this.display = display;
     this.child = child;
@@ -138,10 +146,10 @@ public final class PilotLink implements AutoCloseable {
     LockSupport.unpark(sender);
   }
 
-  public void publish(CombatFrame frame, byte[] console) {
+  public void publish(CombatFrame frame, byte[] console, List<WeaponSprite> weapons) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
-    var sample = new Sample(frame, signals, elapsed, console.clone());
+    var sample = new Sample(frame, signals, elapsed, console.clone(), List.copyOf(weapons));
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
@@ -151,6 +159,19 @@ public final class PilotLink implements AutoCloseable {
 
   private static ByteBuffer buffer(int bytes) {
     return ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
+  }
+
+  /** Pilot-only section before the unchanged HLV packet. */
+  private static ByteBuffer weapons(List<WeaponSprite> parts) {
+    if (parts.size() > 65536) throw new IllegalArgumentException("Too many weapon sprites");
+    var b = buffer(8 + parts.size() * 64).putInt(0x314e5057).putInt(parts.size());
+    for (var part : parts) {
+      var s = part.surface();
+      b.putInt(part.ship()).putInt(part.mount()).putInt(s.id()).putInt(part.flags()).putInt(part.argb())
+          .putFloat(part.x()).putFloat(part.y()).putFloat(part.angle()).putFloat(s.width()).putFloat(s.height())
+          .putFloat(s.cx()).putFloat(s.cy()).putFloat(s.u()).putFloat(s.v()).putFloat(s.du()).putFloat(s.dv());
+    }
+    return b.flip();
   }
 
   /** Called by the simulation owner before it opens a mission. Null means the pilot left the menu. */
@@ -187,7 +208,7 @@ public final class PilotLink implements AutoCloseable {
       int magic = b.getInt(), seq = b.getInt(), held = b.getInt(), pressed = b.getInt(), group = b.getInt();
       float x = b.getFloat(), y = b.getFloat();
       int flags = b.getInt();
-      if (magic != INPUT || seq <= last || (held & ~511) != 0 || (pressed & ~8191) != 0 || group < -1 || group > 9
+      if (magic != INPUT || seq <= last || (held & ~511) != 0 || (pressed & ~16383) != 0 || group < -1 || group > 9
           || !(Math.abs(x) <= 1_000_000 && Math.abs(y) <= 1_000_000) || (flags & ~(PAUSE | QUIT)) != 0)
         throw new IOException("Invalid pilot control");
       if ((flags & QUIT) != 0) {
@@ -247,9 +268,9 @@ public final class PilotLink implements AutoCloseable {
     write(packet.flip());
   }
 
-  private void textures(CombatFrame frame) throws IOException {
-    var view = frame.view();
-    materials.publish(view);
+  private void textures(Sample sample) throws IOException {
+    var view = sample.frame.view();
+    materials.publish(view, sample.weapons);
     if (directory == null) return;
     boolean fresh = false;
     for (var ship : view.ships()) {
@@ -257,6 +278,7 @@ public final class PilotLink implements AutoCloseable {
       if (surface != null && surface.id() > 0 && surface.width() != 0 && surface.height() != 0)
         fresh |= supplied.add(surface.id());
     }
+    for (var part : sample.weapons) fresh |= supplied.add(part.surface().id());
     if (!fresh) return;
     for (var name : new String[]{"live-index.tsv", "late-index.tsv"}) {
       var index = directory.resolve(name);
@@ -288,10 +310,11 @@ public final class PilotLink implements AutoCloseable {
             first.frame.view().tick() - tick - 1L, first.before - sent, first.previous);
         tick = last.frame.view().tick();
         sent = last.before + last.frame.events().size();
-        textures(last.frame);
+        textures(last);
+        var parts = weapons(last.weapons);
         var packet = codec.packet(batch, first.before, sent);
-        var header = buffer(8).putInt(FRAME).putInt(last.console.length + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.console), packet);
+        var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining() + packet.remaining());
+        write(header.flip(), ByteBuffer.wrap(last.console), parts, packet);
       }
       var status = ack.getAndSet(null);
       if (status != null) {

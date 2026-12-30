@@ -23,6 +23,9 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     public static final Surface EMPTY = new Surface(0, 0, 0, 0, 0, 0, 0, 0, 0);
   }
 
+  /** Local mount index, in RC10 draw order. Flags: 1 additive, 2 barrel, 4 decorative. */
+  public record WeaponSprite(int ship, int mount, int flags, int argb, float x, float y, float angle, Surface surface) {}
+
   public record Mount(String slot, String weapon, float x, float y, float angle, float charge, float cooldown, int ammo,
       boolean disabled) {
   }

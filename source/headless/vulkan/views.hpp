@@ -81,7 +81,17 @@ private:
             return &it->second;
         }
     };
-    Poses<Ship> ships;
+    // WPN1 is separate from the HLV body. Slots are local to a ship, and one slot
+    // can emit the base before or after several independently recoiling barrels.
+    struct Weapon {
+        uint32_t ship, mount, id, flags, argb;
+        float x, y, angle, w, h, cx, cy, u, v, du, dv;
+    };
+    static_assert(sizeof(Weapon) == 64);
+    std::vector<Weapon> weapons;
+    bool pilot{}, mixed{};
+    struct ShipPose : Ship { uint32_t firstWeapon; };
+    Poses<ShipPose> ships;
     Poses<Shot> shotsById;
     Poses<Beam> beamsById;
 
@@ -660,7 +670,28 @@ public:
     }
 
     template<typename Source>
+    void readPilot(Source& source) {
+        uint32_t prefix[2];
+        if (!source.read(reinterpret_cast<char*>(prefix), sizeof(prefix)) || prefix[0] != 0x314e5057 ||
+            prefix[1] > capacity) throw std::runtime_error("Invalid WPN1 header");
+        weapons.resize(prefix[1]);
+        if (!weapons.empty() && !source.read(reinterpret_cast<char*>(weapons.data()), weapons.size()*sizeof(Weapon)))
+            throw std::runtime_error("Truncated WPN1");
+        mixed = false;
+        for (const auto& p : weapons) {
+            validate({p.x,p.y,p.angle,p.w,p.h,p.cx,p.cy,p.u,p.v,p.du,p.dv});
+            if (!p.ship || !p.id || (p.flags & ~7u) || !(p.argb >> 24) || !p.w || !p.h || !material(p.id))
+                throw std::runtime_error("Invalid WPN1 part or missing texture");
+            mixed |= p.flags & 1;
+        }
+        read(source);
+        if (version != '5') throw std::runtime_error("Expected HLV5 after WPN1");
+        pilot = true;
+    }
+
+    template<typename Source>
     void read(Source& source) {
+        pilot = false;
         if (!source.read(reinterpret_cast<char*>(&header), sizeof(header)))
             throw std::runtime_error("Truncated HLV1 header");
         // The layout is fixed and only valid on the little-endian 64-bit target.
@@ -707,6 +738,9 @@ public:
         previousPose = header.elapsed;
         shipStride = current.shipStride;
         body.swap(current.body);
+        pilot = current.pilot;
+        mixed = current.mixed;
+        weapons.swap(current.weapons);
         active = current.active;
         if (current.version == '5' && !current.interval) current.interval.emplace();
         textures = current.textures;
@@ -722,7 +756,7 @@ public:
             && target.header.elapsed > header.elapsed && target.header.elapsed - header.elapsed <= .15f;
     }
 
-    struct Packet { std::span<const std::byte> data; uint32_t additive, strips; };
+    struct Packet { std::span<const std::byte> data; uint32_t additive, strips; bool mixed; };
     Packet instances(bool index = false, const Views* target = nullptr, double t = 0, float flightPixel = 0) {
         if (index) {
             ships.values.clear();
@@ -744,13 +778,16 @@ public:
         const size_t shots = mounts + header.mounts * sizeof(Mount);
         const size_t beams = shots + header.shots * sizeof(Shot);
         size_t next = mounts;
+        uint32_t part = 0;
         for (size_t i = 0; i < mounts; i += shipStride) {
             const auto old = at<Ship>(i);
             auto s = old;
-            if (index) ships.add(s);
+            if (index) ships.add({s, part});
+            const ShipPose* goal = nullptr;
             if (target) {
                 auto p = ships.match(s.id, target->ships);
                 if (p && p->owner == s.owner && near(s.x,s.y,p->x,p->y,128)) {
+                    goal = p;
                     s.x = mix(s.x,p->x);
                     s.y = mix(s.y,p->y);
                     s.facing = angle(s.facing,p->facing);
@@ -781,9 +818,47 @@ public:
             if (s.flags & 2)
                 sprite(s.x,s.y,2*s.radius,2*s.radius,s.shieldFacing*radians,color,.7f,2,s.arc*radians);
             // Restore SceneWriter's overlap order. Each ship's mounts follow its shield.
+            uint32_t mount = 0, other = goal ? goal->firstWeapon : 0;
             while (next < shots) {
                 auto m = at<Mount>(next);
                 if (m.ship != s.id) break;
+                next += sizeof(Mount);
+                if (pilot) {
+                    validate({m.x,m.y,m.angle});
+                    bool base = false;
+                    while (part < weapons.size() && weapons[part].ship == s.id && weapons[part].mount == mount) {
+                        auto v = weapons[part++];
+                        if (v.angle != m.angle || (!(v.flags & 2) && std::exchange(base, true)))
+                            throw std::runtime_error("Inconsistent WPN1 mount");
+                        float alpha = (v.argb >> 24) / 255.f;
+                        if (goal && target->pilot) {
+                            // Walk the same slot and section in draw order. A skipped slot or
+                            // animated texture must not shift the following gun onto its neighbour.
+                            auto& parts = target->weapons;
+                            while (other < parts.size() && parts[other].ship == s.id && parts[other].mount < mount) ++other;
+                            const Weapon* p = other < parts.size() && parts[other].ship == s.id &&
+                                parts[other].mount == mount ? &parts[other++] : nullptr;
+                            double turn = double(s.facing) - old.facing;
+                            double a = turn * radians, dx = double(v.x) - old.x, dy = double(v.y) - old.y;
+                            v.x = s.x + dx*std::cos(a) - dy*std::sin(a);
+                            v.y = s.y + dx*std::sin(a) + dy*std::cos(a);
+                            if (p && p->flags == v.flags && (!(v.flags & 2) || (p->id == v.id && p->u == v.u))) {
+                                v.angle = angle(v.angle,p->angle);
+                                v.cx = mix(v.cx,p->cx);
+                                v.cy = mix(v.cy,p->cy);
+                                alpha = mix(alpha,(p->argb >> 24)/255.f);
+                            } else v.angle += turn;
+                        }
+                        UV regionUV;
+                        if (!(target ? target : this)->region({v.id,v.u,v.v,v.du,v.dv},regionUV))
+                            throw std::runtime_error("Missing WPN1 texture");
+                        double a = (v.angle - 90.) * radians, dx = v.w*.5 - v.cx, dy = v.h*.5 - v.cy;
+                        sprite(v.x + dx*std::cos(a) - dy*std::sin(a), v.y + dx*std::sin(a) + dy*std::cos(a),
+                               v.w,v.h,a,rgb(v.argb),alpha,5,(v.flags & 1) ? -1 : 0,regionUV);
+                    }
+                    ++mount;
+                    continue;
+                }
                 // HLV has no mount IDs. Carry the original mounts with the hull.
                 if (target) {
                     double turn = double(s.facing) - old.facing, a = turn * radians;
@@ -794,9 +869,9 @@ public:
                 }
                 validate({m.angle});
                 sprite(m.x,m.y,7,3,m.angle*radians,{.85f,.95f,1},.8f);
-                next += sizeof(Mount);
             }
         }
+        if (pilot && part != weapons.size()) throw std::runtime_error("Unmatched or unordered WPN1 part");
         if (next != shots) throw std::runtime_error("Unmatched or unordered HLV1 mounts");
         std::sort(ids.begin(), ids.end());
         if (std::adjacent_find(ids.begin(), ids.end()) != ids.end())
@@ -919,6 +994,6 @@ public:
             else batch.push_back(item);
         });
         auto data = atlasW ? std::as_bytes(std::span(sampled)) : std::as_bytes(std::span(batch));
-        return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary)};
+        return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary), pilot && mixed};
     }
 };

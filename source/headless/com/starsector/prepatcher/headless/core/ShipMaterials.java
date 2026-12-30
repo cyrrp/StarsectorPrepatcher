@@ -4,6 +4,7 @@ import com.fs.graphics.Texture;
 import com.starsector.prepatcher.headless.CombatView;
 import java.awt.image.BufferedImage;
 import java.io.*;
+import java.util.List;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.imageio.ImageIO;
@@ -70,24 +71,32 @@ public final class ShipMaterials {
 
   /** Before publishing a view, upload only newly visible, unfiltered, file-backed IDs. */
   public static void publish(CombatView view) throws IOException {
+    publish(view, List.of());
+  }
+
+  public static void publish(CombatView view, List<CombatView.WeaponSprite> weapons) throws IOException {
     var entries = sources;
     if (entries == null) throw new IllegalStateException("Select ship materials before publishing");
     for (var ship : view.ships()) {
       var surface = ship.surface();
       if (surface == null || surface.id() <= 0 || surface.width() == 0 || surface.height() == 0) continue;
-      int id = surface.id();
-      var source = entries.get(id);
-      if (source == CHANGED) throw new IOException("Reassigned live texture " + id);
-      if (source == null || source.file == null) continue;
-      var current = CpuTextureStore.image(id);
-      if (current != null && current != source.storage) throw new IOException("Replaced live storage " + id);
-      try (var in = new BufferedInputStream(new FileInputStream(source.file))) {
-        var image = ImageIO.read(in);
-        if (image == null) throw new IOException("Undecodable live texture " + id);
-        TextureCapture.supply(id, source.key, image, source.storage);
-      }
-      if (!entries.replace(id, source, SENT)) throw new IOException("Reassigned live texture " + id);
+      supply(entries, surface.id());
     }
+    for (var weapon : weapons) supply(entries, weapon.surface().id());
     TextureCapture.publishPending();
+  }
+
+  private static void supply(ConcurrentHashMap<Integer, Source> entries, int id) throws IOException {
+    var source = entries.get(id);
+    if (source == CHANGED) throw new IOException("Reassigned live texture " + id);
+    if (source == null || source.file == null) return;
+    var current = CpuTextureStore.image(id);
+    if (current != null && current != source.storage) throw new IOException("Replaced live storage " + id);
+    try (var in = new BufferedInputStream(new FileInputStream(source.file))) {
+      var image = ImageIO.read(in);
+      if (image == null) throw new IOException("Undecodable live texture " + id);
+      TextureCapture.supply(id, source.key, image, source.storage);
+    }
+    if (!entries.replace(id, source, SENT)) throw new IOException("Reassigned live texture " + id);
   }
 }

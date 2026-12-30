@@ -8,7 +8,7 @@
 // zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
 extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*, unsigned long*);
 
-// POS1 carries a cockpit and a complete HLV5. Input stays responsive during partial frames.
+// POS2 carries a cockpit, WPN1 and a complete HLV5. Input stays responsive during partial frames.
 struct Pilot {
     PilotInput input;
     PilotAudio sound;
@@ -21,7 +21,8 @@ struct Pilot {
     PilotStream stream;
     int32_t sequence{}, acknowledged{}, gap{};
     bool following = true, frozen = true, fitting{};
-    float offsetX{}, offsetY{}, zoom=1400;
+    float offsetX{}, offsetY{}, zoom=height;
+    float playerBackX{}, playerBackY{};
     Clock::time_point arrival{}, lastSend{};
     uint64_t frames{}, received{};
     struct Controls {
@@ -125,9 +126,21 @@ struct Pilot {
             auto flags=in.get<uint32_t>();
             state.groups.push_back({in.label(),ammo,ready,flags});
         }
+        auto oldTarget=state.target.id;
+        auto& target=state.target;
+        target={in.get<uint32_t>()};
+        if (target.id) {
+            target.maxHP=in.number();
+            target.maxFlux=in.number();
+            target.radius=in.number();
+            target.flags=in.get<uint32_t>();
+            target.hull=in.label();
+            if (target.id==state.player || target.maxHP<=0 || target.maxFlux<0 || target.radius<0 || target.flags>3)
+                throw std::runtime_error("Invalid pilot target");
+        }
         auto before=views.tick();
         if (before>=0) previous.retain(views);
-        views.read(in);
+        views.readPilot(in);
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
         views.instances(true);
         gap=before<0 ? 0 : views.tick()-before;
@@ -138,10 +151,16 @@ struct Pilot {
         // Only a new simulation tick produces sounds, never a repeated presentation.
         std::vector<PilotHUD::Ship> now;
         now.reserve(state.ships.size());
+        playerBackX=playerBackY=0;
         views.contacts([&](auto s) {
             now.push_back({s.id,s.owner,s.x,s.y,s.facing,s.hp,s.flux,s.flags});
             auto prior=std::find_if(state.ships.begin(),state.ships.end(),[&](const auto& p){return p.id==s.id;});
             if (prior==state.ships.end()) return;
+            if (s.id==state.player && prior->owner==s.owner && std::hypot(s.x-prior->x,s.y-prior->y)<=128.f) {
+                playerBackX=prior->x-s.x;
+                playerBackY=prior->y-s.y;
+            }
+            if (s.id==target.id) { target.dx=prior->x-s.x; target.dy=prior->y-s.y; }
             float x=s.x-state.cameraX, y=s.y-state.cameraY;
             if (s.hp<=0 && prior->hp>0) sound.at(PilotAudio::Explosion,x,y);
             else if (s.hp<prior->hp) sound.at(PilotAudio::Impact,x,y,.6f);
@@ -149,9 +168,11 @@ struct Pilot {
             if ((s.flags^prior->flags)&2) sound.at(PilotAudio::Shield,x,y,.7f);
         });
         state.ships.swap(now);
-        if (before<0 && state.ships.size()>1) {
-            auto a=state.ships[0], b=state.ships[1];
-            zoom=std::clamp(std::hypot(a.x-b.x,a.y-b.y)*1.62f,700.f,state.arena*1.1f);
+        if (target.id || oldTarget) {
+            auto id=target.id ? target.id : oldTarget;
+            bool live=std::any_of(state.ships.begin(),state.ships.end(),[&](auto& p){return p.id==id && p.hp>0;});
+            if (target.id && !live) throw std::runtime_error("Missing pilot target");
+            state.lostUntil=live ? 0 : state.tick+90;
         }
         nextShots.clear();
         views.projectiles([&](auto p) {
@@ -167,7 +188,7 @@ struct Pilot {
         switch (prefix.type) {
         case 0x31584554: image(in,false); break; // TEX1
         case 0x315a4554: image(in,true); break;  // TEZ1
-        case 0x31534f50: frame(in); break;  // POS1
+        case 0x32534f50: frame(in); break;  // POS2
         case 0x314b4341:                   // ACK1
             acknowledged=in.get<int32_t>();
             in.get<int32_t>(); // Last committed tick, even when the paused scene is unchanged.
@@ -203,7 +224,7 @@ struct Pilot {
         return true;
     }
 
-    void camera() {
+    void camera(float back) {
         if (input.center) {
             following=true;
             input.center=false;
@@ -221,10 +242,10 @@ struct Pilot {
         }
         if (following) {
             for (auto& s : state.ships) if (s.id==state.player) {
-                // Bias a little toward the bow so a ship approaching head-on is visible.
-                float angle=s.facing*std::numbers::pi_v<float>/180;
-                offsetX=s.x+std::cos(angle)*zoom*.21f;
-                offsetY=s.y+std::sin(angle)*zoom*.21f;
+                // Follow the displayed RC10 pivot, including its fractional tick.
+                // Turning in place must leave both the pivot and the aim point fixed.
+                offsetX=s.x+playerBackX*back;
+                offsetY=s.y+playerBackY*back;
             }
         }
         float edge=state.arena*.5f;
@@ -335,17 +356,17 @@ struct Pilot {
                     SetWindowTextW(scene.window->id,L"Prepatcher | Flight");
                 }
 #endif
-                camera();
+                auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
+                bool interpolate=!(input.paused || frozen) && t<1 && previous.continuous(views);
+                camera(interpolate ? 1-t : 0);
                 if (!input.route) transmit(false);
                 sound.engine(std::clamp(state.speed/220.f+((input.held&15) ? .35f : .04f),0.f,1.f));
-                auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
-                bool interpolate=!state.paused && t<1 && previous.continuous(views);
                 float pixel = state.span/height;
                 auto packet=interpolate ? previous.instances(false,&views,t,pixel) :
                                           views.instances(false,nullptr,0,pixel);
                 scene.snapshot(packet);
                 overlay.clear();
-                hud.draw(state,overlay);
+                hud.draw(state,overlay,interpolate ? 1-t : 0);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span);
                 if (scene.layer.active())
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());

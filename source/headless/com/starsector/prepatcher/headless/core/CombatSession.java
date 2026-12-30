@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.core;
 
 import com.fs.graphics.anim.AnimationManager;
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipCommand;
 import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.CombatEvent;
@@ -73,7 +74,11 @@ public final class CombatSession {
   }
 
   /** World-space cursor for a controlled ship, including ticks without a fire order. */
-  public record Aim(int tick, int ship, float x, float y) {
+  public record Aim(int tick, int ship, float x, float y, boolean toggleTarget) {
+    public Aim(int tick, int ship, float x, float y) {
+      this(tick, ship, x, y, false);
+    }
+
     public Aim {
       if (tick < 1 || ship < 1 || !Float.isFinite(x) || !Float.isFinite(y))
         throw new IllegalArgumentException("Invalid cursor");
@@ -105,6 +110,11 @@ public final class CombatSession {
     return capture.read(engine, tick);
   }
 
+  /** Opt-in material and pose snapshot at the current commit. No live sprites leave this thread. */
+  public List<CombatView.WeaponSprite> weaponSprites() {
+    return WeaponSprites.read(registry, view());
+  }
+
   /** Claim the initial player ship so RC10 gives its selected group manual aim and fire. */
   public void pilot(int id) {
     checkBoundary();
@@ -131,7 +141,30 @@ public final class CombatSession {
   public Instruments instruments(int id) {
     checkBoundary();
     if (id <= 0 || !controlled.get(id)) throw new IllegalArgumentException("Uncontrolled ship " + id);
-    return Instruments.read(registry.ship(id));
+    var ship = registry.ship(id);
+    var target = ship.getShipTarget();
+    int targetId = target != null && enemy(ship, target) ? registry.knownId(target) : 0;
+    return Instruments.read(ship, targetId);
+  }
+
+  private boolean enemy(ShipAPI ship, ShipAPI other) {
+    return other.getOwner() == 1 - ship.getOwner() && other.isAlive() && other.isTargetable()
+        && !other.isShuttlePod() && engine.isEntityInPlay(other);
+  }
+
+  private void toggleTarget(ShipAPI ship, Aim aim) {
+    ShipAPI pick = null;
+    float best = Float.POSITIVE_INFINITY;
+    for (ShipAPI candidate : engine.getShips()) {
+      var p = candidate.getLocation();
+      float dx = p.x - aim.x, dy = p.y - aim.y, d = dx * dx + dy * dy;
+      float radius = candidate.getCollisionRadius();
+      if (d < best && d <= radius * radius && enemy(ship, candidate)) {
+        best = d;
+        pick = candidate;
+      }
+    }
+    ship.setShipTarget(pick == ship.getShipTarget() ? null : pick);
   }
 
   /** Reject a malformed batch before handing any command to the engine. Preserve input order. */
@@ -155,7 +188,10 @@ public final class CombatSession {
     InputClock.advance(next);
     if (aim != null) {
       var ship = registry.ship(aim.ship);
-      if (ship.isAlive() && engine.isEntityInPlay(ship)) ship.getMouseTarget().set(aim.x, aim.y);
+      if (ship.isAlive() && engine.isEntityInPlay(ship)) {
+        ship.getMouseTarget().set(aim.x, aim.y);
+        if (aim.toggleTarget) toggleTarget(ship, aim);
+      }
     }
     for (Order order : commands) {
       var ship = registry.ship(order.ship);
@@ -178,6 +214,11 @@ public final class CombatSession {
     if (!(elapsed > start && Float.isFinite(elapsed)))
       throw new IllegalStateException("Invalid simulation time on combat tick " + next);
     registry.afterAdvance(engine);
+    if (aim != null) {
+      var ship = registry.ship(aim.ship);
+      var target = ship.getShipTarget();
+      if (target != null && (!ship.isAlive() || !enemy(ship, target))) ship.setShipTarget(null);
+    }
     if (recording != null) events = recording.finishTick();
     tick = next;
     stepping = false;

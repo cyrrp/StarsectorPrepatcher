@@ -71,13 +71,20 @@ public final class Play {
 
   private byte[] console(int sequence) {
     int n = Math.min(10, deck.groups().size());
-    var b = ByteBuffer.allocate(68 + 44 * n).order(ByteOrder.LITTLE_ENDIAN);
+    var target = deck.target();
+    var b = ByteBuffer.allocate(68 + 44 * n + (target == null ? 4 : 52)).order(ByteOrder.LITTLE_ENDIAN);
     b.putInt(sequence).putInt(player).putFloat(deck.maxHP()).putFloat(deck.maxFlux()).putFloat(deck.hardFlux())
         .putFloat(deck.speed()).putFloat(ARENA).putInt(deck.selected()).putInt(n);
     label(b, deck.hull());
     for (var g : deck.groups().subList(0, n)) {
       b.putInt(g.ammo()).putFloat(g.ready()).putInt((g.auto() ? 1 : 0) | (g.disabled() ? 2 : 0));
       label(b, g.weapon());
+    }
+    if (target == null) b.putInt(0);
+    else {
+      b.putInt(target.id()).putFloat(target.maxHP()).putFloat(target.maxFlux()).putFloat(target.radius())
+          .putInt((target.overloaded() ? 1 : 0) | (target.venting() ? 2 : 0));
+      label(b, target.hull());
     }
     return b.array();
   }
@@ -89,7 +96,7 @@ public final class Play {
     for (var s : view.ships()) if (s.id() == player) ship = s;
     if (link == null) return;
     battle.events().forEach(signals::add);
-    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence));
+    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.weaponSprites());
   }
 
   private int follow(Control control) {
@@ -117,15 +124,17 @@ public final class Play {
       if ((BUTTONS[i] == FIRE || BUTTONS[i] == TOGGLE_AUTOFIRE) && group >= deck.groups().size()) continue;
       orders.add(new Order(tick, player, BUTTONS[i], c.x(), c.y(), group));
     }
-    battle.step(orders, new Aim(tick, player, c.x(), c.y()));
+    battle.step(orders, new Aim(tick, player, c.x(), c.y(), (c.pressed() & (1 << 13)) != 0));
     observe(c.sequence());
     if (log != null) {
+      var t = deck.target();
       log.write(tick + "\t" + c.sequence() + "\t" + c.held() + "\t" + c.pressed() + "\t" + c.group() + "\t" + c.x()
           + "\t" + c.y() + "\t" + deck.selected() + "\t" + view.shots().size() + "\t" + view.beams().size() + "\t"
           + (ship == null ? "-"
               : ship.x() + "," + ship.y() + "," + ship.facing() + "," + ship.hp() + "," + ship.flux() + ","
                   + ship.shieldOn() + "," + ship.phased())
-          + "\t" + Long.toHexString(CombatRandom.fingerprint()) + "\n");
+          + "\t" + Long.toHexString(CombatRandom.fingerprint()) + "\t"
+          + (t == null ? "-" : t.id() + "," + t.overloaded() + "," + t.venting()) + "\n");
     }
   }
 

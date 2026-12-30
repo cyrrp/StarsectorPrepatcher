@@ -7,7 +7,7 @@ import java.util.List;
 
 /** Current player readout. No engine objects escape the simulation thread. */
 public record Instruments(String hull, float maxHP, float maxFlux, float hardFlux, float speed, float angularVelocity,
-    float turnDeceleration, int selected, List<Group> groups) {
+    float turnDeceleration, int selected, List<Group> groups, Target target) {
   public Instruments {
     groups = List.copyOf(groups);
   }
@@ -32,12 +32,18 @@ public record Instruments(String hull, float maxHP, float maxFlux, float hardFlu
     return new Group(name == null ? "-" : name, ammo, ready, group.isAutofiring(), disabled);
   }
 
-  static Instruments read(ShipAPI ship) {
+  public record Target(int id, String hull, float maxHP, float maxFlux, float radius, boolean overloaded, boolean venting) {
+  }
+
+  static Instruments read(ShipAPI ship, int targetId) {
+    var t = ship.getShipTarget();
+    var target = targetId == 0 ? null : new Target(targetId, t.getHullSpec().getHullName(), t.getMaxHitpoints(),
+        t.getMaxFlux(), t.getCollisionRadius(), t.getFluxTracker().isOverloaded(), t.getFluxTracker().isVenting());
     var groups = ship.getWeaponGroupsCopy();
     var result = new ArrayList<Group>(groups.size());
     for (var group : groups) result.add(read(group));
     return new Instruments(ship.getHullSpec().getHullName(), ship.getMaxHitpoints(), ship.getMaxFlux(),
         ship.getFluxTracker().getHardFlux(), ship.getVelocity().length(), ship.getAngularVelocity(),
-        ship.getTurnDeceleration(), groups.indexOf(ship.getSelectedGroupAPI()), result);
+        ship.getTurnDeceleration(), groups.indexOf(ship.getSelectedGroupAPI()), result, target);
   }
 }

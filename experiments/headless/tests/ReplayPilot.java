@@ -29,13 +29,14 @@ public final class ReplayPilot {
         var pilot = new Play(mission, null, null, output);
         var battle = mission.session();
         for (String line; (line = rows.readLine()) != null;) {
-          var fields = line.split("\t", 8);
+          var fields = line.split("\t", -1);
           int tick = battle.tick() + 1;
-          if (fields.length != 8 || Integer.parseInt(fields[0]) != tick)
+          if ((fields.length != 12 && fields.length != 13) || Integer.parseInt(fields[0]) != tick)
             throw new AssertionError("Expected pilot tick " + tick);
           var control =
               new Control(Integer.parseInt(fields[1]), Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
                   Integer.parseInt(fields[4]), Float.parseFloat(fields[5]), Float.parseFloat(fields[6]), false, 0);
+          if (fields.length == 12 && (control.pressed() & (1 << 13)) == 0) line += "\t-";
           pilot.step(control);
           output.flush();
           if (battle.tick() != tick || !(line + "\n").equals(actual.toString())) throw new AssertionError(

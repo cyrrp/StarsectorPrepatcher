@@ -135,6 +135,7 @@ struct PilotInput {
             if (e.detail == 2) dragging = press && inside;
             if (!press && e.detail == 1) held &= ~(1u << 8);
             if (!press || !inside) return;
+            if (!dispatch && e.detail==1 && cockpit()) return;
             if (e.detail == 4) ++scroll;
             if (e.detail == 5) --scroll;
             if (paused || tactical) return;
@@ -157,6 +158,19 @@ private:
     bool dragging{}, inside{}, positioned{};
     uint8_t down[256]{}, released{}, previous{};
     uint32_t when{};
+
+    // Same visible controls as FlightLayer when there is no legacy panel to own the event.
+    bool cockpit() {
+        auto hit=[&](int x,int y,int w,int h) {
+            return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
+        };
+        if (help ? hit(767,117,103,26) : hit(16,16,218,24)) help=!help;
+        else if (help) return true;
+        else if (tactical ? hit(16,53,117,24) : hit(842,16,166,200)) toggle(false);
+        else if (!tactical && paused && hit(402,542,220,82)) toggle(true);
+        else return false;
+        return true;
+    }
 
     void toggle(bool pause) {
         if (pause) paused = !paused;
@@ -182,7 +196,7 @@ private:
     void key(const Event& e, bool press) {
         auto k = e.detail;
         if (k < 8 || k > 255) return;
-        constexpr uint8_t codes[]{25,39,38,40,24,26,50,53,0,0,41,55,52}; // WSAD QE Shift X .. FVZ
+        constexpr uint8_t codes[]{25,39,38,40,24,26,50,53,0,0,41,55,52,27}; // WSAD QE Shift X .. FVZR
         uint32_t action = 0;
         for (unsigned i = 0; i < sizeof codes; ++i)
             if (codes[i] == (k == 62 ? 50 : k)) action = 1u << i;

@@ -8,7 +8,14 @@ struct PilotHUD {
     struct Ship { uint32_t id; int32_t owner; float x,y,facing,hp,flux; uint32_t flags; };
     struct Group { std::string name; int ammo; float ready; uint32_t flags; };
     struct State {
-        uint32_t tick,player;
+        struct Target {
+            uint32_t id;
+            float maxHP,maxFlux,radius;
+            uint32_t flags;
+            std::string hull;
+            float dx,dy;
+        } target;
+        uint32_t tick,player,lostUntil;
         float maxHP,maxFlux,hardFlux,speed,arena;
         int selected;
         bool paused,tactical,help;
@@ -136,6 +143,49 @@ private:
             box(16,430,3,28,p.flags&3?blue:grid);
             text(30,437,status,p.flags&3?blue:muted);
         }
+        void target(const State& s,const Ship& player,float back) {
+            const auto& t=s.target;
+            key(16,54,40,"R",gold);
+            if (!t.id) {
+                bool lost=s.tick<s.lostUntil;
+                text(68,59,lost?"TARGET LOST":"LOCK TARGET",lost?red:muted);
+                return;
+            }
+            const auto& p=*std::find_if(s.ships.begin(),s.ships.end(),[&](auto& a){return a.id==t.id;});
+            text(68,59,"TARGET LOCK",gold);
+            right(312,59,number(std::hypot(p.x-player.x,p.y-player.y))+" SU",white);
+            panel(16,84,312,124,gold);
+            text(32,97,name(t.hull,13),white);
+            auto status=t.flags&1?"OVERLOAD":t.flags&2?"VENTING":p.flags&1?"PHASED":p.flags&2?"SHIELD":"OPEN";
+            right(312,97,status,t.flags?gold:p.flags&3?blue:red);
+            text(32,126,"HULL",red);
+            right(312,126,number(p.hp)+" / "+number(t.maxHP),white);
+            bar(146,p.hp,t.maxHP,red);
+            text(32,166,"FLUX",blue);
+            right(312,166,number(p.flux)+" / "+number(t.maxFlux),white);
+            bar(186,p.flux,t.maxFlux,blue);
+            // Follow the displayed hull, independently of turret aim and the mouse.
+            float scale=640/s.span;
+            float dx=(p.x+back*t.dx-s.cameraX)*scale,dy=(s.cameraY-p.y-back*t.dy)*scale;
+            float edge=std::max(std::abs(dx)/490,std::abs(dy)/298);
+            if (edge>1) {
+                float x=512+dx/edge,y=320+dy/edge;
+                float norm=std::hypot(dx,dy);
+                dx/=norm; dy/=norm;
+                for (int j:{-1,1}) {
+                    float a=x-15*dx+j*10*dy,b=y-15*dy-j*10*dx;
+                    line(x,y,a,b,ink,8);
+                    line(x,y,a,b,gold,4);
+                }
+                return;
+            }
+            float x=512+dx,y=320+dy,r=std::max(16.f,t.radius*scale+6);
+            for (int i:{-1,1}) for (int j:{-1,1}) {
+                float a=x+i*r,b=y+j*r;
+                line(a,b,a-i*11,b,gold,2);
+                line(a,b,a,b-j*11,gold,2);
+            }
+        }
         void groups(const State& s) {
             int n=std::min<int>(10,s.groups.size());
             if (!n) return;
@@ -229,6 +279,10 @@ private:
                     contact(px,py,p.facing,color,mine?9:7,mine);
                 } else if (mine) contact(cx,cy,p.facing,mint,6,true);
                 else quad(cx+dx*scale,cy+dy*scale,7,7,color,1,ally?1:.7071f,ally?0:.7071f);
+                if (p.id==s.target.id) {
+                    float k=scale*r/std::max(float(r),norm);
+                    ring(cx+dx*k,cy+dy*k,large?14:9,gold,20);
+                }
                 if (!mine) (ally?friends:enemies)++;
             };
             for (const auto& p:s.ships)
@@ -264,6 +318,8 @@ private:
             box(163,484,699,1,grid);
             key(163,504,62,"ESC",gold);
             text(241,509,"Exit battle",muted);
+            key(465,504,40,"R",gold);
+            text(521,509,"Lock / clear",white);
             right(861,509,"A = AUTOFIRE",mint);
         }
         void cursor(float x,float y,bool pointer) {
@@ -288,7 +344,7 @@ private:
             }
             quad(x,y,3,3,gold);
         }
-        void draw(const State& s) {
+        void draw(const State& s,float back) {
             auto pos=std::find_if(s.ships.begin(),s.ships.end(),[&](const auto& p){return p.id==s.player;});
             const Ship* p=pos==s.ships.end()?nullptr:&*pos;
             bool lost=!p || p->hp<=0;
@@ -305,9 +361,10 @@ private:
                     key(16,53,53,"TAB",mint);
                     text(81,58,"BACK",muted);
                 }
+                if (!s.tactical && !lost) target(s,*p,back);
                 if (lost || s.paused) {
                     Color accent=lost?red:gold;
-                    int x=s.tactical?900:512, y=s.tactical?293:lost?260:46;
+                    int x=s.tactical?900:512, y=s.tactical?293:lost?260:542;
                     panel(x-110,y,220,82,accent);
                     center(x,y+16,lost?"SHIP LOST":"PAUSED",accent,3);
                     center(x,y+52,lost?"ESC EXIT":"SPACE RESUME",white);
@@ -324,5 +381,5 @@ public:
         p.center(512,322,refit?"LOADING SHIPYARD":"PREPARING BATTLE",muted);
         for (int i=0;i<24;i++) p.box(370+i*12,357,9,3,(phase+24-i)%24<5 ? mint : grid);
     }
-    void draw(const State& s,std::vector<Instance>& out) { Paint{out}.draw(s); }
+    void draw(const State& s,std::vector<Instance>& out,float back=0) { Paint{out}.draw(s,back); }
 };

@@ -17,7 +17,7 @@ public final class FlightLayer implements LegacyLayer.Callback {
   private final Button back = new Button(767, 117, 103, 26, GUIDE);
   private final Button map = new Button(842, 16, 166, 200, MAP);
   private final Button chart = new Button(16, 53, 117, 24, MAP);
-  private final Button resume = new Button(402, 46, 220, 82, PAUSE);
+  private final Button resume = new Button(402, 542, 220, 82, PAUSE);
   private float last;
   private long consumed;
 

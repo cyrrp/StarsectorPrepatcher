@@ -456,7 +456,8 @@ struct Scene {
             float style[2];
             std::memcpy(style, data + i * stride + 6 * sizeof(float), sizeof(style));
             const bool add = style[0] != 2 && style[1] == -1;
-            if (runs.empty() || runs.back().additive != add) runs.push_back({i, 1, add});
+            if (runs.empty() || runs.back().additive != add || runs.back().first + runs.back().count != i)
+                runs.push_back({i, 1, add});
             else ++runs.back().count;
         }
     }
@@ -477,7 +478,7 @@ struct Scene {
     }
 
     uint32_t snapshot(Views::Packet packet) {
-        auto [data, tail, strips] = packet;
+        auto [data, tail, strips, mixed] = packet;
         auto upload = Clock::now();
         if (data.size() % stride || data.size() / stride > capacity) throw std::runtime_error("Invalid view batch");
         uint32_t count = data.size() / stride;
@@ -486,7 +487,8 @@ struct Scene {
             // Draw the exhaust suffix first. No per-instance scan for regular views.
             if (strips) blendRuns(data.data(), count - strips, count);
             uint32_t normal = count - strips - tail;
-            if (normal) runs.push_back({0, normal, false});
+            if (mixed) blendRuns(data.data(), 0, normal);
+            else if (normal) runs.push_back({0, normal, false});
             if (tail) runs.push_back({normal, tail, true});
             std::memcpy(vertices, data.data(), data.size());
         }
