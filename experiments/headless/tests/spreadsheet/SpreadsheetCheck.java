@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.lang.reflect.*;
 import java.nio.file.*;
 import java.util.*;

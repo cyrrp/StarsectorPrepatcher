@@ -1,5 +1,6 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.lang.classfile.*;
-import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
@@ -12,16 +13,32 @@ import org.json.JSONObject;
 public final class Spreadsheet implements ClassFileTransformer {
   static final String TARGET = "com/fs/starfarer/loading/LoadingUtils";
   private static final String MERGE = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lorg/json/JSONArray;";
-  private static volatile boolean installed;
+  private static volatile Spreadsheet adapter;
   private static volatile byte[] indexedMerge;
-  private static volatile Throwable failure;
+  private final TextScratch text;
+  private final boolean diagnostics;
+  private volatile boolean installed;
+  private volatile Throwable failure;
 
-  public static void register(Instrumentation inst) {
-    inst.addTransformer(new Spreadsheet());
+  private Spreadsheet(boolean controlScratch, boolean literalCR, boolean diagnostics) {
+    this.diagnostics = diagnostics;
+    text = new TextScratch(controlScratch, literalCR, diagnostics);
+  }
+
+  /** Register both RC10 LoadingUtils edits in order, before Prepatcher. Control disables only buffer reuse. */
+  public static synchronized void register(Instrumentation inst, boolean controlScratch, boolean literalCR,
+      boolean diagnostics) {
+    if (adapter != null) throw new IllegalStateException("LoadingUtils adapters already registered");
+    adapter = new Spreadsheet(controlScratch, literalCR, diagnostics);
+    inst.addTransformer(adapter);
+    if (adapter.text.enabled()) inst.addTransformer(adapter.text);
   }
 
   public static void requireInstalled() {
-    if (!installed || failure != null) throw new IllegalStateException("Missing RC10 CSV index", failure);
+    var current = adapter;
+    if (current == null || !current.installed || current.failure != null)
+      throw new IllegalStateException("Missing RC10 CSV index", current == null ? null : current.failure);
+    current.text.requireInstalled();
   }
 
   @Override
@@ -30,11 +47,11 @@ public final class Spreadsheet implements ClassFileTransformer {
     try {
       byte[] updated = apply(input);
       installed = true;
-      System.out.println("[Probe] Indexed RC10 getMergedSpreadsheetDataForMod");
+      if (diagnostics) System.out.println("[Probe] Indexed RC10 getMergedSpreadsheetDataForMod");
       return updated;
     } catch (RuntimeException | LinkageError e) {
       failure = e;
-      e.printStackTrace();
+      if (diagnostics) e.printStackTrace();
       return null;
     }
   }
@@ -60,7 +77,7 @@ public final class Spreadsheet implements ClassFileTransformer {
       throw new IllegalStateException(e);
     }
     var cf = ClassFile.of(ClassFile.StackMapsOption.GENERATE_STACK_MAPS);
-    var index = ClassDesc.of("Spreadsheet$Index");
+    var index = Index.class.describeConstable().orElseThrow();
     var model = cf.parse(input);
     var method = model.methods().stream()
         .filter(m -> m.methodName().equalsString("Ò00000") && m.methodType().equalsString(MERGE)).findFirst()

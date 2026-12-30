@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.Spreadsheet;
 import com.starsector.prepatcher.headless.core.ContrailProbe;
 import com.starsector.prepatcher.headless.compat.ProjectileProbe;
 import com.starsector.prepatcher.headless.compat.ScopedLookup;
@@ -73,8 +74,7 @@ public final class Backend implements ClassFileTransformer {
     InitPaths.register(inst, scoped ? ScopedLookup.class.describeConstable().orElseThrow() : null,
         Boolean.getBoolean("controlMounts"), Boolean.getBoolean("mountOwners"), true);
     if (scoped) ScopedLookup.register(inst, Boolean.getBoolean("suffixMisses"));
-    Spreadsheet.register(inst);
-    TextScratch.register(inst);
+    Spreadsheet.register(inst, Boolean.getBoolean("controlScratch"), Boolean.getBoolean("literalCR"), true);
     inst.addTransformer(new Backend());
     Presentation.register(inst);
     if (Boolean.getBoolean("cpuTextures")) {
@@ -110,7 +110,6 @@ public final class Backend implements ClassFileTransformer {
     if (Monitor.failure != null) throw new IllegalStateException("Render monitor failed", Monitor.failure);
     InitPaths.requireInstalled();
     Spreadsheet.requireInstalled();
-    TextScratch.report();
     if (Boolean.getBoolean("scopedLookup")) ScopedLookup.report();
     CombatAdapters.report(false);
     if (!DirectImages.installed || !ResourceOrder.invoked) throw new IllegalStateException("Incomplete CPU loader");

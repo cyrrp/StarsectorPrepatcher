@@ -1,4 +1,7 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.io.*;
+import java.lang.instrument.*;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -66,18 +69,38 @@ final class TextCheck extends ClassLoader {
     try (var in = TextCheck.class.getResourceAsStream("/" + NAME + ".class")) {
       var bytes = in.readAllBytes();
       original = new TextCheck().reader(bytes);
-      var merged = Spreadsheet.apply(bytes);
+      boolean literal = Boolean.getBoolean("literalCR");
+      var chain = new ArrayList<ClassFileTransformer>();
+      var loader = TextCheck.class.getClassLoader();
+      var inst = (Instrumentation) Proxy.newProxyInstance(loader, new Class<?>[]{Instrumentation.class}, (p, m, a) -> {
+        if (!m.getName().equals("addTransformer") || a.length != 1) throw new AssertionError(m);
+        chain.add((ClassFileTransformer) a[0]);
+        return null;
+      });
+      Spreadsheet.register(inst, control, literal, true);
+      boolean originalText = control && !literal;
+      if (chain.size() != (originalText ? 1 : 2) || !(chain.getFirst() instanceof Spreadsheet))
+        throw new AssertionError("Unexpected LoadingUtils order");
+      var merged = chain.getFirst().transform(loader, NAME, null, null, bytes);
       try {
         Spreadsheet.requirePreserved(java.lang.classfile.ClassFile.of().parse(bytes));
         throw new AssertionError("Original spreadsheet method accepted as indexed");
       } catch (IllegalStateException expected) {
         if (!expected.getMessage().contains("CSV index")) throw expected;
       }
-      var transformed = new TextScratch().transform(TextCheck.class.getClassLoader(), NAME, null, null, merged);
-      TextScratch.report();
-      boolean originalText = control && !Boolean.getBoolean("literalCR");
-      if ((transformed == null) != originalText) throw new AssertionError("Unexpected reader mode");
-      pooled = new TextCheck().reader(originalText ? merged : transformed);
+      byte[] transformed = merged;
+      if (!originalText) {
+        try {
+          Spreadsheet.requireInstalled();
+          throw new AssertionError("Missing text adapter accepted");
+        } catch (IllegalStateException expected) {
+          if (!expected.getMessage().contains("scratch")) throw expected;
+        }
+        transformed = chain.getLast().transform(loader, NAME, null, null, merged);
+      }
+      Spreadsheet.requireInstalled();
+      Spreadsheet.requirePreserved(java.lang.classfile.ClassFile.of().parse(transformed));
+      pooled = new TextCheck().reader(transformed);
     }
     byte[] cached = compare("\uFEFFПривет\r\n\uFEFF\r");
     for (String value : List.of("", "x".repeat((1 << 20) - 1) + "ж", "中".repeat(900000), "short"))

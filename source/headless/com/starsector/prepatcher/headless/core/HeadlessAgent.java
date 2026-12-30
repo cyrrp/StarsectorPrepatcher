@@ -92,6 +92,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (indexedAssets) {
       InitPaths.register(inst, profile.lookupOwner(), false, true, false);
       profile.installLookup(inst);
+      Spreadsheet.register(inst, false, true, false);
     }
     if (deferTrails) ContrailEvents.register(inst);
     if (compatibility != null) {
@@ -120,6 +121,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       if (indexedAssets) InitPaths.requireInstalled();
       if (queries && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
       resources.load(false);
+      if (indexedAssets) Spreadsheet.requireInstalled();
       PluginOrder.check(frPluginOrder);
     } finally {
       if (indexedAssets) profile.finishLoading();
