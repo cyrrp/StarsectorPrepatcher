@@ -10,7 +10,7 @@ import java.util.UUID;
 public class CombatRandom {
   public enum Domain {
     ENGINE, AI, WEAPON, TIMER, PICKER, RENDER, ID, MINE, SHARD, SIGN, SHIP_EXPLOSION, SHARD_FX,
-    RIFT_OFFSET, HULL_SPLIT, ARC_ENDPOINT, ARC_GEOMETRY, BOMB_DRIFT, ENGINE_GLOW
+    RIFT_OFFSET, HULL_SPLIT, ARC_ENDPOINT, ARC_GEOMETRY, BOMB_DRIFT, ENGINE_GLOW, DAMAGE_LIGHT
   }
 
   private static final String[] KINDS = {"", ".seed", ".shuffle"};

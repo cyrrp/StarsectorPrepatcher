@@ -37,6 +37,7 @@ public final class CombatRandomCheck {
       CombatRandom.gameId();
       CombatRandom.splitSource(null).nextFloat();
       for (var domain : Domain.values()) {
+        if (domain == Domain.DAMAGE_LIGHT) continue; // Preserve the v16 test vector.
         int slot = domain.ordinal();
         CombatRandom.draw(slot);
         CombatRandom.nextSeed(slot);
@@ -73,6 +74,11 @@ public final class CombatRandomCheck {
     if (before != CombatRandom.fingerprint()) throw new AssertionError("Paused draw");
     CombatRandom.resume();
     if (!CombatRandom.active()) throw new AssertionError("Not resumed");
+    double brightness = CombatRandom.draw(Domain.DAMAGE_LIGHT.ordinal());
+    if (brightness != SimulationRandomStream.named(42, "DAMAGE_LIGHT").nextDouble()
+        || CombatRandom.fingerprint() == before
+        || CombatRandom.draw(Domain.RENDER.ordinal()) != SimulationRandomStream.named(42, "RENDER").nextDouble())
+      throw new AssertionError("Damage brightness must be counted separately from the EMP timer");
     CombatRandom.pause();
     reject(CombatRandom::finish);
     // Compare against the original v16 runner with the same sequence of RC10 channel names.

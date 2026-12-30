@@ -333,6 +333,13 @@ public final class RandomChecks {
     if (name.startsWith("com/fs/") && !requested.contains("intervalCaller")) {
       require(reduced != null && cf.verify(reduced).isEmpty());
       var sites = routes(cf.parse(reduced), CombatRandom.class, CombatRandom.Domain.values());
+      if (name.equals("com/fs/starfarer/renderers/damage/G")) {
+        require(sites.stream().filter(s -> s.endsWith("/DAMAGE_LIGHT")).toList()
+            .equals(List.of("o00000(FF)V/draw/DAMAGE_LIGHT", "o00000(FF)V/draw/DAMAGE_LIGHT")));
+      }
+      if (name.equals("com/fs/starfarer/renderers/damage/Object")) {
+        require(sites.stream().filter(s -> s.equals("Ó00000()V/draw/RENDER")).count() == 3);
+      }
       require(!sites.isEmpty());
       if (SimulationRandom.TRACE_LIMIT == 0)
         require(sites.equals(routes(cf.parse(transformed), SimulationRandom.class, SimulationRandom.Domain.values())));
@@ -459,6 +466,8 @@ public final class RandomChecks {
     inspect("com/fs/starfarer/api/util/Misc", "gameId");
     inspect(ArcGeometry.GRAPHIC, "draw");
     inspect("com/fs/starfarer/renderers/JitterRenderer", "gameSeed");
+    inspect("com/fs/starfarer/renderers/damage/G", "draw");
+    inspect("com/fs/starfarer/renderers/damage/Object", "draw");
     inspect("com/fs/starfarer/renderers/damage/ExplosionParticleSystem", "nextSeed");
     inspect("com/fs/starfarer/api/impl/hullmods/StealthMinefield", "draw", "nextSeed");
     for (String suffix : List.of("", "$ShardSpawnerData", "$ShardFadeInPlugin", "$1"))

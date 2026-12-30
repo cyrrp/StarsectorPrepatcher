@@ -298,6 +298,9 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   }
 
   private static Domain methodDomain(String name, String method, CodeModel body, Domain domain) {
+    // A rendered weapon can update its damage marks more often. Their brightness must not advance EMP timers.
+    if (name.equals("com/fs/starfarer/renderers/damage/G") && method.equals("o00000")
+        && body.parent().orElseThrow().methodType().equalsString("(FF)V")) return Domain.DAMAGE_LIGHT;
     if (ArcGeometry.GRAPHIC.equals(name) && method.equals("super")
         && body.parent().orElseThrow().methodType().equalsString("(Ljava/util/List;Z)V"))
       return Domain.ARC_GEOMETRY;
