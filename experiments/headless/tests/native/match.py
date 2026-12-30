@@ -1,0 +1,144 @@
+"""Compare the headless and native RC10 projections at each recorded boundary."""
+import json
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from replay import FIELDS, rows, states, stream_records, require, validate
+
+
+def summary(log, seed):
+    pattern = r"^\[Probe\] RNG v(\d+) seed=(-?\d+) fingerprint=([a-f0-9]{16}) classes=(\d+) draws"
+    (entry,) = re.findall(pattern, log, re.M)
+    version, actual, digest, count = entry
+    require(int(actual) == seed, "Wrong seed in final RNG report")
+    return version, int(digest, 16), int(count)
+
+
+def records(path, options, log, digest):
+    steps = options["steps"]
+    frame = rows(path / "state.tsv")
+    require(tuple(next(frame)) == FIELDS, "Invalid state header")
+    if options["finalState"]:
+        require(not re.search(r"^\[(Streams|RngPhase|Visual)\]", log, re.M), "Unexpected intermediate RNG trace")
+        (_, rng), = states(path / "state.tsv", steps)
+        require(rng == digest, "Final RNG fingerprint does not match report")
+        yield next(frame), {}
+        return
+    trace = stream_records(log.splitlines(), options["seed"])
+    count = 0
+    for (_, rng), (fingerprint, streams), row in zip(states(path / "state.tsv"), trace, frame, strict=True):
+        require(rng == fingerprint, f"{path} inconsistent RNG at tick {count}")
+        count += 1
+        yield row, streams
+    require(count == steps + 1, "Missing ticks")
+    require(rng == digest, "Last recorded RNG fingerprint does not match report")
+
+
+def sites(log, count):
+    calls = {}
+    for line in log.splitlines():
+        if line.startswith("[Adapter] "):
+            _, owner = line.split()
+            require(owner not in calls, "Duplicate RNG adapter for " + owner)
+            calls[owner] = []
+        elif line.startswith("[Site] "):
+            _, owner, site = line.split(" ", 2)
+            require(owner in calls, "Missing RNG adapter for " + owner)
+            calls[owner].append(site)
+    require(len(calls) == count, "Incomplete adapter inventory")
+    glow = "com/fs/starfarer/combat/entities/G$Oo"
+    require(calls.get(glow) == ["<init>(Lcom/fs/starfarer/combat/entities/G;)V 1 engineGlowPhase()D ALOAD_0"],
+            "Expected one engine glow draw")
+    return calls
+
+
+def check_sources(left, right):
+    for key in ("starfarer_obf.jar", "starfarer.api.jar", "StarsectorPrepatcherAgent.jar", "prepatcher.properties",
+                "order.txt", "classpath", "jdk"):
+        require(left[key] == right[key], key)
+    # The reference adds its harness and a separate JVM launcher. The actual
+    # producers of the two state traces and all common adapters must be identical.
+    common = {k for k in left["source"] if k.startswith(("headless/", "src/"))}
+    for path in ("src/StateTrace.java", "src/CombatSetup.java", "src/SimulationRandom.java",
+                 "src/SimulationRandomCalls.java", "src/SimulationRandomStream.java", "src/Boot.java"):
+        require(path in common, "Missing source " + path)
+    for path in common:
+        require(left["source"][path] == right["source"].get(path), "Different source " + path)
+
+
+def verify_native(path, log, options):
+    n = options["steps"]
+    require(not re.search(r"^\[StarsectorPrepatcher\].*\[ERROR\]", log, re.M), "Native Prepatcher error")
+    for error in re.findall(r"^ERROR .*", log, re.M):
+        print("Native loader:", error)
+    (_, route, fr), = re.findall(r"^\[Reference\] PP=(\S+) (\S+) FR=(\S+)$", log, re.M)
+    require((fr != "null") == options["frTest"] and route == ("FR_AGENT_CHAIN" if options["frTest"] else
+            "JAVA27_STANDARD"), "Wrong native agent chain")
+    require("[Reference] GL=llvmpipe" in log and log.count("[Reference] PASS") == 1, "Missing software GL capture")
+    require(f"[Reference] steps={n} map={n} draws={n+1} swaps={n+1} image=true glError=0 " in log, "Invalid frames")
+    split = str(options["split"]).lower()
+    center = str(options["center"]).lower()
+    require(f"[Reference] split={split} center={center}\n" in log, "Wrong starfield or viewport control")
+    (stars,) = re.findall(r"^\[Reference\] stars=(\d+)$", log, re.M)
+    (jitter, draws, seeds), = re.findall(r"^\[Reference\] jitter=(true|false) doubles=(\d+) seeds=(\d+)$", log, re.M)
+    require((int(stars) > 0) == options["split"], "Starfield coverage")
+    require((jitter == "true") == options["separateRender"] == (int(seeds) > 0), "Jitter coverage")
+    require(options["separateRender"] or int(draws) == 0, "Unexpected jitter draws")
+    captures = [(int(v), int(t)) for v, t in re.findall(r"^\[Reference\] RGB varied=(\d+) drawnBeforeStep=(\d+)$",
+                                                        log, re.M) if int(v) > 1024]
+    require(captures and captures[-1][1] == n, "Missing last draw")
+    for name, (varied, _) in zip(("reference.rgb", "last.rgb"), (captures[0], captures[-1])):
+        rgb = (path / name).read_bytes()
+        require(len(rgb) == 1024 * 768 * 3, "Missing RGB readback " + name)
+        require(sum(rgb[i:i+3] != rgb[:3] for i in range(0, len(rgb), 3)) == varied, "Invalid RGB readback " + name)
+
+
+def compare(a, b):
+    options = validate(a)
+    data, ref = [json.loads((p / "run.json").read_text()) for p in (a, b)]
+    other = ref["options"]
+    require(data["profile"] == ref["profile"] == "core" and data["mods"] == ref["mods"] == 1, "Expected core")
+    for key in ("mode", "scenario", "a", "b", "steps", "seed", "distance", "mapSize", "traceState",
+                "traceStreams", "traceRngSites", "noHudChecks", "deferArcs", "finalState"):
+        require(options[key] == other[key], "Different option " + key)
+    require(options["strictTick"] and not options.get("nextSeeds"), "Expected one strict simulation")
+    check_sources(data["hashes"], ref["hashes"])
+    for name in ("loaded-mods.tsv", "loaded-jars.tsv", "order.txt"):
+        require((a / name).read_bytes() == (b / name).read_bytes(), name)
+    logs = [(p / "simulation.log").read_text(errors="replace") for p in (a, b)]
+    verify_native(b, logs[1], other)
+    print("Controls", {k: other[k] for k in ("split", "center", "frTest", "separateRender", "finalState")})
+    reports = [summary(log, options["seed"]) for log in logs]
+    require(reports[0][0] == reports[1][0], "Different RNG versions")
+    if options["traceRngSites"]:
+        left, right = [sites(log, report[2]) for log, report in zip(logs, reports)]
+        shared = left.keys() & right.keys()
+        changed = sorted(k for k in shared if left[k] != right[k])
+        print("Common RNG adapters", len(shared), "shared invocations", sum(len(left[k]) for k in shared))
+        print("Headless only", sorted(left.keys() - shared), "native only", sorted(right.keys() - shared))
+        require(not changed, f"Changed RNG sites {changed}")
+    final = other["finalState"]
+    require(other["traceStreams"] == other["traceState"] == (not final), "Ambiguous record format")
+    fields, streams = {}, {}
+    batches = [records(p, options, log, report[1]) for p, log, report in zip((a, b), logs, reports)]
+    for tick, ((r1, s1), (r2, s2)) in enumerate(zip(*batches, strict=True), options["steps"] if final else 0):
+        for f, x, y in zip(FIELDS, r1, r2, strict=True):
+            if x != y:
+                fields.setdefault(f, (tick, x, y))
+        for k in sorted(s1.keys() | s2.keys()):
+            if s1.get(k) != s2.get(k):
+                streams.setdefault(k, (tick, s1.get(k), s2.get(k)))
+    if not final:
+        print("Draw calls changing named streams", len(re.findall(r"^\[Visual\]", logs[1], re.M)))
+    if fields or streams:
+        print("First differences by field", fields)
+        print("First differences by stream", streams)
+        return 1
+    print("Final state identical" if final else f"{options['steps'] + 1} state and RNG projections identical")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(compare(Path(sys.argv[1]), Path(sys.argv[2])))

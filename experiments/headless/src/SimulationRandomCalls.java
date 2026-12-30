@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Select specific game and mod consumers at definition time. Never transform library RNG implementations. */
 final class SimulationRandomCalls implements ClassFileTransformer {
+  private static final boolean TRACE_SITES = Boolean.getBoolean("traceRngSites");
   private static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
   private static final String UTILS = "com/fs/starfarer/prototype/Utils";
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
@@ -507,6 +508,7 @@ final class SimulationRandomCalls implements ClassFileTransformer {
         if (name.equals(UTILS)) randomSign = draws(cf.parse(result), "Ò00000", "()F") == 1;
         if (name.equals(EXPLOSION)) explosionDamage = draws(cf.parse(result), "explosionSpecForShip", SHIP_SPEC) == 1;
       }
+      if (TRACE_SITES) traceSites(name, cf.parse(result));
       classes.incrementAndGet();
       return result;
     } catch (RuntimeException | LinkageError problem) {
@@ -514,6 +516,28 @@ final class SimulationRandomCalls implements ClassFileTransformer {
       failure.printStackTrace();
       return null;
     }
+  }
+
+  // Observe the actual outgoing call sites before any client-specific rendering controls.
+  // The preceding constant identifies the selected stream at direct draw sites.
+  private static void traceSites(String owner, ClassModel result) {
+    var lines = new StringBuilder("[Adapter] ").append(owner).append('\n');
+    for (var method : result.methods()) {
+      if (method.code().isEmpty()) continue;
+      String prior = "-";
+      int number = 0;
+      for (var e : method.code().orElseThrow()) {
+        if (e instanceof InvokeInstruction i && i.owner().asSymbol().equals(HERE)) {
+          lines.append("[Site] ").append(owner).append(' ').append(method.methodName().stringValue())
+              .append(method.methodType().stringValue()).append(' ').append(++number).append(' ')
+              .append(i.name().stringValue()).append(i.type().stringValue()).append(' ').append(prior).append('\n');
+        }
+        if (e instanceof Instruction op)
+          prior = e instanceof ConstantInstruction k && k.constantValue() instanceof Integer n ? n.toString()
+              : op.opcode().name();
+      }
+    }
+    System.out.print(lines);
   }
 
   private static SimulationRandom.Domain methodDomain(String name, String method, CodeModel body,

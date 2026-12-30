@@ -109,12 +109,10 @@ public final class Backend implements ClassFileTransformer {
   public byte[] transform(ClassLoader loader, String name, Class<?> cls, ProtectionDomain domain, byte[] input) {
     if (name == null) return null;
     try {
-      if (COMBAT && OrderedMaps.MISSION.equals(name)) return OrderedMaps.fleets(input);
-      if (COMBAT && OrderedMaps.CONTACTS.equals(name)) return OrderedMaps.contacts(input);
-      if (COMBAT && OrderedLandings.BAY.equals(name)) return OrderedLandings.apply(input);
-      if (COMBAT && OrderedThreats.EVALUATOR.equals(name)) return OrderedThreats.apply(input);
-      if (COMBAT && OrderedThreats.SHIELD.equals(name) && Boolean.getBoolean("traceStreams"))
-        return OrderedThreats.trace(input);
+      if (COMBAT) {
+        var ordered = OrderedMaps.combatOrder(name, input);
+        if (ordered != null) return ordered;
+      }
       if (MOD_INDEX && EnabledModIndex.TARGET.equals(name)) return EnabledModIndex.apply(input);
       if (GRID && GridSnapshot.TARGET.equals(name)) return GridSnapshot.apply(input);
       if (IDENTITY_REMOVAL && IdentityRemoval.REPO.equals(name)) return IdentityRemoval.apply(input);

@@ -422,6 +422,47 @@ class Records(unittest.TestCase):
                 self.decode(bad)
 
 
+class NativeReference(unittest.TestCase):
+    def test_adapter_inventory(self):
+        from native.match import sites
+        glow = "com/fs/starfarer/combat/entities/G$Oo"
+        row = f"[Site] {glow} <init>(Lcom/fs/starfarer/combat/entities/G;)V 1 engineGlowPhase()D ALOAD_0\n"
+        log = f"[Adapter] {glow}\n" + row
+        self.assertIn(glow, sites(log, 1))
+        for bad in (row, log + log, log + row, log.replace("engineGlowPhase", "draw"), log.removesuffix(row)):
+            with self.assertRaises(ValueError):
+                sites(bad, 1)
+        with self.assertRaises(ValueError):
+            sites(log, 2)
+
+    def test_capture(self):
+        from native.match import verify_native
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            opts = dict(steps=12, frTest=True, center=True, split=True, separateRender=True)
+            text = ("[Reference] PP=1 FR_AGENT_CHAIN FR=v1\n[Reference] GL=llvmpipe\n"
+                    "[Reference] split=true center=true\n[Reference] stars=1\n"
+                    "[Reference] jitter=true doubles=0 seeds=1\n"
+                    "[Reference] RGB varied=1025 drawnBeforeStep=12\n"
+                    "[Reference] steps=12 map=12 draws=13 swaps=13 image=true glError=0 time=0.2\n"
+                    "[Reference] PASS\n")
+            blank = bytes(1024 * 768 * 3)
+            image = blank[:-3075] + b"\x01" * 3075
+            for name in ("reference.rgb", "last.rgb"):
+                (path / name).write_bytes(image)
+            verify_native(path, text, opts)
+            for bad in (text.replace("seeds=1", "seeds=0"), text.replace("split=true", "split=false"),
+                        text.replace("swaps=13", "swaps=12"), text.replace("drawnBeforeStep=12", "drawnBeforeStep=11"),
+                        text.replace("glError=0", "glError=1"), text + "[StarsectorPrepatcher] [ERROR] failed\n"):
+                with self.assertRaises(ValueError):
+                    verify_native(path, bad, opts)
+            for name in ("reference.rgb", "last.rgb"):
+                (path / name).write_bytes(blank)
+                with self.assertRaises(ValueError):
+                    verify_native(path, text, opts)
+                (path / name).write_bytes(image)
+
+
 class LiveReader(unittest.TestCase):
     def test_atlas_stream(self):
         from view import HEADER as record, check

@@ -15,6 +15,10 @@ public class Boot {
   static final String scenario = System.getProperty("scenario", "combat");
   static int steps = Integer.getInteger("steps", 180);
   static void boot() throws Exception {
+    configure().load();
+  }
+
+  static Resources configure() throws Exception {
     Class<?> files = Class.forName("com.fs.util.C");
     Object fs = files.getMethod("Object").invoke(null);
     files.getMethod("Õ00000").invoke(fs);
@@ -71,25 +75,31 @@ public class Boot {
     sound.setAccessible(true);
     Global.setSoundPlayer((SoundPlayerAPI) sound.newInstance());
     System.out.println("VFS OK");
-    Class.forName("com.fs.starfarer.F.B").getMethod("Object").invoke(null);
-    // Avoid caching an empty faction manager before the spec store is ready.
-    if (mods.size() > 1) Global.setFactory(new CampaignEngine());
-    else if (!scenario.equals("campaign")) CampaignEngine.getInstance();
-    try {
-      new ResourceLoaderState().init(AppDriver.getInstance().getSession());
-    } finally {
-      // Failed startup may not reach L's normal end-of-queue call.
-      ImagePrefetch.stop();
-    }
-    System.out.println("[Probe] loaderDone");
+    return new Resources(manager, mods.size() > 1);
+  }
 
-    if (mods.size() > 1) {
-      var sector = CampaignEngine.getInstance();
-      if (sector.getPlayerFaction() == null || Global.getFactory() != sector)
-        throw new IllegalStateException("Incomplete campaign bootstrap");
+  record Resources(ModManager manager, boolean hasContent) {
+    void load() throws Exception {
+      Class.forName("com.fs.starfarer.F.B").getMethod("Object").invoke(null);
+      // Avoid caching an empty faction manager before the spec store is ready.
+      if (hasContent) Global.setFactory(new CampaignEngine());
+      else if (!scenario.equals("campaign")) CampaignEngine.getInstance();
+      try {
+        new ResourceLoaderState().init(AppDriver.getInstance().getSession());
+      } finally {
+        // Failed startup may not reach L's normal end-of-queue call.
+        ImagePrefetch.stop();
+      }
+      System.out.println("[Probe] loaderDone");
+
+      if (hasContent) {
+        var sector = CampaignEngine.getInstance();
+        if (sector.getPlayerFaction() == null || Global.getFactory() != sector)
+          throw new IllegalStateException("Incomplete campaign bootstrap");
+      }
+      System.out.printf("[Probe] hulls=%d plugins=%d variants=%d%n", Global.getSettings().getAllShipHullSpecs().size(),
+          manager.getEnabledModPlugins().size(), Global.getSettings().getAllVariantIds().size());
     }
-    System.out.printf("[Probe] hulls=%d plugins=%d variants=%d%n", Global.getSettings().getAllShipHullSpecs().size(),
-        manager.getEnabledModPlugins().size(), Global.getSettings().getAllVariantIds().size());
   }
 
   // Enumerate the actual ScriptStore paths inside the isolated tree, including case aliases.

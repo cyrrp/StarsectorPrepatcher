@@ -38,6 +38,12 @@ record CombatSetup(CombatEngine engine, List<ShipAPI> deployed) {
   }
 
   static CombatSetup prepare() throws Exception {
+    var mission = loadMission();
+    shell(mission.engine());
+    return mission.deploy();
+  }
+
+  static Mission loadMission() throws Exception {
     Counts.phase = "setup";
     observe("start");
     MissionDefinitionAPI m =
@@ -54,21 +60,27 @@ record CombatSetup(CombatEngine engine, List<ShipAPI> deployed) {
     m.initMap(-half, half, -half, half);
     observe("roster");
     m.getClass().getMethod("load").invoke(m);
-    CombatEngine ce = CombatEngine.getInstance();
-    shell(ce);
-    var deployed = new ArrayList<ShipAPI>();
-    for (int i = 0; i < roster.size(); i++) {
-      var entry = roster.get(i);
-      deployed.add(ce.getFleetManager(entry.side()).spawnFleetMember(members.get(i), new Vector2f(entry.x(), entry.y()),
-          entry.facing(), 0f));
+    return new Mission(CombatEngine.getInstance(), roster, members);
+  }
+
+  // Both the headless shell and the native reference deploy once the war room exists.
+  record Mission(CombatEngine engine, List<Spawn> roster, List<FleetMemberAPI> members) {
+    CombatSetup deploy() {
+      var ce = engine;
+      var deployed = new ArrayList<ShipAPI>();
+      for (int i = 0; i < roster.size(); i++) {
+        var entry = roster.get(i);
+        deployed.add(ce.getFleetManager(entry.side()).spawnFleetMember(members.get(i),
+            new Vector2f(entry.x(), entry.y()), entry.facing(), 0f));
+      }
+      deployed(ce);
+      for (int i = 0; i < roster.size(); i++) {
+        var ship = deployed.get(i);
+        if (ship == null || ship.getOwner() != roster.get(i).side() || ship.getShipAI() == null)
+          throw new IllegalStateException("Initial scene, deployment " + i);
+      }
+      return new CombatSetup(ce, List.copyOf(deployed));
     }
-    deployed(ce);
-    for (int i = 0; i < roster.size(); i++) {
-      var ship = deployed.get(i);
-      if (ship == null || ship.getOwner() != roster.get(i).side() || ship.getShipAI() == null)
-        throw new IllegalStateException("Initial scene, deployment " + i);
-    }
-    return new CombatSetup(ce, List.copyOf(deployed));
   }
 
   static CombatState shell(CombatEngine ce) throws Exception {

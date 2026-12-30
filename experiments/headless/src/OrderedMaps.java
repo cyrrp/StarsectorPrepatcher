@@ -9,6 +9,16 @@ final class OrderedMaps {
 
   private static final ClassDesc ORDERED = ClassDesc.of("java.util.LinkedHashMap");
 
+  // Both entry points must select the same order for deployments, contacts, bays and threats.
+  static byte[] combatOrder(String name, byte[] input) {
+    if (MISSION.equals(name)) return fleets(input);
+    if (CONTACTS.equals(name)) return contacts(input);
+    if (OrderedLandings.BAY.equals(name)) return OrderedLandings.apply(input);
+    if (OrderedThreats.EVALUATOR.equals(name)) return OrderedThreats.apply(input);
+    if (OrderedThreats.SHIELD.equals(name) && Boolean.getBoolean("traceStreams")) return OrderedThreats.trace(input);
+    return null;
+  }
+
   // Both scripted missions and CampaignState.startBattle construct this loader. Its load()
   // visits the registry in values() order, assigning the admiral timers in that order.
   static byte[] fleets(byte[] input) {

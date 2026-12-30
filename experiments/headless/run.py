@@ -101,6 +101,7 @@ def arguments():
     parser.add_argument("--contrails", choices=["engine", "trace", "defer"], default="engine",
                         help="trace emits engine exhaust, defer also moves the point history out of the simulation")
     parser.add_argument("--trace-rng", type=int, default=0, metavar="N", help="show active streams for initial state and first N combat ticks")
+    parser.add_argument("--trace-rng-sites", action="store_true", help="list transformed RNG calls when each combat class is loaded")
     parser.add_argument("--trace-streams", action="store_true", help="record counts and digests for every stream at every combat step")
     opt = parser.parse_args()
     opt.game = opt.game.expanduser().resolve(strict=True)
@@ -180,7 +181,7 @@ def arguments():
         last = tick
     if not 0 <= opt.trace_rng <= opt.steps:
         parser.error("--trace-rng must be in [0, steps]")
-    if opt.scenario == "campaign" and (opt.trace_state or opt.trace_streams or opt.final_state) and not opt.encounter:
+    if opt.scenario == "campaign" and (opt.trace_state or opt.trace_streams or opt.final_state or opt.trace_rng_sites) and not opt.encounter:
         parser.error("Campaign combat traces require --encounter")
     if opt.scenario == "campaign" and opt.texture and not opt.encounter:
         parser.error("--texture requires a combat scenario or a campaign encounter")
@@ -230,6 +231,7 @@ def run(opt, out):
                  "contourCompare": opt.contours == "compare",
                  "traceCallers": opt.trace_callers, "strictTick": opt.strict_tick, "cpuTextures": not opt.control_textures, "scene": opt.scene,
                  "traceState": opt.trace_state, "finalState": opt.final_state, "traceFacing": opt.trace_facing, "traceRng": opt.trace_rng,
+                 "traceRngSites": opt.trace_rng_sites,
                  "traceStreams": opt.trace_streams, "marketTasks": opt.market_tasks, "traceMarketTasks": opt.trace_market_tasks,
                  "worldStreams": opt.world_streams,
                  "sampleFrames": opt.sample_frames, "liveView": opt.live_view,
