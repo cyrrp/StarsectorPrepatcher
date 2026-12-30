@@ -1,64 +1,41 @@
-import com.starsector.prepatcher.headless.CombatEvent;
-import com.starsector.prepatcher.headless.CombatView;
-import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEffects;
+import com.starsector.prepatcher.headless.CombatEvent;
+import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatSeeds;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import com.starsector.prepatcher.headless.CombatSignals;
+import com.starsector.prepatcher.headless.CombatView;
 
-/** Owner-thread event capture. No game objects survive a commit in a published frame. */
+/** Attach the experimental event producers only while a recording or live reader is active. */
 final class SceneEvents implements AutoCloseable {
   private final CombatEffects effects;
-  private final CombatSeeds seeds;
-  private final List<CombatFrame.Signal> events = new ArrayList<>();
-  private final Map<Long, Integer> occurrences = new HashMap<>();
-  private final Thread owner = Thread.currentThread();
-  private int tick;
-  private boolean closed;
+  private final CombatSignals signals;
 
   SceneEvents(CombatEffects effects, CombatSeeds seeds) {
     this.effects = effects;
-    this.seeds = seeds;
-    DebrisEvents.observe(this::event);
-    SplinterEvents.observe(this::event);
-    MagicEvents.observe(this::event);
+    signals = new CombatSignals(seeds);
+    DebrisEvents.observe(signals::add);
+    SplinterEvents.observe(signals::add);
+    MagicEvents.observe(signals::add);
     ArcGeometry.recording(true);
-    effects.observe(this::event);
+    effects.observe(signals::add);
   }
 
-  private void checkOwner() {
-    if (closed || owner != Thread.currentThread()) throw new IllegalStateException("Recording owner required");
-  }
-
+  // FirstHit temporarily observes debris and forwards the same event to the collector.
   void event(CombatEvent payload) {
-    checkOwner();
-    int source = payload.source();
-    int kind = payload.code();
-    long key = ((long) source << 32) | Integer.toUnsignedLong(kind);
-    int serial = occurrences.merge(key, 1, Integer::sum) - 1;
-    long seed = seeds.effectSeed(tick, source, kind, serial);
-    events.add(new CombatFrame.Signal(serial, seed, payload));
+    signals.add(payload);
   }
 
   CombatFrame commit(CombatView view, long rng) {
-    checkOwner();
-    if (view.tick() != tick) throw new IllegalStateException("Out-of-order scene");
-    ContrailEvents.drain(this::event);
-    ArcGeometry.drain(this::event);
+    if (signals.nextTick() != view.tick()) throw new IllegalStateException("Out-of-order scene");
+    ContrailEvents.drain(signals::add);
+    ArcGeometry.drain(signals::add);
     if (rng != SimulationRandom.fingerprint()) throw new IllegalStateException("Snapshot consumed simulation RNG");
-    var frame = new CombatFrame(view, rng, events);
-    events.clear();
-    occurrences.clear();
-    tick++;
-    return frame;
+    return signals.commit(view, rng);
   }
 
   @Override
   public void close() {
-    checkOwner();
-    closed = true;
+    signals.close();
     DebrisEvents.observe(null);
     SplinterEvents.observe(null);
     MagicEvents.observe(null);

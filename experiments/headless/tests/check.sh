@@ -13,13 +13,14 @@ bash "$tests/../../../source/headless/build.sh" "$game" "$scratch/session.jar"
 # A recording consumer links against the session JAR alone. No game classes, agents or device stubs.
 mkdir archive
 "$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp session.jar -d archive \
-    "$source_dir"/{ScenePayload,FrameArchive,SceneWriter}.java "$tests/ArchiveCheck.java"
+    "$source_dir"/{ScenePayload,FrameArchive,SceneWriter}.java "$tests"/{ArchiveCheck,SignalsCheck}.java
 "$JAVA_HOME/bin/java" -Xverify:all -Xmx128m -XX:ActiveProcessorCount=2 -cp archive:session.jar ArchiveCheck
+"$JAVA_HOME/bin/java" -Xverify:all -Xmx128m -XX:ActiveProcessorCount=2 -cp archive:session.jar SignalsCheck
 mkdir classes
 core="$game/starsector-core"
 cp="$scratch/classes:$scratch/session.jar:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/fs.common_obf.jar"
 "$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
-    "$source_dir"/{ScenePayload,SceneEvents,FrameArchive,SceneWriter,ArcGeometry,ContrailEvents,DebrisEvents,SplinterEvents,SplinterTick,MagicEvents,MagicWeave,SimulationRandom*,ScriptHierarchy}.java \
+    "$source_dir"/{ScenePayload,SceneEvents,FirstHit,Counts,FrameArchive,SceneWriter,ArcGeometry,ContrailEvents,DebrisEvents,SplinterEvents,SplinterTick,MagicEvents,MagicWeave,SimulationRandom*,ScriptHierarchy}.java \
     "$tests"/{SeedCheck,ObserverCheck,CaptureCheck}.java
 for test in com.starsector.prepatcher.headless.SeedCheck ObserverCheck com.starsector.prepatcher.headless.CaptureCheck; do
     "$JAVA_HOME/bin/java" -Xverify:all -Xmx256m -XX:ActiveProcessorCount=2 -cp "$cp" "$test"
