@@ -1,8 +1,11 @@
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.io.SequenceInputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.concurrent.*;
@@ -20,13 +23,14 @@ public final class ImagePrefetch {
 
   private record Decoded(BufferedImage image, CpuTexturePixels.Prepared statistics) {
   }
-  private record Job(Future<Decoded> result, int bytes, int created) {
+  private record Job(Future<Decoded> result, byte[] source, int bytes, int created) {
   }
   private final LinkedHashSet<String> names = new LinkedHashSet<>();
   private final LinkedHashMap<String, Job> jobs = new LinkedHashMap<>();
   private final CopyOnWriteArrayList<Thread> workers = new CopyOnWriteArrayList<>();
   private ExecutorService pool;
-  private boolean started;
+  private byte[] scratch;
+  private boolean started, issuing;
   private int chars, peak, reserved, submitted, reads, hits, ready;
   private long flow, colors;
 
@@ -57,10 +61,13 @@ public final class ImagePrefetch {
       return worker;
     });
     try {
+      batch.issuing = true;
       batch.fill();
     } catch (RuntimeException | Error failure) {
       stop();
       throw failure;
+    } finally {
+      batch.issuing = false;
     }
   }
 
@@ -96,6 +103,19 @@ public final class ImagePrefetch {
     return new Decoded(image, CpuTexturePixels.prepare(image));
   }
 
+  // Only the single-root overload leaves RC10's one-shot suffix and mod filters untouched.
+  // This predicts bytes, never the provider. The real open still runs in L.String.
+  private static InputStream preview(String name) throws IOException {
+    var files = com.fs.util.C.Object();
+    synchronized (files) {
+      for (var root : files.Ô00000()) {
+        var in = files.Ô00000(name, root);
+        if (in != null) return in;
+      }
+    }
+    return null;
+  }
+
   private void fill() {
     int slots = 4 * WORKERS;
     // RC10 skips cached textures. Retire completed unclaimed entries so they cannot stall lookahead.
@@ -113,7 +133,8 @@ public final class ImagePrefetch {
       if (!name.endsWith(".png")) continue;
       // Only the owner touches the VFS. Never hand a file, game object or path to a worker.
       byte[] data;
-      try (var in = com.fs.util.C.Object().Ô00000(name)) {
+      try (var in = preview(name)) {
+        if (in == null) continue;
         data = in.readNBytes(MAX_FILE + 1);
       } catch (IOException | RuntimeException unavailable) {
         // Optional assets need not exist. A real request still goes through L.String.
@@ -122,31 +143,60 @@ public final class ImagePrefetch {
       int bytes = reservation(data);
       if (bytes == 0 || bytes > BUDGET) continue;
       if (bytes > BUDGET - reserved) break;
-      jobs.put(name, new Job(pool.submit(() -> decode(data)), bytes, reads));
+      jobs.put(name, new Job(pool.submit(() -> decode(data)), data, bytes, reads));
       submitted++;
       reserved += bytes;
       peak = Math.max(peak, reserved);
     }
   }
 
-  /** A null return selects L.String. A repeated request always gets a fresh decode. */
-  public static BufferedImage take(String name) throws IOException {
-    var batch = local.get();
-    if (batch == null || !batch.started || WORKERS == 0) return null;
-    var job = batch.jobs.get(name);
-    if (job == null) {
-      batch.names.remove(name);
-      batch.fill();
-      return null;
+  // L.String supplies a BufferedInputStream. Mark only one block at a time. On mismatch
+  // replay the already verified prefix followed by the actual stream, without a second open.
+  private InputStream changed(InputStream in, byte[] source) throws IOException {
+    if (scratch == null) scratch = new byte[8192];
+    int offset = 0;
+    while (true) {
+      in.mark(scratch.length);
+      int n = in.read(scratch);
+      if (n < 0 && offset == source.length) return null;
+      if (n <= 0 || n > source.length - offset || !Arrays.equals(source, offset, offset + n, scratch, 0, n)) {
+        in.reset();
+        return new SequenceInputStream(new ByteArrayInputStream(source, 0, offset), in);
+      }
+      offset += n;
     }
+  }
+
+  public static BufferedImage read(InputStream in, String name) throws IOException {
+    var batch = local.get();
+    // A provider can reenter L.String while the first stream is being read. A job may
+    // serve one request only, and the byte comparison uses owner-local scratch space.
+    if (batch == null || !batch.started || WORKERS == 0 || batch.issuing) return ImageIO.read(in);
+    batch.issuing = true;
     try {
+      return batch.issue(in, name);
+    } finally {
+      batch.issuing = false;
+    }
+  }
+
+  private BufferedImage issue(InputStream in, String name) throws IOException {
+    var job = jobs.get(name);
+    if (job == null || job.source == null) {
+      names.remove(name);
+      fill();
+      return ImageIO.read(in);
+    }
+    try (in) {
+      var replacement = changed(in, job.source);
+      if (replacement != null) return ImageIO.read(replacement);
       boolean done = job.result.isDone();
       var decoded = job.result.get();
       var image = decoded.image();
       if (image != null) {
         CpuTexturePixels.offer(decoded.statistics());
-        batch.hits++;
-        if (done) batch.ready++;
+        hits++;
+        if (done) ready++;
       }
       return image;
     } catch (InterruptedException interrupted) {
@@ -159,9 +209,12 @@ public final class ImagePrefetch {
       throw new IOException("Cannot decode " + name, failed.getCause());
     } finally {
       if (job.result.isDone()) {
-        batch.jobs.remove(name);
-        batch.reserved -= job.bytes;
-        batch.fill();
+        jobs.remove(name);
+        reserved -= job.bytes;
+        fill();
+      } else {
+        // A stale task can still be decoding. Keep its reservation but never issue it later.
+        jobs.put(name, new Job(job.result, null, job.bytes, job.created));
       }
     }
   }

@@ -81,7 +81,7 @@ public final class ImageCheck {
     compare("plain.png");
     check(!C.reads.containsKey("a.png"));
     L.Ó00000();
-    check(C.reads.containsKey("a.png") == (ImagePrefetch.WORKERS != 0));
+    check(!C.reads.containsKey("a.png") && C.previews.contains("a.png") == (ImagePrefetch.WORKERS != 0));
     compare("b.png");
     CpuTexturePixels.startFile();
     var first = read("a.png");
@@ -101,6 +101,15 @@ public final class ImageCheck {
     compare("a.png");
     check(C.reads.get("a.png") == 3);
 
+    // A real open can ask for the same image again before its contents have been validated.
+    L.Ó00000("b.png");
+    L.Ó00000();
+    var nested = new BufferedImage[1];
+    C.onRead = () -> nested[0] = L.Ò00000("b.png");
+    var outer = read("b.png");
+    check(nested[0] != null && outer != nested[0] && outer.getRGB(2, 2) == nested[0].getRGB(2, 2));
+    stopped();
+
     // More retained rasters than the byte budget permits even though the compressed files are tiny.
     var large = png(1536, 12);
     check(ImagePrefetch.reservation(large) * 4 > ImagePrefetch.BUDGET);
@@ -109,7 +118,7 @@ public final class ImageCheck {
       L.Ó00000("large" + i + ".png");
     }
     L.Ó00000();
-    check(C.reads.keySet().stream().filter(n -> n.startsWith("large")).count() <= 4);
+    check(C.previews.stream().filter(n -> n.startsWith("large")).count() <= 4);
     check(read("large0.png").getWidth() == 1536);
     check(read("large15.png").getHeight() == 1536);
     stopped();

@@ -1,11 +1,12 @@
 import java.lang.classfile.*;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.*;
 import java.security.*;
 import java.util.HexFormat;
 
 /**
- * Linux RC10 private startup profile. Keep the original L.String decoder
- * for synchronous reads and all misses in the optional startup queue.
+ * Linux RC10 private startup profile. Keep the original L.String open for every request.
+ * Only its ImageIO.read can reuse a byte-identical result from the optional startup queue.
  * Audio prefetch, public loaders, sprite fields and file provenance are retained.
  */
 public final class DirectImages {
@@ -25,7 +26,7 @@ public final class DirectImages {
     var images = ClassDesc.of("ImagePrefetch");
     var owner = ClassDesc.ofInternalName(TARGET);
     var read = MethodTypeDesc.ofDescriptor(READ);
-    int[] changed = {0};
+    int[] changed = {0}, reads = {0};
     var bytes = cf.transformClass(model, (c, e) -> {
       if (e instanceof MethodModel m) {
         var type = m.methodTypeSymbol();
@@ -37,12 +38,17 @@ public final class DirectImages {
             b.iconst_1().iconst_0().invokestatic(owner, "super", MethodTypeDesc.ofDescriptor("(ZI)V"))
                 .invokestatic(images, "start", type).return_());
           case "Ò00000" + READ -> c.withMethodBody("Ò00000", type, m.flags().flagsMask(), b -> {
-            var ready = b.newLabel();
-            b.aload(0).invokestatic(images, "take", read).dup().ifnonnull(ready).pop().aload(0)
-                .invokestatic(owner, "String", read).labelBinding(ready).aload(0).invokestatic(images, "issued",
-                    MethodTypeDesc.of(read.returnType(), read.returnType(), ConstantDescs.CD_String))
-                .areturn();
+            b.aload(0).invokestatic(owner, "String", read).aload(0).invokestatic(images, "issued",
+                MethodTypeDesc.of(read.returnType(), read.returnType(), ConstantDescs.CD_String)).areturn();
           });
+          case "String" + READ -> c.transformMethod(m, MethodTransform.transformingCode((b, part) -> {
+            if (part instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+                && i.owner().asInternalName().equals("javax/imageio/ImageIO") && i.name().equalsString("read")
+                && i.type().equalsString("(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;")) {
+              reads[0]++;
+              b.aload(0).invokestatic(images, "read", i.typeSymbol().insertParameterTypes(1, ConstantDescs.CD_String));
+            } else b.with(part);
+          }));
           case "Ò00000()V" -> c.transformMethod(m, MethodTransform.transformingCode((b, part) -> {
             if (part instanceof Instruction op && op.opcode() == Opcode.RETURN) b.invokestatic(images, "stop", type);
             b.with(part);
@@ -57,7 +63,7 @@ public final class DirectImages {
       }
       c.with(e);
     });
-    if (changed[0] != 4) throw new IllegalStateException("Missing image access");
+    if (changed[0] != 5 || reads[0] != 1) throw new IllegalStateException("Missing image access");
     var issues = cf.verify(bytes);
     if (!issues.isEmpty()) throw new IllegalStateException(issues.getFirst());
     System.out.println("[Probe] L direct image read with optional CPU prefetch");

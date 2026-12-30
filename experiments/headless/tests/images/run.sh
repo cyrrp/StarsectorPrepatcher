@@ -12,13 +12,14 @@ cd "$out"
 "$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$session/RasterStatistics.java" "$lab/tests/RasterCheck.java"
 "$jdk/java" -Djava.awt.headless=true -Xverify:all -Xmx96m -cp classes RasterCheck
 cp="classes:$core/fs.common_obf.jar:$core/log4j-1.2.9.jar"
-# Compile against the installed VFS first. Only the test process supplies the in-memory C.
-"$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/src/{DirectImages,ImagePrefetch,CpuTexturePixels}.java
-"$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/tests/images/*.java
-java=("$jdk/java" -Djava.awt.headless=true -Dlog4j.defaultInitOverride=true -Xverify:all -Xmx192m -cp "$cp")
-"${java[@]}" PrepareImages
+# OrderCheck keeps the installed C. ImageCheck alone supplies an in-memory VFS.
+"$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/src/{DirectImages,ImagePrefetch,CpuTexturePixels}.java "$lab"/tests/images/OrderCheck.java
+"$jdk/javac" -proc:none -cp "$cp" -d fixture "$lab"/tests/images/{C,ImageCheck}.java
+java=("$jdk/java" -Djava.awt.headless=true -Dlog4j.defaultInitOverride=true -Xverify:all -Xmx192m)
+"${java[@]}" -cp "fixture:$cp" PrepareImages
 for workers in 0 1 2 3; do
-    "${java[@]}" -DimageWorkers="$workers" -DpixelScan=verify ImageCheck "$core"/graphics/fx/{slipstream_map4,beamcoreb}.png | tee "$workers.log"
+    "${java[@]}" -cp "$cp" -DimageWorkers="$workers" OrderCheck
+    "${java[@]}" -cp "fixture:$cp" -DimageWorkers="$workers" -DpixelScan=verify ImageCheck "$core"/graphics/fx/{slipstream_map4,beamcoreb}.png | tee "$workers.log"
     grep '^\[Probe\] images ' "$workers.log" | sed -E 's/^.* reads=([0-9]+) .* flow=/\1 /' > "$workers.flow"
     diff -u 0.flow "$workers.flow"
     if (( workers )); then
