@@ -6,6 +6,9 @@
 #include <chrono>
 #ifdef _WIN32
 #include <windows.h>
+#include <condition_variable>
+#include <mutex>
+#include <vector>
 #else
 #include <poll.h>
 #include <sys/socket.h>
@@ -18,33 +21,78 @@
 class PilotStream {
 #ifdef _WIN32
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE);
+    // ProcessBuilder's anonymous pipe fills many times per pose. A ReadFile
+    // pending between writes keeps that handshake out of the present loop.
+    HANDLE worker{}, ready{};
+    std::mutex guard;
+    std::condition_variable space;
+    std::vector<char> buffer;
+    size_t head{}, used{};
+    bool closing{}, ended{};
+    DWORD error{};
     static void failed(const char* operation) {
         throw std::system_error(GetLastError(),std::system_category(),operation);
     }
+    static DWORD WINAPI receive(void* context) {
+        auto& self=*static_cast<PilotStream*>(context);
+        std::unique_lock lock(self.guard);
+        for (;;) {
+            self.space.wait(lock,[&]{return self.closing || self.used<self.buffer.size();});
+            if (self.closing) return 0;
+            size_t pos=(self.head+self.used)%self.buffer.size();
+            DWORD size=DWORD(std::min(self.buffer.size()-pos,self.buffer.size()-self.used));
+            lock.unlock();
+            DWORD n{};
+            DWORD err=ReadFile(self.in,self.buffer.data()+pos,size,&n,nullptr) ? 0 : GetLastError();
+            lock.lock();
+            if (err || !n) {
+                self.ended=true;
+                if (err!=ERROR_BROKEN_PIPE) self.error=err;
+                SetEvent(self.ready);
+                return 0;
+            }
+            if (!self.used) SetEvent(self.ready);
+            self.used+=n;
+        }
+    }
 public:
+    ~PilotStream() {
+        if (worker) {
+            { std::lock_guard lock(guard); closing=true; }
+            space.notify_one();
+            // The producer can enter ReadFile just after an initial cancellation.
+            do { CancelSynchronousIo(worker); } while (WaitForSingleObject(worker,5)==WAIT_TIMEOUT);
+            CloseHandle(worker);
+        }
+        if (ready) CloseHandle(ready);
+    }
     void connect(const char* path) {
         if (std::strcmp(path,"-") || GetFileType(in)!=FILE_TYPE_PIPE || GetFileType(out)!=FILE_TYPE_PIPE)
             throw std::runtime_error("Run Play.cmd to launch this window");
+        buffer.resize(1u<<20);
+        ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+        if (!ready || !(worker=CreateThread(nullptr,0,receive,this,0,nullptr))) failed("Pilot frame reader");
     }
     int read(char* target,size_t size) {
-        DWORD available{},bytes{};
-        if (!PeekNamedPipe(in,nullptr,0,nullptr,&available,nullptr)) {
-            if (GetLastError()==ERROR_BROKEN_PIPE) return 0;
-            failed("Pilot frames");
+        std::lock_guard lock(guard);
+        if (!used) {
+            if (error) throw std::system_error(error,std::system_category(),"Reading pilot frames");
+            return ended ? 0 : -1;
         }
-        if (!available) return -1;
-        if (!ReadFile(in,target,std::min(size_t(available),size),&bytes,nullptr)) {
-            if (GetLastError()==ERROR_BROKEN_PIPE) return 0;
-            failed("Reading pilot frames");
-        }
-        return int(bytes);
+        size_t n=std::min({size,used,buffer.size()-head});
+        std::memcpy(target,buffer.data()+head,n);
+        head=(head+n)%buffer.size();
+        if (used==buffer.size()) space.notify_one();
+        used-=n;
+        if (!used && !ended) ResetEvent(ready);
+        return int(n);
     }
     size_t write(const char* p,size_t size,bool closing) {
         DWORD sent{};
         if (!WriteFile(out,p,size,&sent,nullptr) && !closing) failed("Pilot controls");
         return sent;
     }
-    void wait(Window& window,bool,int ms) { window.wait(ms); }
+    void wait(Window& window,bool,int ms) { window.wait(ms,ready); }
     void finish() {
         CloseHandle(out);
         out=INVALID_HANDLE_VALUE;

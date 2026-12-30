@@ -57,8 +57,8 @@ struct PlatformWindow {
         if (closed) throw Closed{};
     }
 
-    void wait(int ms) {
-        if (MsgWaitForMultipleObjectsEx(0, nullptr, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
+    void wait(int ms,HANDLE ready=nullptr) {
+        if (MsgWaitForMultipleObjectsEx(ready ? 1 : 0, &ready, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
             throw std::runtime_error("Cannot wait for Win32 events");
         events();
     }
