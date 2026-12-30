@@ -28,7 +28,13 @@ public final class CpuTextureLoader {
 
   /** Transform the original RC10 bytes before defining TARGET. No worker or recording hooks. */
   public static byte[] apply(byte[] input) {
-    return apply(input, RasterStatistics.class.describeConstable().orElseThrow(), false, null);
+    return apply(input, false);
+  }
+
+  /** Enable worker results only in conjunction with DirectImages. */
+  public static byte[] apply(byte[] input, boolean workers) {
+    var owner = workers ? RasterStatistics.Claim.class : RasterStatistics.class;
+    return apply(input, owner.describeConstable().orElseThrow(), workers, null);
   }
 
   /** Bind static rows() and optional startFile()/discard() on the same statistics owner.

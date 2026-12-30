@@ -25,6 +25,46 @@ public final class RasterStatistics {
 
   /** A scan of this exact image before any filtering. The consumer owns the arrays. */
   public record Prepared(BufferedImage image, float[] sums, float[] red, float[] green, float[] blue) {
+    // RC10 allocates all three empty arrays immediately before this site.
+    public float[] copyTo(float[] hr, float[] hg, float[] hb) {
+      System.arraycopy(red, 0, hr, 0, 256);
+      System.arraycopy(green, 0, hg, 0, 256);
+      System.arraycopy(blue, 0, hb, 0, 256);
+      return sums;
+    }
+  }
+
+  /** A single invocation of TextureLoader's unfiltered file path can claim the result. */
+  public static final class Claim {
+    private Claim() {}
+
+    private static final Prepared READING = new Prepared(null, null, null, null, null);
+    private static final ThreadLocal<Prepared> pending = new ThreadLocal<>();
+
+    public static void startFile() {
+      pending.set(READING);
+    }
+
+    public static void discard() {
+      pending.remove();
+    }
+
+    public static void offer(Prepared computed) {
+      if (computed != null && pending.get() == READING) pending.set(computed);
+    }
+
+    public static Prepared take(BufferedImage image) {
+      var prepared = pending.get();
+      if (prepared != null) discard();
+      return prepared != null && prepared != READING && prepared.image() == image ? prepared : null;
+    }
+
+    public static float[] rows(BufferedImage image, float[] hr, float[] hg, float[] hb) {
+      var prepared = take(image);
+      if (prepared != null) return prepared.copyTo(hr, hg, hb);
+      var layout = packed(image);
+      return layout != null ? layout.scan(hr, hg, hb) : RasterStatistics.rows(image, hr, hg, hb);
+    }
   }
 
   public static Prepared prepare(BufferedImage image) {

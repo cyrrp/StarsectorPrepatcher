@@ -20,7 +20,8 @@ if [[ "$run" == prepared ]]; then
 elif [[ "$run" == embedded ]]; then
     stubs=false
     host=Embedded
-    agents=(-javaagent:StarsectorPrepatcherHeadless.jar)
+    agents=("-javaagent:StarsectorPrepatcherHeadless.jar${1:+=${1}}")
+    if (( $# )); then shift; fi
     library=core
     if [[ $(wc -l < ../order.txt) -gt 1 ]]; then library=all; fi
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$library"

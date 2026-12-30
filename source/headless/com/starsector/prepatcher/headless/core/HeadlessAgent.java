@@ -9,6 +9,7 @@ import java.util.List;
 public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static Rc10RandomCalls calls;
+  private static int imageWorkers;
   private static volatile IllegalStateException failure;
   private final Transform transform;
 
@@ -28,7 +29,14 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   /** The full agent can install compatibility rules after the core and before Prepatcher. */
   public static synchronized void install(String arguments, Instrumentation inst, Transform compatibility) {
-    if (arguments != null || instrumentation != null) throw new IllegalStateException("Expected one headless agent");
+    if (instrumentation != null) throw new IllegalStateException("Expected one headless agent");
+    imageWorkers = switch (arguments) {
+      case null -> 0;
+      case "workers=1" -> 1;
+      case "workers=2" -> 2;
+      case "workers=3" -> 3;
+      default -> throw new IllegalArgumentException("Expected workers=1, 2 or 3");
+    };
     instrumentation = inst;
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
     if (compatibility != null) inst.addTransformer(new HeadlessAgent(compatibility));
@@ -47,9 +55,13 @@ public final class HeadlessAgent implements ClassFileTransformer {
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */
   public static void loadCombat(List<String> expectedOrder) throws Exception {
     start();
-    var resources = GameResources.configure(expectedOrder, (mods, jars) -> calls.resources(jars));
-    check();
-    resources.load(false);
+    try {
+      var resources = GameResources.configure(expectedOrder, (mods, jars) -> calls.resources(jars));
+      check();
+      resources.load(false);
+    } finally {
+      if (imageWorkers != 0) DirectImages.stop();
+    }
     check();
   }
 
@@ -63,7 +75,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static byte[] core(ClassLoader loader, String name, byte[] input) {
     if (name == null) return null;
     return switch (name) {
-      case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input);
+      case DirectImages.TARGET -> imageWorkers == 0 ? null : DirectImages.apply(input, imageWorkers);
+      case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input, imageWorkers != 0);
       case ShipRegistration.TARGET -> ShipRegistration.apply(input);
       default -> {
         byte[] ordered = CombatOrder.apply(name, input);

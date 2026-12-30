@@ -36,7 +36,10 @@ cp="core:classes:/libgame/fs.common_obf.jar:/libgame/log4j-1.2.9.jar"
 for main in PrepareCore CoreTextureCheck; do
     /jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "$cp" "$main"
 done
-/jdk/bin/javac -proc:none -cp classes -d classes /core/{StartupDevice,TextureExport,ImageDecodeQueue}.java /compat/{LazyFontBuffers,CpuTextureHydro,NoGpuBoxUtil,ModDevices}.java /src/{RunPhase,Counts}.java
+/jdk/bin/javac -proc:none -cp "classes:/libgame/fs.common_obf.jar" -d classes /core/{DirectImages,ImageDecodeQueue}.java /tests/core/CoreImages.java
+/jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "classes:/libgame/fs.common_obf.jar:/libgame/log4j-1.2.9.jar" PrepareFast
+/jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "fast:$cp" CoreImages
+/jdk/bin/javac -proc:none -cp classes -d classes /core/{StartupDevice,TextureExport}.java /compat/{LazyFontBuffers,CpuTextureHydro,NoGpuBoxUtil,ModDevices}.java /src/{RunPhase,Counts}.java
 /jdk/bin/javac --release 17 -proc:none -cp classes -d stubs /src/stubs/opengl/GL11.java
 /jdk/bin/javac --release 17 -proc:none -d caps /src/stubs/opengl/ContextCapabilities.java
 /jdk/bin/javac -proc:none -cp "classes:stubs:/libgame/*" -d classes /src/{CpuTexture*,DirectImages,ImagePrefetch,LoadTiming,TextureCapture,BootGraphics*,ResourceOrder,StubSymbols}.java /tests/*.java
