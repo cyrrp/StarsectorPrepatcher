@@ -53,7 +53,7 @@ public:
     virtual bool matches(VkPhysicalDevice) const = 0;
     virtual uint64_t reply() const = 0;
     virtual std::span<const std::byte> response() const = 0;
-    virtual void frame(std::span<const std::byte>) = 0;
+    virtual void frame(std::span<const std::byte>, bool loading=false) = 0;
     virtual void draw(VkQueue, VkCommandPool, VkCommandBuffer, VkImage, VkRenderingInfo) = 0;
     virtual void sync(VkSubmitInfo&) = 0;
     virtual void close() = 0;

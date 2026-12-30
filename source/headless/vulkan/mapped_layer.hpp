@@ -20,6 +20,7 @@ class MappedLayer final : public Overlay {
     static constexpr size_t header=64, limit=65536, pixels=1024*640*4, bytes=header+limit+pixels;
     std::byte* slot{};
     int32_t sequence{};
+    bool loading{};
     uint64_t mask{};
     std::span<const std::byte> answer;
     VkBuffer stage{};
@@ -61,13 +62,16 @@ class MappedLayer final : public Overlay {
         std::memcpy(slot+header,packet.data(),packet.size());
         packet={};
         publish(0,++sequence);
+        // Intel WGL can take over 500 ms to finish a draw even after the
+        // cockpit opens. Keep ordinary replies below the pilot's 1 s deadman.
+        const auto timeout = sequence==1 || loading ? 3000 : 750;
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         // Consume one auto-reset event per publication, even for an instant reply.
-        if (!SetEvent(request) || WaitForSingleObject(replyEvent,sequence==1 ? 3000 : 500)!=WAIT_OBJECT_0
+        if (!SetEvent(request) || WaitForSingleObject(replyEvent,timeout)!=WAIT_OBJECT_0
             || read(4)!=sequence) return false;
 #else
         using Wall=std::chrono::steady_clock;
-        auto until=Wall::now()+std::chrono::milliseconds(sequence==1 ? 3000 : 500);
+        auto until=Wall::now()+std::chrono::milliseconds(timeout);
         while (read(4)!=sequence) {
             if (read(8)<0 || Wall::now()>until) return false;
             std::this_thread::sleep_for(std::chrono::microseconds(400));
@@ -129,8 +133,9 @@ public:
     bool matches(VkPhysicalDevice) const override { return true; }
     uint64_t reply() const override { return mask; }
     std::span<const std::byte> response() const override { return answer; }
-    void frame(std::span<const std::byte> bytesIn) override {
+    void frame(std::span<const std::byte> bytesIn, bool startup=false) override {
         if (bytesIn.size()>limit) throw std::runtime_error("Oversized panel input");
+        loading=startup;
         packet=bytesIn;
     }
     template<class Scene>

@@ -44,6 +44,7 @@ struct Pilot {
     std::vector<PilotHUD::Line> lines;
     std::vector<Views::OverlaySprite> sprites;
     float mapInput[4]{};
+    bool cockpitShown{}, mapShown{};
     struct LayerFrame {
         uint32_t type=0x31434c46, tick{};
         float elapsed{},x{},y{},span{},mouseX{},mouseY{};
@@ -65,13 +66,15 @@ struct Pilot {
         f.count=input.collect(f.events);
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         auto events=std::as_bytes(std::span{&f,1}).first(used);
-        if (!input.stock || hudData.empty()) scene.layer->frame(events);
+        if (!input.stock || hudData.empty()) scene.layer->frame(events,fitting);
         else {
             layerBytes.resize(used+hudData.size()+(state.tactical ? sizeof mapInput : 0));
             std::memcpy(layerBytes.data(),events.data(),used);
             std::memcpy(layerBytes.data()+used,hudData.data(),hudData.size());
             if (state.tactical) std::memcpy(layerBytes.data()+used+hudData.size(),mapInput,sizeof mapInput);
-            scene.layer->frame(layerBytes);
+            // Both stock panes construct RC10 widgets on their first request.
+            bool& shown = state.tactical ? mapShown : cockpitShown;
+            scene.layer->frame(layerBytes,!state.help && !std::exchange(shown,true));
         }
     }
 

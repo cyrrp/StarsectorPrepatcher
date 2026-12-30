@@ -136,7 +136,7 @@ public:
     uint64_t reply() const override { return mask; }
     std::span<const std::byte> response() const override { return {}; }
     // Borrow one optional packet through Scene::draw only. Caller owns the contents.
-    void frame(std::span<const std::byte> bytes) override {
+    void frame(std::span<const std::byte> bytes, bool=false) override {
         require(bytes.size()<=maxBytes, "oversized GL layer packet");
         packet=bytes;
     }
