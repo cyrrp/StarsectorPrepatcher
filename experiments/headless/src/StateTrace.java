@@ -96,7 +96,13 @@ final class StateTrace implements AutoCloseable {
     add(drive.isStrafingRight());
   }
 
-  void commit(CombatEngineAPI engine, CombatRegistry ids, int tick) throws IOException {
+  private void shipId(ShipAPI ship) {
+    int id = CombatRegistry.registeredId(ship);
+    if (id == 0) throw new IllegalStateException("Ship not registered by the simulation");
+    add(id);
+  }
+
+  void commit(CombatEngineAPI engine, int tick) throws IOException {
     long rng = CombatRandom.fingerprint();
     out.write(tick + "\t" + Integer.toHexString(Float.floatToRawIntBits(engine.getTotalElapsedTime(false))) + "\t"
         + Long.toHexString(rng));
@@ -104,7 +110,7 @@ final class StateTrace implements AutoCloseable {
     var ships = engine.getShips();
     add(ships.size());
     for (var ship : ships) {
-      add(ids.id(ship));
+      shipId(ship);
       add(ship.getHullSpec().getHullId());
       motion(ship);
       add(ship.isAlive());
@@ -135,7 +141,7 @@ final class StateTrace implements AutoCloseable {
     }
     column();
     for (var ship : ships) {
-      add(ids.id(ship));
+      shipId(ship);
       var armor = ship.getArmorGrid();
       if (armor != null) for (float[] row : armor.getGrid()) {
         add(row.length);
@@ -144,7 +150,7 @@ final class StateTrace implements AutoCloseable {
     }
     column();
     for (var ship : ships) {
-      add(ids.id(ship));
+      shipId(ship);
       for (var w : ship.getAllWeapons()) {
         add(w.getId());
         add(w.getLocation());

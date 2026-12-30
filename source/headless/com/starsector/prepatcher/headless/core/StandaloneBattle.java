@@ -22,6 +22,8 @@ public final class StandaloneBattle implements AutoCloseable {
   private boolean busy;
   private boolean prepared;
   private boolean input = true;
+  private boolean seeded;
+  private CombatRegistry registry;
 
   private StandaloneBattle(Consumer<CombatEngine> beforeInit, Runnable beforeDestroy) {
     this.beforeInit = Objects.requireNonNull(beforeInit);
@@ -45,6 +47,28 @@ public final class StandaloneBattle implements AutoCloseable {
   private void requireOwner() {
     if (Thread.currentThread() != owner || active != this || busy)
       throw new IllegalStateException("Active mission on the owning thread required");
+  }
+
+  /** IDs for control commands, in placement order. Modules and reinforcements can have intervening IDs. */
+  public record Deployment(CombatSession session, List<Integer> shipIds) {
+    public Deployment {
+      shipIds = List.copyOf(shipIds);
+    }
+  }
+
+  /** Complete startup for a core-only host. Closing this scope also releases the registry and RNG. */
+  public Deployment start(long seed, int size, List<CombatMission.Placement> placements)
+      throws ReflectiveOperationException {
+    requireOwner();
+    if (prepared || seeded || !input) throw new IllegalStateException("Mission already started or stopped");
+    CombatRandom.start(seed);
+    seeded = true;
+    registry = CombatRegistry.open();
+    var mission = prepare(size, placements);
+    var ships = mission.deploy();
+    // Look up IDs before constructing the session. Its initial scan must not hide a missing registration hook.
+    var ids = ships.stream().map(registry::id).toList();
+    return new Deployment(new CombatSession(mission.engine(), registry), ids);
   }
 
   /** Load once and initialize the logical UI. Call deploy on the returned mission before stepping. */
@@ -76,6 +100,18 @@ public final class StandaloneBattle implements AutoCloseable {
     }
   }
 
+  private void finish() {
+    try {
+      if (registry != null) registry.close();
+    } finally {
+      try {
+        endClock();
+      } finally {
+        if (seeded) CombatRandom.finish();
+      }
+    }
+  }
+
   private void restore() throws ReflectiveOperationException {
     try {
       driver.getSession().remove(RESULT);
@@ -93,7 +129,7 @@ public final class StandaloneBattle implements AutoCloseable {
     try {
       try {
         try {
-          endClock();
+          finish();
         } finally {
           CombatMission.releaseFocus();
         }

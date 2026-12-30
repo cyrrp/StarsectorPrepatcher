@@ -47,7 +47,6 @@ record CombatSetup(CombatEngine engine, List<ShipAPI> deployed) {
 
   static CombatSetup deploy(CombatMission mission) {
     var ships = mission.deploy();
-    SimulationRandom.deployed();
     observe("ready");
     return new CombatSetup(mission.engine(), ships);
   }

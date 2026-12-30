@@ -167,7 +167,7 @@ public final class StingerCheck extends ClassLoader {
         battle.register(List.of(source));
         SimulationRandom.pause();
         try {
-          trace.commit(engine, battle, tick);
+          trace.commit(engine, tick);
           throw new AssertionError("Undetected observer draw " + tick);
         } catch (IllegalStateException expected) {
           if (!"Trace consumed simulation RNG".equals(expected.getMessage())) throw expected;

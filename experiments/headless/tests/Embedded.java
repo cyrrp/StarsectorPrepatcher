@@ -1,3 +1,4 @@
+import com.fs.starfarer.api.Global;
 import com.starsector.prepatcher.headless.core.*;
 import com.starsector.prepatcher.headless.core.CombatMission.Placement;
 import java.nio.file.Files;
@@ -7,30 +8,19 @@ import java.util.List;
 /** Minimal RC10 host. Only this test and its state reader accompany the core JAR. */
 public final class Embedded {
   private static void run(long seed, Path out) throws Exception {
-    try (var scope = StandaloneBattle.open()) {
-      CombatRandom.start(seed);
-      try (var registry = CombatRegistry.open(); var trace = new StateTrace(out.resolve("state.tsv"))) {
-        var mission = scope.prepare(8000, List.of(new Placement(0, "lasher_Standard", "A", 0, -400, 90),
-            new Placement(1, "hammerhead_Balanced", "B", 0, 400, 270)));
-        var ships = mission.deploy();
-        CombatRandom.deployed();
-        if (ships.size() != 2 || registry.id(ships.get(0)) == registry.id(ships.get(1)))
-          throw new AssertionError("RC10 did not register the deployment");
-        var battle = new CombatSession(mission.engine(), registry);
-        trace.commit(mission.engine(), registry, 0);
-        for (int step = 1; step <= 1200; step++) {
-          battle.step(List.of());
-          if (battle.tick() != step) throw new AssertionError("Incomplete step");
-          trace.commit(mission.engine(), registry, step);
-        }
-        System.out.printf("Completed seed=%d tick=%d rng=%016x%n", seed, battle.tick(), CombatRandom.fingerprint());
-      } finally {
-        try {
-          scope.finishInput();
-        } finally {
-          CombatRandom.finish();
-        }
+    try (var scope = StandaloneBattle.open(); var trace = new StateTrace(out.resolve("state.tsv"))) {
+      var deployment = scope.start(seed, 8000, List.of(new Placement(0, "lasher_Standard", "A", 0, -400, 90),
+          new Placement(1, "hammerhead_Balanced", "B", 0, 400, 270)));
+      var ids = deployment.shipIds();
+      if (ids.size() != 2 || ids.get(0).equals(ids.get(1))) throw new AssertionError("Deployment IDs");
+      var battle = deployment.session();
+      trace.commit(Global.getCombatEngine(), 0);
+      for (int step = 1; step <= 1200; step++) {
+        battle.step(List.of());
+        if (battle.tick() != step) throw new AssertionError("Incomplete step");
+        trace.commit(Global.getCombatEngine(), step);
       }
+      System.out.printf("Completed seed=%d tick=%d rng=%016x%n", seed, battle.tick(), CombatRandom.fingerprint());
     }
     HeadlessAgent.check();
   }

@@ -148,7 +148,7 @@ public final class NativeTest {
     require(NativeAgent.issue == null && ce == Global.getCombatEngine(), "No active engine");
     if (finalOnly && steps != Boot.steps) return;
     if (!finalOnly) SimulationRandom.dump(steps);
-    trace.commit(ce, ids, steps);
+    trace.commit(ce, steps);
   }
   public static void mapStep() {
     boundary("outside");

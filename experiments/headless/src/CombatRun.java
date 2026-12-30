@@ -193,7 +193,7 @@ final class CombatRun {
     void finish(CombatSession session, CombatEngine engine) throws IOException {
       if (!Boolean.getBoolean("finalState")) return;
       try (var last = new StateTrace(folder.resolve("state.tsv"))) {
-        last.commit(engine, effects, session.tick());
+        last.commit(engine, session.tick());
       }
     }
 
@@ -202,7 +202,7 @@ final class CombatRun {
       if (events == null && trace == null && !dump) return;
       long rng = SimulationRandom.fingerprint();
       if (dump) SimulationRandom.dump(session.tick());
-      if (trace != null) trace.commit(engine, effects, session.tick());
+      if (trace != null) trace.commit(engine, session.tick());
       if (events == null) {
         if (rng != SimulationRandom.fingerprint()) throw new IllegalStateException("Recording consumed simulation RNG");
         return;

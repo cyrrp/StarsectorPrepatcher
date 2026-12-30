@@ -79,6 +79,7 @@ public final class CombatMission {
       if (ship == null || ship.getOwner() != roster.get(i).side() || ship.getShipAI() == null)
         throw new IllegalStateException("Initial scene, deployment " + i);
     }
+    if (CombatRandom.active()) CombatRandom.deployed();
     return List.copyOf(ships);
   }
 

@@ -67,13 +67,13 @@ final class TraceCheck {
     SimulationRandom.start(42L);
     try (var ids = CombatRegistry.open(); var trace = new StateTrace(path)) {
       ids.register(ships);
-      trace.commit(engine, ids, 0);
+      trace.commit(engine, 0);
       for (var change : changes) {
         var original = change.values.put(change.field, change.value);
-        trace.commit(engine, ids, 0);
+        trace.commit(engine, 0);
         change.values.put(change.field, original);
       }
-      trace.commit(engine, ids, 0);
+      trace.commit(engine, 0);
     } finally {
       SimulationRandom.report();
     }

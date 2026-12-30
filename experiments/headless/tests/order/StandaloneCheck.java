@@ -1,6 +1,8 @@
 import com.fs.state.AppDriver;
 import com.fs.state.AppState;
 import com.starsector.prepatcher.headless.core.CombatMission;
+import com.starsector.prepatcher.headless.core.CombatRandom;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.InputClock;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import java.lang.reflect.Proxy;
@@ -53,6 +55,23 @@ public final class StandaloneCheck {
     } catch (IllegalArgumentException expected) {
       if (driver.getCurrentState() != previous || session.containsKey(key))
         throw new AssertionError("Failed preparation leaked state");
+    }
+
+    try (var battle = StandaloneBattle.open()) {
+      battle.start(42L, 0, List.of());
+      throw new AssertionError("Invalid map accepted");
+    } catch (IllegalArgumentException expected) {
+      if (CombatRandom.active() || driver.getCurrentState() != previous)
+        throw new AssertionError("Failed startup leaked combat or RNG");
+    }
+    // Taking ownership can fail partway through startup. Do not release someone else's registry.
+    try (var registry = CombatRegistry.open()) {
+      try (var battle = StandaloneBattle.open()) {
+        reject(() -> battle.start(42L, 0, List.of()));
+        reject(() -> battle.start(99L, 0, List.of()));
+      }
+      registry.register(List.of());
+      if (CombatRandom.active()) throw new AssertionError("Failed registry acquisition leaked RNG");
     }
 
     var failure = new RuntimeException("cleanup");
