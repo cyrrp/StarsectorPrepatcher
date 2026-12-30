@@ -61,9 +61,10 @@ public final class PilotSounds {
     session.cx = cameraX;
     session.cy = cameraY;
     session.tick++;
-    // RC10's fade lasts half a second at 60 ticks per second.
+    // RC10 moves unrenewed voices out of the active group after one missed step.
+    // The client continues playing their fade without retaining the controller here.
     for (var engine : session.engines)
-      if (session.tick - engine.last > 30) engine.source = null;
+      if (session.tick - engine.last > 1) engine.source = null;
   }
 
   // Enumerate the registered files, never ask a group to pick another random sound.
@@ -108,7 +109,8 @@ public final class PilotSounds {
       for (int i = 0; i < engines.length; i++) {
         var e = engines[i];
         if (e.source == null) {
-          if (slot < 0) slot = i;
+          // Prefer unused channels, then the oldest fade if all have been used.
+          if (slot < 0 || e.last < engines[slot].last) slot = i;
         } else if (e.key.equals(key) && Math.abs(e.pitch - pitch) <= .2f && e.distance2(x, y) <= 1050 * 1050) {
           if (source != e.source || e.last == tick) return -1;
           slot = i;
