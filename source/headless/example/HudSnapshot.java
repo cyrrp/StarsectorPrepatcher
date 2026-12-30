@@ -11,6 +11,7 @@ import com.fs.starfarer.combat.systems.F;
 import com.fs.starfarer.combat.systems.Q;
 import com.fs.starfarer.combat.systems.WeaponGroup;
 import com.fs.starfarer.renderers.P;
+import com.starsector.prepatcher.headless.core.CombatRegistry;
 import java.awt.Color;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -40,7 +41,7 @@ final class HudSnapshot {
 
   private final ByteBuffer b = ByteBuffer.allocate(60 * 1024).order(ByteOrder.LITTLE_ENDIAN);
 
-  byte[] capture(float elapsed, ShipAPI pilot, ShipAPI enemy) {
+  byte[] capture(float elapsed, ShipAPI pilot, ShipAPI enemy, int target) {
     b.clear().putInt(0x31445548).putInt(0).putFloat(elapsed);
     var player = (Ship) pilot;
     // A wreck may split into smaller armor grids and lose its weapon groups in place.
@@ -59,6 +60,8 @@ final class HudSnapshot {
       b.putFloat(player.getTimeDeployedForCRReduction());
       b.putInt(enemy != null && enemy.getShipTarget() == player ? 1 : 0);
       points();
+      fighters(player, target);
+      wings(player);
     }
     labels();
     b.putInt(4, b.position() - 8);
@@ -99,6 +102,82 @@ final class HudSnapshot {
     b.putInt(0x31535450).putInt(fleet.getAvailableFleetPoints()).putInt(tasks.getCommandPointsLeft());
   }
 
+  // Optional FTR1 follows PTS1. WNG1 and the damage labels come after the contacts.
+  // Rows carry a length, registered ID, owner, flags, variant, pose and (lock only) weapon groups.
+  private void fighters(Ship player, int target) {
+    if (b.remaining() < 8) return;
+    var engine = CombatEngine.getInstance();
+    var fog = engine.getFogOfWar(player.getOriginalOwner());
+    int start = b.position(), count = 0;
+    b.putInt(0x31525446).putInt(0);
+    // Keep room for the lock even when a carrier has more than 32 visible fighters.
+    var lock = player.getShipTarget();
+    if (target > 0 && lock != null && lock.getClass() == Ship.class && lock.isFighter() && CombatRegistry.registeredId(lock) == target
+        && engine.isEntityInPlay(lock) && (fog == null || fog.isVisible(lock)) && fighter(lock, true, player)) count++;
+    for (var entry : engine.getShips()) {
+      if (count == 32) break;
+      if (entry == lock || entry.getClass() != Ship.class || !entry.isFighter()
+          || (fog != null && !fog.isVisible(entry))) continue;
+      if (fighter((Ship) entry, false, player)) count++;
+    }
+    if (count == 0) b.position(start);
+    else b.putInt(start + 4, count);
+  }
+
+  private boolean fighter(Ship ship, boolean lock, Ship player) {
+    int id = CombatRegistry.registeredId(ship);
+    if (id <= 0 || !ship.isAlive() || ship.isDrone() || ship.getWing() == null
+        || ship.getOwner() < 0 || ship.getOwner() > 1) return false;
+    if (ship.getSpec() == null || ship.getSpec().getClass() != com.fs.starfarer.loading.specs.HullVariantSpec.class)
+      return false;
+    String variant = ship.getSpec().getHullVariantId();
+    if (variant == null || variant.isBlank() || variant.length() > 128) return false;
+    byte[] name = variant.getBytes(StandardCharsets.UTF_8);
+    int size = 68 + name.length;
+    if (size + 4 > b.remaining()) return false;
+    int extra = lock ? weaponsSize(ship) : 0;
+    boolean details = extra > 0 && size + extra <= 4096 && size + extra + 4 <= b.remaining();
+    if (details) size += extra;
+    // Ship.isTargetable() reads MutableStat.getModifiedValue(), which can recompute in place.
+    boolean hover = !(boolean) DIRTY.get(ship.getStats().getHullDamageTakenMult()) && ship.isTargetable();
+    int flags = (lock ? 1 : 0) | (hover ? 2 : 0) | (ship.getShipTarget() == player ? 4 : 0) | (details ? 8 : 0);
+    b.putInt(size).putInt(id).putInt(ship.getOwner()).putInt(flags).putInt(name.length).put(name);
+    pose(ship);
+    if (details) groups(ship);
+    return true;
+  }
+
+  // Keep the marker and bars if the groups cannot be read as stock RC10 weapons.
+  private static int weaponsSize(Ship ship) {
+    int size = 8;
+    for (var group : ship.getGroups()) {
+      if (group.getClass() != WeaponGroup.class) return 0;
+      for (var w : group.getWeapons()) {
+        var type = w.getClass();
+        if (type.getModule() != Ship.class.getModule()
+            || !type.getPackageName().equals("com.fs.starfarer.combat.entities.ship.oOOO")) return 0;
+      }
+      size += 12 + 16 * group.getWeapons().size();
+      if (size > 4096) return 0;
+    }
+    return size;
+  }
+
+  private void wings(Ship player) {
+    // Match ShipInfo's deployed wings. The shared-rate getter reads a mutable stat.
+    if (player.getLaunchBays().isEmpty() || b.remaining() < 12
+        || (boolean) DIRTY.get(player.getStats().getNumFighterBays())) return;
+    var fleet = CombatEngine.getInstance().getFleetManager(player.getOriginalOwner());
+    for (var member : fleet.getDeployed()) {
+      if (!member.isFighterWing()) continue;
+      var wing = member.getWingIfFighter();
+      if (wing == null || wing.getSourceShip() != player || wing.getSource() == null) continue;
+      b.putInt(0x31474e57).putInt(player.isPullBackFighters() ? 1 : 0)
+          .putInt((int) (player.getSharedFighterReplacementRate() * 100f));
+      return;
+    }
+  }
+
   private static Color color(P p) {
     try {
       return (Color) COLOR.invoke(p);
@@ -137,7 +216,7 @@ final class HudSnapshot {
     }
   }
 
-  private void ship(Ship s) {
+  private void pose(Ship s) {
     var p = s.getLocation();
     var v = s.getVelocity();
     var f = s.getFluxTracker();
@@ -145,11 +224,19 @@ final class HudSnapshot {
     b.putFloat(s.getHitpoints()).putFloat(s.getMaxHitpoints()).putFloat(s.getCurrentCR());
     b.putFloat(s.getCurrFlux()).putFloat(s.getMaxFlux()).putFloat(f.getHardFlux());
     b.putFloat(f.isOverloaded() ? f.getOverloadTimeRemaining() : 0).putInt(f.isVenting() ? 1 : 0);
+  }
+
+  private void ship(Ship s) {
+    pose(s);
     system(s.getSystem());
     system(s.getPhaseCloak());
     float[][] grid = s.getArmorGrid().getGrid();
     b.putInt(grid.length).putInt(grid[0].length);
     for (var column : grid) for (float cell : column) b.putFloat(cell);
+    groups(s);
+  }
+
+  private void groups(Ship s) {
     var groups = s.getGroups();
     b.putInt(groups.size()).putInt(groups.indexOf(s.getSelectedGroup()));
     for (var g : groups) {

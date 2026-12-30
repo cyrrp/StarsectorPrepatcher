@@ -6,6 +6,7 @@ import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.combat.CombatEngineLayers;
 import com.fs.starfarer.api.combat.ShipSystemAPI;
 import com.fs.starfarer.api.combat.ShipSystemAPI.SystemState;
+import com.fs.starfarer.api.fleet.FleetMemberType;
 import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
@@ -22,6 +23,7 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import org.lwjgl.util.vector.Vector2f;
 
 /** RC10's own widgets, bound to detached display models. Neither ship is deployed. */
@@ -38,11 +40,27 @@ final class CombatHud {
   private final Method setText, setColor, setSize, setAlpha, drawLabel;
   private final Sprite cursor = new Sprite("graphics/cursors/cursor_blue.png");
   private O objective;
+  private com.fs.starfarer.ui.d orders, replacement;
   private boolean paused, autopilot;
   private DisplayUI.RefitInput mapInput;
   private boolean onMap;
   private long mapTime;
-  private float last = -1, enemyStatus;
+  private float last = -1;
+  private final Field indicator = field(Ship.class, "ffInd");
+  private final Sprite allyCursor = new Sprite("graphics/cursors/cursor_red.png");
+  private final LinkedHashMap<Integer, Contact> contacts = new LinkedHashMap<>();
+  private Ship lastTarget, lastHover;
+  private boolean vanished, abbreviated;
+
+  private static final class Contact {
+    final String variant;
+    Ship ship;
+    boolean seen, hover, mapped;
+
+    Contact(String variant) {
+      this.variant = variant;
+    }
+  }
 
   private static Field field(Class<?> type, String name) throws ReflectiveOperationException {
     var f = type.getDeclaredField(name);
@@ -68,10 +86,7 @@ final class CombatHud {
     enemy = opponent.instantiateForCombat(null, 0, engine.getFleetManager(1));
     enemy.setOwner(1);
     enemy.setOriginalOwner(1);
-    // The F/F indicator starts neutral. Resolve its allegiance and finish its fade.
-    var marker = (com.fs.starfarer.renderers.F) field(Ship.class, "ffInd").get(enemy);
-    marker.o00000(0f, enemy.getOwner(), enemy.isAlly());
-    marker.o00000(.25f, enemy.getOwner(), enemy.isAlly());
+    indicator(enemy);
     ui.setPlayerShip(player);
     selected = field(Ship.class, "selected");
     var flux = player.getFluxTracker();
@@ -104,6 +119,29 @@ final class CombatHud {
     var screen = type.getMethod("ö00000", boolean.class);
     screen.invoke(damage, false);
     screen.invoke(status, false);
+  }
+
+  private void wings(ByteBuffer b) {
+    if (b.remaining() < 4 || b.getInt(b.position()) != 0x31474e57) return;
+    require(b.remaining() >= 12);
+    b.getInt();
+    boolean regroup = flag(b);
+    int percent = b.getInt();
+    // RC10 creates both labels even with no deployed wings on the display side.
+    // ShipInfo's advance hides them again every frame, so restore them afterwards.
+    if (orders == null) {
+      var info = ui.getShipInfo();
+      String type = info.getClass().getPackageName() + ".D";
+      var pane = info.getChildrenCopy().stream().filter(c -> c.getClass().getName().equals(type))
+          .findFirst().orElseThrow();
+      var labels = ((com.fs.starfarer.ui.interfacenew) pane).getChildrenCopy();
+      orders = (com.fs.starfarer.ui.d) labels.get(0);
+      replacement = (com.fs.starfarer.ui.d) labels.get(1);
+    }
+    orders.setText(regroup ? "      orders: regroup" : "      orders: engage");
+    orders.setOpacity(1);
+    replacement.setText("replacement rate: " + (percent < 10 ? "  " : percent < 100 ? " " : "") + percent + "%");
+    replacement.setOpacity(1);
   }
 
   private boolean points(ByteBuffer b, float dt) {
@@ -159,7 +197,7 @@ final class CombatHud {
     return bit != 0;
   }
 
-  private void apply(ByteBuffer b, Ship ship) throws ReflectiveOperationException {
+  private void pose(ByteBuffer b, Ship ship) throws ReflectiveOperationException {
     ship.getLocation().set(number(b), number(b));
     ship.getVelocity().set(number(b), number(b));
     ship.setFacing(number(b));
@@ -174,11 +212,19 @@ final class CombatHud {
     f.setOverloadProgress(0);
     f.setOverloadDuration(number(b));
     vent.set(f, flag(b) ? venting : normal);
+  }
+
+  private void apply(ByteBuffer b, Ship ship) throws ReflectiveOperationException {
+    pose(b, ship);
     system(b, ship.getSystem());
     system(b, ship.getPhaseCloak());
     float[][] grid = ship.getArmorGrid().getGrid();
     require(b.getInt() == grid.length && b.getInt() == grid[0].length);
     for (var col : grid) for (int y = 0; y < col.length; ++y) col[y] = number(b);
+    groups(b, ship);
+  }
+
+  private void groups(ByteBuffer b, Ship ship) throws ReflectiveOperationException {
     var groups = ship.getGroups();
     require(b.getInt() == groups.size());
     int index = b.getInt();
@@ -218,6 +264,114 @@ final class CombatHud {
     if (state == SystemState.COOLDOWN) system.setCooldownRemaining(remaining);
     else system.forceState(state, state == SystemState.OUT ? 1f - level : level);
     system.setAmmoReloadProgress(number(b));
+  }
+
+  private void indicator(Ship ship) throws IllegalAccessException {
+    var marker = (com.fs.starfarer.renderers.F) indicator.get(ship);
+    marker.o00000(0f, ship.getOwner(), ship.isAlly());
+    marker.o00000(.25f, ship.getOwner(), ship.isAlly());
+  }
+
+  private Contact fighter(int owner, String variant) throws IllegalAccessException {
+    var c = new Contact(variant);
+    try {
+      var m = new FleetMember(owner, variant, FleetMemberType.SHIP);
+      if (!m.getVariant().isFighter() || !variant.equals(m.getVariant().getHullVariantId())) return c;
+      var s = m.instantiateForCombat(null, 0, engine.getFleetManager(owner));
+      s.setName(null);
+      s.setOwner(owner);
+      s.setOriginalOwner(owner);
+      indicator(s);
+      c.ship = s;
+    } catch (RuntimeException missing) {
+      // A dynamically generated loadout may be absent from the display installation.
+      System.err.println("Skipping HUD fighter " + variant + ": " + missing);
+    }
+    return c;
+  }
+
+  private Ship fighters(ByteBuffer b, boolean map, Ship target) throws Exception {
+    abbreviated = false;
+    int count = 0;
+    if (b.remaining() >= 4 && b.getInt(b.position()) == 0x31525446) {
+      b.getInt();
+      count = b.getInt();
+      require(count > 0 && count <= 32);
+    }
+    for (int i = 0; i < count; ++i) {
+      int size = b.getInt();
+      require(size > 68 && size <= 4096 && size <= b.remaining());
+      var row = b.slice(b.position(), size).order(ByteOrder.LITTLE_ENDIAN);
+      b.position(b.position() + size);
+      int id = row.getInt(), owner = row.getInt(), bits = row.getInt(), n = row.getInt();
+      require(id > 0 && (owner == 0 || owner == 1) && (bits & ~15) == 0 && n > 0 && n <= size - 68);
+      String variant = StandardCharsets.UTF_8.newDecoder().decode(row.slice(row.position(), n)).toString();
+      var c = contacts.get(id);
+      if (c == null) {
+        c = fighter(owner, variant);
+        contacts.put(id, c);
+      }
+      require(!c.seen);
+      if (!c.variant.equals(variant) || (c.ship != null && c.ship.getOwner() != owner)) continue;
+      c.seen = true;
+      if (c.ship == null) continue;
+      row.position(row.position() + n);
+      pose(row, c.ship);
+      c.ship.setShipTarget((bits & 4) != 0 ? player : null);
+      c.hover = (bits & 2) != 0;
+      if ((bits & 1) != 0) {
+        require(target == null);
+        target = c.ship;
+        abbreviated = (bits & 8) == 0;
+        if (!abbreviated) {
+          try {
+            groups(row, c.ship);
+          } catch (IllegalArgumentException changed) {
+            // A rebuilt weapon group can no longer back a detailed weapon list.
+            abbreviated = true;
+          }
+        }
+      }
+    }
+    vanished = false;
+    for (var it = contacts.values().iterator(); it.hasNext();) {
+      var c = it.next();
+      boolean show = c.ship != null && c.seen && map;
+      if (show != c.mapped) {
+        if (show) engine.getObjects().add(c.ship);
+        else engine.getObjects().remove(c.ship);
+        c.mapped = show;
+      }
+      if (!c.seen) {
+        it.remove();
+        if (c.ship != null) vanished = true;
+      }
+      c.seen = false;
+    }
+    return target;
+  }
+
+  private float distance(Ship ship) {
+    var p = ship.getLocation();
+    var m = player.getMouseTarget();
+    float x = m.x - p.x, y = m.y - p.y;
+    return (float) Math.sqrt(x * x + y * y);
+  }
+
+  private Ship hover(boolean visible, float scale) {
+    Ship near = visible ? enemy : null;
+    float best = visible ? distance(enemy) : Float.MAX_VALUE;
+    for (var c : contacts.values()) {
+      if (c.ship == null || !c.hover) continue;
+      float d = distance(c.ship);
+      if (d < best) {
+        near = c.ship;
+        best = d;
+      }
+    }
+    if (near == null || !near.isTargetable()) return null;
+    float r = near.getCollisionRadius();
+    return best <= r + 120 && best / scale < r + 50 ? near : null;
   }
 
   // Use only RC10's map pane. Warroom.show(), the order buttons and command input
@@ -291,7 +445,6 @@ final class CombatHud {
       player.setSignificantEnemiesInRange(flag(b));
       player.setTimeDeployed(number(b));
       enemy.setShipTarget(flag(b) ? player : null);
-      player.setShipTarget(targeted ? enemy : null);
     }
     float scale = span / height;
     var view = engine.getViewport();
@@ -316,27 +469,30 @@ final class CombatHud {
       if (pause) ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
     }
     boolean showPoints = controlled && points(b, dt);
+    var target = fighters(b, controlled && (flags & 2) != 0, targeted ? enemy : null);
+    var hover = controlled ? hover(visible, scale) : null;
     var reticle = ui.getTargetReticleRenderer();
-    if (controlled) {
-      float status = targeted ? 1f : 0f;
-      if (!targeted && visible && enemy.isTargetable()) {
-        float distance = Vector2f.sub(player.getMouseTarget(), enemy.getLocation(), null).length();
-        float radius = enemy.getCollisionRadius();
-        if (distance <= radius + 120 && distance / scale < radius + 50) status = .75f;
-      }
-      boolean friendly = !player.isFighter() && !player.isStation() && !player.isStationModule();
-      boolean settle = (pause || !visible) && status != enemyStatus;
-      // The first pass starts fade-out for unmarked ships. Finish it even on a frozen clock.
-      if (settle && status == 0) {
-        if (friendly) reticle.o00000(player, .75f);
+    player.setShipTarget(target);
+    if (!controlled) {
+      lastHover = lastTarget = null;
+      reticle.o00000(0f);
+      reticle.o00000(.25f);
+    } else {
+      boolean settle = vanished || !visible && (lastTarget == enemy || lastHover == enemy)
+          || pause && (lastTarget != target || lastHover != hover);
+      if (settle) {
         reticle.o00000(0f);
+        reticle.o00000(.25f);
       }
-      if (status > 0) reticle.o00000(enemy, status);
-      if (friendly) reticle.o00000(player, .75f);
-      enemyStatus = status;
+      if (target != null) reticle.o00000(target, abbreviated ? .75f : 1f);
+      if (hover != null && hover != target) reticle.o00000(hover, .75f);
+      if (!player.isFighter() && !player.isStation() && !player.isStationModule()) reticle.o00000(player, .75f);
+      lastTarget = target;
+      lastHover = hover;
       // The pending ShipInfo widget only binds its ship at the end of its first advance.
       if (last < 0) ui.getWidgetPanel().advance(0);
       ui.getWidgetPanel().advance(dt);
+      wings(b);
       reticle.o00000(settle ? .25f : dt);
       fadeArc.invoke(arc, dt);
       if (arc.Ò00000() != player.getSelectedGroup()) switchArc.invoke(arc, player.getSelectedGroup());
@@ -360,6 +516,8 @@ final class CombatHud {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     labels(b);
     if (visible) enemy.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
+    for (var c : contacts.values())
+      if (c.ship != null) c.ship.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
     if (controlled) arc.String();
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -376,8 +534,11 @@ final class CombatHud {
       ui.getWidgetPanel().render(1f);
       reticle.o00000(scale, 1f, null);
     }
-    cursor.setNormalBlend();
-    cursor.render(mx, my - cursor.getHeight());
+    Sprite pointer = hover != null && hover.getOwner() == player.getOwner()
+        && distance(hover) / scale < hover.getCollisionRadius()
+        ? allyCursor : cursor;
+    pointer.setNormalBlend();
+    pointer.render(mx, my - pointer.getHeight());
     GLListManager.nextFrame();
   }
 }

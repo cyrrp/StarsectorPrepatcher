@@ -139,7 +139,8 @@ public final class Play {
     if (link == null) return;
     battle.events().forEach(signals::add);
     byte[] panels = null;
-    if (hud != null && flagship != null) panels = hud.capture(view.elapsed(), flagship, contact());
+    if (hud != null && flagship != null) panels = hud.capture(view.elapsed(), flagship, contact(),
+        deck.target() == null ? 0 : deck.target().id());
     link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.appearance(),
         overlay(lines, panels));
   }
