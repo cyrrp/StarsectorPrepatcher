@@ -4,6 +4,7 @@ import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.starsector.prepatcher.headless.CombatEvent.Debris;
+import com.starsector.prepatcher.headless.CombatEvent.Magic.Beam;
 import com.starsector.prepatcher.headless.CombatEvent.Magic.Sprite;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -24,6 +25,8 @@ import java.util.Set;
 final class ViewPublisher {
   private static final int CAPACITY = 65536;
   private static final int HEADER = 40, WINDOW = 40, EFFECT = 72, MAX_EFFECTS = 256;
+  // Only the HLV5 tag differs. Sprite and Beam share the Magic seed stream (code 8).
+  private static final int FAKE_BEAM = 11;
   private final Path dest, next;
   private final boolean bindings;
   private final Set<String> sprites;
@@ -47,7 +50,11 @@ final class ViewPublisher {
   }
 
   private boolean visible(CombatEvent event) {
-    if (sprites.isEmpty() || !(event instanceof Sprite s)) return event instanceof Arc || event instanceof Debris;
+    if (event instanceof Arc || event instanceof Debris) return true;
+    if (sprites.isEmpty()) return false;
+    if (event instanceof Beam b)
+      return b.duration() >= 0 && b.fade() >= 0 && b.duration() + b.fade() > 0 && b.width() > 0 && b.length() > 0;
+    if (!(event instanceof Sprite s)) return false;
     // Only centered, stationary, additive sprites growing from zero. No anchor or noise state.
     var i = s.image();
     return s.kind().equals("BATTLE") && s.layer().equals("BELOW_INDICATORS_LAYER") && s.source() == 0 && !s.parent()
@@ -60,6 +67,11 @@ final class ViewPublisher {
   // Encode the fields once for both formats. HLV4 adds padding after this payload.
   private static double payload(ByteBuffer b, CombatEvent event, float previous, float elapsed) throws IOException {
     return switch (event) {
+      case Beam e -> {
+        b.putFloat(e.duration()).putFloat(e.fade()).putFloat(e.width()).putFloat(e.x()).putFloat(e.y())
+            .putFloat(e.angle()).putFloat(e.length()).putInt(e.coreARGB()).putInt(e.fringeARGB());
+        yield (double) e.duration() + e.fade();
+      }
       case Sprite s -> {
         var i = s.image();
         b.putFloat(s.x()).putFloat(s.y()).putFloat(s.gx()).putFloat(s.gy()).putFloat(i.angle()).putFloat(s.spin())
@@ -173,15 +185,16 @@ final class ViewPublisher {
       float previous = batch.previousElapsed();
       for (var item : batch.frames()) {
         var at = item.view();
-        int ordinal = 0;
+        int spriteOrder = 0, beamOrder = 0;
         for (var signal : item.events()) {
           var event = signal.payload();
           if (!visible(event)) continue;
-          int order = event instanceof Sprite ? ordinal++ : signal.ordinal();
+          int tag = event instanceof Beam ? FAKE_BEAM : event.code();
+          int order = tag == FAKE_BEAM ? beamOrder++ : event instanceof Sprite ? spriteOrder++ : signal.ordinal();
           if (omit-- > 0) continue;
           b.putInt(at.tick()).putFloat(at.elapsed()).putLong(signal.seed());
           // HLV5 prefixes each payload with its type and size so older readers can skip a new effect.
-          if (magic) b.putInt(order).putShort((short) event.code()).putShort((short) 0);
+          if (magic) b.putInt(order).putShort((short) tag).putShort((short) 0);
           int offset = b.position();
           expires = Math.max(expires, at.elapsed() + payload(b, event, previous, at.elapsed()));
           if (magic) {

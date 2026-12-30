@@ -49,6 +49,8 @@ def committed(stream, clocks=None):
                             kind == 8 and not (0 < fields[11] < 2**31 and min(fields[2:4]) > 0
                                                and 0 <= fields[6] <= fields[7] < fields[8]
                                                and (0 <= fields[9] < now or fields[9] == now == 0)) or
+                            kind == 11 and not (min(fields[:2]) >= 0 and max(fields[:2]) > 0
+                                                and fields[2] > 0 and fields[6] > 0) or
                             kind == 5 and (fields[4] > 2 or fields[5] <= 0 or not -1 <= fields[-1] <= 0xffffff)):
                         raise ValueError("Invalid live effect payload")
                 if step != at:
@@ -86,7 +88,7 @@ def committed(stream, clocks=None):
         yield tick, data, window
 
 
-def archived_effect(version, tick, elapsed, row, start=0, textures=None, sprite=0):
+def archived_effect(version, tick, elapsed, row, start=0, textures=None, sprite=0, beam=0):
     prefix = tick, elapsed, int(row[4]) & 0xffffffffffffffff
     ordinal = int(row[3])
     if row[5] == "ARC":
@@ -101,6 +103,12 @@ def archived_effect(version, tick, elapsed, row, start=0, textures=None, sprite=
         size = ("SMALL", "MEDIUM", "LARGE").index(row[10])
         fields = (*map(float, row[6:10]), size, int(row[11]), *map(float, row[12:17]),
                   -1 if row[17] == "null" else int(row[17]))
+    elif version == b"HLV5" and row[5:7] == ["MAGIC", "BEAM"]:
+        b = parse_magic(row)
+        if not (min(b.duration, b.fade) >= 0 and max(b.duration, b.fade) > 0 and b.width > 0 and b.length > 0):
+            return None
+        kind, ordinal = 11, beam
+        fields = (*b[1:8], b.core & 0xffffffff, b.fringe & 0xffffffff)
     elif version == b"HLV5" and row[5:7] == ["MAGIC", "BATTLE"]:
         s = parse_magic(row)
         if not (s.layer == "BELOW_INDICATORS_LAYER" and int(row[2]) == 0 and not s.parent and not s.death
@@ -159,13 +167,15 @@ def check(archive, stream, textures=None):
                 tick = int(row[1])
                 if window:
                     history.append((tick, elapsed, signals, effect_count))
-                start, sprites = elapsed, 0
+                start, sprites, fake_beams = elapsed, 0, 0
                 elapsed, rng = float(row[2]), int(row[3], 16)
                 ships, mounts, shots, beams = bytearray(), bytearray(), bytearray(), bytearray()
             elif tag == "EVENT" and window:
                 signals += 1
-                if effect := archived_effect(version, tick, elapsed, row, start, textures, sprites):
-                    if row[5] == "MAGIC":
+                if effect := archived_effect(version, tick, elapsed, row, start, textures, sprites, fake_beams):
+                    if row[5:7] == ["MAGIC", "BEAM"]:
+                        fake_beams += 1
+                    elif row[5] == "MAGIC":
                         sprites += 1
                     effect_count += 1
                     effects.append(effect)

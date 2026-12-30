@@ -139,7 +139,7 @@ private:
         uint32_t count;
         uint64_t before, through, total;
     };
-    enum : uint32_t { hit = 4, burst = 5, magic = 8, arc = 9 }; // CombatEvent.code()
+    enum : uint32_t { hit = 4, burst = 5, magic = 8, arc = 9, fakeBeam = 11 }; // HLV tags
     struct Arc {
         float x, y, tx, ty;
         uint32_t fringe, core;
@@ -189,6 +189,24 @@ private:
         if (batch.size() + sampled.size() == capacity) { clipped = true; return; }
         sprite(s.x, s.y, p.width, p.height, p.degrees*radians, rgb(s.argb), p.alpha, 5, -1, uv);
     }
+    // MagicFakeBeam samples before decrementing its timer. Fade follows the full phase.
+    struct FakeBeam {
+        float full, fade, width, x, y, angle, length;
+        uint32_t core, fringe, unused[3];
+    };
+    void drawBeam(FakeBeam b, double age) {
+        if (age >= double(b.full) + b.fade) return;
+        double alpha = age <= b.full ? 1 : 1 - (age - b.full) / b.fade;
+        double angle = b.angle * radians;
+        float x = b.x + std::cos(angle) * b.length / 2, y = b.y + std::sin(angle) * b.length / 2;
+        auto layer = [&](uint32_t argb, double level, double width) {
+            if (level <= 0) return;
+            if (batch.size() + sampled.size() == capacity) { clipped = true; return; }
+            sprite(x, y, b.length, b.width * width * alpha, angle, rgb(argb), (argb >> 24) / 255. * level, 0, -1);
+        };
+        layer(b.core, 2 * alpha - 1, .52);
+        layer(b.fringe, alpha, 1);
+    }
     struct EventHeader {
         int32_t tick;
         float time;
@@ -214,7 +232,8 @@ private:
             *this = {h.tick, h.time, h.seed, {}, h.ordinal, h.code};
             auto payload = tail.first(h.length);
             tail = tail.subspan(h.length);
-            size_t expected = kind == hit ? 28 : kind == arc ? 44 : kind == burst || kind == magic ? 48 : 0;
+            size_t expected = kind == hit ? 28 : kind == arc ? 44 : kind == fakeBeam ? 36
+                              : kind == burst || kind == magic ? 48 : 0;
             if (!expected) return false;
             if (payload.size() != expected) throw std::runtime_error("Invalid event length");
             std::memcpy(data.data(), payload.data(), expected);
@@ -226,6 +245,10 @@ private:
                 auto s = std::bit_cast<GrowingSprite>(data);
                 return double(s.start) + s.fadeOut - time;
             }
+            if (kind == fakeBeam) {
+                auto b = std::bit_cast<FakeBeam>(data);
+                return double(b.full) + b.fade;
+            }
             return kind == arc ? .18 : kind == burst ? 2 + std::bit_cast<Burst>(data).size : 2;
         }
         void check() const {
@@ -235,6 +258,11 @@ private:
                 if (a.unused) throw std::runtime_error("Invalid arc padding");
             } else if (kind == magic) {
                 std::bit_cast<GrowingSprite>(data).check(time);
+            } else if (kind == fakeBeam) {
+                auto b = std::bit_cast<FakeBeam>(data);
+                validate({b.full,b.fade,b.width,b.x,b.y,b.angle,b.length});
+                if (b.full < 0 || b.fade < 0 || (b.full == 0 && b.fade == 0) || b.width <= 0 || b.length <= 0)
+                    throw std::runtime_error("Invalid fake beam");
             } else if (kind == hit) {
                 auto h = std::bit_cast<Hit>(data);
                 validate({h.x,h.y,h.vx,h.vy,h.angle,h.hp,h.damage});
@@ -251,7 +279,7 @@ private:
     static constexpr size_t maxEffects = 256;
     char version{};
     bool clipped{};
-    uint64_t signals{}, received[10]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
+    uint64_t signals{}, received[fakeBeam + 1]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
     std::vector<Effect> active;
     // With HLV5 interpolation, a sprite can start and expire between two inputs.
     // Keep only fresh events before the endpoint, separate from the live replay cursor.
@@ -287,7 +315,7 @@ private:
         std::span<const char> tail(bytes, length);
         int32_t tick = -1;
         float previous = w.previous, start = -1, lower = previous;
-        std::array<uint64_t,10> next{};
+        std::array<uint64_t,fakeBeam + 1> next{};
         if (interval) interval->clear();
         auto omitted = w.total - w.count;
         for (size_t i = 0; i < w.count; i++) {
@@ -301,7 +329,7 @@ private:
                 if (version == '3') { // An HLV3 arc ends with the ordinal in place of its padding.
                     a.kind = arc;
                     a.ordinal = std::exchange(a.data.back(), 0);
-                } else if (a.kind == magic) throw std::runtime_error("Unknown HLV4 effect");
+                } else if (a.kind == magic || a.kind == fakeBeam) throw std::runtime_error("Unknown HLV4 effect");
             }
             if (known) a.check();
             if (!std::isfinite(a.time) || a.tick < w.first || a.tick > header.tick || a.time < previous || a.time > header.elapsed ||
@@ -433,6 +461,7 @@ public:
     void report(std::ostream& out) const {
         if (version < '3') return;
         bool mixed = version >= '4';
+        if (received[fakeBeam]) out << "fakeBeams=" << received[fakeBeam] << ' ';
         if (received[magic]) out << "sprites=" << received[magic] << ' ';
         out << "arcs=" << received[arc] << " lostTicks=" << lostTicks << " lostSignals=" << lostSignals
             << (mixed ? " droppedEffects=" : " droppedArcs=") << dropped << " clipped=" << clipped;
@@ -736,20 +765,23 @@ public:
             }
         }
         // BELOW_INDICATORS_LAYER follows debris and beams in the archive client.
-        bool sprites = false;
+        bool sprites = false, fakeBeams = false;
         auto drawEffects = [&](std::span<const Effect> events) {
             for (const auto& e : events) {
                 if (e.kind == magic) sprites = true;
+                else if (e.kind == fakeBeam) fakeBeams = true;
                 else draw(e, time);
             }
         };
         std::span<const Effect> current(first, active.end());
         drawEffects(current);
         drawEffects(incoming);
-        size_t normal = sampled.size();
+        size_t normal = batch.size() + sampled.size();
         if (sprites) for (auto events : {current, incoming}) for (const auto& e : events)
             if (e.kind == magic) drawSprite(std::bit_cast<GrowingSprite>(e.data), time, target);
-        if (!atlasW) return {std::as_bytes(std::span(batch)), 0};
+        if (fakeBeams) for (auto events : {current, incoming}) for (const auto& e : events)
+            if (e.kind == fakeBeam) drawBeam(std::bit_cast<FakeBeam>(e.data), time - e.time);
+        if (!atlasW) return {std::as_bytes(std::span(batch)), uint32_t(batch.size() - normal)};
         return {std::as_bytes(std::span(sampled)), uint32_t(sampled.size() - normal)};
     }
 };

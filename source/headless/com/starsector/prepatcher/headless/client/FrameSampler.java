@@ -44,7 +44,7 @@ public final class FrameSampler implements AutoCloseable {
         materials == null ? null : view -> materials.publish());
   }
 
-  /** HLV5 adds selected MagicRender effects to the live stream with explicit materials. */
+  /** HLV5 adds MagicFakeBeam events and the selected MagicRender sprites with explicit materials. */
   public static FrameSampler liveMagic(Path directory, int intervalMs, Materials materials, Set<String> resources) {
     java.util.Objects.requireNonNull(materials);
     if (resources.isEmpty()) throw new IllegalArgumentException("Expected a sprite texture selection");

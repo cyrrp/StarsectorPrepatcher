@@ -581,6 +581,14 @@ bash source/headless/vulkan/build.sh "$OUT/window" --window
 2 и 4 сверить с прямым показом вспышку такта 3 и исключить преждевременный показ при
 сдвиге события на 1 мс. Отклонять подмену начала спрайта и после тактов без событий,
 если их время известно из архива или предыдущего снимка в перекрывающемся окне.
+
+Для лучей MagicFakeBeam взять `--profile mini --with-mod levianeer_draconis --a XLII_yinde_Strike
+--b hammerhead_Balanced --distance 900 --steps 180 --seed 123456 --fr-plugin-order`.
+Записать сцену и состояние с `--texture graphics/ships/XLII_yinde.png` и повторить с
+`--live-view --live-effects --live-magic --sample-frames 1`. Сверить механику, RNG, архив и
+полученные снимки. В окне без потерь событий число `fakeBeams` должно совпасть с числом
+`MAGIC BEAM` в сцене. Проверить чтение без атласа и с ним, совместную нумерацию спрайтов
+и лучей в архиве и независимые номера в HLV5.
 Сверить архив в каталоге `battle-test` и вложенный
 бой серии с общим набором текстур.
 

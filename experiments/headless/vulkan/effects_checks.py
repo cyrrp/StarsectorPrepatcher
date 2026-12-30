@@ -172,6 +172,17 @@ def sprites(renderer):
     delayed = [born(clock[3] + .001, clock[2])]
     require(pixels(timed(2, []) + timed(4, delayed), steps=2)[0] == blank * 3, "Showed a later event early")
 
+    # Unlike sprites, a fake beam is at full width on its birth tick. The two
+    # effects share a simulation seed domain, but both start at wire ordinal 0.
+    beam = FIELDS[11].pack(.004, .008, 4, -50, 0, 0, 100, 0xffffffff, 0xff4040ff)
+    ray = TAG.pack(3, clock[3], 102, 0, 11, len(beam)) + beam
+    mixed = flash + [ray]
+    birth = pixels(timed(3, mixed))[0]
+    data, log = pixels(timed(2, []) + timed(4, mixed), steps=2)
+    require(birth != direct and data == blank + birth + blank and "fakeBeams=1 " in log, log)
+    data, log = run(renderer, packet(event(11, beam), growing()))
+    require(data == struct.pack("<I", 2) and "sprites=1 " in log and "fakeBeams=1 " in log, log)
+
     # An earlier, still visible sprite keeps the window open across a silent
     # tick. Its elapsed time is known from the preceding input.
     old = [sprite(end=8)]
@@ -196,10 +207,12 @@ def sprites(renderer):
     after, log = pixels(packet(extra, growing()))
     require(image == after and "sprites=1 " in log and "otherSignals=1" in log, log)
     bad_start = packet(growing(), growing(.03, order=1), first=1)
-    for bad in (bad_start, packet(growing(0)), packet(growing(.06)), word(packet(growing()), 100, 8 | (47 << 16)),
+    for bad in (bad_start, word(packet(event(11, beam)), 100, 11 | (32 << 16)),
+                packet(event(11, bytes(36))), packet(growing(0)), packet(growing(.06)),
+                word(packet(growing()), 100, 8 | (47 << 16)),
                 word(packet(extra), 100, 100 | (4 << 16)), word(packet(growing()), 40, 0)):
         require(not run(renderer, bad, fail=True)[0], "Malformed HLV5 produced a frame")
-    print("PASS HLV5 sprite pixels, unsupported rectangles, unaligned extensions, clocks and lengths")
+    print("PASS HLV5 sprite and fake beam pixels, unsupported rectangles, unaligned extensions, clocks and lengths")
 
 
 def check(renderer):

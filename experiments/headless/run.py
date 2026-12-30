@@ -100,7 +100,7 @@ def arguments(argv=None):
                         help="atomically publish the latest combat view, implies --sample-frames 8 unless specified")
     parser.add_argument("--live-effects", action="store_true", help="include EMP arcs and debris in --live-view snapshots (HLV4)")
     parser.add_argument("--live-magic", action="store_true",
-                        help="experimental growing additive sprites, requires a matching native reader")
+                        help="send additive MagicRender sprites and MagicFakeBeam events in HLV5")
     parser.add_argument("--texture", action="append", default=[], metavar="RESOURCE",
                         help="copy selected sprite pixels to TXR1, repeat per resource, implies --scene unless --live-view")
     trace = parser.add_mutually_exclusive_group()
