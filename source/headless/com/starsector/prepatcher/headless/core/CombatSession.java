@@ -196,7 +196,15 @@ public final class CombatSession {
 
   /** Run the installed player's controls on a tick. Each edge carries the PIN2 key and its release bit. */
   public void fly(int held, byte[] edges, float x, float y) throws ReflectiveOperationException {
+    fly(held, edges, x, y, 0, 0, 0);
+  }
+
+  /** PIN3 includes the lower left corner and world units per logical pixel. */
+  public void fly(int held, byte[] edges, float x, float y, float llx, float lly, float zoom)
+      throws ReflectiveOperationException {
     checkBoundary();
+    if (zoom != 0 && !(zoom >= .01f && zoom <= 1000 && Math.abs(llx) <= 1_000_000 && Math.abs(lly) <= 1_000_000))
+      throw new IllegalArgumentException("Invalid pilot viewport");
     if (!Float.isFinite(x) || !Float.isFinite(y)) throw new IllegalArgumentException("Invalid pilot cursor");
     for (byte edge : edges) if ((edge & 127) > 32) throw new IllegalArgumentException("Invalid pilot key");
     if (pilot == null) {
@@ -205,7 +213,12 @@ public final class CombatSession {
         throw new IllegalStateException("Select the pilot before flying");
       pilot = new PilotControls(engine, inputs.getDeclaringClass());
     }
-    step(List.of(), null, held, edges, x, y);
+    pilot.begin(engine, held, x, y, llx, lly, zoom);
+    try {
+      step(List.of(), null, held, edges, x, y);
+    } finally {
+      pilot.end(engine);
+    }
   }
 
   private void step(List<Order> orders, Aim aim, int held, byte[] edges, float x, float y)

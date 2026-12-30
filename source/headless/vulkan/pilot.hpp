@@ -33,8 +33,9 @@ struct Pilot {
         float x, y;
         uint32_t flags;
         uint8_t edges[32];
+        float left, bottom, scale;
     } command{};
-    static_assert(sizeof(Controls)==64);
+    static_assert(sizeof(Controls)==76);
     size_t sent = sizeof(Controls);
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
@@ -315,13 +316,18 @@ struct Pilot {
     void transmit(bool quit) {
         if (sent==sizeof(command)) {
             auto now=Clock::now();
-            float x=state.cameraX+(input.mouseX-width*.5f)*zoom/height;
-            float y=state.cameraY+(height*.5f-1-input.mouseY)*zoom/height;
-            bool moved=!input.paused && (command.x!=x || command.y!=y);
+            // The RC10 device has 1024 x 768 logical pixels. The flight image
+            // shows its middle 640 rows. Use the same pixel-to-world math as RC10.
+            float scale=zoom/height;
+            float left=state.cameraX-512*scale, bottom=state.cameraY-384*scale;
+            float x=left+std::clamp(int(input.mouseX),0,1023)*scale;
+            float y=bottom+(703-std::clamp(int(input.mouseY),0,639))*scale;
+            bool moved=!input.paused && (command.x!=x || command.y!=y ||
+                command.left!=left || command.bottom!=bottom || command.scale!=scale);
             if (!quit && input.changes.empty() && input.held==command.held &&
                 input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(moved?8:100))
                 return;
-            command={0x324e4950,++sequence,0,0,0,x,y,(input.paused?1u:0u)|(quit?2u:0u),{}};
+            command={0x334e4950,++sequence,0,0,0,x,y,(input.paused?1u:0u)|(quit?2u:0u),{},left,bottom,scale};
             input.drain(command);
             if (command.pressed & (1023u<<20)) sound.cue(PilotAudio::Click,0,.7f);
             sent=0;

@@ -106,7 +106,7 @@ public final class Play {
   void step(Control c) throws ReflectiveOperationException, IOException {
     int tick = battle.tick() + 1;
     byte[] edges = c.edges();
-    battle.fly(c.held(), edges, c.x(), c.y());
+    battle.fly(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
     observe(c.sequence());
     if (log != null) {
       var t = deck.target();
@@ -116,7 +116,8 @@ public final class Play {
               : ship.x() + "," + ship.y() + "," + ship.facing() + "," + ship.hp() + "," + ship.flux() + ","
                   + ship.shieldOn() + "," + ship.phased())
           + "\t" + Long.toHexString(CombatRandom.fingerprint()) + "\t"
-          + (t == null ? "-" : t.id() + "," + t.overloaded() + "," + t.venting()) + "\n");
+          + (t == null ? "-" : t.id() + "," + t.overloaded() + "," + t.venting())
+          + (c.zoom() == 0 ? "" : "\t" + c.llx() + "\t" + c.lly() + "\t" + c.zoom()) + "\n");
     }
   }
 

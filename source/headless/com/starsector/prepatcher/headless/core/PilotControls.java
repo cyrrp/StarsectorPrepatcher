@@ -23,22 +23,58 @@ public final class PilotControls {
   // W S A D Q E Shift X LMB RMB F V Z R Ctrl Alt C T G H 1..0 Enter Y
   private static final int[] KEY = {17,31,30,32,16,18,42,45,-1,-1,33,47,44,19,29,56,46,20,34,35,
       2,3,4,5,6,7,8,9,10,11,28,21};
-  private static final ThreadLocal<Integer> buttons = new ThreadLocal<>();
+  private static final ThreadLocal<PilotControls> device = new ThreadLocal<>();
+  private int held, mouseX, mouseY;
+  private boolean atOrigin, viewport;
+  private float left, bottom, width, height, scale;
 
   public static boolean keyDown(int key) {
-    var held = buttons.get();
-    if (held != null && key > 0) for (int i = 0; i < KEY.length; i++)
-      if (key == KEY[i]) return (held & (1 << i)) != 0;
+    var state = device.get();
+    if (state != null && key > 0) for (int i = 0; i < KEY.length; i++)
+      if (key == KEY[i]) return (state.held & (1 << i)) != 0;
     return false;
   }
 
   public static boolean buttonDown(int button) {
-    var held = buttons.get();
-    return held != null && (button == 0 || button == 1) && (held & (256 << button)) != 0;
+    var state = device.get();
+    return state != null && (button == 0 || button == 1) && (state.held & (256 << button)) != 0;
   }
 
-  public static int x() { return buttons.get() == null ? 512 : 0; }
-  public static int y() { return buttons.get() == null ? 384 : 0; }
+  public static int x() {
+    var state = device.get();
+    return state == null ? 512 : state.atOrigin ? 0 : state.mouseX;
+  }
+
+  public static int y() {
+    var state = device.get();
+    return state == null ? 384 : state.atOrigin ? 0 : state.mouseY;
+  }
+
+  void begin(CombatEngine engine, int held, float x, float y, float llx, float lly, float zoom) {
+    var v = engine.getViewport();
+    viewport = zoom != 0;
+    this.held = held;
+    if (viewport) {
+      left = v.getLLX();
+      bottom = v.getLLY();
+      width = v.getVisibleWidth();
+      height = v.getVisibleHeight();
+      scale = v.getViewMult();
+      v.set(llx, lly, 1024 * zoom, 768 * zoom);
+    }
+    mouseX = Math.round(v.convertWorldXtoScreenX(x));
+    mouseY = Math.round(v.convertWorldYtoScreenY(y));
+    device.set(this);
+  }
+
+  void end(CombatEngine engine) {
+    device.remove();
+    if (viewport) {
+      var v = engine.getViewport();
+      v.set(left, bottom, width, height);
+      v.setViewMult(scale);
+    }
+  }
 
   private final CombatState ui;
   private final Ship player;
@@ -73,7 +109,7 @@ public final class PilotControls {
     int code = index == 32 ? 22 : KEY[index];
     boolean mouse = code < 0;
     var e = (InputEventAPI) event.newInstance(mouse ? MOUSE_EVENT : KEYBOARD_EVENT,
-        mouse ? down ? MOUSE_DOWN : MOUSE_UP : down ? KEY_DOWN : KEY_UP, 512, 384,
+        mouse ? down ? MOUSE_DOWN : MOUSE_UP : down ? KEY_DOWN : KEY_UP, mouseX, mouseY,
         mouse ? index - 8 : code, '\0');
     modifiers.invoke(null, e);
     return e;
@@ -112,16 +148,19 @@ public final class PilotControls {
   void control(CombatEngine engine, Object input, int held, float x, float y, float dt)
       throws ReflectiveOperationException {
     if (!player.isAlive() || engine.getPlayerShip() != player || !engine.isInPlay(player)) return;
-    // The host has already converted the cursor to world coordinates. Put it at logical
-    // (0,0) for RC10's two viewport conversions, then restore the engine's exact viewport.
+    if (viewport) {
+      control.invoke(ui, input, dt);
+      return;
+    }
+    // PIN2 provided a world target with no camera. Preserve its exact float values.
     var v = engine.getViewport();
     float left = v.getLLX(), bottom = v.getLLY(), w = v.getVisibleWidth(), h = v.getVisibleHeight(), z = v.getViewMult();
-    buttons.set(held);
+    atOrigin = true;
     try {
       v.set(x, y, w, h);
       control.invoke(ui, input, dt);
     } finally {
-      buttons.remove();
+      atOrigin = false;
       v.set(left, bottom, w, h);
       v.setViewMult(z);
     }

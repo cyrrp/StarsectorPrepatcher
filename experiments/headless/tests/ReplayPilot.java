@@ -31,11 +31,14 @@ public final class ReplayPilot {
         for (String line; (line = rows.readLine()) != null;) {
           var fields = line.split("\t", -1);
           int tick = battle.tick() + 1;
-          if (fields.length != 13 || !fields[4].startsWith("P") || Integer.parseInt(fields[0]) != tick)
+          if ((fields.length != 13 && fields.length != 16) || !fields[4].startsWith("P") || Integer.parseInt(fields[0]) != tick)
             throw new AssertionError("Expected pilot tick " + tick);
           var control =
               new Control(Integer.parseInt(fields[1]), Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
-                  java.util.HexFormat.of().parseHex(fields[4].substring(1)), Float.parseFloat(fields[5]), Float.parseFloat(fields[6]), false, 0);
+                  java.util.HexFormat.of().parseHex(fields[4].substring(1)), Float.parseFloat(fields[5]), Float.parseFloat(fields[6]), false, 0,
+                  fields.length == 16 ? Float.parseFloat(fields[13]) : 0,
+                  fields.length == 16 ? Float.parseFloat(fields[14]) : 0,
+                  fields.length == 16 ? Float.parseFloat(fields[15]) : 0);
           pilot.step(control);
           output.flush();
           if (battle.tick() != tick || !(line + "\n").equals(actual.toString())) throw new AssertionError(
