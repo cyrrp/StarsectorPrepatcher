@@ -1,26 +1,16 @@
+import com.starsector.prepatcher.headless.compat.ModRandom;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
-import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.util.IntervalUtil;
 import java.lang.instrument.Instrumentation;
 import java.util.List;
-import java.util.Random;
 import java.util.UUID;
 
 /** One headless battle on its owning thread. No effect during loading or on background threads. */
-public final class SimulationRandom extends CombatRandom {
-  enum Domain {
-    ENGINE, AI, WEAPON, TIMER, PICKER, RENDER, MOD, MOD_AI, MOD_WEAPON, MOD_FX, CHATTER, ARC, SMOKE, DESTRUCTION, LAZY, TRACKER, VENT, STEERING, ID, TRAIL, OVERLOAD, SPLINTER_ARC, SPLINTER_MUZZLE, MINE, SHARD, SIGN, SHIP_EXPLOSION, STAKE_ARC, SHARD_FX, RIFT_OFFSET, HULL_SPLIT, ARC_ENDPOINT, ARC_GEOMETRY, EXCELSIOR_TARGET, JADEITE_SLIP, JADEITE_STONE, JADEITE_CHARGE, JADEITE_PLATING, JADEITE_ARMOR, JADEITE_FIRE, FDS_QUANTUM, BOMB_DRIFT, ENGINE_GLOW
-  }
-
+public final class SimulationRandom extends ModRandom {
   private static final Domain[] DOMAINS = Domain.values();
   private int traceTick;
   private String intervalCaller;
-  private IntervalUtil queueClock;
-  private int surroundWarheads;
-  private long surroundDigest;
-  private long stingerDraws, stingerDigest;
-  private SimulationRandomVisuals visuals;
   static final int TRACE_LIMIT = Integer.getInteger("traceRng", 0);
   static final int TRACE_TIMERS = Math.min(12, TRACE_LIMIT);
   static final boolean TRACE_STREAMS = Boolean.getBoolean("traceStreams");
@@ -32,7 +22,7 @@ public final class SimulationRandom extends CombatRandom {
   private long[] weaponCounter;
 
   private SimulationRandom(long seed) {
-    super(seed, Domain.class);
+    super(seed);
   }
 
   public static void register(Instrumentation inst) {
@@ -55,24 +45,6 @@ public final class SimulationRandom extends CombatRandom {
 
   private static SimulationRandom requireOwner() {
     return (SimulationRandom) owner();
-  }
-
-  // Stinger owns separate per-mount generators. Keep their history here across CombatEffects.close(),
-  // including the independent pre-tick fixtures and any accidental draw while other hooks are paused.
-  static void stingerDraw(long mount, int kind, long bits) {
-    var battle = requireOwner();
-    long digest = SimulationRandomStream.mix(battle.stingerDigest + mount);
-    digest = SimulationRandomStream.mix(digest + kind);
-    battle.stingerDigest = SimulationRandomStream.mix(digest + bits);
-    battle.stingerDraws++;
-  }
-
-  @Override
-  protected long digest() {
-    long result = super.digest();
-    if (surroundWarheads != 0) result ^= SimulationRandomStream.mix(surroundDigest + surroundWarheads);
-    if (stingerDraws != 0) result ^= SimulationRandomStream.mix(stingerDigest + stingerDraws);
-    return result;
   }
 
   /** Count and rolling digest per stream. STINGER counts raw rolls, FSD_SURROUND counts warheads. */
@@ -155,8 +127,7 @@ public final class SimulationRandom extends CombatRandom {
   // No object identity, call stack or extra RNG reads.
   public static void intervalCaller(String caller) {
     var battle = (SimulationRandom) local();
-    if (battle != null && battle.traceTimers())
-      battle.intervalCaller = caller;
+    if (battle != null && battle.traceTimers()) battle.intervalCaller = caller;
   }
 
   public static void intervalDraw(float min, float max, float duration, float elapsed, String method) {
@@ -186,43 +157,14 @@ public final class SimulationRandom extends CombatRandom {
     }
   }
 
-  // RC10 missiles have no ship id. Number only Farsight Proliferation AI creations.
-  // The mod stores the key in missileId, including for all subsequent target changes.
-  public static int surroundMissile(Object missile, ShipAPI source) {
-    if (!active()) return missile.hashCode();
-    var battle = requireOwner();
-    var id = source == null ? null : source.getId();
-    long owner = id == null || id.isEmpty() ? battle.seed : id.hashCode();
-    int key = (int) SimulationRandomStream.mix(owner ^ ((long) ++battle.surroundWarheads << 32));
-    battle.surroundDigest = Long.rotateLeft(battle.surroundDigest, 19) ^ Integer.toUnsignedLong(key);
-    return key;
-  }
-
-  public static int surroundTarget(Object target) {
-    if (active() && target instanceof ShipAPI ship) {
-      var id = ship.getId();
-      if (id != null && !id.isEmpty()) return id.hashCode();
-    }
-    return target.hashCode();
-  }
-
-  static SimulationRandomVisuals visuals() {
-    var battle = requireOwner();
-    if (battle.visuals == null) battle.visuals = new SimulationRandomVisuals(battle.seed);
-    return battle.visuals;
-  }
-
-  /** ARC creates a static timer while the plug-in repository loads, before the battle has a seed.
-   * Keep its range and cadence, but give this battle its own first and subsequent intervals. */
-  public static IntervalUtil queueClock(IntervalUtil original) {
-    if (!active()) return original;
-    var battle = requireOwner();
-    if (battle.queueClock == null) {
-      if (TRACE_TIMERS > 0) intervalCaller("arc/plugin/RunnableQueuePlugin.advance@clock/<init>");
-      battle.queueClock = new IntervalUtil(original.getMinInterval(), original.getMaxInterval());
+  @Override
+  protected IntervalUtil newQueueClock(IntervalUtil original) {
+    if (TRACE_TIMERS > 0) intervalCaller("arc/plugin/RunnableQueuePlugin.advance@clock/<init>");
+    try {
+      return super.newQueueClock(original);
+    } finally {
       if (TRACE_TIMERS > 0) intervalCaller(null);
     }
-    return battle.queueClock;
   }
 
   public static double engineGlowPhase() {
@@ -262,17 +204,6 @@ public final class SimulationRandom extends CombatRandom {
     return CombatRandom.nextSeed(slot);
   }
 
-  // Hydrofoil initializes its static coordinate tables on first use. All ten have
-  // distinct parameters. The load order and tick must not consume a gameplay seed.
-  public static long hydrofoilCoords(int length, float minRadius, float minSize, float regionSize, float delayMult) {
-    long key = SimulationRandomStream.mix(requireOwner().seed ^ 0x485944524f474658L); // HYDROGFX
-    key = SimulationRandomStream.mix(key + length);
-    key = SimulationRandomStream.mix(key + Float.floatToRawIntBits(minRadius));
-    key = SimulationRandomStream.mix(key + Float.floatToRawIntBits(minSize));
-    key = SimulationRandomStream.mix(key + Float.floatToRawIntBits(regionSize));
-    return SimulationRandomStream.mix(key + Float.floatToRawIntBits(delayMult));
-  }
-
   public static long gameSeed(long original, int slot) {
     if (TRACE_LIMIT > 0 && active()) return nextSeed(slot);
     return CombatRandom.gameSeed(original, slot);
@@ -284,13 +215,5 @@ public final class SimulationRandom extends CombatRandom {
       if (battle.setup != null) battle.setup.record("ID", 4);
     }
     return CombatRandom.gameId();
-  }
-
-  public static Random lazy(Random original, int slot) {
-    return active() && original != null ? stream(slot) : original;
-  }
-
-  public static int excelsiorTarget(Random original, int bound) {
-    return lazy(original, Domain.EXCELSIOR_TARGET.ordinal()).nextInt(bound);
   }
 }

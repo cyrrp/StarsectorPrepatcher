@@ -56,14 +56,14 @@ public final class StandaloneBattle implements AutoCloseable {
     }
   }
 
-  /** Complete startup for a core-only host. Closing this scope also releases the registry and RNG. */
+  /** Use the installed profile. Closing this scope also releases the registry and RNG. */
   public Deployment start(long seed, int size, List<CombatMission.Placement> placements)
       throws ReflectiveOperationException {
     requireOwner();
     if (prepared || seeded || !input) throw new IllegalStateException("Mission already started or stopped");
-    CombatRandom.start(seed);
+    HeadlessAgent.profile().startRandom(seed);
     seeded = true;
-    registry = CombatRegistry.open();
+    registry = HeadlessAgent.profile().openRegistry(seed);
     var mission = prepare(size, placements);
     var ships = mission.deploy();
     // Look up IDs before constructing the session. Its initial scan must not hide a missing registration hook.
@@ -100,7 +100,7 @@ public final class StandaloneBattle implements AutoCloseable {
     }
   }
 
-  private void finish() {
+  private void releaseBindings() {
     try {
       if (registry != null) registry.close();
     } finally {
@@ -109,6 +109,14 @@ public final class StandaloneBattle implements AutoCloseable {
       } finally {
         if (seeded) CombatRandom.finish();
       }
+    }
+  }
+
+  private void finish() throws ReflectiveOperationException {
+    try {
+      releaseBindings();
+    } finally {
+      if (registry != null) HeadlessAgent.profile().finishBattle();
     }
   }
 

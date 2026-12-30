@@ -1,23 +1,50 @@
 package com.starsector.prepatcher.headless.compat;
 
+import com.fs.starfarer.api.Global;
+import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import java.lang.instrument.Instrumentation;
 import java.security.NoSuchAlgorithmException;
 
 /** Entry point of the all JAR when used as a standalone agent. */
-public final class ModAgent {
+public final class ModAgent extends HeadlessAgent.Profile {
   private ModAgent() {}
 
   public static void premain(String arguments, Instrumentation inst) {
-    HeadlessAgent.install(arguments, inst, (loader, name, input) -> {
-      if (name == null) return null;
-      var resources = ModDevices.apply(name, input, true);
-      if (resources != null) return resources;
-      try {
-        return MagicHud.apply(name, input);
-      } catch (NoSuchAlgorithmException error) {
-        throw new IllegalStateException(error);
-      }
-    });
+    HeadlessAgent.install(arguments, inst, new ModAgent());
+  }
+
+  @Override
+  protected byte[] adapt(ClassLoader loader, String name, byte[] input) {
+    if (name == null) return null;
+    var resources = ModDevices.apply(name, input, true);
+    if (resources != null) return resources;
+    try {
+      return MagicHud.apply(name, input);
+    } catch (NoSuchAlgorithmException error) {
+      throw new IllegalStateException(error);
+    }
+  }
+
+  @Override
+  protected ModRandomCalls calls() {
+    return new ModRandomCalls();
+  }
+
+  @Override
+  protected void startRandom(long seed) {
+    ModRandom.start(seed);
+  }
+
+  @Override
+  protected CombatEffects openRegistry(long seed) {
+    var effects = CombatEffects.open(new CombatSeeds(seed, 1), ModRandom::stingerDraw);
+    DivisionWaves.reset();
+    return effects;
+  }
+
+  @Override
+  protected void finishBattle() throws ReflectiveOperationException {
+    DivisionWaves.finish(Global.getCombatEngine());
   }
 }

@@ -32,7 +32,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   private static final String MISC = "com/fs/starfarer/api/util/Misc";
   private static final ClassDesc RANDOM = ClassDesc.of("java.util.Random");
 
-  private final ClassDesc runtime;
+  protected final ClassDesc runtime;
   private final int[] slots = new int[Domain.values().length];
   private volatile boolean shipDamage, randomSign, explosionDamage;
   private volatile Throwable failure;
@@ -173,11 +173,15 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   public final byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
     if (name == null || loader == null || previous != null) return null;
     try {
-      return apply(loader, name, input, gameDomain(name));
+      return rewrite(loader, name, input);
     } catch (RuntimeException | LinkageError problem) {
       failure = new IllegalStateException(name, problem);
       return null;
     }
+  }
+
+  protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
+    return apply(loader, name, input, gameDomain(name));
   }
 
   protected final byte[] apply(ClassLoader loader, String name, byte[] input, Domain domain) {

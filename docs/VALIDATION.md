@@ -32,7 +32,8 @@ bash "$H/tests/monitor/pack.sh" "$GAME" "$OUT/mixed"
   и третьей миссий и изменение траектории во второй при смене seed. В полном `smoke.py`
   сопоставить все три записи потактово с соответствующими миссиями стенда.
   Для проверки автономной сборки `all` добавить к `--embedded-only` повторяемые
-  `--with-mod lw_lazylib --with-mod lunalib`. Проверить порядок установленного подмножества
+  `--with-mod lw_lazylib --with-mod lunalib --with-mod shaderLib`. Для профиля `mini`
+  также добавить `--with-mod MagicLib --with-mod vayramerged`. Проверить порядок подмножества
   и сверить записи с `run.py --profile core` с теми же модами, `--no-stubs --distance 800
   --steps 1200 --seed 42 --next-seed 99 --next-seed 42 --trace-state`.
   При проверке параллельной загрузки повторить `--embedded-only` с `--image-workers 3`

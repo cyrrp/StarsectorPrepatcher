@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.util.IntervalUtil;
 import java.lang.classfile.*;
@@ -7,7 +9,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.util.Random;
 
 /** Visual caches with lifetimes different from the gameplay random streams. */
-public final class SimulationRandomVisuals {
+public final class ModRandomVisuals {
   // Hydrofoil 1.24 builds the sample arrays just once. Repeated samples intentionally have
   // identical constructor parameters. Use the build sequence within this defining class,
   // independent of which combat first requests it and of later battles reusing the table.
@@ -28,7 +30,7 @@ public final class SimulationRandomVisuals {
   private final Random particles;
   private final IntervalUtil[] timers = new IntervalUtil[3];
 
-  SimulationRandomVisuals(long combatSeed) {
+  ModRandomVisuals(long combatSeed) {
     seed = SimulationRandomStream.mix(combatSeed ^ 0x524947535741524DL); // RIGSWARM
     particles = new Random(seed);
   }
@@ -45,31 +47,31 @@ public final class SimulationRandomVisuals {
 
     @Override
     public void nextInterval() {
-      if (getRandom() == null && SimulationRandom.active())
-        setRandom(new Random(SimulationRandomStream.mix(SimulationRandom.visuals().seed + index + 1)));
+      if (getRandom() == null && ModRandom.active())
+        setRandom(new Random(SimulationRandomStream.mix(ModRandom.visuals().seed + index + 1)));
       super.nextInterval();
     }
   }
 
   public static IntervalUtil clock(IntervalUtil original, int index) {
-    if (!SimulationRandom.active()) return original;
-    var timers = SimulationRandom.visuals().timers;
+    if (!ModRandom.active()) return original;
+    var timers = ModRandom.visuals().timers;
     if (timers[index] == null) timers[index] = new Timer(original.getMinInterval(), original.getMaxInterval(), index);
     return timers[index];
   }
 
   public static Random particles(Random original) {
-    return SimulationRandom.active() ? SimulationRandom.visuals().particles : original;
+    return ModRandom.active() ? ModRandom.visuals().particles : original;
   }
 
-  static final String RIG = "data/visual/RigSec_NanoswarmVisual";
-  static final String LINE = RIG + "$ParticleLineData";
+  public static final String RIG = "data/visual/RigSec_NanoswarmVisual";
+  public static final String LINE = RIG + "$ParticleLineData";
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
   private static final String ENTITY = "Lcom/fs/starfarer/api/combat/CombatEntityAPI;";
-  private static final ClassDesc TIMER = ClassDesc.of("SimulationRandomVisuals$Timer");
-  private static final ClassDesc HERE = ClassDesc.of("SimulationRandomVisuals");
+  private static final ClassDesc HERE = ModRandomVisuals.class.describeConstable().orElseThrow();
+  private static final ClassDesc TIMER = HERE.nested("Timer");
 
-  static byte[] rig(ClassFile cf, ClassModel model, String name) {
+  public static byte[] rig(ClassFile cf, ClassModel model, String name) {
     boolean line = name.equals(LINE);
     int[] news = {0}, clocks = {0}, reads = {0}, counts = new int[3];
     byte[] result = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {

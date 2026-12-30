@@ -10,13 +10,35 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static Rc10RandomCalls calls;
   private static int imageWorkers;
+  private static Profile profile = new Profile();
   private static volatile IllegalStateException failure;
   private final Transform transform;
 
   /** Receives the current class in the agent chain. Return null to leave it untouched. */
   @FunctionalInterface
-  public interface Transform {
+  private interface Transform {
     byte[] apply(ClassLoader loader, String name, byte[] input);
+  }
+
+  /** One set of bindings for startup, class definition and all subsequent combat scopes. */
+  public static class Profile {
+    protected byte[] adapt(ClassLoader loader, String name, byte[] input) {
+      return null;
+    }
+    protected Rc10RandomCalls calls() {
+      return new Rc10RandomCalls();
+    }
+    protected void startRandom(long seed) {
+      CombatRandom.start(seed);
+    }
+    protected CombatRegistry openRegistry(long seed) {
+      return CombatRegistry.open();
+    }
+    protected void finishBattle() throws ReflectiveOperationException {}
+  }
+
+  static Profile profile() {
+    return profile;
   }
 
   private HeadlessAgent(Transform transform) {
@@ -28,7 +50,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   }
 
   /** The full agent can install compatibility rules after the core and before Prepatcher. */
-  public static synchronized void install(String arguments, Instrumentation inst, Transform compatibility) {
+  public static synchronized void install(String arguments, Instrumentation inst, Profile compatibility) {
     if (instrumentation != null) throw new IllegalStateException("Expected one headless agent");
     imageWorkers = switch (arguments) {
       case null -> 0;
@@ -39,17 +61,20 @@ public final class HeadlessAgent implements ClassFileTransformer {
     };
     instrumentation = inst;
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
-    if (compatibility != null) inst.addTransformer(new HeadlessAgent(compatibility));
+    if (compatibility != null) {
+      profile = compatibility;
+      inst.addTransformer(new HeadlessAgent(profile::adapt));
+    }
   }
 
   private static synchronized void start() {
     if (instrumentation == null) throw new IllegalStateException("Missing headless -javaagent");
     if (calls != null) throw new IllegalStateException("Headless resources already started");
-    calls = new Rc10RandomCalls();
+    calls = profile.calls();
     instrumentation.addTransformer(calls);
     // See the current class after Prepatcher. No class in LWJGL itself is replaced.
-    instrumentation.addTransformer(new HeadlessAgent((loader, name, input) -> InputQueries.apply(loader, name, input, null)),
-        true);
+    instrumentation.addTransformer(
+        new HeadlessAgent((loader, name, input) -> InputQueries.apply(loader, name, input, null)), true);
   }
 
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */

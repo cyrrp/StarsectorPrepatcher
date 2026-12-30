@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 cp="$work:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar:$core/lwjgl.jar"
-"$jdk/bin/javac" -proc:none -cp "$cp" -d "$work" ../../../../source/headless/com/starsector/prepatcher/headless/{SimulationRandomStream,core/ScriptHierarchy,core/*Random*}.java \
+"$jdk/bin/javac" -proc:none -cp "$cp" -d "$work" ../../../../source/headless/com/starsector/prepatcher/headless/{SimulationRandomStream,core/ScriptHierarchy,core/*Random*,compat/ModRandom*}.java \
     ../../src/{SimulationRandom*,SwarmCompatibility}.java *.java
 echo "Premain-Class: SwarmAgent" > "$work/manifest"
 "$jdk/bin/jar" cfm "$work/agent.jar" "$work/manifest" -C "$work" SwarmAgent.class
