@@ -8,7 +8,8 @@ cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar:$cor
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$here"/../../src/{EnabledModIndex,RelationKeys}.java "$here"/Lookup*.java
+    "$here"/../../../../source/headless/com/starsector/prepatcher/headless/core/EnabledModIndex.java \
+    "$here"/../../src/RelationKeys.java "$here"/Lookup*.java
 echo 'Premain-Class: LookupAgent' > "$tmp/test.mf"
 "$jdk/jar" --create --file "$tmp/test.jar" --manifest "$tmp/test.mf" -C "$tmp/classes" .
 "$jdk/java" -Dlog4j.defaultInitOverride=true -XX:ActiveProcessorCount=2 -Xmx128m -Xverify:all \

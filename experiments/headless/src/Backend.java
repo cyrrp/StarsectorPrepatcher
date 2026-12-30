@@ -1,3 +1,6 @@
+import com.starsector.prepatcher.headless.core.CollisionProbe;
+import com.starsector.prepatcher.headless.core.EnabledModIndex;
+import com.starsector.prepatcher.headless.core.IdentityRemoval;
 import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.compat.NoGpuBoxUtil;
 import com.starsector.prepatcher.headless.core.StartupDevice;
@@ -73,18 +76,17 @@ public final class Backend implements ClassFileTransformer {
       BootGraphics.register(inst);
     }
     boolean contours = Boolean.getBoolean("contours");
-    if (contours) ContourFilter.register(inst);
-    if (RAY_CELLS) RayCells.register(inst, contours);
+    if (contours || RAY_CELLS) CollisionProbe.install(inst, contours, RAY_CELLS);
   }
 
   // JVM class loading may proceed after a transformation exception. Never accept such a run.
   static void check() {
     if (failure != null) throw new IllegalStateException("Headless adapter failed", failure);
-    if (MOD_INDEX && !EnabledModIndex.installed) throw new IllegalStateException("Missing ModManager lookup hook");
+    if (MOD_INDEX && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
     if (GRID && "after".equals(RunPhase.current) && !GridSnapshot.installed)
       throw new IllegalStateException("Missing grid snapshot hook");
-    if (RAY_CELLS && "after".equals(RunPhase.current)) RayCells.report();
-    if (IDENTITY_REMOVAL && "after".equals(RunPhase.current) && !IdentityRemoval.installed)
+    if (RAY_CELLS && "after".equals(RunPhase.current)) CollisionProbe.rays();
+    if (IDENTITY_REMOVAL && "after".equals(RunPhase.current) && !IdentityRemoval.installed())
       throw new IllegalStateException("Missing identity removal hook");
     if (RELATION_KEYS && "after".equals(RunPhase.current) && !RelationKeys.installed)
       throw new IllegalStateException("Missing faction relation lookup hook");
@@ -118,9 +120,17 @@ public final class Backend implements ClassFileTransformer {
         var ordered = OrderProbe.apply(name, input);
         if (ordered != null) return ordered;
       }
-      if (MOD_INDEX && EnabledModIndex.TARGET.equals(name)) return EnabledModIndex.apply(input);
+      if (MOD_INDEX && EnabledModIndex.TARGET.equals(name)) {
+        var result = EnabledModIndex.apply(input);
+        System.out.println("[Probe] ModManager positive ID hints installed");
+        return result;
+      }
       if (GRID && GridSnapshot.TARGET.equals(name)) return GridSnapshot.apply(input);
-      if (IDENTITY_REMOVAL && IdentityRemoval.REPO.equals(name)) return IdentityRemoval.apply(input);
+      if (IDENTITY_REMOVAL && IdentityRemoval.REPO.equals(name)) {
+        var result = IdentityRemoval.apply(input);
+        System.out.println("[Probe] ObjectRepository identity removal installed");
+        return result;
+      }
       if (RELATION_KEYS && RelationKeys.TARGET.equals(name)) return RelationKeys.apply(input);
       if (CODEX && CodexLinks.TARGET.equals(name)) return CodexLinks.apply(input);
       if (EF_STATION && CampaignEuropa.TARGET.equals(name)) return CampaignEuropa.apply(loader, input);

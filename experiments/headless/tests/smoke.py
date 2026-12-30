@@ -18,7 +18,7 @@ from run import main as simulate
 from stage import prepare, sandbox, verify_devices
 
 
-def embedded(game, out, extra=(), workers=0, fr_order=False):
+def embedded(game, out, extra=(), workers=0, fr_order=False, queries=False):
     """Boot the core without the diagnostic agent, its Java sources or replacements for LWJGL."""
     out.mkdir()
     with tempfile.TemporaryDirectory(dir=out) as folder:
@@ -33,6 +33,8 @@ def embedded(game, out, extra=(), workers=0, fr_order=False):
                 options.append(f"workers={workers}")
             if fr_order:
                 options.append("fr-plugin-order")
+            if queries:
+                options.append("queries")
             if options:
                 command.append(",".join(options))
             result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
@@ -179,8 +181,9 @@ if __name__ == "__main__":
     cli.add_argument("--with-mod", action="append", default=[], metavar="ID", help="extra mod for the embedded agent")
     cli.add_argument("--image-workers", type=int, choices=range(4), default=0, help="decode ahead during embedded startup")
     cli.add_argument("--fr-plugin-order", action="store_true", help="use FR's combat plugin order in the embedded agent")
+    cli.add_argument("--queries", action="store_true", help="enable accelerated combat lookups in the embedded agent")
     args = cli.parse_args()
-    if (args.with_mod or args.image_workers or args.fr_plugin_order) and not args.embedded_only:
+    if (args.with_mod or args.image_workers or args.fr_plugin_order or args.queries) and not args.embedded_only:
         cli.error("The selected host options require --embedded-only")
     base = args.game.expanduser().resolve(strict=True)
     if args.out:
@@ -192,6 +195,6 @@ if __name__ == "__main__":
         folder.mkdir(exist_ok=True)
         dest = Path(tempfile.mkdtemp(prefix="smoke-", dir=folder))
     if args.embedded_only:
-        embedded(base, dest / "embedded", args.with_mod, args.image_workers, args.fr_plugin_order)
+        embedded(base, dest / "embedded", args.with_mod, args.image_workers, args.fr_plugin_order, args.queries)
     else:
         smoke(base, dest)

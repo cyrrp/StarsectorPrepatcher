@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
@@ -7,8 +9,8 @@ import java.util.List;
 
 /** RC10 only. Preserve the first matching element, list object, iterator invalidation and listener order. */
 public final class IdentityRemoval {
-  static final String REPO = "com/fs/util/container/repo/ObjectRepository";
-  static volatile boolean installed;
+  public static final String REPO = "com/fs/util/container/repo/ObjectRepository";
+  private static volatile boolean installed;
   private static final String ORIGINAL = "(Ljava/lang/Object;)Z";
   private static final String REPLACEMENT = "(Ljava/util/List;Ljava/lang/Object;)Z";
   private static final ClassValue<Boolean> IDENTITY = new ClassValue<>() {
@@ -41,7 +43,13 @@ public final class IdentityRemoval {
         && i.owner().asInternalName().equals("java/util/List") && i.name().equalsString("remove")
         && i.type().equalsString(ORIGINAL);
   }
-  static byte[] apply(byte[] input) {
+  private IdentityRemoval() {}
+
+  public static boolean installed() {
+    return installed;
+  }
+
+  public static byte[] apply(byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     if (!model.thisClass().asInternalName().equals(REPO)) throw new IllegalArgumentException("Expected " + REPO);
@@ -58,11 +66,11 @@ public final class IdentityRemoval {
         || ops.get(i + 1).opcode() != Opcode.POP)
       throw new IllegalStateException("Unknown removal operands");
     byte[] result = cf.transformClass(model, ClassTransform.transformingMethodBodies(target::equals, (b, e) -> {
-      if (site(e)) b.invokestatic(ClassDesc.of("IdentityRemoval"), "remove", MethodTypeDesc.ofDescriptor(REPLACEMENT));
+      if (site(e)) b.invokestatic(ClassDesc.of(IdentityRemoval.class.getName()), "remove",
+          MethodTypeDesc.ofDescriptor(REPLACEMENT));
       else b.with(e);
     }));
     installed = true;
-    System.out.println("[Probe] ObjectRepository identity removal installed");
     return result;
   }
 }

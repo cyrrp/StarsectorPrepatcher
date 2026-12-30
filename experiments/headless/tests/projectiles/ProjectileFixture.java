@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.IdentityRemoval;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;

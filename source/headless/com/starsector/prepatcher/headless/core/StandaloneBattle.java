@@ -41,6 +41,7 @@ public final class StandaloneBattle implements AutoCloseable {
   public static synchronized StandaloneBattle open(Consumer<CombatEngine> beforeInit, Runnable beforeDestroy) {
     if (active != null) throw new IllegalStateException("Another mission is active");
     active = new StandaloneBattle(beforeInit, beforeDestroy);
+    HeadlessAgent.missionThread(active.owner);
     return active;
   }
 
@@ -66,6 +67,7 @@ public final class StandaloneBattle implements AutoCloseable {
     registry = HeadlessAgent.profile().openRegistry(seed);
     var mission = prepare(size, placements);
     var ships = mission.deploy();
+    HeadlessAgent.checkDeployment();
     // Look up IDs before constructing the session. Its initial scan must not hide a missing registration hook.
     var ids = ships.stream().map(registry::id).toList();
     return new Deployment(new CombatSession(mission.engine(), registry), ids);
@@ -147,6 +149,7 @@ public final class StandaloneBattle implements AutoCloseable {
       if (CombatEngine.hasInstance() || Global.getCombatEngine() != null || driver.getCurrentState() != previous)
         throw new IllegalStateException("Combat survived teardown");
     } finally {
+      HeadlessAgent.missionThread(null);
       active = null;
     }
   }

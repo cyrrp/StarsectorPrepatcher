@@ -21,8 +21,8 @@ cp+=":${tsc[0]}"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$lab"/../../source/headless/com/starsector/prepatcher/headless/{SimulationRandomStream,core/ScriptHierarchy,core/*Random*,compat/ModRandom*}.java \
-    "$lab"/src/{RunPhase,Counts,LazyRay,ProjectileScan*,IdentityRemoval,SimulationRandom*,stubs/timer/Sys}.java \
+    "$lab"/../../source/headless/com/starsector/prepatcher/headless/{SimulationRandomStream,core/IdentityRemoval,core/ScriptHierarchy,core/*Random*,compat/ModRandom*}.java \
+    "$lab"/src/{RunPhase,Counts,LazyRay,ProjectileScan*,SimulationRandom*,stubs/timer/Sys}.java \
     "$lab"/tests/random/RepairFixture.java "$lab"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java \
     "$here"/*.java
 echo "Premain-Class: ProjectileFixture" > "$tmp/m"

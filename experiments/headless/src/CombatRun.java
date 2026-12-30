@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CollisionProbe;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipCommand;
@@ -190,7 +191,7 @@ final class CombatRun {
     Presentation.report();
     DivisionWaves.report();
     if (splinter) Impact.end(b);
-    if (Boolean.getBoolean("contours")) ContourFilter.report();
+    if (Boolean.getBoolean("contours")) CollisionProbe.contours();
   }
 
   record Observers(CombatEffects effects, SceneEvents events, FrameArchive archive, FrameSampler reader,

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.EnabledModIndex;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.launcher.ModManager.ModSpec;
 import com.fs.starfarer.campaign.FactionManager;
@@ -109,7 +110,7 @@ public final class LookupCheck {
   public static void main(String[] args) throws Exception {
     mods();
     relations();
-    check(EnabledModIndex.installed && RelationKeys.installed);
+    check(EnabledModIndex.installed() && RelationKeys.installed);
     System.out.println("PASS live mod IDs and faction relation keys");
   }
 }

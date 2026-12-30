@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.fs.starfarer.api.combat.CollisionGridAPI;
 import java.util.*;
 import org.lwjgl.util.vector.Vector2f;
@@ -61,7 +63,7 @@ public final class CheckRay {
     compare(g, CENTER, 700, 700);
     int baseline = custom.calls;
     compare(g, CENTER, 700, 700);
-    check(baseline > 0 && baseline * 2 == custom.calls && RayCells.rays.fallback == 2);
+    check(baseline > 0 && baseline * 2 == custom.calls && (!RayCells.COUNT || RayCells.rays.fallback == 2));
     alias.removeObject(custom, CENTER, 10, 10);
     alias.removeObject(custom, CENTER, 10, 10);
     Object remove = new Key() {
@@ -79,8 +81,29 @@ public final class CheckRay {
     check(drain(RayCells.query(g, CENTER, 700, 700)).equals(List.of(z)));
     g.addObject(new Ordered(), CENTER, 1, 1);
     compare(g, CENTER, 700, 700);
-    check(RayCells.rays.fallback == 3);
+    if (RayCells.COUNT) check(RayCells.rays.fallback == 3);
     check(!RayCells.query(grid(), CENTER, 700, 700).hasNext());
+  }
+  static void transfer() throws Throwable {
+    Thread original = Thread.currentThread();
+    var g = grid();
+    g.addObject(new Object(), CENTER, 10, 10);
+    var job = new java.util.concurrent.FutureTask<Void>(() -> {
+      try {
+        check(RayCells.query(g, CENTER, 10, 10).getClass().getNestHost() != RayCells.class);
+        CollisionQueries.mission(Thread.currentThread());
+        check(RayCells.query(g, CENTER, 10, 10).getClass().getNestHost() == RayCells.class);
+        return null;
+      } catch (Throwable problem) {
+        throw new AssertionError(problem);
+      } finally {
+        CollisionQueries.mission(null);
+      }
+    });
+    Thread.ofPlatform().start(job);
+    job.get();
+    check(CollisionQueries.owner() == null);
+    CollisionQueries.mission(original);
   }
   static void fuzz() throws Throwable {
     var r = new Random(4096);
@@ -117,7 +140,7 @@ public final class CheckRay {
     if (Boolean.getBoolean("rayCellsVerify")) {
       try {
         RayCells.query(grid(), CENTER, 0, 0);
-        RayCells.report();
+        CollisionProbe.rays();
         throw new IllegalStateException("Verification passed without a cache hit");
       } catch (AssertionError expected) {
         check(expected.getMessage().contains("repeated query"));
@@ -133,15 +156,20 @@ public final class CheckRay {
       g.addObject(b, CENTER, 100, 100);
       check(drain(RayCells.target(g, CENTER, 800, 800)).equals(List.of(a, b)));
       check(drain(first).equals(List.of(a)));
-      check(RayCells.defense.hits == 1 && RayCells.fire.misses == 1);
+      if (RayCells.COUNT) check(RayCells.defense.hits == 1 && RayCells.fire.misses == 1);
       var custom = new Key();
       g.addObject(custom, CENTER, 100, 100);
       check(drain(RayCells.target(g, CENTER, 800, 800)).equals(List.of(a, b, custom)));
-      check(custom.calls > 0 && RayCells.fire.fallback == 1);
+      check(custom.calls > 0 && (!RayCells.COUNT || RayCells.fire.fallback == 1));
     }
     mutations();
     fuzz();
-    RayCells.report();
+    CollisionQueries.check();
+    if (Boolean.getBoolean("standalone")) {
+      transfer();
+      check(RayCells.gridInstalled && RayCells.raysInstalled && !RayCells.COUNT && !ContourFilter.COUNT);
+      check(RayCells.rays == null && RayCells.defense == null && RayCells.fire == null);
+    } else CollisionProbe.rays();
     System.out
         .println("PASS sequential and nested mutations, aliasing, independent iterators, custom keys, ordered fuzz");
   }

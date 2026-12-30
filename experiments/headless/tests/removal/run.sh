@@ -8,7 +8,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar:$core/lwjgl_util.jar:$core/lwjgl.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/xstream-1.4.10.jar"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$lab"/src/{RunPhase,Counts,GridSnapshot,IdentityRemoval,stubs/timer/Sys}.java "$here"/*.java \
+    "$lab"/../../source/headless/com/starsector/prepatcher/headless/core/IdentityRemoval.java \
+    "$lab"/src/{RunPhase,Counts,GridSnapshot,stubs/timer/Sys}.java "$here"/*.java \
     "$lab"/tests/random/RepairFixture.java "$lab"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 printf 'Premain-Class: RemovalAgent\nCan-Retransform-Classes: true\n' > "$tmp/test.mf"
 "$jdk/jar" --create --file "$tmp/test.jar" --manifest "$tmp/test.mf" -C "$tmp/classes" .

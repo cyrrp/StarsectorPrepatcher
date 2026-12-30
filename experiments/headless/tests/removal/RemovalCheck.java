@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.IdentityRemoval;
 import com.fs.starfarer.api.combat.CollisionGridAPI;
 import com.fs.starfarer.combat.entities.CustomCombatEntity;
 import com.fs.starfarer.combat.entities.EmitterFactory;

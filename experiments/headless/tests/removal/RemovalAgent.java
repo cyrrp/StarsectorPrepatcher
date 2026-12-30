@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.IdentityRemoval;
 import java.lang.instrument.*;
 import java.lang.classfile.ClassFile;
 public final class RemovalAgent {

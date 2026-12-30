@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.IdentityRemoval;
 import java.util.*;
 import com.fs.starfarer.combat.entities.EmitterFactory;
 import com.fs.starfarer.combat.entities.Poison;

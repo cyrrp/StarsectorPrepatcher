@@ -11,6 +11,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Rc10RandomCalls calls;
   private static int imageWorkers;
   private static boolean frPluginOrder;
+  private static boolean queries;
   private static Profile profile = new Profile();
   private static volatile IllegalStateException failure;
   private final Transform transform;
@@ -60,6 +61,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
           imageWorkers = Integer.parseInt(option.substring("workers=".length()));
         }
         case "fr-plugin-order" -> frPluginOrder = true;
+        case "queries" -> queries = true;
         default -> throw new IllegalArgumentException("Unknown headless option: " + option);
       }
     }
@@ -69,6 +71,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       profile = compatibility;
       inst.addTransformer(new HeadlessAgent(profile::adapt));
     }
+    if (queries) CollisionQueries.install(inst, true, true, true);
   }
 
   private static synchronized void start() {
@@ -87,6 +90,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     try {
       var resources = GameResources.configure(expectedOrder, (mods, jars) -> calls.resources(jars));
       check();
+      if (queries && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
       resources.load(false);
       PluginOrder.check(frPluginOrder);
     } finally {
@@ -99,7 +103,17 @@ public final class HeadlessAgent implements ClassFileTransformer {
   public static void check() {
     var problem = failure;
     if (problem != null) throw problem;
+    if (queries) CollisionQueries.check();
     if (calls != null) calls.check();
+  }
+
+  static void checkDeployment() {
+    check();
+    if (queries && !IdentityRemoval.installed()) throw new IllegalStateException("Missing ObjectRepository hook");
+  }
+
+  static void missionThread(Thread thread) {
+    if (queries) CollisionQueries.mission(thread);
   }
 
   private static byte[] core(ClassLoader loader, String name, byte[] input) {
@@ -108,6 +122,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
       case DirectImages.TARGET -> imageWorkers == 0 ? null : DirectImages.apply(input, imageWorkers);
       case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input, imageWorkers != 0);
       case ShipRegistration.TARGET -> ShipRegistration.apply(input);
+      case EnabledModIndex.TARGET -> queries ? EnabledModIndex.apply(input) : null;
+      case IdentityRemoval.REPO -> queries ? IdentityRemoval.apply(input) : null;
       case StartupDevice.RESOURCES -> {
         var out = StartupDevice.apply(name, input);
         yield frPluginOrder ? PluginOrder.apply(out) : out;

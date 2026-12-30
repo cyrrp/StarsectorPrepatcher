@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.fs.starfarer.api.combat.BoundsAPI;
 import java.lang.instrument.Instrumentation;
 import java.lang.invoke.*;
@@ -8,7 +10,7 @@ import org.lwjgl.util.vector.Vector2f;
 /** Compare the transformed static query to unmodified RC10 class bytes in a separate loader. */
 class ContourAgent {
   public static void premain(String args, Instrumentation inst) {
-    ContourFilter.register(inst);
+    CollisionProbe.install(inst, true, false);
   }
 }
 
@@ -270,7 +272,7 @@ public final class ContourChecks {
     if (args.length > 0) for (int shift : new int[]{0, -750, -1700})
       exercise("Dragon–Tera dy=" + shift, recorded(Path.of(args[0]), shift), 3);
     if (ContourFilter.VERIFY) require(ContourFilter.skipped > 0);
-    ContourFilter.report();
+    CollisionProbe.contours();
     System.out.println("PASS checked=" + checked);
   }
 }

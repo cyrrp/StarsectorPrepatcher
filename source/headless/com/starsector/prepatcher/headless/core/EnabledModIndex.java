@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.fs.starfarer.launcher.ModManager.ModSpec;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -11,8 +13,8 @@ import java.util.Map;
 
 /** One headless profile. A stale position can only cause a miss and the original RC10 scan. */
 public final class EnabledModIndex {
-  static final String TARGET = "com/fs/starfarer/launcher/ModManager";
-  static volatile boolean installed;
+  public static final String TARGET = "com/fs/starfarer/launcher/ModManager";
+  private static volatile boolean installed;
   private static volatile Map<String, Integer> hints;
 
   private static boolean plain(Object spec) {
@@ -45,7 +47,13 @@ public final class EnabledModIndex {
     return true;
   }
 
-  static byte[] apply(byte[] input) {
+  private EnabledModIndex() {}
+
+  public static boolean installed() {
+    return installed;
+  }
+
+  public static byte[] apply(byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     int[] reads = {0};
@@ -59,7 +67,7 @@ public final class EnabledModIndex {
                   && i.owner().asInternalName().equals(TARGET) && i.name().equalsString("getEnabledMods")
                   && i.type().equalsString("()Ljava/util/List;")) {
                 b.dup().aload(1)
-                    .invokestatic(ClassDesc.of("EnabledModIndex"), "contains",
+                    .invokestatic(ClassDesc.of(EnabledModIndex.class.getName()), "contains",
                         MethodTypeDesc.ofDescriptor("(Ljava/util/List;Ljava/lang/String;)Z"))
                     .ifThen(hit -> hit.pop().iconst_1().ireturn());
                 reads[0]++;
@@ -67,7 +75,6 @@ public final class EnabledModIndex {
             }));
     if (reads[0] != 1) throw new IllegalStateException("Expected one ModManager.isModEnabled list read");
     installed = true;
-    System.out.println("[Probe] ModManager positive ID hints installed");
     return result;
   }
 }

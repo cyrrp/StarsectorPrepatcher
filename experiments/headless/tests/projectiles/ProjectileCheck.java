@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.IdentityRemoval;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.util.IntervalUtil;
@@ -74,7 +75,7 @@ public final class ProjectileCheck {
       plugins.add(plugin);
     }
     require(ProjectileFixture.hooks == (ProjectileFixture.APPLY ? plugins.size() : 0));
-    require(IdentityRemoval.installed);
+    require(IdentityRemoval.installed());
     require(ProjectileScan.filtered(engine, live, 2) == live);
     SimulationRandom.start(42L);
     ProjectileScan.start();
