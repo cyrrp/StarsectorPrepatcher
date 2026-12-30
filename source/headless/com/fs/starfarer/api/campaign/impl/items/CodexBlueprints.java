@@ -10,8 +10,6 @@ import com.fs.starfarer.api.loading.FighterWingSpecAPI;
 import com.fs.starfarer.api.loading.WeaponSpecAPI;
 import com.fs.starfarer.loading.returnsuper;
 import com.fs.starfarer.loading.specs.*;
-import java.lang.management.ManagementFactory;
-import java.lang.management.ThreadMXBean;
 import java.util.*;
 import java.util.function.*;
 
@@ -20,26 +18,15 @@ import java.util.function.*;
  * This package can prepare the stock item's protected caches without replacing its getters.
  * The public filters and all other callers continue to use Prepatcher's current implementation.
  */
-public final class CodexBlueprints {
-  private static final ThreadMXBean CPU = ManagementFactory.getThreadMXBean();
-  private static final boolean INDEX = "index".equals(System.getProperty("codexLinks"));
-  private final long start = CPU.getCurrentThreadCpuTime();
-  private int queries, packages, indexed, catalogs, resets;
-  private String fallback = "none";
+public class CodexBlueprints {
+  protected int queries, packages, indexed, catalogs, resets;
+  protected String fallback = "none";
   private boolean nativeList;
   private SettingsAPI provider;
   private returnsuper item;
   private Catalog<ShipHullSpecAPI> hulls;
   private Catalog<WeaponSpecAPI> weapons;
   private Catalog<FighterWingSpecAPI> wings;
-
-  public void finish() {
-    long end = CPU.getCurrentThreadCpuTime();
-    if (start < 0 || end < start) throw new IllegalStateException("Missing Codex owner CPU clock");
-    System.out.printf(Locale.ROOT,
-        "[Codex] mode=%s cpuMs=%.3f packages=%d queries=%d indexed=%d catalogs=%d resets=%d fallback=%s%n",
-        INDEX ? "index" : "engine", (end - start) / 1e6, packages, queries, indexed, catalogs, resets, fallback);
-  }
 
   private void reset() {
     if (provider != null) resets++;
@@ -57,10 +44,8 @@ public final class CodexBlueprints {
   }
 
   public void children(List<?> list) {
-    if (INDEX) {
-      nativeList = list != null && list.getClass() == ArrayList.class;
-      if (!nativeList) disable("children");
-    }
+    nativeList = list != null && list.getClass() == ArrayList.class;
+    if (!nativeList) disable("children");
   }
 
   private static boolean entry(Object v) {
@@ -87,16 +72,11 @@ public final class CodexBlueprints {
     else item = spec;
   }
 
-  private static boolean reject(String kind, Object key, Object value) {
-    if (Boolean.getBoolean("traceCallers")) {
-      String id = key instanceof String s ? s : key == null ? "null" : key.getClass().getName();
-      System.out.printf("[CodexReject] kind=%s id=%s type=%s%n", kind, id,
-          value == null ? "null" : value.getClass().getName());
-    }
+  protected boolean reject(String kind, Object key, Object value) {
     return false;
   }
 
-  private static boolean nativeEntries() {
+  private boolean nativeEntries() {
     Map<?, ?> map = CodexDataV2.ENTRIES;
     if (map == null || map.getClass() != LinkedHashMap.class) return reject("map", null, map);
     // The three catalogue families are shared across packages. The item side of

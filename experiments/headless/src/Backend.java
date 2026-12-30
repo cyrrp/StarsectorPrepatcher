@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CodexLinks;
 import com.starsector.prepatcher.headless.core.FacingGuard;
 import com.starsector.prepatcher.headless.core.Spreadsheet;
 import com.starsector.prepatcher.headless.core.ContrailProbe;
@@ -97,7 +98,7 @@ public final class Backend implements ClassFileTransformer {
       throw new IllegalStateException("Missing identity removal hook");
     if (RELATION_KEYS && "after".equals(RunPhase.current) && !RelationKeys.installed)
       throw new IllegalStateException("Missing faction relation lookup hook");
-    if (CODEX && "after".equals(RunPhase.current) && !CodexLinks.installed)
+    if (CODEX && "after".equals(RunPhase.current) && !CodexLinks.installed())
       throw new IllegalStateException("Missing Codex links hook");
     if (DEMAND_SOURCES && "after".equals(RunPhase.current)) DemandSources.report();
     FacingGuard.check(!"campaign".equals(System.getProperty("mode")));
@@ -135,7 +136,8 @@ public final class Backend implements ClassFileTransformer {
         return result;
       }
       if (RELATION_KEYS && RelationKeys.TARGET.equals(name)) return RelationKeys.apply(input);
-      if (CODEX && CodexLinks.TARGET.equals(name)) return CodexLinks.apply(input);
+      if (CODEX && CodexLinks.TARGET.equals(name))
+        return CodexLinks.apply(input, java.lang.constant.ClassDesc.of("CodexProbe"));
       if (EF_STATION && CampaignEuropa.TARGET.equals(name)) return CampaignEuropa.apply(loader, input);
       if (HOSTILITY && HostilitySums.AGGREGATE.equals(name)) return HostilitySums.aggregate(input);
       if (HOSTILITY && HostilitySums.RELATION.equals(name)) return HostilitySums.relations(input);

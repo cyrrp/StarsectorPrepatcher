@@ -203,6 +203,7 @@ if __name__ == "__main__":
     for option, description in (
             ("fr-plugin-order", "use FR's combat plugin order"),
             ("campaign", "create and advance a new sector in the standalone agent"),
+            ("codex-links", "index blueprint tags when the campaign initializes the Codex"),
             ("queries", "enable accelerated combat lookups"),
             ("projectile-scan", "share mod projectile filters in the all agent"),
             ("defer-trails", "omit simulation-side engine trail geometry"),

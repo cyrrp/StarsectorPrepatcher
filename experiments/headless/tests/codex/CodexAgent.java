@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CodexLinks;
 import static com.starsector.prepatcher.agent.bytecode.ClassIO.*;
 import com.starsector.prepatcher.agent.startup.BlueprintPackageFiltering;
 import java.lang.classfile.*;
@@ -34,9 +35,10 @@ public final class CodexAgent implements ClassFileTransformer {
       var repaired = com.starsector.prepatcher.agent.RepairFixture.apply(name, input);
       if (repaired != null) input = repaired;
       if (name.equals(CodexLinks.TARGET) && enabled) {
-        var out = CodexLinks.apply(input);
+        var out = "core".equals(System.getProperty("codexLinks"))
+            ? CodexLinks.apply(input) : CodexLinks.apply(input, ClassDesc.of("CodexProbe"));
         verifyClass(out);
-        linked = true;
+        linked = CodexLinks.installed();
         return out;
       }
       if (name.equals(BlueprintPackageFiltering.TARGET) && Boolean.getBoolean("filter")) {

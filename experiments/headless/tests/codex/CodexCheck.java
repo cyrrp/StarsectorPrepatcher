@@ -141,7 +141,8 @@ public final class CodexCheck {
       case "redirect" -> 15;
       default -> 219;
     };
-    require(calls == ("index".equals(System.getProperty("codexLinks")) ? indexedCalls : 219));
+    boolean index = Set.of("index", "core").contains(System.getProperty("codexLinks"));
+    require(calls == (index ? indexedCalls : 219));
   }
   public static void main(String[] args) throws Exception {
     var ctor = Class.forName("com.fs.starfarer.settings.StarfarerSettings$1").getDeclaredConstructor();

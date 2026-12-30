@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
@@ -5,10 +7,12 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.constant.ConstantDescs;
 
 /** RC10 caller only. Keep both link passes and the installed blueprint filter intact. */
-final class CodexLinks {
-  static volatile boolean installed;
-  static final String TARGET = "com/fs/starfarer/api/impl/codex/CodexDataV2";
-  static final String ITEMS = "com/fs/starfarer/api/campaign/impl/items/";
+public final class CodexLinks {
+  private CodexLinks() {}
+
+  private static volatile boolean installed;
+  public static final String TARGET = "com/fs/starfarer/api/impl/codex/CodexDataV2";
+  private static final String ITEMS = "com/fs/starfarer/api/campaign/impl/items/";
   private static final String ENTRY = "com/fs/starfarer/api/impl/codex/CodexEntryPlugin";
   private static final String MULTI = ITEMS + "MultiBlueprintItemPlugin";
   private static final ClassDesc PASS = ClassDesc.ofInternalName(ITEMS + "CodexBlueprints");
@@ -18,7 +22,17 @@ final class CodexLinks {
         && i.type().equalsString(descriptor);
   }
 
-  static byte[] apply(byte[] input) {
+  public static boolean installed() {
+    return installed;
+  }
+
+  public static byte[] apply(byte[] input) {
+    return apply(input, null);
+  }
+
+  /** A diagnostic subclass can time each pass and receive finish() on normal return. */
+  public static byte[] apply(byte[] input, ClassDesc probe) {
+    ClassDesc helper = probe == null ? PASS : probe;
     var cf = ClassFile.of();
     var model = cf.parse(input);
     if (!model.thisClass().asInternalName().equals(TARGET)) throw new IllegalArgumentException();
@@ -47,26 +61,26 @@ final class CodexLinks {
       @Override
       public void atStart(CodeBuilder b) {
         pass = b.allocateLocal(TypeKind.REFERENCE);
-        b.new_(PASS).dup().invokespecial(PASS, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void)).astore(pass);
+        b.new_(helper).dup().invokespecial(helper, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void)).astore(pass);
       }
 
       @Override
       public void accept(CodeBuilder b, CodeElement e) {
         if (e instanceof Instruction) at++;
-        if (e instanceof ReturnInstruction) {
-          b.aload(pass).invokevirtual(PASS, "finish", MethodTypeDesc.of(ConstantDescs.CD_void));
+        if (probe != null && e instanceof ReturnInstruction) {
+          b.aload(pass).invokevirtual(helper, "finish", MethodTypeDesc.of(ConstantDescs.CD_void));
         } else if (at == start + 4 && e instanceof InvokeInstruction) {
-          b.dup().aload(pass).swap().invokevirtual(PASS, "children",
+          b.dup().aload(pass).swap().invokevirtual(helper, "children",
               MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.of("java.util.List")));
         } else if (at == start + 10 && e instanceof StoreInstruction) {
-          b.dup().aload(pass).swap().invokevirtual(PASS, "next",
+          b.dup().aload(pass).swap().invokevirtual(helper, "next",
               MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.ofInternalName(ENTRY)));
         } else if (e instanceof InvokeInstruction i && i.owner().asInternalName().equals(MULTI)) {
           int n = count[0]++;
           if (at <= start + 10 || n >= 3 || !call(i, MULTI, family[n], "()Ljava/util/List;")
               || !(ops.get(at - 1) instanceof LoadInstruction load) || load.slot() != 27)
             throw new IllegalStateException("Unknown RC10 blueprint getter");
-          b.dup().aload(pass).swap().ldc(n).aload(23).invokevirtual(PASS, "prepare",
+          b.dup().aload(pass).swap().ldc(n).aload(23).invokevirtual(helper, "prepare",
               MethodTypeDesc.of(ConstantDescs.CD_void, ClassDesc.ofInternalName(MULTI), ConstantDescs.CD_int,
                   ClassDesc.ofInternalName(ENTRY)));
         }

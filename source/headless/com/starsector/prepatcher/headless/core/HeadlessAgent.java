@@ -16,6 +16,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Rc10RandomCalls calls;
   private static CampaignRandomCalls worldCalls;
   private static boolean campaignMode;
+  private static boolean codexLinks;
   private static int imageWorkers;
   private static boolean frPluginOrder;
   private static boolean queries;
@@ -96,6 +97,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
         case "fr-plugin-order" -> frPluginOrder = true;
         case "campaign" -> campaignMode = true;
+        case "codex-links" -> codexLinks = true;
         case "queries" -> queries = true;
         case "indexed-assets" -> indexedAssets = true;
         case "defer-trails" -> deferTrails = true;
@@ -106,6 +108,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
       }
     }
+    if (codexLinks && !campaignMode) throw new IllegalArgumentException("codex-links requires campaign");
     instrumentation = inst;
     if (campaignMode) inst.addTransformer(new CampaignCreation());
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
@@ -156,6 +159,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       var session = profile.newCampaign().create(seed, configure);
       CampaignRandom.enterSimulation();
       check();
+      if (codexLinks && !CodexLinks.installed()) throw new IllegalStateException("Missing Codex links hook");
       return session;
     } catch (Exception | Error failure) {
       CampaignRandom.finish();
@@ -220,6 +224,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     }
     return switch (name) {
       case DirectImages.TARGET -> imageWorkers == 0 ? null : DirectImages.apply(input, imageWorkers);
+      case CodexLinks.TARGET -> codexLinks ? CodexLinks.apply(input) : null;
       case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input, imageWorkers != 0);
       case FacingGuard.SHIP -> FacingGuard.apply(input);
       case LazyRay.TARGET -> LazyRay.apply(name, input);

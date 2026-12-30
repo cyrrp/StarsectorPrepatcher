@@ -17,6 +17,10 @@ case "${3:-all}" in
         cp="" ;;
     *) echo "Use all, core or client" >&2; exit 2 ;;
 esac
+if [[ ${3:-all} != client ]]; then
+    # The helper accesses the original plugin's protected package fields.
+    sources+=("$src/com/fs/starfarer/api/campaign/impl/items/CodexBlueprints.java")
+fi
 mkdir -p "$(dirname "$output")"
 tmp=$(mktemp -d "$(dirname "$output")/.headless.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
