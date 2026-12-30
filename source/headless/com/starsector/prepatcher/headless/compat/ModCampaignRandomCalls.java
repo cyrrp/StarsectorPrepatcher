@@ -5,6 +5,8 @@ import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import static java.util.Map.entry;
@@ -227,7 +229,34 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
     return false;
   }
 
-  private boolean economyConstructor(CodeBuilder b, String key, InvokeInstruction i) {
+  // Static fleet factories with one fresh local RNG. A seed written to the inflater is an output.
+  private static boolean fleetFactory(MethodModel method) {
+    if (!method.methodType().stringValue().endsWith(")" + FLEET) || method.code().isEmpty()
+        || !method.flags().has(java.lang.reflect.AccessFlag.STATIC)) return false;
+    for (var p : method.methodTypeSymbol().parameterList())
+      if (!p.equals(ConstantDescs.CD_String) && (!p.isPrimitive() || p.equals(ConstantDescs.CD_long))) return false;
+    var ops = method.code().orElseThrow().elementStream().filter(Instruction.class::isInstance).toList();
+    int slot = -1;
+    for (int j = 0; j < ops.size(); j++) {
+      var op = ops.get(j);
+      if (hasExplicitSeedOrState(op) || op instanceof FieldInstruction f
+          && (f.type().equalsString("Ljava/util/Random;")
+              || f.name().equalsString("seed") && f.opcode() != Opcode.PUTFIELD)) return false;
+      if (op instanceof StoreInstruction s && s.slot() == slot) return false;
+      if (!(op instanceof InvokeInstruction i)) continue;
+      if (i.name().equalsString("setSeed") || i.name().equalsString("getSeed")
+          || i.type().stringValue().endsWith(")Ljava/util/Random;")) return false;
+      if (i.owner().asInternalName().equals(RANDOM) && i.name().equalsString("<init>")) {
+        if (slot >= 0 || j + 1 >= ops.size() || !defaultAllocation(ops, j + 1)
+            || !(ops.get(j + 1) instanceof StoreInstruction s)) return false;
+        slot = s.slot();
+        j++;
+      }
+    }
+    return slot >= 0;
+  }
+
+  private boolean simulationConstructor(CodeBuilder b, String key, InvokeInstruction i) {
     if (i.opcode() != Opcode.INVOKESPECIAL || !i.owner().asInternalName().equals(RANDOM)
         || !i.name().equalsString("<init>") || !i.type().equalsString("()V")) return false;
     b.invokestatic(runtime, "simulating", sig("()Z"));
@@ -657,7 +686,10 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
         && !name.equals(RO_RESOURCES) && !name.startsWith(DEPTHS) && !hasCalls(model))
       return null;
     var target = known ? GENERATORS.get(name) : discover ? generationMethods(model, world) : null;
-    if (!known && target == null && !economy) return null;
+    boolean unclaimed = !known && target == null && !economy;
+    var factories = unclaimed && !name.startsWith("com/fs/starfarer/")
+        ? model.methods().stream().filter(ModCampaignRandomCalls::fleetFactory).toList() : List.of();
+    if (unclaimed && factories.isEmpty()) return null;
     boolean[] changed = {false};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
       if (!(element instanceof CodeModel body)) {
@@ -691,7 +723,8 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       boolean listener = economy
           && (signature.equals("reportEconomyMonthEnd()V") || signature.equals("reportEconomyTick(I)V"));
       boolean managed = listener && body.elementStream().anyMatch(ModCampaignRandomCalls::hasExplicitSeedOrState);
-      if (method.equals("<clinit>") || !selected && (!listener || managed) || routed(body)
+      boolean constructorOnly = listener && !managed || factories.contains(owner);
+      if (method.equals("<clinit>") || !selected && !constructorOnly || routed(body)
           || (name.equals(FOG) || name.equals(YARDS)) && !defaultFieldSource(name, body)) {
         mb.with(element);
         return;
@@ -708,9 +741,9 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
         return;
       }
       if (!selected) {
-        // Outside a known route the listener interface selects only Random().
+        // Outside a known route, select only Random().
         mb.transformCode(body, (b, e) -> {
-          if (e instanceof InvokeInstruction i && economyConstructor(b, key, i)) changed[0] = true;
+          if (e instanceof InvokeInstruction i && simulationConstructor(b, key, i)) changed[0] = true;
           else b.with(e);
         });
         return;
@@ -845,7 +878,7 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
         protected boolean replace(CodeBuilder b, InvokeInstruction call) {
           boolean implicit = defaultRandom;
           defaultRandom = false;
-          if (listener && economyConstructor(b, key, call)) return true;
+          if (listener && simulationConstructor(b, key, call)) return true;
           return kotlin && collection(b, key, call, implicit, name.equals(RAT_EXTENSIONS)) || super.replace(b, call);
         }
 
