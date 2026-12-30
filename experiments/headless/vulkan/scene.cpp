@@ -3,7 +3,7 @@
 // --no-readback is explicit, in which case the same uint32 completion counts go to stdout.
 // Single frame: [TXR1] count instances. Camera on command line.
 // --stream: 0 or TXR1 once, then (x y span count instances)*. All words are little endian.
-// --views [--atlas] [--profile] [--no-readback] x y span: HLV1/2 snapshots or HLV3 with EMP arcs.
+// --views [--atlas] [--profile] [--no-readback] x y span: HLV1/2 snapshots, HLV3 adds arcs and HLV4 debris.
 // --views --follow RUN [--battle N] [--timeout-ms N] reads live snapshots, --atlas on stdin or --materials from RUN.
 // --views --interpolate N: present N equal steps per short pair, including the later snapshot.
 // --atlas prefixes HLV2 with TXR1 then count + sorted (id, x, y, w, h) rectangles.

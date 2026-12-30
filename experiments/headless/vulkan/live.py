@@ -14,7 +14,10 @@ HEADER = struct.Struct("<4sIifQ4I")
 CAPACITY = 65536
 WINDOW = struct.Struct("<IifI3Q")
 ARC = struct.Struct("<ifQ4f2I5fI")
-MAX_BYTES = HEADER.size + CAPACITY * 80 + WINDOW.size + 256 * ARC.size
+EFFECT = struct.Struct("<ifQ48sII")
+PAYLOAD = {4: struct.Struct("<7f20x"), 5: struct.Struct("<4fIi5fi"), 9: struct.Struct("<4f2I5f4x")}
+EXTENDED = {b"HLV3": ARC, b"HLV4": EFFECT}
+MAX_BYTES = HEADER.size + CAPACITY * 80 + WINDOW.size + 256 * EFFECT.size
 
 
 def unpack(data, *, with_window=False):
@@ -22,16 +25,16 @@ def unpack(data, *, with_window=False):
         raise ValueError("Invalid live snapshot length")
     magic, size, tick, elapsed, rng, ships, mounts, shots, beams = HEADER.unpack_from(data)
     extra, window = 0, None
-    if magic == b"HLV3":
+    if magic in EXTENDED:
         if len(data) < HEADER.size + WINDOW.size:
-            raise ValueError("Missing HLV3 window")
+            raise ValueError("Missing live window")
         window = WINDOW.unpack_from(data, HEADER.size)
         bound, first, previous, count, before, through, total = window
         if (bound > 1 or not 0 <= first <= tick < first + 8 or not 0 <= previous <= elapsed
                 or (first <= 1) != (previous == 0) or (tick == 0) != (elapsed == previous)
                 or total > through - before or count != min(total, 256)):
-            raise ValueError("Invalid HLV3 window")
-        extra = WINDOW.size + ARC.size * count
+            raise ValueError("Invalid live window")
+        extra = WINDOW.size + EXTENDED[magic].size * count
         stride = 80 if bound else 60
     else:
         stride = {b"HLV1": 60, b"HLV2": 80}.get(magic)
@@ -52,7 +55,7 @@ def atlas_header(atlas):
 
 def upload(directory, record):
     from capture import CapturedAtlas
-    if record[:4] != b"HLV2" and not (record[:4] == b"HLV3" and WINDOW.unpack_from(record, HEADER.size)[0]):
+    if record[:4] != b"HLV2" and not (record[:4] in EXTENDED and WINDOW.unpack_from(record, HEADER.size)[0]):
         raise ValueError("A live atlas requires --texture in the simulation")
     # Both before and after the output directory is moved, use the same
     # immutable index, even if additional images have been decoded meanwhile.

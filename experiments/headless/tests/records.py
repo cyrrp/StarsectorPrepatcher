@@ -237,7 +237,7 @@ class Records(unittest.TestCase):
             trace += "".join(f"{i}\t{bits(i / 10):x}\t{i}\t0\t0\t0\t0\t0\t0\n" for i in range(4))
             (root / "state.tsv").write_text(trace)
             verify(frame, traceState=True)
-            with self.assertRaisesRegex(ValueError, "Invalid live arc"):
+            with self.assertRaisesRegex(ValueError, "Invalid live effect"):
                 verify(changed(84, "f", .21), traceState=True)
             archive = root / "scene.tsv"
             archive.write_text(HEADER + event(8, BEAM) + end(1)
@@ -256,6 +256,23 @@ class Records(unittest.TestCase):
             for bad in (changed(88, "Q", 0), changed(96, "f", 2)):
                 with self.assertRaisesRegex(ValueError, "Different live view"):
                     verify(bad, scene=True)
+
+    def test_live_debris(self):
+        from view import HEADER as record, WINDOW, check
+        head = record.pack(b"HLV4", 224, 0, 0, 0, 0, 0, 0, 0) + WINDOW.pack(0, 0, 0, 2, 0, 2, 2)
+        hit = struct.pack("<ifQ7f20xII", 0, 0, event_seed(42, 0, 0, 4, 0), 1, 2, 3, 4, 5, 6, 7, 0, 4)
+        burst = struct.pack("<ifQ4fIi5fiII", 0, 0, event_seed(42, 0, 0, 5, 0), 1, 2, 3, 4, 2, 3, 4, 5, 6, 7, 8,
+                            1234, 0, 5)
+        with TemporaryDirectory() as work:
+            archive = Path(work) / "scene.tsv"
+            archive.write_text(HEADER + event(4, "DEBRIS\t1\t2\t3\t4\t5\t6\t7", source=0)
+                               + event(5, "BURST\t1\t2\t3\t4\tLARGE\t3\t4\t5\t6\t7\t8\t1234", source=0) + end(2))
+            self.assertEqual(check(archive, BytesIO(head + hit + burst)), 1)
+            for offset in (53, 124, 148, 184, 212, 216):
+                data = bytearray(head + hit + burst)
+                data[offset] ^= 1
+                with self.assertRaises(ValueError):
+                    check(archive, BytesIO(data))
 
     def test_battle_lifetimes(self):
         opts = dict(steps=123, seed=-1, nextSeeds="82,-1")

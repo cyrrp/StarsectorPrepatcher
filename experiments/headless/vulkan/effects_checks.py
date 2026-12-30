@@ -1,4 +1,4 @@
-"""Offline Vulkan checks for the optional HLV3 EMP event window."""
+"""Offline Vulkan checks for the optional HLV3/4 effect windows."""
 import argparse
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 from follow_checks import commit
-from live import ARC, HEADER, WINDOW, unpack
+from live import ARC, EFFECT, PAYLOAD, HEADER, WINDOW, unpack
 from views_checks import CAMERA, encode, require, run, word
 
 
@@ -18,16 +18,16 @@ def arc(tick, ordinal=0):
                     0xffff0000, 0xffffffff, 7, 1, 0, 0, 1, ordinal)
 
 
-def view(tick, first, before, arcs, *, bound=False):
-    body = b"".join(arcs[-256:])
-    total = len(arcs)
+def view(tick, first, before, events, *, bound=False, version=b"HLV3"):
+    body = b"".join(events[-256:])
+    total = len(events)
     window = WINDOW.pack(bound, first, max(0, first - 1) * .04, min(total, 256), before, before + total, total)
-    record = HEADER.pack(b"HLV3", 80 + len(body), tick, tick * .04, 0, 0, 0, 0, 0) + window + body
+    record = HEADER.pack(version, 80 + len(body), tick, tick * .04, 0, 0, 0, 0, 0) + window + body
     require(unpack(record)[0] == tick, "Wrong Python cursor")
     return record
 
 
-def follow(renderer, records, replay=False):
+def follow(renderer, records, replay=False, missed=None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         args = [renderer, "--views", "--follow", root, "--no-readback", "--timeout-ms", "3000", *map(str, CAMERA)]
@@ -40,7 +40,7 @@ def follow(renderer, records, replay=False):
                 output(4)
                 pipe.send_signal(signal.SIGSTOP)
                 require(os.WIFSTOPPED(os.waitpid(pipe.pid, os.WUNTRACED)[1]), "Client still running")
-                commit(root, "view.hlv", view(1, 1, 1, [arc(1)]))
+                commit(root, "view.hlv", missed or view(1, 1, 1, [arc(1)]))
                 commit(root, "view.hlv", records[1])
                 pipe.send_signal(signal.SIGCONT)
                 output(16 if replay else 8)
@@ -49,11 +49,63 @@ def follow(renderer, records, replay=False):
                 commit(root, "frames.tsv", b"complete\n")
                 data, log = pipe.communicate(timeout=5)
                 expect = b"arcs=4 lostTicks=0 lostSignals=0" if replay else b"arcs=3 lostTicks=1 lostSignals=1"
+                if missed:
+                    expect = b"debris=2 bursts=1 otherSignals=0"
                 require(pipe.returncode == 0 and not data and expect in log,
                         f"Replayed or lost an event: {log}")
             finally:
                 if pipe.poll() is None:
                     pipe.kill()
+
+
+def debris(renderer):
+    def tagged(tick, first, before, events):
+        return view(tick, first, before, events, version=b"HLV4")
+
+    def hit(tick, order=0):
+        return EFFECT.pack(tick, tick * .04, 90 + order, PAYLOAD[4].pack(5, 6, 20, 10, 30, 500, 60), order, 4)
+
+    def burst(tick, order=0):
+        payload = PAYLOAD[5].pack(10, -5, 5, 0, 1, 6, 90, 180, 10, 50, 720, 0xff00ff)
+        return EFFECT.pack(tick, tick * .04, 75 + order, payload, order, 5)
+
+    emp = arc(0)[:60] + struct.pack("<3I", 0, 0, 9)
+    root = tagged(0, 0, 0, [emp])
+    require(run(renderer, root, readback=True)[0] == run(renderer, view(0, 0, 0, [arc(0)]), readback=True)[0],
+            "HLV4 changed arc geometry")
+    tail = [hit(1), burst(1), hit(1, 1)]
+    shared = tagged(3, 0, 0, [emp, *tail])
+    later = tagged(4, 1, 1, tail)
+    follow(renderer, [root, shared, later], replay=True, missed=tagged(1, 1, 1, tail))
+    plain = root + tagged(3, 1, 1, tail) + tagged(4, 4, 4, [])
+    overlap = root + shared + later
+    require(run(renderer, plain, readback=True, steps=3)[0] == run(renderer, overlap, readback=True, steps=3)[0],
+            "Repeated window changed pixels")
+    data, log = run(renderer, overlap + tagged(50, 50, 4, []) + tagged(52, 52, 4, []) + tagged(77, 77, 4, []))
+    require(data == struct.pack("<6I", 4, 16, 16, 12, 6, 0) and "lostTicks=70" in log
+            and "debris=2 bursts=1 otherSignals=0" in log, log)
+    for event in (hit(0), burst(0)):
+        pixels = run(renderer, tagged(0, 0, 0, [event]) + tagged(5, 1, 1, []), readback=True)[0]
+        blank = run(renderer, encode(0), readback=True)[0]
+        require(len({blank, pixels[:len(blank)], pixels[len(blank):]}) == 3, "Missing or frozen debris")
+    # All 255 arcs expire between the two snapshots, before the next hit.
+    arcs = [arc(1, i)[:60] + struct.pack("<3I", 0, i, 9) for i in range(255)]
+    crowded = tagged(5, 0, 0, [burst(0), *arcs]) + tagged(7, 6, 256, [hit(6)])
+    data, log = run(renderer, crowded, steps=2)
+    require(data == struct.pack("<3I", 1026, 9, 9) and "droppedEffects=0" in log,
+            f"Expired arcs displaced a surviving burst: {log}")
+    many = [event(0, i) for i in range(150) for event in (hit, burst)]
+    data, log = run(renderer, tagged(0, 0, 0, many))
+    require(data == struct.pack("<I", 128 * 9) and "droppedEffects=44" in log, log)
+    huge = word(tagged(0, 0, 0, [burst(0)]), 116, 0x7fffffff)
+    data, log = run(renderer, huge)
+    require(data == struct.pack("<I", 4096) and "clipped=1" in log, log)
+    for offset, value in ((112, 3), (116, 0), (128, 0x7fc00000), (140, 0x1000000), (148, 8)):
+        bad = word(huge, offset, value)
+        require(not run(renderer, bad, fail=True)[0], "Malformed HLV4 produced a frame")
+    for bad in (word(later, 88, 123), word(later, 144 + 2 * EFFECT.size, 0), view(4, 4, 4, [])):
+        require(run(renderer, shared + bad, fail=True)[0] == struct.pack("<I", 16), "Changed HLV4 replay")
+    print("PASS HLV4 debris, bursts, overlap, expiry, loss, pixels, limits and malformed data")
 
 
 def check(renderer):
@@ -115,4 +167,6 @@ def check(renderer):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("renderer", type=Path)
-    check(cli.parse_args().renderer)
+    renderer = cli.parse_args().renderer
+    check(renderer)
+    debris(renderer)

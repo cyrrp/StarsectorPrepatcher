@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.client;
 
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
+import com.starsector.prepatcher.headless.CombatEvent.Debris;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.*;
 import java.io.IOException;
@@ -44,11 +45,11 @@ public final class ViewCheck {
     var live = new ViewPublisher(path, false);
     live.publish(batch, 1, 4);
     var b = read(Files.readAllBytes(path));
-    require(b.getInt(0) == 0x33564c48 && b.getInt(4) == 80 + 3 * 64 && b.getInt(8) == 2);
+    require(b.getInt(0) == 0x34564c48 && b.getInt(4) == 80 + 3 * 72 && b.getInt(8) == 2);
     require(b.getInt(40) == 0 && b.getInt(44) == 1 && b.getFloat(48) == 0 && b.getInt(52) == 3);
     require(b.getLong(56) == 1 && b.getLong(64) == 4 && b.getLong(72) == 3);
-    require(b.getInt(80) == 1 && b.getLong(88) == 101 && b.getInt(140) == 0);
-    require(b.getInt(144) == 1 && b.getLong(152) == 102 && b.getInt(204) == 1 && b.getInt(208) == 2);
+    require(b.getInt(80) == 1 && b.getLong(88) == 101 && b.getInt(144) == 0 && b.getInt(148) == 9);
+    require(b.getInt(152) == 1 && b.getLong(160) == 102 && b.getInt(216) == 1 && b.getInt(224) == 2);
     for (int tick = 3; tick <= 9; tick++) {
       var view = new CombatView(tick, tick * .01f, List.of(), List.of(), List.of());
       feed.publish(new CombatFrame(view, tick, List.of()));
@@ -76,13 +77,26 @@ public final class ViewCheck {
       b = read(Files.readAllBytes(path));
       require(b.getInt(44) == (tick == 15 ? 14 : tick) && b.getLong(72) == events.size() + (tick == 15 ? 1 : 0));
     }
+    var hit = new CombatFrame.Signal(0, -9, new Debris.Hit(1, 2, 3, 4, 5, 6, 7));
+    var burst = new CombatFrame.Signal(0, 7, new Debris.Burst(1, 2, 3, 4, "MEDIUM", 5, 6, 7, 8, 9, 10, null));
+    var mixed = List.of(first, hit, burst, second);
+    for (int tick = 18; tick <= 19; tick++) {
+      var view = new CombatView(tick, tick - 17, List.of(), List.of(), List.of());
+      feed.publish(new CombatFrame(view, tick, tick == 18 ? mixed : List.of()));
+      live.publish(feed.poll(), tick == 18 ? 308 : 312, 312);
+      b = read(Files.readAllBytes(path));
+      require(b.getInt(44) == 18 && b.getInt(52) == 4 && b.getInt(148) == 9);
+      require(b.getLong(160) == -9 && b.getFloat(192) == 7 && b.getInt(220) == 4);
+      require(b.getInt(256) == 1 && b.getInt(260) == 5 && b.getInt(284) == -1 && b.getInt(292) == 5);
+      require(b.getInt(360) == 1 && b.getInt(364) == 9);
+    }
     try (var sampler = FrameSampler.live(path.getParent(), 10, false, true, null)) {
       sampler.publish(new CombatFrame(new CombatView(0, 0, List.of(), List.of(), List.of()), 1, many));
       sampler.complete(0);
     }
     var full = read(Files.readAllBytes(path));
-    require(full.getInt(52) == 256 && full.getLong(72) == 300 && full.getInt(140) == 44);
-    require(full.remaining() == 80 + 64 * 256 && full.getInt(full.limit() - 4) == 299);
+    require(full.getInt(52) == 256 && full.getLong(72) == 300 && full.getInt(144) == 44);
+    require(full.remaining() == 80 + 72 * 256 && full.getInt(full.limit() - 8) == 299);
   }
 
   public static void main(String[] args) throws Exception {

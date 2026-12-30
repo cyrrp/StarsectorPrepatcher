@@ -8,7 +8,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vulkan"))
-from live import HEADER, WINDOW, ARC, MAX_BYTES, atlas_header, unpack
+from live import HEADER, WINDOW, ARC, EFFECT, PAYLOAD, EXTENDED, MAX_BYTES, atlas_header, unpack
 from capture import CapturedAtlas
 
 
@@ -27,21 +27,60 @@ def committed(stream, clocks=None):
             raise ValueError("Changed live format or unordered ticks")
         if window:
             _, first, previous, count, _, _, total = window
-            clock, at, ordinal = previous, first - 1, -1
-            arcs = memoryview(data)[len(data) - count * ARC.size:]
-            for i, (step, now, _, *fields, order) in enumerate(ARC.iter_unpack(arcs)):
+            clock, at, missing = previous, first - 1, total - count
+            orders = {}
+            record = EXTENDED[data[:4]]
+            body = memoryview(data)[len(data) - count * record.size:]
+            for i, frame in enumerate(record.iter_unpack(body)):
+                if record is ARC:
+                    step, now, _, *fields, order = frame
+                    kind = 9
+                else:
+                    step, now, _, payload, order, kind = frame
+                    if kind not in PAYLOAD:
+                        raise ValueError("Invalid live effect kind")
+                    fields = PAYLOAD[kind].unpack(payload)
+                    if (payload != PAYLOAD[kind].pack(*fields) or
+                            kind == 5 and (fields[4] > 2 or fields[5] <= 0 or not -1 <= fields[-1] <= 0xffffff)):
+                        raise ValueError("Invalid live effect payload")
+                if step != at:
+                    orders.clear()
+                    if i:
+                        missing = 0
                 expected = clocks.get(step) if clocks else None
                 if (not first <= step <= tick or step < at or not clock <= now <= elapsed
                         or (step == tick) != (now == elapsed) or (step == 0) != (now == 0)
-                        or (step == at and (now != clock or order != ordinal + 1))
-                        or (step != at and step and now == clock)
-                        or (step != at and order > (0 if i else total - count))
+                        or (step == at and now != clock) or (step != at and step and now == clock)
+                        or (order != orders[kind] if kind in orders else order > missing)
                         or (expected is not None and struct.pack("<f", now) != struct.pack("<I", expected))
                         or not all(map(math.isfinite, fields))):
-                    raise ValueError("Invalid live arc")
-                clock, at, ordinal = now, step, order
+                    raise ValueError("Invalid live effect")
+                if kind not in orders:
+                    missing -= order
+                orders[kind] = order + 1
+                clock, at = now, step
         last, version = tick, layout
         yield tick, data, window
+
+
+def archived_effect(version, tick, elapsed, row):
+    prefix = tick, elapsed, int(row[4]) & 0xffffffffffffffff
+    ordinal = int(row[3])
+    if row[5] == "ARC":
+        kind = 9
+        fields = (*map(float, row[6:10]), int(row[10]) & 0xffffffff, int(row[11]) & 0xffffffff, *map(float, row[12:]))
+        if version == b"HLV3":
+            return ARC.pack(*prefix, *fields, ordinal)
+    elif version == b"HLV4" and row[5] == "DEBRIS":
+        kind, fields = 4, map(float, row[6:])
+    elif version == b"HLV4" and row[5] == "BURST":
+        kind = 5
+        size = ("SMALL", "MEDIUM", "LARGE").index(row[10])
+        fields = (*map(float, row[6:10]), size, int(row[11]), *map(float, row[12:17]),
+                  -1 if row[17] == "null" else int(row[17]))
+    else:
+        return None
+    return EFFECT.pack(*prefix, PAYLOAD[kind].pack(*fields), ordinal, kind)
 
 
 def check(archive, stream, textures=None):
@@ -60,8 +99,8 @@ def check(archive, stream, textures=None):
     sent = signals = 0
     elapsed = 0.
     history = deque(maxlen=8)
-    arc_count = 0
-    arcs = deque(maxlen=256)
+    effect_count = 0
+    effects = deque(maxlen=256)
     with archive.open(encoding="utf-8") as file:
         rows = csv.reader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
         for row in rows:
@@ -69,16 +108,14 @@ def check(archive, stream, textures=None):
             if tag == "TICK":
                 tick = int(row[1])
                 if window:
-                    history.append((tick, elapsed, signals, arc_count))
+                    history.append((tick, elapsed, signals, effect_count))
                 elapsed, rng = float(row[2]), int(row[3], 16)
                 ships, mounts, shots, beams = bytearray(), bytearray(), bytearray(), bytearray()
             elif tag == "EVENT" and window:
                 signals += 1
-                if row[5] == "ARC":
-                    arc_count += 1
-                    arcs.append(ARC.pack(tick, elapsed, int(row[4]) & 0xffffffffffffffff, *map(float, row[6:10]),
-                                         int(row[10]) & 0xffffffff, int(row[11]) & 0xffffffff,
-                                         *map(float, row[12:]), int(row[3])))
+                if effect := archived_effect(version, tick, elapsed, row):
+                    effect_count += 1
+                    effects.append(effect)
             elif tag in ("ASSET", "SURFACE"):
                 assets[row[1]] = tuple(map(float, row[3:7]))
                 if tag == "SURFACE":
@@ -111,10 +148,10 @@ def check(archive, stream, textures=None):
                     if n > len(history) or history[-n][0] != window[1]:
                         raise ValueError(f"Missing start of live window at tick {window[1]}")
                     _, previous, before, prior = history[-n]
-                    total = arc_count - prior
+                    total = effect_count - prior
                     extra = WINDOW.pack(bound, window[1], previous, min(total, 256), before, signals, total)
                     if total:
-                        payload = b"".join(list(arcs)[-total:])
+                        payload = b"".join(list(effects)[-total:])
                 if data != header + extra + ships + mounts + shots + beams + payload:
                     raise ValueError(f"Different live view at tick {tick}")
                 sent += 1

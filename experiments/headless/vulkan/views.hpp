@@ -14,6 +14,7 @@
 #include <ostream>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 constexpr unsigned capacity = 65536;
@@ -94,6 +95,9 @@ private:
     }
 
     struct RGB { float r, g, b; };
+    static RGB rgb(uint32_t color) {
+        return {((color >> 16) & 255) / 255.f, ((color >> 8) & 255) / 255.f, (color & 255) / 255.f};
+    }
     static RGB team(int32_t owner) { return owner == 0 ? RGB{.21f,.86f,.98f} : RGB{1,.33f,.24f}; }
     static constexpr double radians = std::numbers::pi / 180;
 
@@ -134,92 +138,170 @@ private:
         uint32_t count;
         uint64_t before, through, total;
     };
+    enum : uint32_t { hit = 4, burst = 5, arc = 9 }; // CombatEvent.code()
     struct Arc {
-        int32_t tick;
-        float time;
-        uint64_t seed;
         float x, y, tx, ty;
         uint32_t fringe, core;
         float width, length, reduction, zigzag, flicker;
-        uint32_t ordinal;
+        uint32_t unused;
     };
-    static_assert(sizeof(Window) == 40 && sizeof(Arc) == 64);
-    static constexpr size_t maxArcs = 256;
-    static constexpr double lifetime = .18;
-    bool effects{}, clipped{};
-    uint64_t signals{}, received{}, lostTicks{}, lostSignals{}, dropped{}, nonArcSignals{};
-    std::vector<Arc> active;
+    struct Hit {
+        float x, y, vx, vy, angle, hp, damage;
+        std::array<uint32_t,5> unused;
+    };
+    struct Burst {
+        float x, y, vx, vy;
+        uint32_t size;
+        int32_t count;
+        float angle, cone, speed, spread, spin;
+        int32_t rgb;
+    };
+    struct Effect {
+        int32_t tick;
+        float time;
+        uint64_t seed;
+        std::array<uint32_t,12> data;
+        uint32_t ordinal, kind;
+
+        double lifetime() const {
+            return kind == arc ? .18 : kind == burst ? 2 + std::bit_cast<Burst>(data).size : 2;
+        }
+        void check() const {
+            validate({time});
+            if (kind == arc) {
+                auto a = std::bit_cast<Arc>(data);
+                validate({a.x,a.y,a.tx,a.ty,a.width,a.length,a.reduction,a.zigzag,a.flicker});
+                if (a.unused) throw std::runtime_error("Invalid arc padding");
+            } else if (kind == hit) {
+                auto h = std::bit_cast<Hit>(data);
+                validate({h.x,h.y,h.vx,h.vy,h.angle,h.hp,h.damage});
+                if (h.unused != decltype(h.unused){}) throw std::runtime_error("Invalid debris padding");
+            } else if (kind == burst) {
+                auto b = std::bit_cast<Burst>(data);
+                validate({b.x,b.y,b.vx,b.vy,b.angle,b.cone,b.speed,b.spread,b.spin});
+                if (b.size > 2 || b.count <= 0 || b.rgb < -1 || b.rgb > 0xffffff)
+                    throw std::runtime_error("Invalid burst");
+            } else throw std::runtime_error("Unknown live effect");
+        }
+    };
+    static_assert(sizeof(Window) == 40 && sizeof(Effect) == 72);
+    static constexpr size_t maxEffects = 256;
+    bool effects{}, mixed{}, clipped{};
+    uint64_t signals{}, received[10]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
+    std::vector<Effect> active;
 
     template<typename Source>
-    void advance(Source& source, Window w) {
+    void advance(Source& source, Window w, size_t stride) {
         if (w.first < 0 || w.first > header.tick || header.tick - w.first >= 8 ||
             !std::isfinite(w.previous) || w.previous < 0 || w.previous > header.elapsed ||
             (w.first <= 1) != (w.previous == 0) || (header.tick == 0) != (header.elapsed == w.previous) ||
             (lastTick >= 0 && header.elapsed <= lastElapsed) || w.through < signals ||
             w.before > w.through || w.total > w.through - w.before ||
-            w.count != std::min<uint64_t>(w.total, maxArcs))
-            throw std::runtime_error("Invalid HLV3 window");
+            w.count != std::min<uint64_t>(w.total, maxEffects))
+            throw std::runtime_error("Invalid live window");
         auto gap = int64_t(w.first) - lastTick - 1;
         if (gap > 0) {
             if (w.before < signals || (lastTick >= 0 && w.previous <= lastElapsed))
-                throw std::runtime_error("Invalid HLV3 gap");
-            active.clear();
+                throw std::runtime_error("Invalid live gap");
+            if (!mixed) active.clear(); // HLV4 keeps known effects until their own expiry.
             lostTicks += gap;
             lostSignals += w.before - signals;
         } else if (gap == 0 ? (w.before != signals || w.previous != lastElapsed)
                             : (w.before > signals || (lastTick > 0 && w.previous >= lastElapsed) || w.total != w.count))
-            throw std::runtime_error("Inconsistent HLV3 cursor");
+            throw std::runtime_error("Inconsistent live cursor");
 
-        std::erase_if(active, [&](auto& a) { return double(header.elapsed) - a.time >= lifetime; });
+        std::erase_if(active, [&](auto& a) { return double(header.elapsed) - a.time >= a.lifetime(); });
         // The producer repeats whole batches. Verify the still-visible overlap
         // and only apply events strictly newer than the last accepted snapshot.
         size_t retained = active.size(), cursor = gap < 0 ? 0 : retained, repeated = 0;
         while (cursor < retained && active[cursor].tick < w.first) ++cursor;
-        Arc prev{}, arcs[maxArcs];
-        if (w.count && !source.read(reinterpret_cast<char*>(arcs), sizeof(Arc) * w.count))
-            throw std::runtime_error("Truncated HLV3 arc");
+        char bytes[maxEffects * sizeof(Effect)];
+        if (w.count && !source.read(bytes, stride * w.count))
+            throw std::runtime_error("Truncated live effects");
+        int32_t tick = -1;
+        float previous = w.previous;
+        std::array<uint64_t,10> next{};
+        auto omitted = w.total - w.count;
         for (size_t i = 0; i < w.count; i++) {
-            const Arc& a = arcs[i];
-            validate({a.time,a.x,a.y,a.tx,a.ty,a.width,a.length,a.reduction,a.zigzag,a.flicker});
-            const bool sameTick = i && prev.tick == a.tick;
-            const float previous = i ? prev.time : w.previous;
+            Effect a;
+            std::memcpy(&a, bytes + i * stride, stride);
+            if (!mixed) { // An HLV3 arc ends with the ordinal in place of its padding.
+                a.kind = arc;
+                a.ordinal = std::exchange(a.data.back(), 0);
+            }
+            a.check();
             if (a.tick < w.first || a.tick > header.tick || a.time < previous || a.time > header.elapsed ||
                 (a.tick == header.tick) != (a.time == header.elapsed) || (a.tick == 0) != (a.time == 0) ||
-                (i && a.tick < prev.tick) ||
-                (sameTick ? a.time != previous || a.ordinal != uint64_t(prev.ordinal) + 1
-                          : (a.tick && a.time == previous) || a.ordinal > (i ? 0 : w.total - w.count)))
-                throw std::runtime_error("Invalid HLV3 arc order");
-            prev = a;
-            bool live = double(header.elapsed) - a.time < lifetime;
+                a.tick < tick || (a.tick == tick ? a.time != previous : a.tick && a.time == previous))
+                throw std::runtime_error("Invalid live effect order");
+            if (tick != a.tick) {
+                next.fill(0);
+                if (i) omitted = 0;
+            }
+            // Only the first retained tick can start mid-sequence. Its kinds
+            // share the budget of missing records, but have separate ordinals.
+            auto& order = next[a.kind];
+            if (!order && a.ordinal <= omitted) {
+                omitted -= a.ordinal;
+                order = a.ordinal;
+            }
+            if (a.ordinal != order++) throw std::runtime_error("Invalid live effect ordinal");
+            tick = a.tick;
+            previous = a.time;
+            bool live = double(header.elapsed) - a.time < a.lifetime();
             if (a.tick <= lastTick) {
                 ++repeated;
                 if (a.time > lastElapsed || (a.tick == lastTick) != (a.time == lastElapsed) ||
                     (live && (cursor == retained || std::memcmp(&active[cursor++], &a, sizeof(a)))))
-                    throw std::runtime_error("Changed HLV3 replay");
+                    throw std::runtime_error("Changed live replay");
             } else {
-                if (lastTick >= 0 && a.time <= lastElapsed) throw std::runtime_error("Late HLV3 event");
+                if (lastTick >= 0 && a.time <= lastElapsed) throw std::runtime_error("Late live event");
+                ++received[a.kind];
                 if (live) active.push_back(a);
             }
         }
         auto fresh = w.through - std::max(w.before, signals);
         if (cursor != retained || (gap < 0 && (!repeated || repeated > signals - w.before)) ||
             w.total - repeated > fresh)
-            throw std::runtime_error("Invalid HLV3 replay counts");
-        nonArcSignals += fresh - (w.total - repeated);
+            throw std::runtime_error("Invalid live replay counts");
+        other += fresh - (w.total - repeated);
         signals = w.through;
-        received += w.count - repeated;
         dropped += w.total - w.count;
-        if (active.size() > maxArcs) {
-            dropped += active.size() - maxArcs;
-            active.erase(active.begin(), active.end() - maxArcs);
+        if (active.size() > maxEffects) {
+            dropped += active.size() - maxEffects;
+            active.erase(active.begin(), active.end() - maxEffects);
         }
     }
 
     // Same bounds, fade and two layers as frame.py. Jitter is native to this
     // renderer. Rebuilding the same tick never consumes the event again.
-    void draw(const Arc& a, double time) {
-        double age = time - a.time;
+    void draw(const Effect& e, double time) {
+        double age = time - e.time, lifetime = e.lifetime();
         if (age >= lifetime) return;
+        auto seed = uint32_t(e.seed ^ (e.seed >> 32));
+        if (e.kind != arc) {
+            std::minstd_rand rng(seed);
+            auto random = [&] { return double(rng()) / rng.max(); };
+            Burst b;
+            if (e.kind == hit) {
+                auto h = std::bit_cast<Hit>(e.data);
+                double count = std::trunc((double(h.hp) + std::min(h.damage, 1000.f))/20) - std::trunc(h.hp/20.);
+                b = {h.x,h.y,h.vx,h.vy,0,int(std::clamp(count,0.,50.)),h.angle,float(30+30*random()),5,50,720,-1};
+            } else b = std::bit_cast<Burst>(e.data);
+            RGB tint = b.rgb == -1 ? RGB{1,.58f,.2f} : rgb(b.rgb);
+            int n = std::min({b.count,4096,int(capacity - batch.size() - sampled.size())});
+            if (n < b.count) clipped = true;
+            for (int i = 0; i < n; ++i) {
+                double speed = b.speed + b.spread * random();
+                double angle = (b.angle + (random() - .5) * b.cone) * radians;
+                float side = (4 + 2 * b.size) * (1 + random());
+                double spin = (b.angle + age * (2 * random() - 1) * b.spin) * radians;
+                sprite(b.x + age * (b.vx + speed * std::cos(angle)), b.y + age * (b.vy + speed * std::sin(angle)),
+                       side, side, spin, tint, 1 - age/lifetime, 4);
+            }
+            return;
+        }
+        auto a = std::bit_cast<Arc>(e.data);
         double dx = double(a.tx) - a.x, dy = double(a.ty) - a.y, dist = std::hypot(dx, dy);
         if (!dist || a.width <= 0) return;
         dx /= dist;
@@ -231,7 +313,7 @@ private:
         double spread = std::min(100., dist * .12) * std::clamp(a.zigzag, 0.f, 3.f) *
                         std::max(0.f, 1 - std::abs(a.reduction));
         uint32_t phase = uint32_t(age * 24 * std::clamp(a.flicker, 0.f, 8.f));
-        std::minstd_rand rng(uint32_t(a.seed ^ (a.seed >> 32)) + phase);
+        std::minstd_rand rng(seed + phase);
         struct Point { double x, y; };
         Point p[33]{{a.x, a.y}};
         for (int i = 1; i <= n; i++) {
@@ -242,7 +324,7 @@ private:
         for (int layer = 0; layer < 2; layer++) {
             uint32_t color = layer ? a.core : a.fringe;
             if (!(color >> 24)) continue;
-            RGB tint{((color >> 16) & 255) / 255.f, ((color >> 8) & 255) / 255.f, (color & 255) / 255.f};
+            RGB tint = rgb(color);
             for (int i = 1; i <= n; i++) {
                 auto from = p[i-1], to = p[i];
                 sprite((from.x + to.x)/2, (from.y + to.y)/2, std::hypot(to.x-from.x, to.y-from.y),
@@ -254,9 +336,12 @@ private:
 
 public:
     void report(std::ostream& out) const {
-        if (effects) out << "arcs=" << received << " lostTicks=" << lostTicks << " lostSignals=" << lostSignals
-                         << " droppedArcs=" << dropped << " clipped=" << clipped
-                         << " nonArcSignals=" << nonArcSignals << '\n';
+        if (!effects) return;
+        out << "arcs=" << received[arc] << " lostTicks=" << lostTicks << " lostSignals=" << lostSignals
+            << (mixed ? " droppedEffects=" : " droppedArcs=") << dropped << " clipped=" << clipped;
+        if (mixed) out << " debris=" << received[hit] << " bursts=" << received[burst] << " otherSignals=";
+        else out << " nonArcSignals=";
+        out << other << '\n';
     }
 
     void materials(std::istream& source, uint32_t width, uint32_t height) {
@@ -351,20 +436,22 @@ public:
         if (!source.read(reinterpret_cast<char*>(&header), sizeof(header)))
             throw std::runtime_error("Truncated HLV1 header");
         // The layout is fixed and only valid on the little-endian 64-bit target.
-        const bool extended = !std::memcmp(header.magic, "HLV3", 4);
+        const bool tagged = !std::memcmp(header.magic, "HLV4", 4);
+        const bool extended = tagged || !std::memcmp(header.magic, "HLV3", 4);
         Window w{};
-        if (extended && (!source.read(reinterpret_cast<char*>(&w), sizeof(w)) || w.bound > 1 || w.count > maxArcs))
-            throw std::runtime_error("Invalid HLV3 header");
+        if (extended && (!source.read(reinterpret_cast<char*>(&w), sizeof(w)) || w.bound > 1 || w.count > maxEffects))
+            throw std::runtime_error("Invalid live header");
         const bool bound = extended ? w.bound : !std::memcmp(header.magic, "HLV2", 4);
         const size_t stride = sizeof(Ship) + (bound ? sizeof(Binding) : 0);
         if ((!bound && ((!extended && std::memcmp(header.magic, "HLV1", 4)) || atlasW)) ||
-            (shipStride && (shipStride != stride || effects != extended)))
+            (shipStride && (shipStride != stride || effects != extended || mixed != tagged)))
             throw std::runtime_error("Unexpected live format");
         shipStride = stride;
         const uint64_t bytes = sizeof(Header) + uint64_t(header.ships) * stride
                 + uint64_t(header.mounts) * sizeof(Mount) + uint64_t(header.shots) * sizeof(Shot)
                 + uint64_t(header.beams) * sizeof(Beam);
-        size_t extra = extended ? sizeof(w) + sizeof(Arc) * w.count : 0;
+        size_t effectStride = tagged ? sizeof(Effect) : 64;
+        size_t extra = extended ? sizeof(w) + effectStride * w.count : 0;
         if (bytes + extra != header.size || bytes > sizeof(Header) + capacity * stride)
             throw std::runtime_error("Invalid live layout");
         if (header.tick <= lastTick || !std::isfinite(header.elapsed) || header.elapsed < lastElapsed)
@@ -373,7 +460,8 @@ public:
         if (!body.empty() && !source.read(body.data(), body.size()))
             throw std::runtime_error("Truncated HLV1 body");
         effects = extended;
-        if (extended) advance(source, w);
+        mixed = tagged;
+        if (extended) advance(source, w, effectStride);
         lastTick = header.tick;
         lastElapsed = header.elapsed;
     }
@@ -512,18 +600,27 @@ public:
                    std::atan2(dy,dx), {.68f,.93f,1}, b.brightness);
         }
         double time = target ? std::lerp(double(header.elapsed), double(target->header.elapsed), t) : header.elapsed;
-        // The target also retains surviving arcs from this snapshot. Only add
-        // later ticks already reached, keeping the newest maxArcs in time order.
-        std::span<const Arc> incoming;
+        // The target also retains surviving events from this snapshot. Only add
+        // later ticks already reached, keeping the newest maxEffects in time order.
+        std::span<const Effect> incoming;
         if (target) {
-            const auto& arcs = target->active;
-            auto first = std::partition_point(arcs.begin(), arcs.end(), [&](auto& a) { return a.tick <= header.tick; });
-            auto end = std::partition_point(first, arcs.end(), [&](auto& a) { return a.time <= time; });
+            const auto& events = target->active;
+            auto first = std::partition_point(events.begin(), events.end(), [&](auto& a) { return a.tick <= header.tick; });
+            auto end = std::partition_point(first, events.end(), [&](auto& a) { return a.time <= time; });
             incoming = {first, end};
         }
-        auto keep = std::min(active.size(), maxArcs - incoming.size());
-        for (const auto& arc : std::span(active).last(keep)) draw(arc, time);
-        for (const auto& arc : incoming) draw(arc, time);
+        auto first = active.begin();
+        if (active.size() + incoming.size() > maxEffects) {
+            // Short arcs can expire before an earlier burst. Count only survivors at this pose.
+            auto room = maxEffects - incoming.size();
+            first = active.end();
+            while (first != active.begin() && room) {
+                const auto& e = *--first;
+                if (time - e.time < e.lifetime()) --room;
+            }
+        }
+        for (; first != active.end(); ++first) draw(*first, time);
+        for (const auto& event : incoming) draw(event, time);
         if (!atlasW) return std::as_bytes(std::span(batch));
         return std::as_bytes(std::span(sampled));
     }

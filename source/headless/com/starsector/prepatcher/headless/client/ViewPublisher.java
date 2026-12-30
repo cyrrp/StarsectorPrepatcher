@@ -1,7 +1,9 @@
 package com.starsector.prepatcher.headless.client;
 
 import com.starsector.prepatcher.headless.CombatFrame;
+import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
+import com.starsector.prepatcher.headless.CombatEvent.Debris;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -19,20 +21,55 @@ import java.util.ArrayDeque;
  */
 final class ViewPublisher {
   private static final int CAPACITY = 65536;
-  private static final int HEADER = 40, WINDOW = 40, ARC = 64, MAX_ARCS = 256;
+  private static final int HEADER = 40, WINDOW = 40, EFFECT = 72, MAX_EFFECTS = 256;
   private final Path dest, next;
   private final boolean bindings;
   private ByteBuffer buffer;
 
-  // Only keep the encoded arcs, never the scene. Drop whole old batches at the
+  // Only keep the encoded effects, never the scene. Drop whole old batches at the
   // window limit so any truncation belongs exclusively to the newest batch.
-  private record Replay(int first, float previous, long before, float lastArc, byte[] data) {}
+  private record Replay(int first, float previous, long before, double expires, byte[] data) {}
   private final ArrayDeque<Replay> history = new ArrayDeque<>();
 
   ViewPublisher(Path out, boolean bindings) {
     dest = out;
     this.bindings = bindings;
     next = out.resolveSibling(out.getFileName() + ".part");
+  }
+
+  private static boolean visible(CombatEvent event) {
+    return event instanceof Arc || event instanceof Debris;
+  }
+
+  // HLV4 stores twelve little-endian words in record field order. Return the
+  // display lifetime so one short arc cannot evict a longer-lived burst.
+  private static double payload(ByteBuffer b, CombatEvent event) throws IOException {
+    return switch (event) {
+      case Arc a -> {
+        b.putFloat(a.x()).putFloat(a.y()).putFloat(a.toX()).putFloat(a.toY()).putInt(a.fringe()).putInt(a.core())
+            .putFloat(a.width()).putFloat(a.segmentLength()).putFloat(a.reduction()).putFloat(a.zigzag())
+            .putFloat(a.flicker()).putInt(0);
+        yield .18;
+      }
+      case Debris.Hit h -> {
+        b.putFloat(h.x()).putFloat(h.y()).putFloat(h.vx()).putFloat(h.vy()).putFloat(h.angle())
+            .putFloat(h.hpAfter()).putFloat(h.hullDamage()).putLong(0).putLong(0).putInt(0);
+        yield 2;
+      }
+      case Debris.Burst d -> {
+        int size = switch (d.size()) {
+          case "SMALL" -> 0;
+          case "MEDIUM" -> 1;
+          case "LARGE" -> 2;
+          default -> throw new IOException("Unknown debris size " + d.size());
+        };
+        b.putFloat(d.x()).putFloat(d.y()).putFloat(d.vx()).putFloat(d.vy()).putInt(size).putInt(d.count())
+            .putFloat(d.angle()).putFloat(d.spread()).putFloat(d.minSpeed()).putFloat(d.speedRange())
+            .putFloat(d.maxSpin()).putInt(d.rgb() == null ? -1 : d.rgb());
+        yield 2 + size;
+      }
+      default -> throw new AssertionError(event);
+    };
   }
 
   private ByteBuffer encode(CombatFrame frame, LatestFrames.Batch batch, long before, long through) throws IOException {
@@ -53,26 +90,26 @@ final class ViewPublisher {
       throw new IOException("Oversized live snapshot at " + view.tick());
     long total = 0;
     if (batch != null) {
-      for (var item : batch.frames()) for (var signal : item.events()) if (signal.payload() instanceof Arc) total++;
+      for (var item : batch.frames()) for (var signal : item.events()) if (visible(signal.payload())) total++;
       if (batch.lostTicks() != 0) history.clear();
-      for (var old : history) total += old.data.length / ARC;
-      while (!history.isEmpty() && (total > MAX_ARCS || view.tick() - history.getFirst().first >= 8
-          || (double) view.elapsed() - history.getFirst().lastArc >= .18))
-        total -= history.removeFirst().data.length / ARC;
-      bytes += WINDOW + ARC * Math.min(total, MAX_ARCS);
+      for (var old : history) total += old.data.length / EFFECT;
+      while (!history.isEmpty() && (total > MAX_EFFECTS || view.tick() - history.getFirst().first >= 8
+          || view.elapsed() >= history.getFirst().expires))
+        total -= history.removeFirst().data.length / EFFECT;
+      bytes += WINDOW + EFFECT * Math.min(total, MAX_EFFECTS);
     }
-    long maximum = HEADER + stride * CAPACITY + (batch == null ? 0 : WINDOW + ARC * MAX_ARCS);
+    long maximum = HEADER + stride * CAPACITY + (batch == null ? 0 : WINDOW + EFFECT * MAX_EFFECTS);
     if (buffer == null || buffer.capacity() < bytes)
       buffer = ByteBuffer.allocate((int) Math.min(maximum, Math.max(4096, bytes * 2))).order(ByteOrder.LITTLE_ENDIAN);
     var b = buffer.clear();
-    b.putInt(batch != null ? 0x33564c48 : bindings ? 0x32564c48 : 0x31564c48).putInt((int) bytes).putInt(view.tick())
+    b.putInt(batch != null ? 0x34564c48 : bindings ? 0x32564c48 : 0x31564c48).putInt((int) bytes).putInt(view.tick())
         .putFloat(view.elapsed()).putLong(frame.fingerprint()).putInt(ships).putInt((int) mounts).putInt(shots)
         .putInt(beams);
     // Cumulative counts let a late reader detect losses at either side of the atomic file.
     if (batch != null) {
       var old = history.peek();
       b.putInt(bindings ? 1 : 0).putInt(old == null ? batch.frames().getFirst().view().tick() : old.first)
-          .putFloat(old == null ? batch.previousElapsed() : old.previous).putInt((int) Math.min(total, MAX_ARCS))
+          .putFloat(old == null ? batch.previousElapsed() : old.previous).putInt((int) Math.min(total, MAX_EFFECTS))
           .putLong(old == null ? before : old.before).putLong(through).putLong(total);
     }
     for (var ship : view.ships()) {
@@ -107,20 +144,20 @@ final class ViewPublisher {
     if (total > 0) {
       for (var old : history) b.put(old.data);
       int start = b.position();
-      float lastArc = 0;
-      long omit = total - MAX_ARCS;
+      double expires = 0;
+      long omit = total - MAX_EFFECTS;
       for (var item : batch.frames()) for (var signal : item.events()) {
-        if (!(signal.payload() instanceof Arc a) || omit-- > 0) continue;
-        lastArc = item.view().elapsed();
-        b.putInt(item.view().tick()).putFloat(lastArc).putLong(signal.seed()).putFloat(a.x())
-            .putFloat(a.y()).putFloat(a.toX()).putFloat(a.toY()).putInt(a.fringe()).putInt(a.core()).putFloat(a.width())
-            .putFloat(a.segmentLength()).putFloat(a.reduction()).putFloat(a.zigzag()).putFloat(a.flicker())
-            .putInt(signal.ordinal());
+        var event = signal.payload();
+        if (!visible(event) || omit-- > 0) continue;
+        var at = item.view();
+        b.putInt(at.tick()).putFloat(at.elapsed()).putLong(signal.seed());
+        expires = Math.max(expires, at.elapsed() + payload(b, event));
+        b.putInt(signal.ordinal()).putInt(event.code());
       }
-      if (b.position() > start && total <= MAX_ARCS) {
+      if (b.position() > start && total <= MAX_EFFECTS) {
         byte[] data = new byte[b.position() - start];
         b.get(start, data);
-        history.add(new Replay(batch.frames().getFirst().view().tick(), batch.previousElapsed(), before, lastArc, data));
+        history.add(new Replay(batch.frames().getFirst().view().tick(), batch.previousElapsed(), before, expires, data));
       }
     }
     if (b.position() != bytes) throw new IOException("Wrong live snapshot length");

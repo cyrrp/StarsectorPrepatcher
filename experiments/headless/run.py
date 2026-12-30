@@ -82,7 +82,7 @@ def arguments(argv=None):
                         help="poll an independent combat reader every MS milliseconds (1..1000), with or without --scene")
     parser.add_argument("--live-view", action="store_true",
                         help="atomically publish the latest combat view, implies --sample-frames 8 unless specified")
-    parser.add_argument("--live-effects", action="store_true", help="include EMP arc events in --live-view snapshots (HLV3)")
+    parser.add_argument("--live-effects", action="store_true", help="include EMP arcs and debris in --live-view snapshots (HLV4)")
     parser.add_argument("--texture", action="append", default=[], metavar="RESOURCE",
                         help="copy selected sprite pixels to TXR1, repeat per resource, implies --scene unless --live-view")
     trace = parser.add_mutually_exclusive_group()
