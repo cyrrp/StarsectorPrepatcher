@@ -7,6 +7,16 @@ import java.nio.file.Path;
 
 /** Ordered checksums and timing around the same RC10 image queue as the independent host. */
 public final class ImagePrefetch {
+  static final String TARGET = DirectImages.TARGET;
+  static boolean installed;
+
+  static byte[] apply(byte[] input) {
+    var bytes = DirectImages.apply(input, ImagePrefetch.class.describeConstable().orElseThrow());
+    System.out.println("[Probe] L direct image read with optional CPU prefetch");
+    installed = true;
+    return bytes;
+  }
+
   static final int WORKERS = Integer.getInteger("imageWorkers", 0);
   private static final ThreadLocal<ImagePrefetch> local = new ThreadLocal<>();
   private boolean started;

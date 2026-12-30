@@ -6,12 +6,9 @@ import java.util.concurrent.ConcurrentHashMap;
 final class CoreTimer {
   private static final Set<String> installed = ConcurrentHashMap.newKeySet();
 
-  static byte[] apply(String name, byte[] input) {
-    if (!StartupDevice.TIMERS.contains(name)) return null;
-    byte[] out = StartupDevice.apply(name, input);
+  static void record(String name) {
     if (!installed.add(name)) throw new IllegalStateException("Duplicate RC10 timer class " + name);
     System.out.println("[CoreTimer] " + name);
-    return out;
   }
 
   static void check() {

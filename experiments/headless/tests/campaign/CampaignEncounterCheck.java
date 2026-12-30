@@ -1,4 +1,5 @@
 import com.starsector.prepatcher.headless.core.CampaignDevice;
+import com.starsector.prepatcher.headless.core.PluginOrder;
 import com.starsector.prepatcher.headless.core.StartupDevice;
 import com.starsector.prepatcher.agent.CampaignPipelineCheck;
 import java.lang.classfile.*;
@@ -75,11 +76,12 @@ public final class CampaignEncounterCheck {
     var headless = StartupDevice.apply(resources, original);
     var control = StartupDevice.omitLoadingScreen(original);
     for (byte[] input : List.of(headless, control)) {
-      var patched = CampaignPipelineCheck.verify(resources, input, Path.of(args[0]));
-      var ordered = new Monitor().transform(LOADER, resources, null, null, patched);
-      if (ordered == null || StartupDevice.omittedLoadingCalls(CF.parse(ordered)) != 5)
+      var ordered = PluginOrder.apply(input, true, true);
+      var patched = CampaignPipelineCheck.verify(resources, ordered, Path.of(args[0]));
+      var change = new Monitor().transform(LOADER, resources, null, null, patched);
+      if (change != null || Monitor.failure != null || StartupDevice.omittedLoadingCalls(CF.parse(patched)) != 5)
         throw new AssertionError("Lost loading screen suppression", Monitor.failure);
-      if (!CF.verify(ordered).isEmpty()) throw new AssertionError("Invalid loader");
+      if (!CF.verify(patched).isEmpty()) throw new AssertionError("Invalid loader");
     }
     for (var name : List.of(CampaignDevice.STATE, StartupDevice.GRID)) {
       boolean grid = name.equals(StartupDevice.GRID);

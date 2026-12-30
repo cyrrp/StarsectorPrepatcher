@@ -13,6 +13,7 @@ import com.fs.starfarer.title.TitleScreenState;
 import java.nio.file.Path;
 import com.starsector.prepatcher.headless.compat.NexCampaign;
 import com.starsector.prepatcher.headless.core.CampaignRoster;
+import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.CampaignSession;
 import java.util.List;
 
@@ -27,7 +28,8 @@ final class CampaignSetup extends NexCampaign {
 
   @Override
   protected void requireDevice(Class<?> state) {
-    CampaignGuards.require(state);
+    HeadlessAgent.checkTransformations();
+    super.requireDevice(state);
   }
 
   @Override

@@ -27,7 +27,7 @@ final class CombatAdapters implements ClassFileTransformer {
     System.out.println("[Probe] omitted combat drawing in " + drawing);
   }
 
-  private static void record(ModCallbacks group, String name) {
+  static void record(ModCallbacks group, String name) {
     switch (group) {
       case MIXED -> {
         installed.add(name);

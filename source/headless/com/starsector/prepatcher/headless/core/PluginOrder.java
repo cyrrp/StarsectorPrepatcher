@@ -44,13 +44,14 @@ public final class PluginOrder {
 
   /** Consume the current ResourceLoaderState after StartupDevice, with or without a window. */
   public static byte[] apply(byte[] input, boolean indexed, boolean fr) {
-    if (!indexed && !fr) return input;
-    return apply(ClassFile.of().parse(input), indexed ? HERE : null, fr);
+    return apply(input, indexed ? HERE : null, fr);
   }
 
   // The runner wraps partition with timing and an independent identity check.
-  public static byte[] apply(ClassModel model, ClassDesc priority, boolean fr) {
+  public static byte[] apply(byte[] input, ClassDesc priority, boolean fr) {
+    if (priority == null && !fr) return input;
     var cf = ClassFile.of();
+    var model = cf.parse(input);
     if (!model.thisClass().asInternalName().equals(StartupDevice.RESOURCES))
       throw new IllegalArgumentException("Expected ResourceLoaderState");
     Instruction[] previous = new Instruction[2];

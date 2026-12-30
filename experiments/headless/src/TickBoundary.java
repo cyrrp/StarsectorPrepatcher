@@ -1,4 +1,3 @@
-import com.starsector.prepatcher.headless.compat.MagicHud;
 import com.starsector.prepatcher.headless.core.ShipRegistration;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
@@ -8,20 +7,21 @@ public final class TickBoundary {
   static Throwable failure;
 
   public static byte[] apply(String name, byte[] input) {
-    if (name == null) return null;
+    if (!ShipRegistration.TARGET.equals(name)) return null;
     try {
-      boolean engine = ShipRegistration.TARGET.equals(name);
-      if (engine) input = ShipRegistration.apply(input);
-      if (!Boolean.getBoolean("noHudChecks")) return engine ? input : null;
-      var out = engine ? dropKey(input) : MagicHud.apply(name, input);
-      if (out != null)
-        System.out.printf("[Probe] disabled %s in %s%n", engine ? "unused M-key read" : "MagicUI status bar", name);
-      return out;
+      return afterRegistration(ShipRegistration.apply(input));
     } catch (Throwable problem) {
       failure = problem;
       problem.printStackTrace();
       return null;
     }
+  }
+
+  static byte[] afterRegistration(byte[] input) {
+    if (!Boolean.getBoolean("noHudChecks")) return input;
+    var out = dropKey(input);
+    System.out.println("[Probe] disabled unused M-key read in " + ShipRegistration.TARGET);
+    return out;
   }
 
   private static byte[] dropKey(byte[] input) {

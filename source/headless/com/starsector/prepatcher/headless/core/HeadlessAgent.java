@@ -16,11 +16,10 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static SimulationHooks runtime;
   private static boolean campaignMode, encounters;
-  private static boolean codexLinks, relationKeys, hostility, checkpoints;
+  private static boolean checkpoints;
   private static NewCampaign campaign;
   private static int imageWorkers;
   private static Path catalogInput, catalogOutput;
-  private static boolean frPluginOrder;
   private static boolean queries;
   private static boolean indexedAssets;
   private static boolean deferTrails, deferArcs, events;
@@ -36,6 +35,71 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   /** One set of bindings for startup, class definition and simulation scopes. */
   public static class Profile {
+    protected boolean originalDevice = true, cpuTextures = true;
+    protected boolean specSource, modIndex, identityRemoval, rangeSnapshots;
+    protected boolean codexLinks, relationKeys, hostility;
+    protected ClassDesc codexProbe, priorityOwner;
+    protected boolean frPluginOrder;
+
+    protected void prepare(Instrumentation inst) {
+      if (campaignMode) inst.addTransformer(new CampaignCreation(checkpoints));
+    }
+
+    protected void installAssets(Instrumentation inst) {
+      if (!indexedAssets) return;
+      InitPaths.register(inst, lookupOwner(), false, true, false);
+      installLookup(inst);
+      Spreadsheet.register(inst, false, true, false);
+    }
+
+    protected void installQueries(Instrumentation inst) {
+      if (queries) CollisionQueries.install(inst, true, true, true);
+    }
+
+    protected byte[] order(String name, byte[] input) {
+      return CombatOrder.apply(name, input);
+    }
+
+    protected byte[] images(byte[] input) {
+      if (directImages()) return DirectImages.apply(input, imageWorkers);
+      var files = CpuTextureLoader.files();
+      return files == null ? null : DirectImages.observe(input, files);
+    }
+
+    protected byte[] textures(byte[] input) {
+      return CpuTextureLoader.apply(input, imageWorkers != 0);
+    }
+
+    protected byte[] core(ClassLoader loader, String name, byte[] input) {
+      if (campaignMode) {
+        var guarded = CampaignDevice.apply(loader, name, input, originalDevice, originalDevice || encounters);
+        if (guarded != null) return guarded;
+      }
+      return switch (name) {
+        case DirectImages.TARGET -> images(input);
+        case SpecSource.TARGET -> specSource ? SpecSource.apply(input) : null;
+        case CodexLinks.TARGET -> codexLinks ? CodexLinks.apply(input, codexProbe) : null;
+        case RelationKeys.TARGET -> relationKeys ? RelationKeys.apply(input) : null;
+        case HostilitySums.AGGREGATE -> hostility ? HostilitySums.aggregate(input) : null;
+        case HostilitySums.RELATION -> hostility ? HostilitySums.relations(input) : null;
+        case CpuTextureLoader.TARGET -> cpuTextures ? textures(input) : null;
+        case FacingGuard.SHIP -> FacingGuard.apply(input);
+        case LazyRay.TARGET -> LazyRay.apply(name, input);
+        case ShipRegistration.TARGET -> ShipRegistration.apply(input);
+        case EnabledModIndex.TARGET -> modIndex ? EnabledModIndex.apply(input) : null;
+        case IdentityRemoval.REPO -> identityRemoval ? IdentityRemoval.apply(input) : null;
+        case WeaponListeners.UTIL -> rangeSnapshots ? WeaponListeners.utility(input) : null;
+        case StartupDevice.RESOURCES ->
+          PluginOrder.apply(cpuTextures ? StartupDevice.apply(name, input) : StartupDevice.omitLoadingScreen(input),
+              priorityOwner, frPluginOrder);
+        case StartupDevice.BATCH -> cpuTextures ? StartupDevice.apply(name, input) : null;
+        default -> {
+          byte[] ordered = order(name, input);
+          yield ordered != null || !originalDevice ? ordered : StartupDevice.apply(name, input);
+        }
+      };
+    }
+
     protected boolean option(String value) {
       return false;
     }
@@ -97,15 +161,21 @@ public final class HeadlessAgent implements ClassFileTransformer {
           if (imageWorkers != 0) throw new IllegalArgumentException("Repeated image worker count");
           imageWorkers = Integer.parseInt(option.substring("workers=".length()));
         }
-        case "fr-plugin-order" -> frPluginOrder = true;
+        case "fr-plugin-order" -> profile.frPluginOrder = true;
         case "campaign" -> campaignMode = true;
         case "checkpoints" -> checkpoints = true;
         case "encounters" -> encounters = true;
-        case "codex-links" -> codexLinks = true;
-        case "relation-keys" -> relationKeys = true;
-        case "hostility" -> hostility = true;
-        case "queries" -> queries = true;
-        case "indexed-assets" -> indexedAssets = true;
+        case "codex-links" -> profile.codexLinks = true;
+        case "relation-keys" -> profile.relationKeys = true;
+        case "hostility" -> profile.hostility = true;
+        case "queries" -> {
+          queries = true;
+          profile.modIndex = profile.identityRemoval = profile.rangeSnapshots = true;
+        }
+        case "indexed-assets" -> {
+          indexedAssets = profile.specSource = true;
+          profile.priorityOwner = PluginOrder.class.describeConstable().orElseThrow();
+        }
         case "defer-trails" -> deferTrails = true;
         case "defer-arcs" -> deferArcs = true;
         case "events" -> events = true;
@@ -120,22 +190,18 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
       }
     }
-    if (!campaignMode && (encounters || codexLinks || relationKeys || hostility || checkpoints))
+    if (!campaignMode && (encounters || profile.codexLinks || profile.relationKeys || profile.hostility || checkpoints))
       throw new IllegalArgumentException("Campaign options require campaign");
     instrumentation = inst;
-    if (campaignMode) inst.addTransformer(new CampaignCreation(checkpoints));
-    inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
-    if (indexedAssets) {
-      InitPaths.register(inst, profile.lookupOwner(), false, true, false);
-      profile.installLookup(inst);
-      Spreadsheet.register(inst, false, true, false);
-    }
+    profile.prepare(inst);
+    inst.addTransformer(new HeadlessAgent(profile::core));
+    profile.installAssets(inst);
     if (deferTrails || events) ContrailEvents.register(inst);
     if (compatibility != null) {
       profile.install(inst);
       inst.addTransformer(new HeadlessAgent(profile::adapt));
     }
-    if (queries) CollisionQueries.install(inst, true, true, true);
+    profile.installQueries(inst);
   }
 
   private static synchronized void start(CampaignRandom world) {
@@ -162,17 +228,18 @@ public final class HeadlessAgent implements ClassFileTransformer {
     load(expectedOrder, world);
     CampaignRandom.activate(world);
     try {
-      if (hostility) HostilitySums.start();
+      if (profile.hostility) HostilitySums.start();
       var factory = profile.newCampaign();
       var session = factory.create(seed, configure, privateRoot);
       CampaignRandom.enterSimulation();
       check();
-      if (codexLinks && !CodexLinks.installed()) throw new IllegalStateException("Missing Codex links hook");
-      if (relationKeys && !RelationKeys.installed()) throw new IllegalStateException("Missing faction lookup hook");
+      if (profile.codexLinks && !CodexLinks.installed()) throw new IllegalStateException("Missing Codex links hook");
+      if (profile.relationKeys && !RelationKeys.installed())
+        throw new IllegalStateException("Missing faction lookup hook");
       if (checkpoints) campaign = factory;
       return session;
     } catch (Exception | Error failure) {
-      if (hostility) HostilitySums.release();
+      if (profile.hostility) HostilitySums.release();
       CampaignRandom.finish();
       throw failure;
     }
@@ -187,7 +254,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   public static void finishCampaign() {
     CampaignRandom.finish();
     campaign = null;
-    if (hostility) HostilitySums.finish();
+    if (profile.hostility) HostilitySums.finish();
   }
 
   static void requireEncounters() {
@@ -218,7 +285,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       resources.load(campaignMode);
       if (indexedAssets) Spreadsheet.requireInstalled();
       if (indexedAssets && !SpecSource.installed()) throw new IllegalStateException("Missing SpecStore lookup hook");
-      PluginOrder.check(indexedAssets, frPluginOrder);
+      PluginOrder.check(indexedAssets, profile.frPluginOrder);
     } finally {
       if (indexedAssets) profile.finishLoading();
       if (directImages()) DirectImages.stop();
@@ -227,9 +294,13 @@ public final class HeadlessAgent implements ClassFileTransformer {
   }
 
   /** ClassFileTransformer exceptions are ignored by the VM. Check again after lazy game code ran. */
-  public static void check() {
+  public static void checkTransformations() {
     var problem = failure;
     if (problem != null) throw problem;
+  }
+
+  public static void check() {
+    checkTransformations();
     InputQueries.check();
     FacingGuard.check(false);
     profile.check(indexedAssets);
@@ -255,41 +326,9 @@ public final class HeadlessAgent implements ClassFileTransformer {
     return deferTrails || events;
   }
 
-  private static byte[] core(ClassLoader loader, String name, byte[] input) {
-    if (name == null) return null;
-    if (campaignMode) {
-      var guarded = CampaignDevice.apply(loader, name, input);
-      if (guarded != null) return guarded;
-    }
-    return switch (name) {
-      case DirectImages.TARGET -> {
-        if (directImages()) yield DirectImages.apply(input, imageWorkers);
-        var files = CpuTextureLoader.files();
-        yield files == null ? null : DirectImages.observe(input, files);
-      }
-      case SpecSource.TARGET -> indexedAssets ? SpecSource.apply(input) : null;
-      case CodexLinks.TARGET -> codexLinks ? CodexLinks.apply(input) : null;
-      case RelationKeys.TARGET -> relationKeys ? RelationKeys.apply(input) : null;
-      case HostilitySums.AGGREGATE -> hostility ? HostilitySums.aggregate(input) : null;
-      case HostilitySums.RELATION -> hostility ? HostilitySums.relations(input) : null;
-      case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input, imageWorkers != 0);
-      case FacingGuard.SHIP -> FacingGuard.apply(input);
-      case LazyRay.TARGET -> LazyRay.apply(name, input);
-      case ShipRegistration.TARGET -> ShipRegistration.apply(input);
-      case EnabledModIndex.TARGET -> queries ? EnabledModIndex.apply(input) : null;
-      case IdentityRemoval.REPO -> queries ? IdentityRemoval.apply(input) : null;
-      case WeaponListeners.UTIL -> queries ? WeaponListeners.utility(input) : null;
-      case StartupDevice.RESOURCES -> PluginOrder.apply(StartupDevice.apply(name, input), indexedAssets, frPluginOrder);
-      default -> {
-        byte[] ordered = CombatOrder.apply(name, input);
-        yield ordered != null ? ordered : StartupDevice.apply(name, input);
-      }
-    };
-  }
-
   @Override
   public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
-    if (loader == null) return null;
+    if (loader == null || name == null) return null;
     try {
       return transform.apply(loader, name, input);
     } catch (RuntimeException | LinkageError error) {

@@ -50,7 +50,7 @@ done
 /jdk/bin/javac -proc:none -cp classes -d classes /core/{StartupDevice,PluginOrder,TextureExport,ScriptHierarchy}.java /compat/{CampaignModDevices,LazyFontBuffers,CpuTextureHydro,NoGpuBoxUtil,ModDevices}.java /src/{RunPhase,Counts}.java
 /jdk/bin/javac --release 17 -proc:none -cp classes -d stubs /src/stubs/opengl/GL11.java
 /jdk/bin/javac --release 17 -proc:none -d caps /src/stubs/opengl/ContextCapabilities.java
-/jdk/bin/javac -proc:none -cp "classes:stubs:/libgame/*" -d classes /core/TextureCapture.java /src/{CpuTexture*,DirectImages,ImagePrefetch,LoadTiming,BootGraphics*,ResourceOrder,StubSymbols}.java /tests/*.java
+/jdk/bin/javac -proc:none -cp "classes:stubs:/libgame/*" -d classes /core/TextureCapture.java /src/{CpuTexture*,ImagePrefetch,LoadTiming,BootGraphics*,ResourceOrder,StubSymbols}.java /tests/*.java
 /jdk/bin/javac -proc:none -cp "classes:/libgame/*" -d fixture /C.java /tests/worker/WorkerCheck.java
 for mode in rows packed workers verify; do
     jvm=(/jdk/bin/java -Djava.awt.headless=true -DpixelScan="$mode" -DimageWorkers=2 -Xverify:all)

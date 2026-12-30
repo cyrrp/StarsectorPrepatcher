@@ -1,4 +1,6 @@
 import com.starsector.prepatcher.headless.core.CampaignSession;
+import com.starsector.prepatcher.headless.core.CampaignDevice;
+import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.compat.CampaignBudget;
 import com.starsector.prepatcher.headless.compat.CampaignDialogs;
 import com.starsector.prepatcher.headless.compat.CampaignTrade;
@@ -14,12 +16,8 @@ public final class CampaignTicks {
   private CampaignTicks() {}
 
   public static void register(Instrumentation instrumentation) {
-    instrumentation.addTransformer(new CampaignGuards());
     CampaignGenerators.register(instrumentation);
     CampaignChanges.register(instrumentation);
-    if (Boolean.getBoolean("worldStreams")) instrumentation
-        .addTransformer(Boolean.getBoolean("traceCallers") ? new CampaignTradeInputs() : new CampaignTrade(), true);
-    CampaignBudget.register(instrumentation);
   }
 
   static int run(int steps, Encounter encounter) throws Exception {
@@ -139,7 +137,8 @@ public final class CampaignTicks {
         "[Campaign time] creationMs=%.1f creationCpuMs=%.1f sessionMs=%.1f sessionCpuMs=%.1f%n",
         (created - start) / 1e6, timeCpu ? (createdCpu - startCpu) / 1e6 : -1, (System.nanoTime() - created) / 1e6,
         timeCpu ? (clock.getCurrentThreadCpuTime() - createdCpu) / 1e6 : -1);
-    CampaignGuards.require(com.fs.starfarer.campaign.CampaignState.class);
+    HeadlessAgent.checkTransformations();
+    CampaignDevice.require(com.fs.starfarer.campaign.CampaignState.class);
     CampaignBudget.report();
     var stop = snapshot.stop();
     System.out.printf("[Campaign] stop=%s awaitingInput=%s paused=%s dialog=%s plugin=%s elapsedMs=%d %s%n",

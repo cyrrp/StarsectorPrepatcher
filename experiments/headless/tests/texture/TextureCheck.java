@@ -28,12 +28,13 @@ public final class TextureCheck {
       @Override
       public byte[] transform(ClassLoader loader, String name, Class<?> cls, ProtectionDomain domain, byte[] input) {
         if (gl.equals(name)) return StubSymbols.supplement(gl, input, stub);
+        if (mode.equals("cpu") && CpuTexture.TARGET.equals(name)) return CpuTexture.install(input);
         return null;
       }
     });
     if (Boolean.getBoolean("captureTextures"))
       Files.write(Path.of("../textures.txt"), Arrays.asList(CaptureCheck.NAME, "astral", CaptureCheck.NAME, "missing"));
-    if (mode.equals("cpu")) CpuTexture.register(inst);
+    if (mode.equals("cpu")) CpuTexture.select();
   }
 
   private static void verifyAdapter() throws Exception {

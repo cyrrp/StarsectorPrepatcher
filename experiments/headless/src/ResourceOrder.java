@@ -1,15 +1,9 @@
 import com.starsector.prepatcher.headless.core.PluginOrder;
-import java.lang.classfile.ClassModel;
 import java.util.*;
 
 /** CLI measurements around the shared RC10 selection. */
 public final class ResourceOrder {
   static boolean invoked;
-
-  static byte[] install(ClassModel model) {
-    return PluginOrder.apply(model, ResourceOrder.class.describeConstable().orElseThrow(),
-        Boolean.getBoolean("frPluginOrder"));
-  }
 
   public static boolean partition(List<Object> all, Collection<?> chosen) {
     if (invoked) throw new AssertionError("Unexpected second queue");

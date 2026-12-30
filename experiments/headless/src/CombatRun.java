@@ -12,7 +12,6 @@ import com.starsector.prepatcher.headless.client.FrameArchive;
 import com.starsector.prepatcher.headless.client.FrameSampler;
 import com.starsector.prepatcher.headless.client.SceneWriter;
 import com.starsector.prepatcher.headless.compat.ProjectileScan;
-import com.starsector.prepatcher.headless.compat.BattleStatics;
 import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.compat.DivisionWaves;
 import com.starsector.prepatcher.headless.core.CombatSession.Order;
@@ -61,7 +60,7 @@ final class CombatRun {
       String marker = " index=" + index + " seed=" + seed;
       System.out.println("[Battle] begin" + marker);
       RunPhase.current = "setup";
-      try (var battle = StandaloneBattle.open(BattleStatics::enter, BattleStatics::exit)) {
+      try (var battle = StandaloneBattle.open()) {
         DivisionWaves.reset();
         SimulationRandom.start(seed);
         runMission(battle, steps, scenario, seed, folder);

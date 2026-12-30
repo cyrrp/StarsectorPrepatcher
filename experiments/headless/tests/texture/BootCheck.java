@@ -16,7 +16,7 @@ import com.fs.starfarer.api.graphics.SpriteAPI;
 
 /** Run the real atlas layout and BoxUtil width consumer without a GL context. */
 public final class BootCheck extends ClassLoader {
-  private static void pluginOrder(ClassModel model) {
+  private static void pluginOrder(byte[] input) {
     var originals = new LinkedHashSet<>(List.of("x.Plugin", "a.Plugin", "b.Plugin", "Aa", "BB"));
     var names = new ArrayList<>(Collections.nCopies(17000, "x.Plugin"));
     for (int i = 0; i < 900; i++) names.add("ordinary.Script" + i);
@@ -28,9 +28,10 @@ public final class BootCheck extends ClassLoader {
     if (!expected.equals(result) || result.equals(new ArrayList<>(originals)))
       throw new AssertionError("Wrong script order " + result);
 
+    var owner = ResourceOrder.class.describeConstable().orElseThrow();
     for (boolean enabled : new boolean[]{true, false}) {
-      System.setProperty("frPluginOrder", Boolean.toString(enabled));
-      var out = ClassFile.of().parse(ResourceOrder.install(model));
+      byte[] patched = PluginOrder.apply(input, owner, enabled);
+      var out = ClassFile.of().parse(patched);
       int partition = 0, plugins = 0;
       for (var method : out.methods()) {
         if (method.code().isEmpty()) continue;
@@ -44,13 +45,12 @@ public final class BootCheck extends ClassLoader {
       }
       if (partition != 1 || plugins != (enabled ? 1 : 0)) throw new AssertionError("Wrong RC10 loader hooks");
       try {
-        ResourceOrder.install(out);
+        PluginOrder.apply(patched, owner, enabled);
         throw new AssertionError("Repeated priority transform");
       } catch (IllegalStateException expectedFailure) {
         if (!expectedFailure.getMessage().contains("resource selection")) throw expectedFailure;
       }
     }
-    System.clearProperty("frPluginOrder");
     System.out.println("RC10 and FR plugin registration hooks, duplicates and hash collisions OK");
   }
 
@@ -245,7 +245,7 @@ public final class BootCheck extends ClassLoader {
       var cf = ClassFile.of();
       var model = cf.parse(out);
       if (name.equals(BootGraphics.RESOURCES)) {
-        pluginOrder(model);
+        pluginOrder(out);
         continue;
       }
       if (name.equals(BootGraphics.BATCH)) continue; // PP still has to normalize dotted names.

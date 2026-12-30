@@ -17,12 +17,12 @@ import javax.imageio.ImageIO;
 /** Run both RC10 transformations together. Only the VFS is a fixture. */
 final class PrepareWorkers {
   public static void main(String[] args) throws Exception {
-    for (String name : new String[]{DirectImages.TARGET, CpuTexture.TARGET}) {
+    for (String name : new String[]{ImagePrefetch.TARGET, CpuTexture.TARGET}) {
       var file = Path.of("worker", name + ".class");
       Files.createDirectories(file.getParent());
       try (var in = ClassLoader.getSystemResourceAsStream(name + ".class")) {
         var bytes = in.readAllBytes();
-        Files.write(file, name.equals(DirectImages.TARGET) ? DirectImages.apply(bytes) : CpuTexture.apply(bytes));
+        Files.write(file, name.equals(ImagePrefetch.TARGET) ? ImagePrefetch.apply(bytes) : CpuTexture.apply(bytes));
       }
     }
   }

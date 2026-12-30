@@ -62,12 +62,6 @@ public final class Monitor implements ClassFileTransformer {
     };
   }
 
-  private static byte[] loader(ClassModel input) {
-    byte[] result = ResourceOrder.install(input);
-    counts.put(LOADER, StartupDevice.omittedLoadingCalls(ClassFile.of().parse(result)));
-    return result;
-  }
-
   private static boolean step(String owner, MethodModel m) {
     return COMBAT.equals(owner) && m.methodName().equalsString("advance");
   }
@@ -128,7 +122,10 @@ public final class Monitor implements ClassFileTransformer {
     try {
       var cf = ScriptHierarchy.reader(loader);
       var model = cf.parse(input);
-      if (LOADER.equals(name)) return loader(model);
+      if (LOADER.equals(name)) {
+        counts.put(LOADER, StartupDevice.omittedLoadingCalls(model));
+        return null;
+      }
       if (!known && model.methods().stream().noneMatch(m -> callback(m) && m.code().isPresent())) return null;
       String owner = model.thisClass().asInternalName();
       byte[] result = cf.transformClass(model, (c, e) -> {

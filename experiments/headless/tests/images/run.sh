@@ -16,7 +16,7 @@ cd "$out"
 cp="classes:$core/fs.common_obf.jar:$core/log4j-1.2.9.jar"
 # OrderCheck keeps the installed C. ImageCheck alone supplies an in-memory VFS.
 "$jdk/javac" -proc:none -cp "$cp" -d classes "$session"/core/{DirectImages,TextureCatalog,CpuTextureLoader,CpuTextureStore}.java \
-    "$lab"/src/{DirectImages,ImagePrefetch,LoadTiming,CpuTexturePixels}.java "$lab"/tests/images/OrderCheck.java
+    "$lab"/src/{ImagePrefetch,LoadTiming,CpuTexturePixels}.java "$lab"/tests/images/OrderCheck.java
 "$jdk/javac" -proc:none -cp "$cp" -d fixture "$lab"/tests/images/{C,ImageCheck}.java
 java=("$jdk/java" -Djava.awt.headless=true -Dlog4j.defaultInitOverride=true -Xverify:all -Xmx192m)
 "${java[@]}" -cp "fixture:$cp" PrepareImages

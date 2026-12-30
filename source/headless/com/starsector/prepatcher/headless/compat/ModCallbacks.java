@@ -2,9 +2,9 @@ package com.starsector.prepatcher.headless.compat;
 
 import java.util.function.BiConsumer;
 
-/** Disjoint mod classes adapted before Prepatcher. Report only completed edits. */
+/** Report completed edits before Prepatcher, including both stages on shared device classes. */
 public enum ModCallbacks {
-  MIXED, SOLACE, HIGGS, PACK, DRAWING;
+  MIXED, SOLACE, HIGGS, PACK, DRAWING, CAMPAIGN, DEVICE, BOX, MAGIC, HUD;
 
   public static byte[] apply(String name, byte[] input, boolean original, BiConsumer<ModCallbacks, String> audit) {
     byte[] out;

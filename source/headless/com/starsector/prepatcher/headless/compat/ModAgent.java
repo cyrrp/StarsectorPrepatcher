@@ -8,11 +8,16 @@ import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import java.lang.constant.ClassDesc;
 import java.lang.instrument.Instrumentation;
 import java.security.NoSuchAlgorithmException;
+import java.util.function.BiConsumer;
 
 /** Entry point of the all JAR when used as a standalone agent. */
-public final class ModAgent extends HeadlessAgent.Profile {
-  private boolean projectiles, efStation;
-  private ModAgent() {}
+public class ModAgent extends HeadlessAgent.Profile {
+  private boolean efStation;
+  protected boolean combat = true, series = true, omitHud = true;
+  protected ProjectileScan projectiles;
+  protected BiConsumer<ModCallbacks, String> audit;
+
+  protected ModAgent() {}
 
   public static void premain(String arguments, Instrumentation inst) {
     HeadlessAgent.install(arguments, inst, new ModAgent());
@@ -21,7 +26,7 @@ public final class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected boolean option(String value) {
     if (!value.equals("projectile-scan")) return false;
-    projectiles = true;
+    projectiles = new ProjectileScan();
     return true;
   }
 
@@ -48,21 +53,26 @@ public final class ModAgent extends HeadlessAgent.Profile {
       ScopedLookup.check();
       if (campaign()) AutofitIndex.check();
     }
-    if (projectiles) ProjectileScan.check();
+    if (projectiles != null) ProjectileScan.check();
     DamageTrackers.check();
     InputClockHooks.report();
+  }
+
+  protected CampaignTrade trade() {
+    return new CampaignTrade();
   }
 
   @Override
   protected void install(Instrumentation inst) {
     if (campaign()) {
       efStation = Boolean.getBoolean("efStationKey");
-      inst.addTransformer(new CampaignTrade(), true);
+      var trade = trade();
+      if (trade != null) inst.addTransformer(trade, true);
       CampaignBudget.register(inst);
     }
-    if (projectiles) ProjectileScan.register(inst);
-    BattleStatics.register(inst);
-    InputClockHooks.register(inst);
+    if (projectiles != null) ProjectileScan.register(inst, projectiles);
+    if (series) BattleStatics.register(inst);
+    if (combat) InputClockHooks.register(inst);
     DamageTrackers.register(inst);
   }
 
@@ -76,20 +86,31 @@ public final class ModAgent extends HeadlessAgent.Profile {
     BattleStatics.exit();
   }
 
+  private byte[] applied(ModCallbacks kind, String name, byte[] result) {
+    if (audit != null && result != null) audit.accept(kind, name);
+    return result;
+  }
+
   @Override
-  protected byte[] adapt(ClassLoader loader, String name, byte[] input) {
+  protected final byte[] adapt(ClassLoader loader, String name, byte[] input) {
     if (name == null) return null;
     if (efStation && CampaignEuropa.TARGET.equals(name)) return CampaignEuropa.apply(loader, input);
-    var callbacks = ModCallbacks.apply(name, input, true, null);
+    var callbacks = ModCallbacks.apply(name, input, originalDevice, audit);
     if (callbacks != null) return callbacks;
-    var guarded = campaign() ? CampaignModDevices.apply(loader, name, input) : null;
+    var guarded =
+        campaign() ? applied(ModCallbacks.CAMPAIGN, name, CampaignModDevices.apply(loader, name, input)) : null;
     // The QoL clock and constructor adaptations both apply to the same class.
-    var resources = ModDevices.apply(name, guarded == null ? input : guarded, true);
-    if (resources != null || guarded != null) return resources != null ? resources : guarded;
+    var current = guarded == null ? input : guarded;
+    if (cpuTextures) {
+      var resources = ModDevices.apply(name, current, originalDevice);
+      if (resources != null) return applied(ModCallbacks.DEVICE, name, resources);
+    } else if (ModDevices.BOX.equals(name)) { return applied(ModCallbacks.BOX, name, NoGpuBoxUtil.apply(current)); }
+    if (guarded != null) return guarded;
     var magic = MagicWeave.apply(name, input);
-    if (magic != null) return magic;
+    if (magic != null) return applied(ModCallbacks.MAGIC, name, magic);
+    if (!omitHud) return null;
     try {
-      return MagicHud.apply(name, input);
+      return applied(ModCallbacks.HUD, name, MagicHud.apply(name, input));
     } catch (NoSuchAlgorithmException error) {
       throw new IllegalStateException(error);
     }
@@ -126,7 +147,7 @@ public final class ModAgent extends HeadlessAgent.Profile {
     var effects = CombatEffects.open(new CombatSeeds(seed, 1), ModRandom::stingerDraw);
     try {
       DivisionWaves.reset();
-      if (projectiles) ProjectileScan.start();
+      if (projectiles != null) ProjectileScan.start();
       return effects;
     } catch (RuntimeException | Error problem) {
       effects.close();
@@ -139,7 +160,7 @@ public final class ModAgent extends HeadlessAgent.Profile {
     try {
       DivisionWaves.finish(Global.getCombatEngine());
     } finally {
-      if (projectiles) ProjectileScan.finish();
+      if (projectiles != null) ProjectileScan.finish();
     }
   }
 }

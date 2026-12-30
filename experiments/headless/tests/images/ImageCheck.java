@@ -10,11 +10,11 @@ import javax.imageio.ImageIO;
 
 final class PrepareImages {
   public static void main(String[] args) throws Exception {
-    String path = DirectImages.TARGET + ".class";
+    String path = ImagePrefetch.TARGET + ".class";
     try (var in = ClassLoader.getSystemResourceAsStream(path)) {
       Path file = Path.of("classes", path);
       Files.createDirectories(file.getParent());
-      Files.write(file, DirectImages.apply(in.readAllBytes()));
+      Files.write(file, ImagePrefetch.apply(in.readAllBytes()));
     }
   }
 }
