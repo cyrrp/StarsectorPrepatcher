@@ -1,0 +1,560 @@
+// Offscreen Vulkan 1.3. stdout is a sequence of P6 RGB images.
+// Single frame: [TXR1] count instances. Camera on command line.
+// --stream: 0 or TXR1 once, then (x y span count instances)*. All words are little endian.
+// --views [--atlas] [--profile] [--no-readback] x y span: HLV1 or HLV2 snapshots.
+// --atlas prefixes HLV2 with TXR1 then count + sorted (id, x, y, w, h) rectangles.
+// --stream --no-readback: same input, one uint32 instance count after each completed frame.
+// --stream --profile: add warm-frame host and queue timings to stderr, with either output mode.
+// style.w is the shield arc for glyph 2, otherwise -1 selects additive blending.
+#include "views.hpp"
+#include <algorithm>
+#include <vulkan/vulkan.h>
+#include <bit>
+#include <cmath>
+#include <chrono>
+#include <cstring>
+#include <string_view>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+constexpr unsigned width = 1024, height = 640;
+constexpr uint32_t txr1 = 0x31525854;
+using Clock = std::chrono::steady_clock;
+using Milliseconds = std::chrono::duration<double, std::milli>;
+constexpr VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+
+static void check(VkResult r) {
+    if (r != VK_SUCCESS) throw std::runtime_error("Vulkan error " + std::to_string(r));
+}
+
+struct Scene {
+    VkInstance api{};
+    VkPhysicalDevice gpu{};
+    VkDevice device{};
+    VkQueue queue{};
+    VkCommandPool pool{};
+    VkCommandBuffer cmd{};
+    VkFence ready{};
+    void *vertices{}, *rgba{};
+    std::vector<char> rgb;
+    bool first = true, readback = true, profile = false;
+    Milliseconds uploadTime{}, recordTime{}, submitTime{}, packTime{}, outputTime{};
+    VkQueryPool timestamps{};
+    uint64_t timestampMask{};
+    double msPerTick{}, renderTime{}, copyTime{};
+    VkPipelineLayout layout{};
+    VkPipeline pipeline{}, additive{};
+    VkShaderModule vert{}, frag{};
+    VkImage image{};
+    VkImageView view{};
+    VkBuffer instances{}, pixels{};
+    VkDeviceMemory texture{}, upload{}, download{};
+    VkExtent3D atlasSize{};
+    VkBuffer staging{};
+    VkImage atlas{};
+    VkImageView atlasView{};
+    VkDeviceMemory staged{}, atlasMemory{};
+    VkSampler sampler{};
+    VkDescriptorSetLayout bindings{};
+    VkDescriptorPool descriptors{};
+    VkDescriptorSet set{};
+    uint32_t stride = sizeof(Instance);
+    std::vector<char> packed;
+    struct Run { uint32_t first, count; bool additive; };
+    std::vector<Run> runs;
+
+    ~Scene() {
+        if (device) {
+            vkDeviceWaitIdle(device);
+            if (vertices) vkUnmapMemory(device, upload);
+            if (rgba) vkUnmapMemory(device, download);
+            vkDestroyFence(device, ready, nullptr);
+            vkDestroyCommandPool(device, pool, nullptr);
+            vkDestroyQueryPool(device, timestamps, nullptr);
+            vkDestroyPipeline(device, pipeline, nullptr);
+            vkDestroyPipeline(device, additive, nullptr);
+            vkDestroyPipelineLayout(device, layout, nullptr);
+            vkDestroyDescriptorPool(device, descriptors, nullptr);
+            vkDestroyDescriptorSetLayout(device, bindings, nullptr);
+            vkDestroySampler(device, sampler, nullptr);
+            vkDestroyImageView(device, atlasView, nullptr);
+            vkDestroyImage(device, atlas, nullptr);
+            vkDestroyBuffer(device, staging, nullptr);
+            vkDestroyShaderModule(device, vert, nullptr);
+            vkDestroyShaderModule(device, frag, nullptr);
+            vkDestroyImageView(device, view, nullptr);
+            vkDestroyImage(device, image, nullptr);
+            vkDestroyBuffer(device, instances, nullptr);
+            vkDestroyBuffer(device, pixels, nullptr);
+            for (auto mem : {texture, upload, download, staged, atlasMemory}) vkFreeMemory(device, mem, nullptr);
+            vkDestroyDevice(device, nullptr);
+        }
+        if (api) vkDestroyInstance(api, nullptr);
+    }
+
+    void open() {
+        VkApplicationInfo app{.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion=VK_API_VERSION_1_3};
+        VkInstanceCreateInfo info{.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo=&app};
+        check(vkCreateInstance(&info, nullptr, &api));
+        uint32_t count = 0;
+        check(vkEnumeratePhysicalDevices(api, &count, nullptr));
+        std::vector<VkPhysicalDevice> devices(count);
+        check(vkEnumeratePhysicalDevices(api, &count, devices.data()));
+        for (auto candidate : devices) {
+            VkPhysicalDeviceProperties props;
+            vkGetPhysicalDeviceProperties(candidate, &props);
+            if (props.apiVersion < VK_API_VERSION_1_3) continue;
+            VkPhysicalDeviceDynamicRenderingFeatures dyn{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
+            VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &dyn};
+            vkGetPhysicalDeviceFeatures2(candidate, &features);
+            if (!dyn.dynamicRendering) continue;
+            vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, nullptr);
+            std::vector<VkQueueFamilyProperties> families(count);
+            vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, families.data());
+            for (uint32_t i = 0; i < count; ++i) {
+                if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
+                gpu = candidate;
+                float priority = 1;
+                VkDeviceQueueCreateInfo q{.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                    .queueFamilyIndex=i, .queueCount=1, .pQueuePriorities=&priority};
+                VkDeviceCreateInfo create{.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                    .pNext=&dyn, .queueCreateInfoCount=1, .pQueueCreateInfos=&q};
+                check(vkCreateDevice(gpu, &create, nullptr, &device));
+                vkGetDeviceQueue(device, i, 0, &queue);
+                VkCommandPoolCreateInfo commands{.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex=i};
+                check(vkCreateCommandPool(device, &commands, nullptr, &pool));
+                const auto bits = families[i].timestampValidBits;
+                if (profile && bits) {
+                    timestampMask = UINT64_MAX >> (64 - bits);
+                    msPerTick = props.limits.timestampPeriod * 1e-6;
+                    VkQueryPoolCreateInfo queries{.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                        .queryType=VK_QUERY_TYPE_TIMESTAMP, .queryCount=3};
+                    check(vkCreateQueryPool(device, &queries, nullptr, &timestamps));
+                }
+                std::cerr << "Vulkan " << props.deviceName << '\n';
+                return;
+            }
+        }
+        throw std::runtime_error("Need Vulkan 1.3 graphics with dynamic rendering");
+    }
+
+    void allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& memory,
+                  VkMemoryPropertyFlags prefer = 0) {
+        VkPhysicalDeviceMemoryProperties props;
+        vkGetPhysicalDeviceMemoryProperties(gpu, &props);
+        uint32_t index = props.memoryTypeCount;
+        for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
+            if (!(req.memoryTypeBits & (1u << i)) || (props.memoryTypes[i].propertyFlags & flags) != flags) continue;
+            index = i;
+            if ((props.memoryTypes[i].propertyFlags & prefer) == prefer) break;
+        }
+        if (index == props.memoryTypeCount) throw std::runtime_error("No suitable memory type");
+        VkMemoryAllocateInfo info{.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .allocationSize=req.size, .memoryTypeIndex=index};
+        check(vkAllocateMemory(device, &info, nullptr, &memory));
+    }
+
+    void buffer(VkBuffer& buf, VkDeviceMemory& mem, size_t bytes, VkBufferUsageFlags usage) {
+        VkBufferCreateInfo info{.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size=bytes, .usage=usage};
+        check(vkCreateBuffer(device, &info, nullptr, &buf));
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(device, buf, &req);
+        allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, mem,
+                 usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0);
+        check(vkBindBufferMemory(device, buf, mem, 0));
+    }
+
+    void makeImage(VkExtent3D size, VkImageUsageFlags usage, VkImage& img, VkDeviceMemory& memory, VkImageView& iview) {
+        VkImageCreateInfo target{.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType=VK_IMAGE_TYPE_2D,
+            .format=format, .extent=size, .mipLevels=1, .arrayLayers=1, .samples=VK_SAMPLE_COUNT_1_BIT, .usage=usage};
+        check(vkCreateImage(device, &target, nullptr, &img));
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(device, img, &req);
+        allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, memory);
+        check(vkBindImageMemory(device, img, memory, 0));
+        VkImageViewCreateInfo iv{.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image=img,
+            .viewType=VK_IMAGE_VIEW_TYPE_2D, .format=format, .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+        check(vkCreateImageView(device, &iv, nullptr, &iview));
+    }
+
+    void read(VkDeviceMemory memory, size_t bytes) {
+        void* data;
+        check(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &data));
+        std::cin.read(static_cast<char*>(data), bytes);
+        vkUnmapMemory(device, memory);
+        if (!std::cin) throw std::runtime_error("Truncated packet");
+    }
+
+    static uint32_t word() {
+        uint32_t v;
+        if (!std::cin.read(reinterpret_cast<char*>(&v), 4)) throw std::runtime_error("Truncated header");
+        return v;
+    }
+
+    void readAtlas() {
+        uint32_t id = word();
+        atlasSize = {word(), word(), 1};
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(gpu, &props);
+        auto limit = props.limits.maxImageDimension2D;
+        if (!id || !atlasSize.width || !atlasSize.height || atlasSize.width > limit || atlasSize.height > limit)
+            throw std::runtime_error("Invalid TXR1 image");
+        auto bytes = size_t(atlasSize.width) * atlasSize.height * 4;
+        buffer(staging, staged, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        read(staged, bytes);
+        makeImage(atlasSize, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, atlas, atlasMemory, atlasView);
+
+        VkSamplerCreateInfo si{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter=VK_FILTER_NEAREST, .minFilter=VK_FILTER_NEAREST,
+            .addressModeU=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
+        check(vkCreateSampler(device, &si, nullptr, &sampler));
+        constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        VkDescriptorSetLayoutBinding binding{0, type, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo layoutInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .bindingCount=1, .pBindings=&binding};
+        check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bindings));
+        VkDescriptorPoolSize size{type, 1};
+        VkDescriptorPoolCreateInfo poolInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets=1, .poolSizeCount=1, .pPoolSizes=&size};
+        check(vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptors));
+        VkDescriptorSetAllocateInfo alloc{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool=descriptors, .descriptorSetCount=1, .pSetLayouts=&bindings};
+        check(vkAllocateDescriptorSets(device, &alloc, &set));
+        VkDescriptorImageInfo info{sampler, atlasView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet=set,
+            .descriptorCount=1, .descriptorType=type, .pImageInfo=&info};
+        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    }
+
+    void resources(bool sampled) {
+        if (sampled) {
+            readAtlas();
+            stride += 4 * sizeof(float);
+        }
+        buffer(instances, upload, stride * capacity, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        check(vkMapMemory(device, upload, 0, VK_WHOLE_SIZE, 0, &vertices));
+        if (readback) {
+            rgb.resize(width * height * 3);
+            buffer(pixels, download, width * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            check(vkMapMemory(device, download, 0, VK_WHOLE_SIZE, 0, &rgba));
+        }
+        makeImage({width,height,1}, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                  image, texture, view);
+        VkCommandBufferAllocateInfo alloc{.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool=pool, .level=VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount=1};
+        check(vkAllocateCommandBuffers(device, &alloc, &cmd));
+        VkFenceCreateInfo fence{.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        check(vkCreateFence(device, &fence, nullptr, &ready));
+    }
+
+    void batch(uint32_t count) {
+        if (count > capacity) throw std::runtime_error("Invalid instance count");
+        runs.clear();
+        if (!count) return;
+        // Avoid reading back through a possibly write-combined vertex mapping. Identify
+        // only contiguous runs; sorting by blend mode would change overlaps.
+        packed.resize(stride * count);
+        if (!std::cin.read(packed.data(), packed.size()))
+            throw std::runtime_error("Truncated packet");
+        auto start = Clock::now();
+        for (uint32_t i = 0; i < count; ++i) {
+            float style[2];
+            std::memcpy(style, packed.data() + i * stride + 6 * sizeof(float), sizeof(style));
+            const bool add = style[0] != 2 && style[1] == -1;
+            if (runs.empty() || runs.back().additive != add) runs.push_back({i, 1, add});
+            else ++runs.back().count;
+        }
+        std::memcpy(vertices, packed.data(), packed.size());
+        if (!first) uploadTime += Clock::now() - start;
+    }
+
+    uint32_t snapshot(Views& views, Milliseconds& preparation) {
+        views.read(std::cin);
+        auto start = Clock::now();
+        auto data = views.instances();
+        auto upload = Clock::now();
+        if (!first) preparation += upload - start;
+        if (data.size() % stride || data.size() / stride > capacity) throw std::runtime_error("Invalid view batch");
+        uint32_t count = data.size() / stride;
+        runs.clear();
+        if (count) {
+            runs.push_back({0, count, false});
+            std::memcpy(vertices, data.data(), data.size());
+        }
+        if (!first) uploadTime += Clock::now() - upload;
+        return count;
+    }
+
+    void shader(std::filesystem::path path, VkShaderModule& out) {
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
+        auto n = in.tellg();
+        if (n <= 0 || n % 4) throw std::runtime_error("Invalid SPIR-V " + path.string());
+        std::vector<uint32_t> bytes(n / 4);
+        if (!in.seekg(0).read(reinterpret_cast<char*>(bytes.data()), n)) throw std::runtime_error("Shader read failed");
+        VkShaderModuleCreateInfo info{.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize=bytes.size() * 4, .pCode=bytes.data()};
+        check(vkCreateShaderModule(device, &info, nullptr, &out));
+    }
+
+    void graphics(std::filesystem::path dir) {
+        shader(dir / (atlas ? "atlas.vert.spv" : "scene.vert.spv"), vert);
+        shader(dir / (atlas ? "atlas.frag.spv" : "scene.frag.spv"), frag);
+        VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, 16};
+        VkPipelineLayoutCreateInfo lc{.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount=atlas ? 1u : 0u, .pSetLayouts=&bindings,
+            .pushConstantRangeCount=1, .pPushConstantRanges=&camera};
+        check(vkCreatePipelineLayout(device, &lc, nullptr, &layout));
+        VkPipelineShaderStageCreateInfo stages[] = {
+            {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage=VK_SHADER_STAGE_VERTEX_BIT, .module=vert, .pName="main"},
+            {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage=VK_SHADER_STAGE_FRAGMENT_BIT, .module=frag, .pName="main"}};
+        VkVertexInputBindingDescription binding{0, stride, VK_VERTEX_INPUT_RATE_INSTANCE};
+        VkVertexInputAttributeDescription attributes[4];
+        for (unsigned i = 0; i < 4; ++i) attributes[i] = {i,0,VK_FORMAT_R32G32B32A32_SFLOAT,i*16};
+        VkPipelineVertexInputStateCreateInfo vertices{.sType=VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            .vertexBindingDescriptionCount=1, .pVertexBindingDescriptions=&binding,
+            .vertexAttributeDescriptionCount=atlas ? 4u : 3u, .pVertexAttributeDescriptions=attributes};
+        VkPipelineInputAssemblyStateCreateInfo assembly{.sType=VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            .topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+        VkViewport vp{0,0,width,height,0,1};
+        VkRect2D rect{{0,0},{width,height}};
+        VkPipelineViewportStateCreateInfo viewport{.sType=VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+            .viewportCount=1, .pViewports=&vp, .scissorCount=1, .pScissors=&rect};
+        VkPipelineRasterizationStateCreateInfo raster{.sType=VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+            .polygonMode=VK_POLYGON_MODE_FILL, .lineWidth=1};
+        VkPipelineMultisampleStateCreateInfo samples{.sType=VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            .rasterizationSamples=VK_SAMPLE_COUNT_1_BIT};
+        VkPipelineColorBlendAttachmentState blend{.blendEnable=VK_TRUE,
+            .srcColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA, .dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE, .dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .colorWriteMask=15};
+        VkPipelineColorBlendStateCreateInfo blending{.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            .attachmentCount=1, .pAttachments=&blend};
+        VkPipelineRenderingCreateInfo rendering{.sType=VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+            .colorAttachmentCount=1, .pColorAttachmentFormats=&format};
+        VkGraphicsPipelineCreateInfo info{.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext=&rendering,
+            .stageCount=2, .pStages=stages, .pVertexInputState=&vertices, .pInputAssemblyState=&assembly,
+            .pViewportState=&viewport, .pRasterizationState=&raster, .pMultisampleState=&samples,
+            .pColorBlendState=&blending, .layout=layout};
+        check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline));
+        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &additive));
+    }
+
+    void sampleAtlas(VkCommandBuffer cmd) {
+        VkImageMemoryBarrier barrier{.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout=VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED, .image=atlas,
+            .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &barrier);
+        VkBufferImageCopy copy{.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}, .imageExtent=atlasSize};
+        vkCmdCopyBufferToImage(cmd, staging, atlas, barrier.newLayout, 1, &copy);
+        barrier.oldLayout = barrier.newLayout;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &barrier);
+    }
+
+    void toHost() {
+        VkBufferImageCopy copy{.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}, .imageExtent={width,height,1}};
+        vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, pixels, 1, &copy);
+        VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                             0, 1, &host, 0, nullptr, 0, nullptr);
+    }
+
+    void draw(float x, float y, float span) {
+        // The previous fence releases the command pool, image and mappings for reuse.
+        auto start = Clock::now();
+        if (!first) {
+            check(vkResetCommandPool(device, pool, 0));
+            check(vkResetFences(device, 1, &ready));
+        }
+        VkCommandBufferBeginInfo begin{.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+        check(vkBeginCommandBuffer(cmd, &begin));
+        if (timestamps && !first) {
+            vkCmdResetQueryPool(cmd, timestamps, 0, 3);
+            vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0);
+        }
+        if (atlas && first) sampleAtlas(cmd);
+        VkImageMemoryBarrier barrier{.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, .oldLayout=VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED, .image=image,
+            .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &barrier);
+        VkRenderingAttachmentInfo color{.sType=VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView=view,
+            .imageLayout=barrier.newLayout, .loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp=VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue={.color={{0.025f,0.043f,0.082f,1}}}};
+        VkRenderingInfo rendering{.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,
+            .renderArea={{0,0},{width,height}}, .layerCount=1, .colorAttachmentCount=1, .pColorAttachments=&color};
+        vkCmdBeginRendering(cmd, &rendering);
+        if (atlas) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
+        VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cmd, 0, 1, &instances, &offset);
+        const float camera[] = {x, y, 2 * height / (span * width), -2 / span};
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(camera), camera);
+        for (auto run : runs) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, run.additive ? additive : pipeline);
+            vkCmdDraw(cmd, 6, run.count, 0, run.first);
+        }
+        vkCmdEndRendering(cmd);
+        barrier.oldLayout = barrier.newLayout;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &barrier);
+        // This is the device-local output, usable by a same-device transfer until the next draw.
+        // A raw VkImage cannot be sent to a different process as a presentation handle.
+        if (timestamps && !first) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 1);
+        if (readback) {
+            toHost();
+            if (timestamps && !first) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 2);
+        }
+        check(vkEndCommandBuffer(cmd));
+        VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
+        auto submitting = Clock::now();
+        check(vkQueueSubmit(queue, 1, &submit, ready));
+        check(vkWaitForFences(device, 1, &ready, VK_TRUE, UINT64_MAX));
+        auto done = Clock::now();
+        if (readback) {
+            for (size_t i = 0; i < width * height; ++i)
+                std::copy_n(static_cast<char*>(rgba) + i * 4, 3, rgb.data() + i * 3);
+            if (!first) packTime += Clock::now() - done;
+        }
+        if (!first) {
+            recordTime += submitting - start;
+            submitTime += done - submitting;
+        }
+        if (first && staging) {
+            vkDestroyBuffer(device, staging, nullptr);
+            vkFreeMemory(device, staged, nullptr);
+            staging = VK_NULL_HANDLE;
+            staged = VK_NULL_HANDLE;
+        }
+        first = false;
+    }
+
+    void timings() {
+        // Queue timestamp intervals are nested within submit/wait, never add them to host times.
+        if (!timestamps) return;
+        uint64_t t[3];
+        check(vkGetQueryPoolResults(device, timestamps, 0, readback ? 3 : 2, sizeof(t), t, sizeof(*t),
+                                    VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+        renderTime += ((t[1] - t[0]) & timestampMask) * msPerTick;
+        if (readback) copyTime += ((t[2] - t[1]) & timestampMask) * msPerTick;
+    }
+
+    void output(uint32_t count) const {
+        if (readback) {
+            std::cout << "P6\n" << width << " " << height << "\n255\n";
+            std::cout.write(rgb.data(), rgb.size());
+        } else std::cout.write(reinterpret_cast<const char*>(&count), sizeof(count));
+        if (!std::cout.flush()) throw std::runtime_error("Cannot write frame");
+    }
+
+    void report(double n) const {
+        std::cerr << "readback=" << readback << " avg_upload_ms=" << uploadTime.count()/n
+                  << " avg_record_ms=" << recordTime.count()/n << " avg_submit_wait_ms=" << submitTime.count()/n
+                  << " avg_rgb_ms=" << packTime.count()/n << " avg_pipe_ms=" << outputTime.count()/n;
+        if (timestamps) std::cerr << " avg_queue_render_ms=" << renderTime/n << " avg_queue_copy_ms=" << copyTime/n;
+        else std::cerr << " queue_timestamps=unavailable";
+        std::cerr << '\n';
+    }
+};
+
+int main(int argc, char** argv) try {
+    std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);
+    bool views = argc >= 2 && std::string_view(argv[1]) == "--views";
+    bool materials = false;
+    bool stream = views || (argc >= 2 && std::string_view(argv[1]) == "--stream");
+    if ((views && argc < 5) || (!stream && argc != 4))
+        throw std::runtime_error("Expected x y cameraHeight, --stream or --views [options] x y cameraHeight");
+    Scene scene;
+    if (stream) for (int i = 2; i < argc - (views ? 3 : 0); ++i) {
+        std::string_view arg(argv[i]);
+        if (arg == "--no-readback") scene.readback = false;
+        else if (arg == "--profile") scene.profile = true;
+        else if (views && arg == "--atlas") materials = true;
+        else throw std::runtime_error("Unknown stream option");
+    }
+    float x{}, y{}, span{};
+    if (!stream || views) {
+        auto argument = [&](int i) {
+            size_t end;
+            auto value = std::stof(argv[i], &end);
+            if (argv[i][end]) throw std::runtime_error("Invalid camera");
+            return value;
+        };
+        x = argument(argc - 3);
+        y = argument(argc - 2);
+        span = argument(argc - 1);
+    }
+    Views snapshots;
+    uint32_t header = views && !materials ? 0 : Scene::word();
+    if (materials && header != txr1) throw std::runtime_error("Expected TXR1 live atlas");
+    if (stream && header != 0 && header != txr1) throw std::runtime_error("Invalid stream header");
+
+    auto started = Clock::now();
+    scene.open();
+    scene.resources(header == txr1);
+    if (materials) snapshots.materials(std::cin, scene.atlasSize.width, scene.atlasSize.height);
+    scene.graphics(std::filesystem::canonical(argv[0]).parent_path());
+    Milliseconds setup = Clock::now() - started, first{}, warm{}, preparation{};
+    uint64_t frames = 0;
+    do {
+        if (stream && !views) {
+            x = std::bit_cast<float>(Scene::word());
+            y = std::bit_cast<float>(Scene::word());
+            span = std::bit_cast<float>(Scene::word());
+        }
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(span) || span <= 0)
+            throw std::runtime_error("Invalid camera");
+        uint32_t count;
+        if (views) count = scene.snapshot(snapshots, preparation);
+        else {
+            count = stream || header == txr1 ? Scene::word() : header;
+            scene.batch(count);
+        }
+        if (!stream && std::cin.peek() != EOF) throw std::runtime_error("Trailing packet data");
+
+        auto begin = Clock::now();
+        scene.draw(x, y, span);
+        // Includes command recording, fence and optional readback + RGB packing. Excludes pipe IO.
+        auto elapsed = Clock::now() - begin;
+        if (frames == 0) first = elapsed;
+        else warm += elapsed;
+        if (frames && scene.profile) scene.timings();
+        auto writing = Clock::now();
+        scene.output(count);
+        if (frames) scene.outputTime += Clock::now() - writing;
+        ++frames;
+    } while (stream && std::cin.peek() != EOF);
+    if (stream) {
+        std::cerr << "setup_ms=" << setup.count() << " first_ms=" << first.count()
+                  << " warm_frames=" << frames - 1 << " warm_ms=" << warm.count()
+                  << " mean_ms=" << (frames > 1 ? warm.count() / (frames - 1) : 0) << '\n';
+        if (scene.profile && frames > 1) {
+            if (views) std::cerr << "avg_view_ms=" << preparation.count()/(frames - 1) << ' ';
+            scene.report(frames - 1);
+        }
+    }
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

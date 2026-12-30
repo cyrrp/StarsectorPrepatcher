@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Follow one headless combat. Pipe stdout to scene-vk --views. There is no feedback to the JVM."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import stat
+import struct
+import sys
+import time
+
+HEADER = struct.Struct("<4sIifQ4I")
+CAPACITY = 65536
+MAX_BYTES = HEADER.size + CAPACITY * 80
+
+
+def unpack(data):
+    if not HEADER.size <= len(data) <= MAX_BYTES:
+        raise ValueError("Invalid live snapshot length")
+    magic, size, tick, elapsed, rng, ships, mounts, shots, beams = HEADER.unpack_from(data)
+    stride = {b"HLV1": 60, b"HLV2": 80}.get(magic)
+    if (not stride or size != len(data) or tick < 0 or not math.isfinite(elapsed) or elapsed < 0
+            or size > HEADER.size + stride * CAPACITY or shots + beams + mounts > CAPACITY
+            or size != HEADER.size + stride * ships + 16 * mounts + 32 * (shots + beams)):
+        raise ValueError("Invalid live snapshot header")
+    return tick, elapsed, rng
+
+
+def atlas_header(atlas):
+    """TXR1 followed by the rectangle for each numeric logical texture ID."""
+    table = bytearray(struct.pack("<I", len(atlas.bounds)))
+    for key, rect in sorted(atlas.bounds.items()):
+        table.extend(struct.pack("<5I", key, *rect))
+    return atlas.data + table
+
+
+def upload(directory, record):
+    from capture import CapturedAtlas
+    if record[:4] != b"HLV2":
+        raise ValueError("A live atlas requires --texture in the simulation")
+    # Both before and after the output directory is moved, use the same
+    # immutable index, even if additional images have been decoded meanwhile.
+    stage = next(directory.glob("stage-*"), None)
+    if stage is not None:
+        try:
+            return atlas_header(CapturedAtlas(stage / "set/textures", startup=True))
+        except FileNotFoundError:
+            pass
+    return atlas_header(CapturedAtlas(directory / "textures", startup=True))
+
+
+def read(path):
+    # Replacing the path never changes an open file descriptor.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Expected a regular snapshot file")
+        data = stream.read(MAX_BYTES + 1)
+    return data, unpack(data)
+
+
+def follow(directory, battle, interval, timeout):
+    previous, seen = -1, 0
+    elapsed = -1.
+    deadline = time.monotonic() + timeout
+    options = None
+    relative = Path("view.hlv") if battle == 1 else Path(f"battle-{battle}/view.hlv")
+    while time.monotonic() < deadline:
+        if options is None:
+            try:
+                options = json.loads((directory / "run.json").read_text())["options"]
+            except (FileNotFoundError, json.JSONDecodeError):
+                time.sleep(interval)
+                continue
+            encounter = options["mode"] == "campaign" and options.get("encounter")
+            limit = options["encounterLimit"] if encounter else options["steps"]
+            if (not options.get("liveView") or not (options["mode"] == "combat" or encounter)
+                    or battle > 1 + len(list(filter(None, options.get("nextSeeds", "").split(","))))):
+                raise ValueError("This run has no live feed for the requested battle")
+        path = directory / relative
+        try:
+            if not path.exists():
+                stage = next(directory.glob("stage-*"), None)
+                if stage is not None:
+                    path = stage / "set" / relative
+            # The sampler atomically publishes this index after the last view.
+            # Check first, so that a racing close never makes an earlier read final.
+            closed = encounter and path.with_name("frames.tsv").is_file()
+            data, (tick, now, _) = read(path)
+        except FileNotFoundError:
+            if (directory / "simulation.log").exists() and not any(directory.glob("stage-*")) and not (directory / relative).exists():
+                raise RuntimeError("The simulation exited before publishing the requested view") from None
+        else:
+            if tick < previous or tick > limit or now < elapsed:
+                raise ValueError("Unexpected combat clock")
+            if tick != previous:
+                yield data
+                previous, elapsed, seen = tick, now, seen + 1
+                deadline = time.monotonic() + timeout
+            if closed or not encounter and tick == limit:
+                print(f"views={seen} skipped={tick+1-seen} last={tick}", file=sys.stderr)
+                return
+            if (path == directory / relative and (directory / "simulation.log").exists()
+                    and not any(directory.glob("stage-*"))):
+                raise RuntimeError(f"Simulation ended at tick {tick}, expected {limit} or a completed encounter")
+        time.sleep(interval)
+    raise TimeoutError(f"No new view after tick {previous}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    parser.add_argument("--battle", type=int, default=1)
+    parser.add_argument("--atlas", action="store_true", help="send startup materials once to scene-vk --views --atlas")
+    parser.add_argument("--interval-ms", type=int, default=4)
+    parser.add_argument("--timeout", type=int, default=900, help="seconds without a new view")
+    args = parser.parse_args()
+    if min(args.battle, args.interval_ms, args.timeout) < 1:
+        parser.error("Expected positive arguments")
+    try:
+        for i, record in enumerate(follow(args.run, args.battle, args.interval_ms / 1000., args.timeout)):
+            if not i and args.atlas:
+                sys.stdout.buffer.write(upload(args.run, record))
+            sys.stdout.buffer.write(record)
+            sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        # A stopped viewer need not wait for the remaining ticks. Closing the
+        # buffered writer would retry the failed write during shutdown.
+        with open(os.devnull, "wb") as discard:
+            os.dup2(discard.fileno(), sys.stdout.fileno())
