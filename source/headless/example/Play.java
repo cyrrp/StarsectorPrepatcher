@@ -1,6 +1,4 @@
-import static com.fs.starfarer.api.combat.ShipCommand.*;
 import com.fs.starfarer.api.Global;
-import com.fs.starfarer.api.combat.ShipCommand;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.client.CombatSignals;
@@ -9,8 +7,6 @@ import com.starsector.prepatcher.headless.client.PilotLink.Control;
 import com.starsector.prepatcher.headless.core.CombatMission.Placement;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.CombatSession;
-import com.starsector.prepatcher.headless.core.CombatSession.Aim;
-import com.starsector.prepatcher.headless.core.CombatSession.Order;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.Instruments;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
@@ -23,7 +19,6 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.LockSupport;
 
@@ -31,8 +26,6 @@ import java.util.concurrent.locks.LockSupport;
 public final class Play {
   private static final long PERIOD = 1_000_000_000L / CombatSession.TICKS_PER_SECOND;
   private static final int ARENA = 8000;
-  private static final ShipCommand[] BUTTONS = {ACCELERATE, ACCELERATE_BACKWARDS, STRAFE_LEFT, STRAFE_RIGHT, TURN_LEFT,
-      TURN_RIGHT, null, DECELERATE, FIRE, TOGGLE_SHIELD_OR_PHASE_CLOAK, USE_SYSTEM, VENT_FLUX, TOGGLE_AUTOFIRE};
   private final CombatSession battle;
   private final int player;
   private final CombatSignals signals;
@@ -106,36 +99,14 @@ public final class Play {
     link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.weaponSprites(), battle.engineJets());
   }
 
-  private int follow(Control control) {
-    if (ship == null) return 0;
-    double angle = Math.toDegrees(Math.atan2(control.y() - ship.y(), control.x() - ship.x()));
-    double diff = Math.IEEEremainder(angle - ship.facing(), 360);
-    double spin = deck.angularVelocity();
-    double brake = spin * spin / (2 * Math.max(1, deck.turnDeceleration()));
-    if (Math.abs(diff) <= 1 || (spin * diff > 0 && Math.abs(diff) <= brake)) return 0;
-    return diff > 0 ? 16 : 32;
-  }
-
   void step(Control c) throws ReflectiveOperationException, IOException {
     int tick = battle.tick() + 1;
-    var orders = new ArrayList<Order>();
-    int group = Math.max(0, deck.selected());
-    if (c.group() >= 0 && c.group() < deck.groups().size()) {
-      group = c.group();
-      orders.add(new Order(tick, player, SELECT_GROUP, c.x(), c.y(), group));
-    }
-    int buttons = c.held() | c.pressed();
-    if ((buttons & 64) != 0 && (buttons & 48) == 0) buttons |= follow(c);
-    for (int i = 0; i < BUTTONS.length; i++) {
-      if ((buttons & (1 << i)) == 0 || BUTTONS[i] == null) continue;
-      if ((BUTTONS[i] == FIRE || BUTTONS[i] == TOGGLE_AUTOFIRE) && group >= deck.groups().size()) continue;
-      orders.add(new Order(tick, player, BUTTONS[i], c.x(), c.y(), group));
-    }
-    battle.step(orders, new Aim(tick, player, c.x(), c.y(), (c.pressed() & (1 << 13)) != 0));
+    byte[] edges = c.edges();
+    battle.fly(c.held(), edges, c.x(), c.y());
     observe(c.sequence());
     if (log != null) {
       var t = deck.target();
-      log.write(tick + "\t" + c.sequence() + "\t" + c.held() + "\t" + c.pressed() + "\t" + c.group() + "\t" + c.x()
+      log.write(tick + "\t" + c.sequence() + "\t" + c.held() + "\t" + c.pressed() + "\t" + "P" + java.util.HexFormat.of().formatHex(edges) + "\t" + c.x()
           + "\t" + c.y() + "\t" + deck.selected() + "\t" + view.shots().size() + "\t" + view.beams().size() + "\t"
           + (ship == null ? "-"
               : ship.x() + "," + ship.y() + "," + ship.facing() + "," + ship.hp() + "," + ship.flux() + ","
@@ -184,7 +155,7 @@ public final class Play {
     ShipMaterials.select();
     try (var window = args.length > 6 ? PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode) : null;
         var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
-      HeadlessAgent.loadCombat(Files.readAllLines(Path.of("../order.txt")));
+      HeadlessAgent.loadPilot(Files.readAllLines(Path.of("../order.txt")));
       if (window != null && window.poll() == null) return;
       String player = args[1], enemy = args[2];
       ByteBuffer variant = null;

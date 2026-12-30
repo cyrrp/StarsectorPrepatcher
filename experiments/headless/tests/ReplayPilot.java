@@ -17,7 +17,7 @@ public final class ReplayPilot {
       long seed = Long.parseLong(args[0]);
       int ticks;
       long rng;
-      HeadlessAgent.loadCombat(Files.readAllLines(Path.of("../order.txt")));
+      HeadlessAgent.loadPilot(Files.readAllLines(Path.of("../order.txt")));
       try (var scope = StandaloneBattle.open();
           var rows = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
         java.nio.ByteBuffer variant = null;
@@ -31,12 +31,11 @@ public final class ReplayPilot {
         for (String line; (line = rows.readLine()) != null;) {
           var fields = line.split("\t", -1);
           int tick = battle.tick() + 1;
-          if ((fields.length != 12 && fields.length != 13) || Integer.parseInt(fields[0]) != tick)
+          if (fields.length != 13 || !fields[4].startsWith("P") || Integer.parseInt(fields[0]) != tick)
             throw new AssertionError("Expected pilot tick " + tick);
           var control =
               new Control(Integer.parseInt(fields[1]), Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
-                  Integer.parseInt(fields[4]), Float.parseFloat(fields[5]), Float.parseFloat(fields[6]), false, 0);
-          if (fields.length == 12 && (control.pressed() & (1 << 13)) == 0) line += "\t-";
+                  java.util.HexFormat.of().parseHex(fields[4].substring(1)), Float.parseFloat(fields[5]), Float.parseFloat(fields[6]), false, 0);
           pilot.step(control);
           output.flush();
           if (battle.tick() != tick || !(line + "\n").equals(actual.toString())) throw new AssertionError(

@@ -29,6 +29,7 @@ public final class CombatSession {
   private List<CombatEvent> events = List.of();
   private final BitSet controlled = new BitSet();
   private CombatCapture capture;
+  private PilotControls pilot;
   private int tick;
   private boolean stepping;
 
@@ -147,7 +148,10 @@ public final class CombatSession {
     if (id <= 0 || !controlled.get(id)) throw new IllegalArgumentException("Uncontrolled ship " + id);
     var ship = registry.ship(id);
     var target = ship.getShipTarget();
-    int targetId = target != null && enemy(ship, target) ? registry.knownId(target) : 0;
+    // The tactical selector also accepts friendly ships, including our own fighters.
+    boolean visible = target != null && ship.isAlive() && target != ship && (pilot != null
+        ? target.isAlive() && target.isTargetable() && engine.isEntityInPlay(target) : enemy(ship, target));
+    int targetId = visible ? registry.knownId(target) : 0;
     return Instruments.read(ship, targetId);
   }
 
@@ -177,6 +181,25 @@ public final class CombatSession {
   }
 
   public void step(List<Order> orders, Aim aim) throws ReflectiveOperationException {
+    step(orders, aim, 0, null, 0, 0);
+  }
+
+  /** Run the installed player's controls on a tick. Each edge carries the PIN2 key and its release bit. */
+  public void fly(int held, byte[] edges, float x, float y) throws ReflectiveOperationException {
+    checkBoundary();
+    if (!Float.isFinite(x) || !Float.isFinite(y)) throw new IllegalArgumentException("Invalid pilot cursor");
+    for (byte edge : edges) if ((edge & 96) != 0) throw new IllegalArgumentException("Invalid pilot key");
+    if (pilot == null) {
+      if (!HeadlessAgent.hasPilotInput()) throw new IllegalStateException("Start with HeadlessAgent.loadPilot");
+      if (tick != 0 || !controlled.get(registry.knownId(engine.getPlayerShip())))
+        throw new IllegalStateException("Select the pilot before flying");
+      pilot = new PilotControls(engine, inputs.getDeclaringClass());
+    }
+    step(List.of(), null, held, edges, x, y);
+  }
+
+  private void step(List<Order> orders, Aim aim, int held, byte[] edges, float x, float y)
+      throws ReflectiveOperationException {
     checkBoundary();
     var commands = List.copyOf(orders);
     int next = Math.incrementExact(tick);
@@ -207,16 +230,19 @@ public final class CombatSession {
       ship.giveCommand(order.command, target, order.group);
     }
     Object input = inputs.newInstance();
+    if (edges != null) pilot.prepare(engine, input, held, edges, x, y);
     before.invoke(engine.getCombatMap(), DT, input);
     // Some animation clocks are read by gameplay callbacks. No view or frame is needed.
     AnimationManager.getInstance("CENonPauseanim").advanceAll(DT);
     AnimationManager.getInstance("CEanim")
         .advanceAll(engine.isPaused() ? 0f : DT * engine.getTimeMult().getModifiedValue());
+    if (edges != null) pilot.control(engine, input, held, x, y, DT);
     float start = engine.getTotalElapsedTime(false);
     advance.invoke(engine, DT, input);
     float elapsed = engine.getTotalElapsedTime(false);
     if (!(elapsed > start && Float.isFinite(elapsed)))
       throw new IllegalStateException("Invalid simulation time on combat tick " + next);
+    if (edges != null) pilot.after(input);
     registry.afterAdvance(engine);
     if (aim != null) {
       var ship = registry.ship(aim.ship);

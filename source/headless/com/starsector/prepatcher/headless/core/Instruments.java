@@ -6,8 +6,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Current player readout. No engine objects escape the simulation thread. */
-public record Instruments(String hull, float maxHP, float maxFlux, float hardFlux, float speed, float angularVelocity,
-    float turnDeceleration, int selected, List<Group> groups, Target target, boolean largeHull) {
+public record Instruments(String hull, float maxHP, float maxFlux, float hardFlux, float speed,
+    int selected, List<Group> groups, Target target, boolean largeHull) {
   public Instruments {
     groups = List.copyOf(groups);
   }
@@ -43,8 +43,8 @@ public record Instruments(String hull, float maxHP, float maxFlux, float hardFlu
     var result = new ArrayList<Group>(groups.size());
     for (var group : groups) result.add(read(group));
     return new Instruments(ship.getHullSpec().getHullName(), ship.getMaxHitpoints(), ship.getMaxFlux(),
-        ship.getFluxTracker().getHardFlux(), ship.getVelocity().length(), ship.getAngularVelocity(),
-        ship.getTurnDeceleration(), groups.indexOf(ship.getSelectedGroupAPI()), result, target,
+        ship.getFluxTracker().getHardFlux(), ship.getVelocity().length(),
+        groups.indexOf(ship.getSelectedGroupAPI()), result, target,
         ship.getHullSize().compareTo(ShipAPI.HullSize.CRUISER) >= 0);
   }
 }

@@ -31,11 +31,12 @@ struct Pilot {
         uint32_t type;
         int32_t sequence;
         uint32_t held, pressed;
-        int32_t group;
+        uint32_t count;
         float x, y;
         uint32_t flags;
+        uint8_t edges[32];
     } command{};
-    static_assert(sizeof(Controls)==32);
+    static_assert(sizeof(Controls)==64);
     size_t sent = sizeof(Controls);
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
@@ -278,13 +279,12 @@ struct Pilot {
             float x=state.cameraX+(input.mouseX-width*.5f)*zoom/height;
             float y=state.cameraY+(height*.5f-1-input.mouseY)*zoom/height;
             bool moved=!input.paused && (command.x!=x || command.y!=y);
-            if (!quit && !input.pressed && input.group<0 && input.held==command.held &&
+            if (!quit && input.changes.empty() && input.held==command.held &&
                 input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(moved?8:100))
                 return;
-            if (input.group>=0) sound.cue(PilotAudio::Click,0,.7f);
-            command={0x314e4950,++sequence,input.held,input.pressed,input.group,x,y,
-                     (input.paused?1u:0u)|(quit?2u:0u)};
-            input.sent();
+            command={0x324e4950,++sequence,0,0,0,x,y,(input.paused?1u:0u)|(quit?2u:0u),{}};
+            input.drain(command);
+            if (command.pressed & (1023u<<20)) sound.cue(PilotAudio::Click,0,.7f);
             sent=0;
             lastSend=now;
         }
@@ -389,8 +389,7 @@ struct Pilot {
                     else {
                         input.queue.clear();
                         input.routed=0;
-                        input.held=0;
-                        input.paused=true;
+                        input.blur();
                     }
                     transmit(false);
                 }

@@ -152,7 +152,8 @@ private:
                 return;
             }
             const auto& p=*std::find_if(s.ships.begin(),s.ships.end(),[&](auto& a){return a.id==t.id;});
-            text(68,59,"TARGET LOCK",gold);
+            bool friendly=p.owner==player.owner;
+            text(68,59,friendly ? "FRIENDLY" : "TARGET LOCK",friendly ? mint : gold);
             right(312,59,number(std::hypot(p.x-player.x,p.y-player.y))+" SU",white);
             panel(16,84,312,124,gold);
             text(32,97,name(t.hull,13),white);
@@ -305,10 +306,10 @@ private:
             text(823,122,"BACK",muted);
             box(163,158,699,1,grid);
             constexpr std::string_view commands[][2]={
-                {"W / S","Thrust / reverse"},{"A / D","Strafe"},{"Q / E","Turn"},{"SHIFT","Face cursor"},
-                {"X","Brake"},{"F","Ship system"},{"V","Vent flux"},{"TAB","Tactical map"},
-                {"LMB","Fire"},{"RMB","Shield"},{"1 - 0","Weapon group"},{"Z","Toggle autofire"},
-                {"WHEEL","Zoom"},{"MMB","Pan camera"},{"C","Center on ship"},{"SPACE","Pause / resume"}
+                {"W / S","Thrust / reverse"},{"A / D","Turn"},{"Q / E","Strafe"},{"SHIFT","Face cursor"},
+                {"C","Brake"},{"F","Ship system"},{"V","Vent flux"},{"TAB","Tactical map"},
+                {"LMB","Fire"},{"RMB","Shield"},{"1 - 7","Weapon group"},{"CTRL","Plus group for auto"},
+                {"WHEEL","Zoom"},{"MMB","Pan camera"},{"HOME","Center on ship"},{"SPACE","Pause / resume"}
             };
             for (int i=0;i<16;++i) {
                 int x=163+i/8*365, y=180+i%8*37;

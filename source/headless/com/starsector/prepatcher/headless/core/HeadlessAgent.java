@@ -16,6 +16,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static SimulationHooks runtime;
   private static boolean campaignMode, encounters;
+  private static boolean pilotInput;
   private static boolean checkpoints;
   private static NewCampaign campaign;
   private static int imageWorkers;
@@ -204,19 +205,30 @@ public final class HeadlessAgent implements ClassFileTransformer {
     profile.installQueries(inst);
   }
 
-  private static synchronized void start(CampaignRandom world) {
+  private static synchronized void start(CampaignRandom world, boolean pilot) {
     if (instrumentation == null) throw new IllegalStateException("Missing headless -javaagent");
     if (runtime != null) throw new IllegalStateException("Headless resources already started");
     if (campaignMode != (world != null)) throw new IllegalStateException("Wrong headless campaign option");
     runtime = new SimulationHooks(
         campaignMode ? profile.worldCalls(world.getClass().describeConstable().orElseThrow()) : null,
         !campaignMode || encounters ? profile.calls() : null);
-    runtime.register(instrumentation, runtime.battle() != null && events, new InputQueries(null));
+    runtime.register(instrumentation, runtime.battle() != null && events,
+        new InputQueries(pilot ? PilotControls.class.describeConstable().orElseThrow() : null));
+    pilotInput = pilot;
   }
 
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */
   public static void loadCombat(List<String> expectedOrder) throws Exception {
-    load(expectedOrder, null);
+    load(expectedOrder, null, false);
+  }
+
+  /** Enable RC10 polling for interactive flight and deterministic input replay. */
+  public static void loadPilot(List<String> expectedOrder) throws Exception {
+    load(expectedOrder, null, true);
+  }
+
+  static boolean hasPilotInput() {
+    return pilotInput;
   }
 
   /** One fresh sector per private process. The host owns the campaign streams until process exit. */
@@ -225,7 +237,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     Objects.requireNonNull(configure);
     Objects.requireNonNull(privateRoot);
     var world = profile.worldRandom(seed);
-    load(expectedOrder, world);
+    load(expectedOrder, world, false);
     CampaignRandom.activate(world);
     try {
       if (profile.hostility) HostilitySums.start();
@@ -266,16 +278,16 @@ public final class HeadlessAgent implements ClassFileTransformer {
     return imageWorkers != 0 || catalogInput != null || catalogOutput != null || TextureCatalog.selected();
   }
 
-  private static void load(List<String> expectedOrder, CampaignRandom world) throws Exception {
+  private static void load(List<String> expectedOrder, CampaignRandom world, boolean pilot) throws Exception {
     try (var catalog = catalogInput != null ? TextureCatalog.reuse(catalogInput)
         : catalogOutput != null ? TextureCatalog.record() : null) {
+      start(world, pilot);
       loadResources(expectedOrder, world);
       if (catalogOutput != null) catalog.save(catalogOutput);
     }
   }
 
   private static void loadResources(List<String> expectedOrder, CampaignRandom world) throws Exception {
-    start(world);
     try {
       if (campaignMode) CampaignMarkets.requireHooks();
       var resources = GameResources.configure(expectedOrder, (mods, jars) -> runtime.resources(jars));

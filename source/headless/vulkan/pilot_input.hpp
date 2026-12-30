@@ -4,6 +4,7 @@
 #include <xcb/xcb.h>
 #endif
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cmath>
 #include <cstdlib>
@@ -23,8 +24,8 @@ struct PilotInput {
         XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_KEYMAP_STATE | XCB_EVENT_MASK_STRUCTURE_NOTIFY;
 #endif
 
-    uint32_t held{}, pressed{};
-    int group = -1;
+    uint32_t held{};
+    std::deque<uint8_t> changes;
     bool paused = true, tactical{}, help{}, muted{}, quit{}, center{};
     float mouseX = 512, mouseY = 320, scroll{}, dragX{}, dragY{};
 
@@ -34,7 +35,26 @@ struct PilotInput {
         return {(w-fittedWidth)/2,(h-fittedHeight)/2,fittedWidth,fittedHeight};
     }
 
-    void sent() { pressed = 0; group = -1; }
+    // PIN2 sends a complete held state and preserves event order, even a
+    // modifier and a number key that both went down and up in one frame.
+    void change(uint32_t bit, bool press) {
+        if (!bit || bool(held & bit)==press) return;
+        changes.push_back(uint8_t(std::countr_zero(bit) | (press ? 0 : 128)));
+        held^=bit;
+    }
+
+    template<typename Controls> void drain(Controls& c) {
+        while (!changes.empty() && c.count<std::size(c.edges)) {
+            auto k=changes.front();
+            changes.pop_front();
+            c.edges[c.count++]=k;
+            if (k<32) c.pressed|=1u<<k;
+        }
+        c.held=held;
+        // A particularly busy frame can cross the fixed packet boundary.
+        // Undo the unreported transitions for the end state of this batch.
+        for (auto k : changes) c.held^=1u<<(k&31);
+    }
 
     // Let old UI plugins consume input before applying it as a flight command. The first
     // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
@@ -113,7 +133,7 @@ struct PilotInput {
         paused = true;
         dragging = false;
         held = 0;
-        sent();
+        changes.clear();
         for (auto& k : down) k = 0;
         released = 0;
     }
@@ -133,14 +153,13 @@ struct PilotInput {
             pointer(e.x, e.y);
             bool press = kind == buttonDown;
             if (e.detail == 2) dragging = press && inside;
-            if (!press && e.detail == 1) held &= ~(1u << 8);
+            if (!press && (e.detail==1 || e.detail==3)) change(1u<<(e.detail==1 ? 8 : 9),false);
             if (!press || !inside) return;
             if (!dispatch && e.detail==1 && cockpit()) return;
             if (e.detail == 4) ++scroll;
             if (e.detail == 5) --scroll;
             if (paused || tactical) return;
-            if (e.detail == 1) { held |= 1u << 8; pressed |= 1u << 8; }
-            if (e.detail == 3) pressed |= 1u << 9;
+            if (e.detail==1 || e.detail==3) change(1u<<(e.detail==1 ? 8 : 9),true);
         }
     }
 
@@ -176,7 +195,7 @@ private:
         if (pause) paused = !paused;
         else tactical = !tactical;
         held = 0;
-        sent();
+        changes.clear();
         released = 0;
         for (auto& state : down) if (state) state = 1;
     }
@@ -196,14 +215,18 @@ private:
     void key(const Event& e, bool press) {
         auto k = e.detail;
         if (k < 8 || k > 255) return;
-        constexpr uint8_t codes[]{25,39,38,40,24,26,50,53,0,0,41,55,52,27}; // WSAD QE Shift X .. FVZR
+        // Physical keys only. CombatState resolves their actions and modifiers.
+        constexpr uint8_t codes[]{25,39,38,40,24,26,50,53,0,0,41,55,52,27,37,64,54,28,42,43,
+                                   10,11,12,13,14,15,16,17,18,19,36,29};
+        auto alias=k==62 ? 50 : k==105 ? 37 : k==108 ? 64 : k;
         uint32_t action = 0;
         for (unsigned i = 0; i < sizeof codes; ++i)
-            if (codes[i] == (k == 62 ? 50 : k)) action = 1u << i;
+            if (codes[i] == alias) action = 1u << i;
         if (!press) {
             released = k; when = e.time; previous = down[k];
             down[k] = 0;
-            if (action != 64 || (down[50] != 2 && down[62] != 2)) held &= ~action;
+            int other=alias==50 ? 62 : alias==37 ? 105 : alias==64 ? 108 : alias;
+            if (previous==2 && down[alias]!=2 && down[other]!=2) change(action,false);
             return;
         }
         if (down[k]) return;
@@ -211,7 +234,10 @@ private:
         // Core X11 auto-repeat is a release/press pair stamped with the same time.
         if (k == released && when == e.time && previous) {
             down[k] = previous;
-            if (previous == 2) held |= action;
+            if (previous==2 && action && !(held&action)) {
+                if (!changes.empty() && changes.back()==(std::countr_zero(action)|128)) changes.pop_back();
+                held |= action;
+            }
             return;
         }
 #endif
@@ -220,12 +246,10 @@ private:
             case 9: quit = true; return;
             case 67: help = !help; return;
             case 58: muted = !muted; return;
-            case 54: center = true; return;
+            case 110: center = true; return;
             case 65: case 23: toggle(k==65); return;
         }
         if (paused || tactical) return;
-        if (k >= 10 && k <= 19) group = k - 10;
-        if (action && action < 256) { down[k] = 2; held |= action; }
-        pressed |= action;
+        if (action) { down[k]=2; change(action,true); }
     }
 };

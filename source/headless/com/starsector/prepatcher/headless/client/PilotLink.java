@@ -28,20 +28,31 @@ import java.util.zip.Deflater;
 
 /** One local or forwarded full-duplex stream. Only immutable frames pass to the sender. */
 public final class PilotLink implements AutoCloseable {
-  private static final int INPUT = 0x314e4950, FRAME = 0x32534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
+  private static final int INPUT = 0x324e4950, FRAME = 0x32534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
   private static final int COMPRESSED = 0x315a4554; // TEZ1
   private static final int VARIANT = 0x31524156; // VAR1
   private static final int PAUSE = 1, QUIT = 2;
 
-  public record Control(int sequence, int held, int pressed, int group, float x, float y, boolean paused,
+  public record Control(int sequence, int held, int pressed, byte[] edges, float x, float y, boolean paused,
       long received) {
-    private Control clear() {
-      if (pressed == 0 && group < 0) return this;
-      return new Control(sequence, held, 0, -1, x, y, paused, received);
+    public Control {
+      if (edges.length > 1024) throw new IllegalArgumentException("Pilot input backlog");
+      for (byte edge : edges) if ((edge & 96) != 0) throw new IllegalArgumentException("Invalid input edge");
+      if (edges.length != 0) edges = edges.clone();
     }
+
+    @Override public byte[] edges() { return edges.length == 0 ? edges : edges.clone(); }
+
+    private Control clear() {
+      if (pressed == 0 && edges.length == 0) return this;
+      return new Control(sequence, held, 0, new byte[0], x, y, paused, received);
+    }
+
     private Control merge(Control old) {
-      if (paused || old.paused) return this;
-      return new Control(sequence, held, old.pressed | pressed, group < 0 ? old.group : group, x, y, false, received);
+      if (paused || old.paused || old.pressed == 0 && old.edges.length == 0) return this;
+      byte[] merged = java.util.Arrays.copyOf(old.edges, old.edges.length + edges.length);
+      System.arraycopy(edges, 0, merged, old.edges.length, edges.length);
+      return new Control(sequence, held, old.pressed | pressed, merged, x, y, false, received);
     }
   }
 
@@ -61,7 +72,7 @@ public final class PilotLink implements AutoCloseable {
   private final Thread owner = Thread.currentThread(), reader, sender;
   private final Materials materials;
   private final Path directory;
-  private final AtomicReference<Control> input = new AtomicReference<>(new Control(0, 0, 0, -1, 0, 0, true, 0));
+  private final AtomicReference<Control> input = new AtomicReference<>(new Control(0, 0, 0, new byte[0], 0, 0, true, 0));
   private final AtomicReference<Ack> ack = new AtomicReference<>();
   private final AtomicReference<Throwable> fault = new AtomicReference<>();
   private final ArrayBlockingQueue<Sample> pending = new ArrayBlockingQueue<>(8);
@@ -217,19 +228,23 @@ public final class PilotLink implements AutoCloseable {
         LockSupport.unpark(owner);
         continue;
       }
-      int magic = b.getInt(), seq = b.getInt(), held = b.getInt(), pressed = b.getInt(), group = b.getInt();
+      int magic = b.getInt(), seq = b.getInt(), held = b.getInt(), pressed = b.getInt(), count = b.getInt();
       float x = b.getFloat(), y = b.getFloat();
       int flags = b.getInt();
-      if (magic != INPUT || seq <= last || (held & ~511) != 0 || (pressed & ~16383) != 0 || group < -1 || group > 9
+      if (magic != INPUT || seq <= last || count < 0 || count > 32
           || !(Math.abs(x) <= 1_000_000 && Math.abs(y) <= 1_000_000) || (flags & ~(PAUSE | QUIT)) != 0)
         throw new IOException("Invalid pilot control");
+      b.clear();
+      while (b.hasRemaining()) if (commands.read(b) < 0) throw new EOFException("Incomplete pilot events");
+      byte[] edges = new byte[count];
+      b.flip().get(edges);
       if ((flags & QUIT) != 0) {
         quit = true;
         return;
       }
       if (refit) throw new IOException("Expected a loadout before flight controls");
       last = seq;
-      var cmd = new Control(seq, held, pressed, group, x, y, (flags & PAUSE) != 0, System.nanoTime());
+      var cmd = new Control(seq, held, pressed, edges, x, y, (flags & PAUSE) != 0, System.nanoTime());
       input.updateAndGet(cmd::merge);
       LockSupport.unpark(owner);
     }
