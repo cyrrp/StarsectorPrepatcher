@@ -61,11 +61,11 @@ public final class Mouse {
   }
   public static int getEventX() {
     probe.Counts.hit("Mouse.getEventX");
-    return 512;
+    return HeldInput.CENTER_X;
   }
   public static int getEventY() {
     probe.Counts.hit("Mouse.getEventY");
-    return 384;
+    return HeldInput.CENTER_Y;
   }
   public static int getEventButton() {
     probe.Counts.hit("Mouse.getEventButton");

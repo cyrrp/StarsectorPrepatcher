@@ -15,6 +15,7 @@ import org.lwjgl.input.Keyboard;
 public final class HeldInput {
   public static final int BUTTON_COUNT = 3;
   private static final int WIDTH = 1024, HEIGHT = 768;
+  public static final int CENTER_X = WIDTH / 2, CENTER_Y = HEIGHT / 2;
 
   // StubSymbols copies constant fields from the actual Keyboard class before its first use.
   // Follow LWJGL 2's naming rule, including the META names for the WIN aliases.
@@ -51,7 +52,7 @@ public final class HeldInput {
 
   private record State(int tick, int x, int y, BitSet keys, BitSet buttons) {
   }
-  private static final State NEUTRAL = new State(0, WIDTH / 2, HEIGHT / 2, new BitSet(), new BitSet());
+  private static final State NEUTRAL = new State(0, CENTER_X, CENTER_Y, new BitSet(), new BitSet());
   private static volatile State current = NEUTRAL;
 
   public static void reset() {

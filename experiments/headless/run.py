@@ -109,8 +109,8 @@ def arguments():
     parser.add_argument("--trace-streams", action="store_true", help="record counts and digests for every stream at every combat step")
     opt = parser.parse_args()
     if opt.no_stubs:
-        if opt.strict_tick or opt.trace_callers or opt.control_textures or opt.held_input:
-            parser.error("--no-stubs has no stub diagnostics, GL texture control or emulated input")
+        if opt.strict_tick or opt.trace_callers or opt.control_textures:
+            parser.error("--no-stubs has no stub diagnostics or GL texture control")
     if opt.mount_owners and opt.control_mounts:
         parser.error("--mount-owners conflicts with --control-mounts")
     if opt.suffix_misses and opt.control_lookup:
@@ -298,6 +298,7 @@ def run(opt, out):
                 hashes[key] = digest(target)
         if opt.no_stubs:
             props["noStubs"] = True
+            props["heldInput"] = bool(opt.held_input)
         cores = sorted(os.sched_getaffinity(0))[:4]
         flags = [f"-D{k}={str(v).lower() if isinstance(v, bool) else v}" for k, v in props.items()]
         if opt.sample:

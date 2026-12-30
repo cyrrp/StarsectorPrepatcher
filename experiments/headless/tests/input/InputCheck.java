@@ -13,6 +13,14 @@ import probe.HeldInput;
 /** Reproduce Backend's transformation without a game process or a native input implementation. */
 final class PrepareInput {
   public static void main(String[] args) throws Exception {
+    var loader = PrepareInput.class.getClassLoader();
+    byte[] calls = Files.readAllBytes(Path.of("classes/InputCheck.class"));
+    for (String mode : List.of("neutral", "scripted")) {
+      var polling = new InputPolling(mode.equals("scripted"));
+      byte[] out = polling.transform(loader, "InputCheck", null, null, calls);
+      InputPolling.check();
+      Files.write(Files.createDirectory(Path.of(mode)).resolve("InputCheck.class"), out);
+    }
     try (var jar = new JarFile(args[0])) {
       for (var name : List.of("org/lwjgl/input/Keyboard", "org/lwjgl/input/Mouse", "org/lwjgl/input/Cursor")) {
         var file = Path.of("stubs", name + ".class");
@@ -84,6 +92,26 @@ public final class InputCheck {
     equal(0, Mouse.getDX());
     equal(0, Mouse.getDY());
     equal(0, Mouse.getDWheel());
+    equal(true, Mouse.isCreated());
+    equal(true, Keyboard.isCreated());
+    equal(true, Mouse.isInsideWindow());
+    equal(false, Mouse.isGrabbed());
+    equal(true, Mouse.hasWheel());
+    equal(null, Mouse.getNativeCursor());
+    equal(512, Mouse.getEventX());
+    equal(384, Mouse.getEventY());
+    equal(-1, Mouse.getEventButton());
+    equal(false, Mouse.getEventButtonState());
+    equal(0, Mouse.getEventDX());
+    equal(0, Mouse.getEventDY());
+    equal(0, Mouse.getEventDWheel());
+    equal(0L, Mouse.getEventNanoseconds());
+    equal(false, Keyboard.getEventKeyState());
+    equal(0, Keyboard.getEventKey());
+    equal((char) 0, Keyboard.getEventCharacter());
+    equal(0L, Keyboard.getEventNanoseconds());
+    equal(false, Keyboard.isRepeatEvent());
+    equal(false, Keyboard.areRepeatEventsEnabled());
   }
 
   private static void neutral() {
@@ -92,12 +120,19 @@ public final class InputCheck {
 
   public static void main(String[] args) throws Exception {
     checkKeyboard(Path.of(args[0]));
-    var path = Path.of("held.tsv");
+    var path = Path.of(args.length == 1 ? "held.tsv" : args[1] + ".tsv");
     neutral();
     HeldInput.script(path, 1).advance(1);
     neutral();
     Files.writeString(path, "# held input\n\n2\t0\t767\tSPACE,LSHIFT\t0,2\n4\t1023\t0\tSPACE\t1\n5\t44\t22\t-\t-\n");
     var input = HeldInput.script(path, 5);
+    if (args.length > 1 && args[1].equals("neutral")) {
+      input.advance(1);
+      input.advance(2);
+      equal(true, HeldInput.keyDown(Keyboard.KEY_SPACE));
+      neutral(); // Without a staged script the compiled call sites always use neutral values.
+      return;
+    }
     input.advance(1);
     neutral();
     for (int i = 2; i <= 3; i++) {

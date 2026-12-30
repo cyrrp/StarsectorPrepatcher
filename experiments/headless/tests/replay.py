@@ -276,7 +276,7 @@ def environment(folder, mode):
     if opt.get("noStubs"):
         from runpy import run_path
         require(opt["cpuTextures"] and not opt["strictTick"] and not opt.get("traceCallers")
-                and "held-input" not in run["hashes"], "Incompatible original LWJGL record")
+                and bool(opt.get("heldInput")) == ("held-input" in run["hashes"]), "Incompatible original LWJGL record")
         verify = run_path(str(Path(__file__).resolve().parents[1] / "stage.py"))["verify_original"]
         verify(log, (folder / "original.log").read_text())
     else:
