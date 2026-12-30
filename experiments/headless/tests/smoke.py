@@ -14,20 +14,23 @@ from sector import validate as validate_sector
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from run import main as simulate
+from run import campaign_inputs, main as simulate
 from stage import prepare, sandbox, verify_devices
 
 
-def embedded(game, out, extra=(), profile="core", options=(), encounter=None):
+def embedded(game, out, extra=(), profile="core", options=(), encounter=None, props=(), steps=None):
     """Boot the core without the diagnostic agent, its Java sources or replacements for LWJGL."""
     out.mkdir()
     with tempfile.TemporaryDirectory(dir=out) as folder:
         campaign = "campaign" in options
         host = "EmbeddedCampaign" if campaign else "Embedded"
         sources = ["StateTrace", "SectorWriter", "TestContact"] if campaign else ["StateTrace"]
-        work, mounts, _, _ = prepare(game, Path(folder), profile, campaign=campaign, extra=extra, no_stubs=True)
+        work, mounts, _, mods = prepare(game, Path(folder), profile, campaign=campaign, extra=extra, no_stubs=True)
         mounts = [(source, dest) for source, dest in mounts if dest != "/lab/src"]
         mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
+        if campaign and len(mods) > 1:
+            host = "EmbeddedModCampaign"
+            mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
         mounts.extend((ROOT / f"src/{name}.java", f"/lab/{name}.java") for name in sources)
         with (out / "build.log").open("w") as log:
             command = [*sandbox(work, mounts, profile), "embedded-campaign" if campaign else "embedded"]
@@ -35,7 +38,9 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None):
                 command.extend([",".join([*options, "encounters"]), f"-DencounterEnemy={encounter}"])
             elif options:
                 command.append(",".join(options))
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+            if steps is not None:
+                command.append(f"-DcampaignSteps={steps}")
+            result = subprocess.run([*command, *props], stdout=log, stderr=subprocess.STDOUT)
         for name in ("embedded.log", "original.log", "order.txt"):
             if (work / name).is_file():
                 shutil.copyfile(work / name, out / name)
@@ -59,7 +64,9 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None):
             if encounter:
                 shutil.copyfile(work / "state.tsv", out / "state.tsv")
             elif profile != "pack" and not extra:
-                require("tick=600 stop=READY elapsedMs=86400000 " in summary[0], "Expected one complete day")
+                expected = steps if steps is not None else 600
+                require(f"tick={expected} stop=READY elapsedMs={expected * 144000} " in summary[0],
+                        f"Expected {expected} uninterrupted sector steps")
             print("Embedded campaign passed", summary[0], flush=True)
             return
         counts = [int(line.rsplit("events=", 1)[1]) for line in (out / "embedded.log").read_text().splitlines()
@@ -208,7 +215,10 @@ if __name__ == "__main__":
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, help="new directory outside the game")
     cli.add_argument("--embedded-only", action="store_true", help="only run the standalone agent")
-    cli.add_argument("--encounter", metavar="VARIANT", help="engage this opponent before sector step 12")
+    campaign_inputs(cli)
+    cli.add_argument("--steps", type=int, help="sector ticks, default 600 or 60 with an encounter")
+    cli.add_argument("--encounter", metavar="VARIANT", help="engage this opponent before a sector step")
+    cli.add_argument("--encounter-tick", type=int, metavar="TICK", help="sector step before which to fight, default 12")
     cli.add_argument("--profile", choices=["core", "mini", "pack"], help="base mod set for the embedded agent")
     cli.add_argument("--with-mod", action="append", default=[], metavar="ID", help="extra mod for the embedded agent")
     cli.add_argument("--image-workers", type=int, choices=range(4), default=0, help="decode ahead during embedded startup")
@@ -226,8 +236,18 @@ if __name__ == "__main__":
             ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
         cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()
-    if args.encounter is not None and (not args.encounter or "campaign" not in (args.options or [])):
-        cli.error("--encounter requires --campaign and a ship variant")
+    if (args.steps is not None or args.encounter is not None or args.encounter_tick is not None or
+            args.campaign_command or args.acknowledge_notices or args.market_tasks or args.trace_market_tasks):
+        if "campaign" not in (args.options or []):
+            cli.error("Campaign inputs require --campaign")
+    if args.encounter == "" or (args.encounter_tick is not None and not args.encounter):
+        cli.error("Expected --encounter VARIANT")
+    steps = args.steps if args.steps is not None else (60 if args.encounter else 600)
+    before = args.encounter_tick if args.encounter_tick is not None else 12
+    if not 1 <= steps <= 2**31 - 1 or (args.encounter and not 1 <= before <= steps):
+        cli.error("Expected positive sector steps and an encounter within the requested interval")
+    if (args.market_tasks or args.trace_market_tasks) and (args.profile != "pack" or not 0 <= args.market_tasks <= 2**31 - 1):
+        cli.error("A market task quota requires --profile pack and a non-negative Java int")
     if (args.profile or args.with_mod or args.image_workers or args.options) and not args.embedded_only:
         cli.error("The selected host options require --embedded-only")
     base = args.game.expanduser().resolve(strict=True)
@@ -243,6 +263,17 @@ if __name__ == "__main__":
         options = args.options or []
         if args.image_workers:
             options.append(f"workers={args.image_workers}")
-        embedded(base, dest / "embedded", args.with_mod, args.profile or "core", options, args.encounter)
+        props = []
+        if args.encounter_tick is not None:
+            props.append(f"-DencounterTick={args.encounter_tick}")
+        if args.campaign_command:
+            props.append("-DcampaignCommands=" + ",".join(args.campaign_command))
+        if args.acknowledge_notices:
+            props.append("-DacknowledgeNotices=true")
+        if args.market_tasks:
+            props.append(f"-DmarketTasks={args.market_tasks}")
+        if args.trace_market_tasks:
+            props.append("-DtraceMarketTasks=true")
+        embedded(base, dest / "embedded", args.with_mod, args.profile or "core", options, args.encounter, props, args.steps)
     else:
         smoke(base, dest)

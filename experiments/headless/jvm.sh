@@ -31,6 +31,10 @@ elif [[ "$run" == embedded || "$run" == embedded-campaign ]]; then
     if [[ "$host" == EmbeddedCampaign ]]; then set -- -DworldStreams=true "$@"; fi
     library=core
     if [[ $(wc -l < ../order.txt) -gt 1 ]]; then library=all; fi
+    if [[ "$host" == EmbeddedCampaign && "$library" == all ]]; then
+        host=EmbeddedModCampaign
+        sources+=(/lab/EmbeddedCampaign.java)
+    fi
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$library"
     /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes "/lab/$host.java" "${sources[@]}"
 else

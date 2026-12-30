@@ -12,6 +12,18 @@ import tempfile
 from stage import HERE, digest, prepare, sandbox, verify_original
 
 
+def campaign_inputs(parser):
+    parser.add_argument("--campaign-command", action="append",
+                        choices=["confirm-faction", "cancel-faction", "apply-trucking", "confirm-roguelite-start",
+                                 "confirm-message", "cancel-message", "resume"],
+                        default=[], help="respond at the next campaign stop, repeat in order")
+    parser.add_argument("--acknowledge-notices", action="store_true",
+                        help="acknowledge single-button campaign notices only if neither choice runs a script")
+    parser.add_argument("--market-tasks", type=int, default=0, metavar="N",
+                        help="optional regular AoTD batches per campaign step, 0 retains its elapsed-time budget")
+    parser.add_argument("--trace-market-tasks", action="store_true", help="trace AoTD economy scheduling")
+
+
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="Starsector Linux install with its JDK 28")
@@ -50,12 +62,7 @@ def arguments(argv=None):
                         metavar=("SIDE", "VARIANT", "X", "Y", "FACING"), help="repeat to deploy a larger battle")
     parser.add_argument("--orders", type=Path, help="TSV orders by deployment index. Only addressed ships lose their AI")
     parser.add_argument("--held-input", type=Path, help="TSV of logical keys, mouse buttons and pointer for legacy mod polling")
-    parser.add_argument("--campaign-command", action="append",
-                        choices=["confirm-faction", "cancel-faction", "apply-trucking", "confirm-roguelite-start",
-                                 "confirm-message", "cancel-message", "resume"],
-                        default=[], help="respond at the next campaign stop, repeat in order")
-    parser.add_argument("--acknowledge-notices", action="store_true",
-                        help="acknowledge single-button campaign notices only if neither choice runs a script")
+    campaign_inputs(parser)
     parser.add_argument("--campaign-save", action="store_true",
                         help="run the initial RC10 save and mod hooks in the disposable campaign directory")
     parser.add_argument("--save-at", type=int, metavar="TICK",
@@ -72,9 +79,6 @@ def arguments(argv=None):
                         help="campaign direct movement destination in the current location, at a one-based tick")
     parser.add_argument("--encounter", nargs=3, metavar=("TICK", "VARIANT", "BATTLE_LIMIT"),
                         help="exercise a campaign battle with one test attacker before TICK (combat limit in ticks)")
-    parser.add_argument("--market-tasks", type=int, default=0, metavar="N",
-                        help="optional regular AoTD batches per campaign step, 0 retains its elapsed-time budget")
-    parser.add_argument("--trace-market-tasks", action="store_true", help="trace AoTD economy scheduling")
     parser.add_argument("--world-streams", action="store_true",
                         help="seed implicit campaign RNG calls by phase and method, export world-streams.tsv")
     parser.add_argument("--scene", action="store_true", help="write combat scene.tsv or strategic sector.tsv")
