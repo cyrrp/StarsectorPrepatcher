@@ -236,6 +236,8 @@ private:
         constexpr uint8_t codes[]{25,39,38,40,24,26,50,53,0,0,41,55,52,27,37,64,54,28,42,43,
                                    10,11,12,13,14,15,16,17,18,19,36,29};
         auto alias=k==62 ? 50 : k==105 ? 37 : k==108 ? 64 : k;
+        // U and Backslash have no bit in the held mask.
+        int edge = k==30 ? 32 : k==51 ? 33 : 0;
         uint32_t action = 0;
         for (unsigned i = 0; i < sizeof codes; ++i)
             if (codes[i] == alias) action = 1u << i;
@@ -243,7 +245,7 @@ private:
             released = k; when = e.time; previous = down[k];
             down[k] = 0;
             int other=alias==50 ? 62 : alias==37 ? 105 : alias==64 ? 108 : alias;
-            if (k==30 && previous==2) changes.push_back(160);
+            if (edge && previous==2) changes.push_back(uint8_t(edge | 128));
             if (previous==2 && down[alias]!=2 && down[other]!=2) change(action,false);
             return;
         }
@@ -252,7 +254,7 @@ private:
         // Core X11 auto-repeat is a release/press pair stamped with the same time.
         if (k == released && when == e.time && previous) {
             down[k] = previous;
-            if (k==30 && previous==2 && !changes.empty() && changes.back()==160) changes.pop_back();
+            if (edge && previous==2 && !changes.empty() && changes.back()==(edge | 128)) changes.pop_back();
             if (previous==2 && action && !(held&action)) {
                 if (!changes.empty() && changes.back()==(std::countr_zero(action)|128)) changes.pop_back();
                 held |= action;
@@ -269,8 +271,7 @@ private:
             case 65: case 23: toggle(k==65); return;
         }
         if (paused || tactical) return;
-        // U follows the 32 held keys as an edge-only toggle.
-        if (k==30) { down[k]=2; changes.push_back(32); }
+        if (edge) { down[k]=2; changes.push_back(uint8_t(edge)); }
         if (action) { down[k]=2; change(action,true); }
     }
 };

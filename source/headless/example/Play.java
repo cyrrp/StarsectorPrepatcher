@@ -152,7 +152,7 @@ public final class Play {
     if (link == null) {
       advance.run();
       observe(c.sequence(), List.of());
-    } else observe(c.sequence(), HudLines.capture(advance));
+    } else observe(c.sequence(), HudLines.capture(c.zoom(), advance));
     if (log != null) {
       var t = deck.target();
       log.write(tick + "\t" + c.sequence() + "\t" + c.held() + "\t" + c.pressed() + "\t" + "P" + java.util.HexFormat.of().formatHex(edges) + "\t" + c.x()

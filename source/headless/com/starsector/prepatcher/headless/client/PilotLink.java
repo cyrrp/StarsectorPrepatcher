@@ -48,7 +48,7 @@ public final class PilotLink implements AutoCloseable {
 
     public Control {
       if (edges.length > 1024) throw new IllegalArgumentException("Pilot input backlog");
-      for (byte edge : edges) if ((edge & 127) > 32) throw new IllegalArgumentException("Invalid input edge");
+      for (byte edge : edges) if ((edge & 127) > 33) throw new IllegalArgumentException("Invalid input edge");
       if (edges.length != 0) edges = edges.clone();
     }
 

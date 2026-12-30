@@ -5,7 +5,7 @@ import java.util.List;
 
 /** Optional, single-step HUD command capture on the combat owner thread. */
 public final class HudLines {
-  /** World anchor, two pixel offsets (+Y up at RC10's 1x viewport), pixel width and straight 0xRRGGBBAA. */
+  /** World anchor, two pixel offsets (+Y up), pixel width and straight 0xRRGGBBAA. */
   public record Line(float x, float y, float dx1, float dy1, float dx2, float dy2, float width, int rgba) {}
 
   @FunctionalInterface
@@ -19,15 +19,19 @@ public final class HudLines {
   private float tx, ty, width;
   private int rgba, count;
 
-  private HudLines() {}
+  private final float unitsPerPixel;
+
+  private HudLines(float zoom) {
+    unitsPerPixel = zoom == 0 ? 1f : zoom; // PIN2 uses the initial 1x viewport.
+  }
 
   private static HudLines current() {
     return CURRENT.isBound() ? CURRENT.get() : null;
   }
 
   /** Wrap one advance. A tick without lines does not allocate vertex storage. */
-  public static List<Line> capture(Step step) throws ReflectiveOperationException {
-    var frame = new HudLines();
+  public static List<Line> capture(float zoom, Step step) throws ReflectiveOperationException {
+    var frame = new HudLines(zoom);
     return ScopedValue.where(CURRENT, frame).call(() -> {
       step.run();
       return frame.lines == null ? List.of() : List.copyOf(frame.lines);
@@ -74,7 +78,8 @@ public final class HudLines {
     float x = (xs[0] + xs[2]) * .5f, y = (ys[0] + ys[2]) * .5f;
     for (int i = 0; i < count; i++) {
       int j = (i + 1) % count;
-      lines.add(new Line(x + tx, y + ty, xs[i] - x, ys[i] - y, xs[j] - x, ys[j] - y, width, rgba));
+      lines.add(new Line(x + tx, y + ty, (xs[i] - x) / unitsPerPixel, (ys[i] - y) / unitsPerPixel,
+          (xs[j] - x) / unitsPerPixel, (ys[j] - y) / unitsPerPixel, width, rgba));
     }
     count = 0;
   }

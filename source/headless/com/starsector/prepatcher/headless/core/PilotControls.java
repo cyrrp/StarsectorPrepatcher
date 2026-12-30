@@ -105,8 +105,8 @@ public final class PilotControls {
   // The actual RC10 event generator records modifier keys in static fields. Both
   // its held-key matcher and its per-event bindings read those fields.
   private InputEventAPI change(int index, boolean down) throws ReflectiveOperationException {
-    // U is edge-only. It does not alias W in the complete 32-bit held mask.
-    int code = index == 32 ? 22 : KEY[index];
+    // U and Backslash are edge-only. Never alias them to held keys.
+    int code = index == 32 ? 22 : index == 33 ? 43 : KEY[index];
     boolean mouse = code < 0;
     var e = (InputEventAPI) event.newInstance(mouse ? MOUSE_EVENT : KEYBOARD_EVENT,
         mouse ? down ? MOUSE_DOWN : MOUSE_UP : down ? KEY_DOWN : KEY_UP, mouseX, mouseY,

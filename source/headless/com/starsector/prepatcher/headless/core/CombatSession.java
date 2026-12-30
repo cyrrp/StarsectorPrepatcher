@@ -198,7 +198,7 @@ public final class CombatSession {
     if (zoom != 0 && !(zoom >= .01f && zoom <= 1000 && Math.abs(llx) <= 1_000_000 && Math.abs(lly) <= 1_000_000))
       throw new IllegalArgumentException("Invalid pilot viewport");
     if (!Float.isFinite(x) || !Float.isFinite(y)) throw new IllegalArgumentException("Invalid pilot cursor");
-    for (byte edge : edges) if ((edge & 127) > 32) throw new IllegalArgumentException("Invalid pilot key");
+    for (byte edge : edges) if ((edge & 127) > 33) throw new IllegalArgumentException("Invalid pilot key");
     if (pilot == null) {
       if (!HeadlessAgent.hasPilotInput()) throw new IllegalStateException("Start with HeadlessAgent.loadPilot");
       if (tick != 0 || !controlled.get(registry.knownId(engine.getPlayerShip())))
