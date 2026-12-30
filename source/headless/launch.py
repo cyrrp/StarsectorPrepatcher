@@ -196,10 +196,17 @@ def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=No
 
 
 def program(work, mounts, profile, entry, *, sources=(), options=(), client=False, vm_args=(), args=(),
-            output=None, timeout=None, library=None):
+            output=None, timeout=None, library=None, read_catalog=None, write_catalog=False):
     """Run a host in the unnamed package. Compile only the files supplied by the caller."""
     if not entry.stem.replace("$", "_").isidentifier():
         raise ValueError(f"Expected a Java main class name, got {entry.name}")
+    if write_catalog:
+        if read_catalog is not None or output is None:
+            raise ValueError("Recording a texture catalog requires output and no input catalog")
+        options = [*options, "write-catalog=../output/image-catalog.bin"]
+    elif read_catalog is not None:
+        shutil.copyfile(read_catalog, work / "image-catalog.in")
+        options = [*options, "read-catalog=../image-catalog.in"]
     host = work.parent / "host"
     host.mkdir()
     for path in (entry, *sources):
@@ -239,11 +246,16 @@ def main(argv):
     parser.add_argument("--with-mod", action="append", default=[], help="Additional enabled mod ID")
     parser.add_argument("--options", default="", help="Comma-separated options for the headless agent")
     parser.add_argument("--library", type=Path, help="Reuse a core or all JAR from source/headless/build.sh")
+    catalog = parser.add_mutually_exclusive_group()
+    catalog.add_argument("--read-catalog", type=Path, help="Reuse trusted local texture metadata on the loading thread")
+    catalog.add_argument("--write-catalog", action="store_true", help="Record texture metadata in --out")
     parser.add_argument("--client", action="store_true", help="Include the client library on the core profile")
     parser.add_argument("--out", type=Path, help="New directory for files written by the host in ../output")
     end = argv.index("--") if "--" in argv else len(argv)
     opt = parser.parse_args(argv[:end])
     options = opt.options.split(",") if opt.options else []
+    if opt.write_catalog and not opt.out:
+        parser.error("--write-catalog requires --out")
     game = opt.game.expanduser().resolve(strict=True)
     output = opt.out.expanduser().resolve() if opt.out else None
     if output is not None and (output.is_relative_to(game) or output.exists()):
@@ -251,7 +263,8 @@ def main(argv):
     with tempfile.TemporaryDirectory(prefix="rc10-") as folder:
         work, mounts, _ = prepare(game, Path(folder), opt.profile, "campaign" in options, opt.with_mod)
         cmd = program(work, mounts, opt.profile, opt.entry, sources=opt.source, options=options,
-                      client=opt.client, args=argv[end + 1:], output=output, library=opt.library)
+                      client=opt.client, args=argv[end + 1:], output=output, library=opt.library,
+                      read_catalog=opt.read_catalog, write_catalog=opt.write_catalog)
         return subprocess.run(cmd).returncode
 
 

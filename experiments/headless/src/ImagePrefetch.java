@@ -1,6 +1,9 @@
 import com.starsector.prepatcher.headless.core.DirectImages;
 import com.starsector.prepatcher.headless.core.ImageDecodeQueue;
+import com.starsector.prepatcher.headless.core.TextureCatalog;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Path;
 
 /** Ordered checksums and timing around the same RC10 image queue as the independent host. */
 public final class ImagePrefetch {
@@ -9,6 +12,14 @@ public final class ImagePrefetch {
   private boolean started;
   private int reads;
   private long flow, colors;
+
+  static TextureCatalog catalog() throws IOException {
+    String mode = System.getProperty("imageCatalog");
+    if (mode == null) return null;
+    var catalog = "write".equals(mode) ? TextureCatalog.record() : TextureCatalog.reuse(Path.of("../image-catalog.in"));
+    catalog.onDecode(ImagePrefetch::sample);
+    return catalog;
+  }
 
   private static ImagePrefetch batch() {
     var batch = local.get();
@@ -38,9 +49,16 @@ public final class ImagePrefetch {
   /** Ordered A/B checksums on the consumer, independent of speculative completion order. */
   public static BufferedImage issued(BufferedImage image, String name) {
     var batch = local.get();
-    if (batch == null || !batch.started) return image;
+    if (batch != null && batch.started) {
+      DirectImages.issued(image, name);
+      sample(image, name);
+    }
+    return image;
+  }
+
+  private static void sample(BufferedImage image, String name) {
+    var batch = local.get();
     batch.reads++;
-    DirectImages.issued(image, name);
     batch.flow = batch.flow * 1000003 + name.hashCode();
     if (image != null) {
       int x = image.getWidth() - 1, y = image.getHeight() - 1;
@@ -51,7 +69,6 @@ public final class ImagePrefetch {
       batch.colors = batch.colors * 1000003 + image.getRGB(x, y);
       batch.colors = batch.colors * 1000003 + image.getRGB(x / 2, y / 2);
     }
-    return image;
   }
 
   public static void stop() {
@@ -63,7 +80,7 @@ public final class ImagePrefetch {
     if (batch.started) LoadTiming.mark("imagesEnd");
     System.out.printf(
         "[Probe] images workers=%d reads=%d hits=%d ready=%d submitted=%d peakBytes=%d flow=%016x colors=%016x%n",
-        WORKERS, batch.reads, stats.hits(), stats.ready(), stats.submitted(), stats.peakBytes(), batch.flow,
-        batch.colors);
+        "read".equals(System.getProperty("imageCatalog")) ? 0 : WORKERS, batch.reads, stats.hits(), stats.ready(),
+        stats.submitted(), stats.peakBytes(), batch.flow, batch.colors);
   }
 }

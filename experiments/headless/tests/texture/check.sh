@@ -24,21 +24,29 @@ bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv --
     --ro-bind "$game/mods/LazyLib/jars/LazyLib.jar" /lazy.jar \
     --ro-bind "$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar" /kotlin.jar \
     --ro-bind "$game/mods/BoxUtil/jars/BoxUtilMod.jar" /box.jar \
+    --ro-bind "$game/starsector-core/graphics/illustrations/urban00.jpg" /urban.jpg \
     --ro-bind "$game/starsector-core/graphics/ships/astral/astral.png" /astral.png \
     --ro-bind "$pp/agent/StarsectorPrepatcherAgent.jar" /pp.jar --ro-bind "$pp/prepatcher.properties" /pp.properties \
     --ro-bind "$lab/src" /src --ro-bind "$lab/tests/texture" /tests --ro-bind "$lab/tests/images/C.java" /C.java \
     --ro-bind "$session/core" /core --ro-bind "$session/compat" /compat \
     --bind "$out" /output \
     --setenv LANG C.UTF-8 --chdir /output /bin/bash -euo pipefail <<'CHECK'
-/jdk/bin/javac -proc:none -d classes /core/{CpuTextureLoader,CpuTextureStore,RasterStatistics}.java
+/jdk/bin/javac -proc:none -d classes /core/{CpuTextureLoader,CpuTextureStore,RasterStatistics,ImageDecodeQueue,TextureCatalog}.java
 cp="core:classes:/libgame/fs.common_obf.jar:/libgame/log4j-1.2.9.jar"
 /jdk/bin/javac -proc:none -cp "$cp" -d core /tests/core/CoreTextureCheck.java
 for main in PrepareCore CoreTextureCheck; do
     /jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "$cp" "$main"
 done
-/jdk/bin/javac -proc:none -cp "classes:/libgame/fs.common_obf.jar" -d classes /core/{DirectImages,ImageDecodeQueue}.java /tests/core/CoreImages.java
+/jdk/bin/javac -proc:none -cp "classes:/libgame/fs.common_obf.jar" -d classes /core/DirectImages.java /tests/core/{CoreImages,CatalogCheck}.java
 /jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "classes:/libgame/fs.common_obf.jar:/libgame/log4j-1.2.9.jar" PrepareFast
 /jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "fast:$cp" CoreImages
+catalog=(/jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "fast:$cp")
+"${catalog[@]}" CatalogCheck off > off.log
+for mode in write read; do
+    /jdk/bin/java -Djava.awt.headless=true -Xverify:all -cp "classes:/libgame/fs.common_obf.jar:/libgame/log4j-1.2.9.jar" PrepareFast "$mode"
+    "${catalog[@]}" CatalogCheck "$mode" > "$mode.log"
+    diff -u <(grep '^RESULT' off.log) <(grep '^RESULT' "$mode.log")
+done
 /jdk/bin/javac -proc:none -cp classes -d classes /core/{StartupDevice,PluginOrder,TextureExport,ScriptHierarchy}.java /compat/{CampaignModDevices,LazyFontBuffers,CpuTextureHydro,NoGpuBoxUtil,ModDevices}.java /src/{RunPhase,Counts}.java
 /jdk/bin/javac --release 17 -proc:none -cp classes -d stubs /src/stubs/opengl/GL11.java
 /jdk/bin/javac --release 17 -proc:none -d caps /src/stubs/opengl/ContextCapabilities.java

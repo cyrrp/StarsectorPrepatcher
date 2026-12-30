@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.core;
 
 import java.awt.image.BufferedImage;
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.classfile.*;
@@ -27,7 +28,7 @@ public final class DirectImages {
   /** Install with CpuTextureLoader.apply(input, true). Call stop() in the owner's
    * finally block in case RC10 leaves its loading loop through an exception. */
   public static byte[] apply(byte[] input, int workers) {
-    if (workers < 1 || workers > 3) throw new IllegalArgumentException("Expected 1..3 image workers");
+    if (workers < 0 || workers > 3) throw new IllegalArgumentException("Expected 0..3 image workers");
     return transform(input, workers, HERE);
   }
 
@@ -64,6 +65,7 @@ public final class DirectImages {
     require(input);
     var cf = ClassFile.of();
     var model = cf.parse(input);
+    boolean builtIn = images.equals(HERE);
     var owner = ClassDesc.ofInternalName(TARGET);
     var read = MethodTypeDesc.ofDescriptor(READ);
     int[] changed = {0}, reads = {0};
@@ -71,18 +73,17 @@ public final class DirectImages {
       if (e instanceof MethodModel m) {
         var type = m.methodTypeSymbol();
         switch (m.methodName().stringValue() + m.methodType().stringValue()) {
-          case "Ó00000(Ljava/lang/String;)V" -> c.withMethodBody("Ó00000", type, m.flags().flagsMask(),
-              b -> {
-                b.aload(0);
-                if (workers != 0) b.loadConstant(workers);
-                b.invokestatic(images, "queue", workers == 0 ? type : type.insertParameterTypes(1, ConstantDescs.CD_int))
-                    .return_();
-              });
+          case "Ó00000(Ljava/lang/String;)V" -> c.withMethodBody("Ó00000", type, m.flags().flagsMask(), b -> {
+            b.aload(0);
+            if (builtIn) b.loadConstant(workers);
+            b.invokestatic(images, "queue", !builtIn ? type : type.insertParameterTypes(1, ConstantDescs.CD_int))
+                .return_();
+          });
           case "Ó00000()V" -> c.withMethodBody("Ó00000", type, m.flags().flagsMask(), b -> {
             // Keep the RC10 sound worker, with no idle L$2 image polling thread.
             b.iconst_1().iconst_0().invokestatic(owner, "super", MethodTypeDesc.ofDescriptor("(ZI)V"));
-            if (workers != 0) b.loadConstant(workers);
-            b.invokestatic(images, "start", workers == 0 ? type : type.insertParameterTypes(0, ConstantDescs.CD_int))
+            if (builtIn) b.loadConstant(workers);
+            b.invokestatic(images, "start", !builtIn ? type : type.insertParameterTypes(0, ConstantDescs.CD_int))
                 .return_();
           });
           case "Ò00000" + READ -> c.withMethodBody("Ò00000", type, m.flags().flagsMask(), b -> {
@@ -120,7 +121,8 @@ public final class DirectImages {
   private static ImageDecodeQueue batch(int workers, boolean prepare) {
     var queue = local.get();
     if (queue == null) {
-      queue = new ImageDecodeQueue(workers, DirectImages::preview, prepare ? RasterStatistics.Claim::offer : null);
+      queue = new ImageDecodeQueue(workers, DirectImages::preview, prepare ? RasterStatistics.Claim::offer : null,
+          TextureCatalog.recordingCheck());
       local.set(queue);
     }
     return queue;
@@ -131,7 +133,7 @@ public final class DirectImages {
   }
 
   public static void queue(String name, int workers, boolean prepare) {
-    if (name != null && workers != 0) batch(workers, prepare).enqueue(name);
+    if (name != null && workers != 0 && !TextureCatalog.singleRead()) batch(workers, prepare).enqueue(name);
   }
 
   public static void start(int workers) {
@@ -139,7 +141,8 @@ public final class DirectImages {
   }
 
   public static void start(int workers, boolean prepare) {
-    if (workers != 0) batch(workers, prepare).start();
+    TextureCatalog.batch(true);
+    if (workers != 0 && !TextureCatalog.singleRead()) batch(workers, prepare).start();
   }
 
   // Only the single-root overload leaves RC10's one-shot suffix and mod filters untouched.
@@ -160,6 +163,21 @@ public final class DirectImages {
     return queue == null ? ImageIO.read(in) : queue.read(in, name);
   }
 
+  // Private TextureLoader file requests only. Mirror L.String and its null-image retry.
+  public static BufferedImage texture(String name, TextureCatalog.Request request) throws IOException {
+    BufferedImage image;
+    try (var in = new BufferedInputStream(com.fs.util.C.Object().Ô00000(name))) {
+      image = request.read(in, name, local.get());
+    }
+    if (request.hit()) return null;
+    issued(image, name);
+    request.decoded(image, name);
+    if (image != null) return image;
+    try (var retry = new BufferedInputStream(com.fs.util.C.Object().Ô00000(name))) {
+      return ImageIO.read(retry);
+    }
+  }
+
   public static BufferedImage issued(BufferedImage image, String name) {
     var queue = local.get();
     if (queue != null) queue.issued();
@@ -171,6 +189,7 @@ public final class DirectImages {
   }
 
   public static ImageDecodeQueue.Stats finish() {
+    TextureCatalog.batch(false);
     RasterStatistics.Claim.discard();
     var queue = local.get();
     if (queue == null) return null;

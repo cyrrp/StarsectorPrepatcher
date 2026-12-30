@@ -62,6 +62,9 @@ def arguments(argv=None):
     parser.add_argument("--sample", action="store_true", help="record a bounded JFR from JVM start through final tick")
     parser.add_argument("--no-stubs", action="store_true", help="load original LWJGL classes and audit native device access")
     parser.add_argument("--strict-tick", action="store_true", help="reject all LWJGL stub calls during ticks")
+    catalog = parser.add_mutually_exclusive_group()
+    catalog.add_argument("--write-catalog", action="store_true", help="record verified startup texture metadata")
+    catalog.add_argument("--read-catalog", type=Path, help="reuse a trusted local catalog with a single read per file")
     parser.add_argument("--control-textures", action="store_true", help="reference decoding into instrumented GL stubs")
     parser.add_argument("--pixel-scan", choices=("rows", "verify", "packed", "workers"), default="rows",
                         help="calculate BGR/ABGR statistics on the main thread or during decode, or verify both paths")
@@ -141,6 +144,10 @@ def arguments(argv=None):
     opt.game = opt.game.expanduser().resolve(strict=True)
     if opt.control_textures and opt.pixel_scan != "rows":
         parser.error("--pixel-scan requires CPU textures")
+    if (opt.read_catalog or opt.write_catalog) and (opt.texture or opt.control_textures or opt.pixel_scan == "verify"):
+        parser.error("texture catalogs require CPU textures without capture or pixel verification")
+    if opt.write_catalog and opt.image_workers and opt.pixel_scan != "workers":
+        parser.error("--write-catalog with --image-workers requires --pixel-scan workers")
     if opt.pixel_scan == "workers" and not opt.image_workers:
         parser.error("--pixel-scan workers requires --image-workers 1, 2 or 3")
     if opt.texture:
@@ -291,6 +298,10 @@ def run(opt, out, *, builds=None):
                  "projectileScan": opt.projectile_scan,
                  "contrails": opt.contrails,
                  "resourceOrder": True, "noHudChecks": True, "captureTextures": bool(opt.texture), "deferArcs": opt.defer_arcs}
+        if opt.write_catalog or opt.read_catalog:
+            props["imageCatalog"] = "read" if opt.read_catalog else "write"
+            if opt.read_catalog:
+                shutil.copyfile(opt.read_catalog, work / "image-catalog.in")
         if opt.texture:
             (work / "textures.txt").write_text("".join(item + "\n" for item in opt.texture), encoding="utf-8")
         if opt.campaign_command:
@@ -353,7 +364,7 @@ def run(opt, out, *, builds=None):
                 launch = "prepared"
             result = subprocess.run([*cmd, launch, *flags], stdout=stream, stderr=subprocess.STDOUT)
         for file in ("simulation.log", "original.log", "scene.tsv", "sector.tsv", "state.tsv", "frames.tsv", "view.hlv", "world-streams.tsv", "order.txt", "samples.jfr",
-                     "tmp/loaded-mods.tsv", "tmp/loaded-jars.tsv", "textures.txt"):
+                     "tmp/loaded-mods.tsv", "tmp/loaded-jars.tsv", "textures.txt", "image-catalog.bin"):
             src = work / file
             if src.is_file() and src.resolve().is_relative_to(work):
                 shutil.move(src, out / src.name)

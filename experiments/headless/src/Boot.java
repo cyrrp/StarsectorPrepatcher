@@ -21,7 +21,13 @@ public class Boot {
   static final String scenario = System.getProperty("scenario", "combat");
   static int steps = Integer.getInteger("steps", 180);
   static void boot() throws Exception {
-    load(configure());
+    try (var catalog = ImagePrefetch.catalog()) {
+      load(configure());
+      if (catalog != null) {
+        if ("write".equals(System.getProperty("imageCatalog"))) catalog.save(Path.of("../image-catalog.bin"));
+        System.out.printf("[Probe] catalog entries=%d hits=%d%n", catalog.size(), catalog.hits());
+      }
+    }
   }
 
   static GameResources configure() throws Exception {

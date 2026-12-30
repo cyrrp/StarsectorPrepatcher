@@ -29,11 +29,17 @@ public final class CpuTextureLoader {
   // The host chooses once, before the loader is defined. No recording class is
   // resolved or referenced by the transformed loader when capture is off.
   private static ClassDesc selected;
-  private static boolean bound;
+  private static boolean bound, catalogSelected;
+
+  static synchronized void selectCatalog() {
+    if (bound || selected != null || catalogSelected)
+      throw new IllegalStateException("Select a single texture source before loading RC10");
+    catalogSelected = true;
+  }
   private static ClassDesc files;
 
   static synchronized void select(ClassDesc owner) {
-    if (bound || selected != null)
+    if (bound || selected != null || catalogSelected)
       throw new IllegalStateException("Select textures once, before defining the RC10 TextureLoader");
     selected = owner;
   }
@@ -69,6 +75,7 @@ public final class CpuTextureLoader {
       if (capture != null && selected != null && !capture.equals(selected))
         throw new IllegalStateException("Conflicting texture capture owners");
       if (capture == null) capture = selected;
+      if (catalogSelected && capture != null) throw new IllegalStateException("Texture catalogs exclude capture");
       bound = true;
     }
     return new CpuTextureLoader(statistics, prepare, capture).transform(input);
@@ -87,13 +94,14 @@ public final class CpuTextureLoader {
     }
 
     ClassFile cf = ClassFile.of();
-    byte[] out = cf.transformClass(cf.parse(input),
-        edit("<init>", "()V", CpuTextureLoader::constructor).andThen(edit("Ò00000", "()I", CpuTextureLoader::allocate))
-            .andThen(edit("o00000", "(Ljava/awt/image/BufferedImage;Lcom/fs/graphics/Texture;)Ljava/nio/ByteBuffer;",
-                new Statistics()))
-            .andThen(edit("o00000", "(Ljava/awt/image/BufferedImage;IIII)Lcom/fs/graphics/Texture;", CpuTextureLoader::image))
-            .andThen(edit("o00000", "(Lcom/fs/graphics/Texture;Ljava/lang/String;IIIIZ)Lcom/fs/graphics/Texture;",
-                new FileRead())));
+    byte[] out = cf.transformClass(cf.parse(input), edit("<init>", "()V", CpuTextureLoader::constructor)
+        .andThen(edit("Ò00000", "()I", CpuTextureLoader::allocate))
+        .andThen(edit("o00000", "(Ljava/awt/image/BufferedImage;Lcom/fs/graphics/Texture;)Ljava/nio/ByteBuffer;",
+            new Statistics()))
+        .andThen(
+            edit("o00000", "(Ljava/awt/image/BufferedImage;IIII)Lcom/fs/graphics/Texture;", CpuTextureLoader::image))
+        .andThen(edit("o00000", "(Lcom/fs/graphics/Texture;Ljava/lang/String;IIIIZ)Lcom/fs/graphics/Texture;",
+            new FileRead())));
     var issues = cf.verify(out);
     if (!issues.isEmpty()) throw new IllegalStateException(issues.getFirst());
     return out;
@@ -137,8 +145,8 @@ public final class CpuTextureLoader {
         done = c.newLabel();
         Label perPixel = c.newLabel();
         c.aload(1).aload(12).aload(13).aload(14)
-            .invokestatic(statistics, "rows", sig("(Ljava/awt/image/BufferedImage;[F[F[F)[F"))
-            .astore(17).aload(17).ifnull(perPixel);
+            .invokestatic(statistics, "rows", sig("(Ljava/awt/image/BufferedImage;[F[F[F)[F")).astore(17).aload(17)
+            .ifnull(perPixel);
         for (int j = 0; j < 4; j++) c.aload(17).bipush((byte) j).faload().fstore(8 + j);
         c.goto_(done).labelBinding(perPixel);
       }
@@ -165,7 +173,58 @@ public final class CpuTextureLoader {
 
   private final class FileRead implements Edit {
     private Label start;
-    private int source;
+    private int source, request;
+    private Label decoded, ready;
+    private final ClassDesc catalog = TextureCatalog.class.describeConstable().orElseThrow();
+    private final ClassDesc meta = catalog.nested("Request");
+    private final ClassDesc loader = ClassDesc.ofInternalName(TARGET);
+    private final ClassDesc color = ClassDesc.of("java.awt.Color");
+
+    private void metadata(CodeBuilder c, int pc) {
+      if (pc == 0) {
+        request = c.allocateLocal(TypeKind.REFERENCE);
+        c.aconst_null().astore(request);
+      }
+      if (pc == 50) {
+        var original = c.newLabel();
+        decoded = c.newLabel();
+        ready = c.newLabel();
+        c.aload(0).getfield(loader, "new", ClassDesc.of("com.fs.graphics.I")).ifnonnull(original)
+            .invokestatic(catalog, "request", MethodTypeDesc.of(meta)).astore(request).aload(request).ifnull(original);
+        c.aload(2).aload(request)
+            .invokestatic(ClassDesc.of(CpuTextureLoader.class.getPackageName(), "DirectImages"), "texture",
+                MethodTypeDesc.of(ClassDesc.of("java.awt.image.BufferedImage"), ClassDesc.of("java.lang.String"), meta))
+            .astore(10).aload(request).invokevirtual(meta, "hit", sig("()Z")).ifeq(decoded);
+        if (prepare) c.invokestatic(statistics, "discard", sig("()V"));
+        for (String field : new String[]{"width", "height"}) {
+          boolean width = field.equals("width");
+          c.aload(0).aload(request).invokevirtual(meta, field, sig("()I")).putfield(loader, width ? "o00000" : "while",
+              CD_int);
+          c.aload(1).aload(request).invokevirtual(meta, field, sig("()I")).invokevirtual(TEXTURE,
+              width ? "setWidth" : "setHeight", sig("(I)V"));
+        }
+        for (String field : new String[]{"height", "width"})
+          c.aload(1).aload(request).invokevirtual(meta, field, sig("()I")).invokestatic(catalog, "padded", sig("(I)I"))
+              .invokevirtual(TEXTURE, field.equals("width") ? "setTextureWidth" : "setTextureHeight", sig("(I)V"));
+        c.aload(request).invokevirtual(meta, "format", sig("()I")).istore(8);
+        c.aload(0).aload(request).invokevirtual(meta, "average", MethodTypeDesc.of(color))
+            .putfield(loader, "õ00000", color).aload(0).aload(request)
+            .invokevirtual(meta, "bright", MethodTypeDesc.of(color)).putfield(loader, "interface", color).aload(0)
+            .aload(request).invokevirtual(meta, "median", MethodTypeDesc.of(color)).putfield(loader, "Ó00000", color)
+            .goto_(ready).labelBinding(original);
+      }
+      if (pc == 57) c.labelBinding(decoded);
+      if (pc == 82) c.aconst_null().astore(request);
+      if (pc == 146) c.labelBinding(ready);
+      if (pc == 420) {
+        var done = c.newLabel();
+        c.aload(request).ifnull(done).aload(request).aload(0).getfield(loader, "o00000", CD_int).aload(0)
+            .getfield(loader, "while", CD_int).iload(8).aload(0).getfield(loader, "õ00000", color).aload(0)
+            .getfield(loader, "interface", color).aload(0).getfield(loader, "Ó00000", color)
+            .invokevirtual(meta, "complete", sig("(IIILjava/awt/Color;Ljava/awt/Color;Ljava/awt/Color;)V"))
+            .labelBinding(done);
+      }
+    }
 
     public void emit(CodeBuilder c, int pc, Instruction i) {
       if (files != null) {
@@ -174,11 +233,11 @@ public final class CpuTextureLoader {
           c.aconst_null().astore(source);
         }
         if (pc == 50) c.invokestatic(files, "begin", sig("()V"));
-        if (pc == 57) c.aload(10).invokestatic(files, "end",
-            sig("(Ljava/awt/image/BufferedImage;)Ljava/io/File;")).astore(source);
+        if (pc == 57)
+          c.aload(10).invokestatic(files, "end", sig("(Ljava/awt/image/BufferedImage;)Ljava/io/File;")).astore(source);
         if (pc == 82) c.aconst_null().astore(source); // A filter can change pixels or trigger nested reads.
-        if (pc == 420) c.aload(1).aload(source).invokestatic(files, "complete",
-            sig("(Lcom/fs/graphics/Texture;Ljava/io/File;)V"));
+        if (pc == 420)
+          c.aload(1).aload(source).invokestatic(files, "complete", sig("(Lcom/fs/graphics/Texture;Ljava/io/File;)V"));
       }
       if (prepare) {
         if (pc == 50) {
@@ -193,10 +252,11 @@ public final class CpuTextureLoader {
           var end = c.newLabel();
           var handler = c.newLabel();
           var resume = c.newLabel();
-          c.labelBinding(end).goto_(resume).labelBinding(handler).invokestatic(statistics, "discard", sig("()V")).athrow()
-              .labelBinding(resume).exceptionCatchAll(start, end, handler);
+          c.labelBinding(end).goto_(resume).labelBinding(handler).invokestatic(statistics, "discard", sig("()V"))
+              .athrow().labelBinding(resume).exceptionCatchAll(start, end, handler);
         }
       }
+      if (catalogSelected) metadata(c, pc);
       file(c, pc, i);
     }
   }

@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
@@ -29,15 +30,16 @@ public final class ImageDecodeQueue implements AutoCloseable {
   }
 
   public static final int BUDGET = 64 << 20;
-  private static final int MAX_FILE = 2 << 20;
+  static final int MAX_FILE = 2 << 20;
   private static final int MAX_NAMES = 262144;
   private static final int MAX_CHARS = 16 << 20;
   private final int concurrency;
   private final Preview preview;
+  private final BooleanSupplier checkDecoder;
   private final Consumer<RasterStatistics.Prepared> offer;
   private final Thread owner = Thread.currentThread();
 
-  private record Decoded(BufferedImage image, RasterStatistics.Prepared statistics) {
+  private record Decoded(BufferedImage image, RasterStatistics.Prepared statistics, boolean verified) {
   }
   private record Job(Future<Decoded> result, byte[] source, int bytes, int created) {
   }
@@ -56,6 +58,12 @@ public final class ImageDecodeQueue implements AutoCloseable {
 
   /** Preview runs only on the owner. A non-null receiver enables worker-side RGB scans. */
   public ImageDecodeQueue(int concurrency, Preview preview, Consumer<RasterStatistics.Prepared> offer) {
+    this(concurrency, preview, offer, null);
+  }
+
+  ImageDecodeQueue(int concurrency, Preview preview, Consumer<RasterStatistics.Prepared> offer,
+      BooleanSupplier checkDecoder) {
+    this.checkDecoder = checkDecoder;
     if (concurrency < 1 || concurrency > 3) throw new IllegalArgumentException("Expected 1..3 image workers");
     this.concurrency = concurrency;
     this.preview = java.util.Objects.requireNonNull(preview);
@@ -141,20 +149,24 @@ public final class ImageDecodeQueue implements AutoCloseable {
           // Two BGR rasters plus row buffers and the encoded input with its stream cache.
           return (512 << 10) + pixels * 6 + file.limit() * 3 + (prepare ? 4096 : 0);
         }
-        case 0xffdb, 0xffc4, 0xffdd, 0xffe0, 0xffe1, 0xffec, 0xffed, 0xffee, 0xfffe -> {}
-        default -> { return 0; }
+        case 0xffdb, 0xffc4, 0xffdd, 0xffe0, 0xffe1, 0xffec, 0xffed, 0xffee, 0xfffe -> {
+        }
+        default -> {
+          return 0;
+        }
       }
       at += 2 + size;
     }
     return 0;
   }
 
-  private static Decoded decode(byte[] data, boolean prepare) throws IOException {
+  private Decoded decode(byte[] data, boolean prepare) throws IOException {
     // ImageIO.read(ImageInputStream) closes the stream when a reader was selected.
     var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(data));
+    boolean verified = checkDecoder != null && checkDecoder.getAsBoolean();
     var image = ImageIO.read(stream);
     if (image == null) stream.close();
-    return new Decoded(image, prepare ? RasterStatistics.prepare(image) : null);
+    return new Decoded(image, prepare ? RasterStatistics.prepare(image) : null, verified);
   }
 
   private void submit(String name, byte[] data, int bytes) {
@@ -232,23 +244,33 @@ public final class ImageDecodeQueue implements AutoCloseable {
    * The caller still closes its stream. A match can close it early.
    */
   public BufferedImage read(InputStream in, String name) throws IOException {
+    return read(in, name, null);
+  }
+
+  // For a file request only. An absent preview is decoded synchronously after refill.
+  static abstract class Recording {
+    abstract void verified(byte[] data);
+    abstract BufferedImage synchronous(InputStream in) throws IOException;
+  }
+
+  BufferedImage read(InputStream in, String name, Recording recording) throws IOException {
     checkOwner();
     if (pool == null || issuing) return ImageIO.read(in);
     issuing = true;
     try {
-      return issue(in, name);
+      return issue(in, name, recording);
     } finally {
       issuing = false;
     }
   }
 
-  private BufferedImage issue(InputStream in, String name) throws IOException {
+  private BufferedImage issue(InputStream in, String name, Recording recording) throws IOException {
     var job = jobs.get(name);
     if (job == null || job.source == null) {
       if (pending != null && pending.name.equals(name)) pending = null;
       names.remove(name);
       fill();
-      return ImageIO.read(in);
+      return recording == null ? ImageIO.read(in) : recording.synchronous(in);
     }
     boolean done;
     Decoded decoded;
@@ -279,7 +301,10 @@ public final class ImageDecodeQueue implements AutoCloseable {
     checkOwner();
     var image = decoded.image();
     if (image != null) {
-      if (decoded.statistics() != null) offer.accept(decoded.statistics());
+      if (decoded.statistics() != null) {
+        offer.accept(decoded.statistics());
+        if (recording != null && decoded.verified()) recording.verified(job.source);
+      }
       hits++;
       if (done) ready++;
     }

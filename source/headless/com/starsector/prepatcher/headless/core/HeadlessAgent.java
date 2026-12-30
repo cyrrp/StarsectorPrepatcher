@@ -20,6 +20,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static boolean codexLinks, relationKeys, hostility, checkpoints;
   private static NewCampaign campaign;
   private static int imageWorkers;
+  private static Path catalogInput, catalogOutput;
   private static boolean frPluginOrder;
   private static boolean queries;
   private static boolean indexedAssets;
@@ -110,7 +111,13 @@ public final class HeadlessAgent implements ClassFileTransformer {
         case "defer-arcs" -> deferArcs = true;
         case "events" -> events = true;
         default -> {
-          if (!profile.option(option)) throw new IllegalArgumentException("Unknown headless option: " + option);
+          if (option.startsWith("read-catalog=") || option.startsWith("write-catalog=")) {
+            var path = option.substring(option.indexOf('=') + 1);
+            if (path.isEmpty() || catalogInput != null || catalogOutput != null)
+              throw new IllegalArgumentException("Expected one texture catalog path");
+            if (option.startsWith("read-")) catalogInput = Path.of(path);
+            else catalogOutput = Path.of(path);
+          } else if (!profile.option(option)) throw new IllegalArgumentException("Unknown headless option: " + option);
         }
       }
     }
@@ -196,7 +203,19 @@ public final class HeadlessAgent implements ClassFileTransformer {
       throw new IllegalStateException("Load a campaign with the encounters option first");
   }
 
+  private static boolean directImages() {
+    return imageWorkers != 0 || catalogInput != null || catalogOutput != null || TextureCatalog.selected();
+  }
+
   private static void load(List<String> expectedOrder, CampaignRandom world) throws Exception {
+    try (var catalog = catalogInput != null ? TextureCatalog.reuse(catalogInput)
+        : catalogOutput != null ? TextureCatalog.record() : null) {
+      loadResources(expectedOrder, world);
+      if (catalogOutput != null) catalog.save(catalogOutput);
+    }
+  }
+
+  private static void loadResources(List<String> expectedOrder, CampaignRandom world) throws Exception {
     start(world);
     try {
       if (campaignMode) CampaignMarkets.requireHooks();
@@ -213,7 +232,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       PluginOrder.check(frPluginOrder);
     } finally {
       if (indexedAssets) profile.finishLoading();
-      if (imageWorkers != 0) DirectImages.stop();
+      if (directImages()) DirectImages.stop();
     }
     check();
   }
@@ -256,7 +275,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     }
     return switch (name) {
       case DirectImages.TARGET -> {
-        if (imageWorkers != 0) yield DirectImages.apply(input, imageWorkers);
+        if (directImages()) yield DirectImages.apply(input, imageWorkers);
         var files = CpuTextureLoader.files();
         yield files == null ? null : DirectImages.observe(input, files);
       }

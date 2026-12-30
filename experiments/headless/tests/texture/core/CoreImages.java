@@ -14,13 +14,16 @@ import javax.imageio.ImageIO;
 /** Both original RC10 classes, real mounts and no worker CLI, LWJGL or agents. */
 final class PrepareFast {
   public static void main(String[] args) throws Exception {
+    boolean read = args.length > 0 && args[0].equals("read");
+    if (read) com.starsector.prepatcher.headless.core.TextureCatalog.reuse(Path.of("catalog.bin"));
+    else if (args.length > 0) com.starsector.prepatcher.headless.core.TextureCatalog.record();
     for (String name : List.of(DirectImages.TARGET, CpuTextureLoader.TARGET)) {
       var path = Path.of("fast", name + ".class");
       Files.createDirectories(path.getParent());
       try (var in = ClassLoader.getSystemResourceAsStream(name + ".class")) {
         var bytes = in.readAllBytes();
-        Files.write(path, name.equals(DirectImages.TARGET) ? DirectImages.apply(bytes, 2)
-            : CpuTextureLoader.apply(bytes, true));
+        Files.write(path, name.equals(DirectImages.TARGET) ? DirectImages.apply(bytes, read ? 0 : 2)
+            : CpuTextureLoader.apply(bytes, !read));
       }
     }
   }
