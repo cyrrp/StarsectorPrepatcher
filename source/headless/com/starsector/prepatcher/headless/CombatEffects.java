@@ -14,9 +14,17 @@ public final class CombatEffects implements AutoCloseable {
   private static volatile CombatEffects active;
   public static final int TRAIL = Effect.TRAIL, JET = Effect.JET, IMPACT = Effect.IMPACT;
 
-  private record Streams(Random chance, Random damage) {
+  /** Optional synchronous accounting of raw Stinger draws, before scaling or narrowing. */
+  @FunctionalInterface
+  public interface StingerDraw {
+    int CHANCE = 1, DAMAGE = 2, DAMAGE_TYPE = 3;
+    void record(long mount, int kind, long bits);
+  }
+
+  private record Streams(long mount, Random chance, Random damage) {
   }
   private final CombatSeeds seeds;
+  private final StingerDraw draws;
   private final Thread owner = Thread.currentThread();
   private boolean claimed;
   private final IdentityHashMap<ShipAPI, Integer> ships = new IdentityHashMap<>();
@@ -26,7 +34,12 @@ public final class CombatEffects implements AutoCloseable {
   private Consumer<Effect> sink;
 
   public CombatEffects(CombatSeeds seeds) {
+    this(seeds, null);
+  }
+
+  public CombatEffects(CombatSeeds seeds, StingerDraw draws) {
     this.seeds = seeds;
+    this.draws = draws;
     synchronized (CombatEffects.class) {
       if (active != null) throw new IllegalStateException("Another combat is active");
       active = this;
@@ -101,37 +114,57 @@ public final class CombatEffects implements AutoCloseable {
     var ship = shot.getSource();
     if (weapon == null) {
       // Scripted shots without a mount have one explicit stream per source.
-      return scripted.computeIfAbsent(ship, s -> create((long) id(s) << 32));
-    }
-    return weapons.computeIfAbsent(weapon, w -> {
-      var owner = w.getShip();
-      if (owner == null) owner = ship;
-      if (owner == null) throw new IllegalStateException("Stinger has a weapon without a ship");
-      var list = owner.getAllWeapons();
-      for (int i = 0; i < list.size(); i++) {
-        if (list.get(i) == w) return create(((long) id(owner) << 32) | (i + 1L));
+      var stream = scripted.get(ship);
+      if (stream == null) {
+        stream = create((long) id(ship) << 32);
+        scripted.put(ship, stream);
       }
-      throw new IllegalStateException("Stinger mount missing from ship");
-    });
+      return stream;
+    }
+    var stream = weapons.get(weapon);
+    if (stream != null) return stream;
+    var owner = weapon.getShip();
+    if (owner == null) owner = ship;
+    if (owner == null) throw new IllegalStateException("Stinger has a weapon without a ship");
+    var list = owner.getAllWeapons();
+    for (int i = 0; i < list.size(); i++) {
+      if (list.get(i) != weapon) continue;
+      stream = create(((long) id(owner) << 32) | (i + 1L));
+      weapons.put(weapon, stream);
+      return stream;
+    }
+    throw new IllegalStateException("Stinger mount missing from ship");
   }
 
   private Streams create(long mount) {
-    return new Streams(seeds.chance(mount), seeds.damage(mount));
+    return new Streams(mount, seeds.chance(mount), seeds.damage(mount));
+  }
+
+  private double chance(DamagingProjectileAPI shot, int kind) {
+    var stream = streams(shot);
+    double roll = stream.chance.nextDouble();
+    if (draws != null) draws.record(stream.mount, kind, Double.doubleToRawLongBits(roll));
+    return roll;
   }
 
   public static double chance(DamagingProjectileAPI shot) {
-    return active.streams(shot).chance.nextDouble();
+    return active.chance(shot, StingerDraw.CHANCE);
   }
 
   /** Stinger narrows this roll to float before indexing its one-element ENERGY array.
    * A double below 1 can round to 1f. Keep both draws and bound only the index roll. */
   public static double damageTypeRoll(DamagingProjectileAPI shot) {
-    double roll = chance(shot);
+    double roll = active.chance(shot, StingerDraw.DAMAGE_TYPE);
     return (float) roll == 1f ? Math.nextDown(1f) : roll;
   }
 
   public static float damage(float from, float to, DamagingProjectileAPI shot) {
-    return active.streams(shot).damage.nextFloat() * (to - from) + from;
+    var battle = active;
+    var stream = battle.streams(shot);
+    float roll = stream.damage.nextFloat();
+    if (battle.draws != null)
+      battle.draws.record(stream.mount, StingerDraw.DAMAGE, Integer.toUnsignedLong(Float.floatToRawIntBits(roll)));
+    return roll * (to - from) + from;
   }
 
   public void observe(Consumer<Effect> sink) {

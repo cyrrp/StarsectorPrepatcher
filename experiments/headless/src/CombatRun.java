@@ -128,7 +128,7 @@ final class CombatRun {
     var seeds = new CombatSeeds(seed, 1);
     int traceRng = Boolean.getBoolean("traceStreams") ? Integer.MAX_VALUE : Integer.getInteger("traceRng", 0);
     ProjectileScan.start();
-    try (var effects = new CombatEffects(seeds);
+    try (var effects = new CombatEffects(seeds, SimulationRandom::stingerDraw);
         var archive =
             Boolean.getBoolean("scene") ? new FrameArchive(new SceneWriter(folder.resolve("scene.tsv"))) : null;
         var reader = SAMPLE_MS == 0 ? null : new FrameSampler(folder.resolve("frames.tsv"), SAMPLE_MS);

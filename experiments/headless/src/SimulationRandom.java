@@ -24,6 +24,7 @@ public final class SimulationRandom {
   private IntervalUtil queueClock;
   private int surroundWarheads;
   private long surroundDigest;
+  private long stingerDraws, stingerDigest;
   private SimulationRandomVisuals visuals;
   static final int TRACE_LIMIT = Integer.getInteger("traceRng", 0);
   static final int TRACE_TIMERS = Math.min(12, TRACE_LIMIT);
@@ -79,6 +80,16 @@ public final class SimulationRandom {
     battle.suspended--;
   }
 
+  // Stinger owns separate per-mount generators. Keep their history here across CombatEffects.close(),
+  // including the independent pre-tick fixtures and any accidental draw while other hooks are paused.
+  static void stingerDraw(long mount, int kind, long bits) {
+    var battle = requireOwner();
+    long digest = SimulationRandomStream.mix(battle.stingerDigest + mount);
+    digest = SimulationRandomStream.mix(digest + kind);
+    battle.stingerDigest = SimulationRandomStream.mix(digest + bits);
+    battle.stingerDraws++;
+  }
+
   public static long fingerprint() {
     var battle = requireOwner();
     long result = SimulationRandomStream.mix(battle.seed);
@@ -86,10 +97,11 @@ public final class SimulationRandom {
       if (s.calls != 0) result ^= SimulationRandomStream.mix(s.digest + s.calls);
     if (battle.surroundWarheads != 0)
       result ^= SimulationRandomStream.mix(battle.surroundDigest + battle.surroundWarheads);
+    if (battle.stingerDraws != 0) result ^= SimulationRandomStream.mix(battle.stingerDigest + battle.stingerDraws);
     return result;
   }
 
-  /** Tick-boundary diagnostics. Each value is the count of Random.next calls and their rolling digest. */
+  /** Count and rolling digest per stream. STINGER counts raw rolls, FSD_SURROUND counts warheads. */
   static void dump(int tick) {
     var battle = requireOwner();
     if (battle.setup != null) {
@@ -100,6 +112,8 @@ public final class SimulationRandom {
     var line = new StringBuilder("[Streams] tick=").append(tick);
     if (battle.surroundWarheads != 0) line.append(" FSD_SURROUND=").append(battle.surroundWarheads).append('/')
         .append(Long.toHexString(battle.surroundDigest));
+    if (battle.stingerDraws != 0)
+      line.append(" STINGER=").append(battle.stingerDraws).append('/').append(Long.toHexString(battle.stingerDigest));
     for (int i = 0; i < battle.streams.length; i++) {
       SimulationRandomStream stream = battle.streams[i];
       if (stream.calls != 0) line.append(' ').append(name(i)).append('=').append(stream.calls).append('/')
@@ -191,7 +205,8 @@ public final class SimulationRandom {
         SimulationRandomStream s = battle.streams[i];
         if (s.calls != 0) usage.append(' ').append(name(i)).append('=').append(s.calls);
       }
-      System.out.printf("[Probe] RNG v13 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
+      if (battle.stingerDraws != 0) usage.append(" STINGER=").append(battle.stingerDraws);
+      System.out.printf("[Probe] RNG v14 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
           SimulationRandomCalls.classes.get(), usage);
     } finally {
       current = null;

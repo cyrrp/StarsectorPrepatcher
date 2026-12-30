@@ -56,7 +56,7 @@ final class MixedHit {
           List<Float> first = null;
           for (int watch = 0; watch < 2; watch++) {
             var events = new ArrayList<Effect>();
-            try (var battle = new CombatEffects(streams)) {
+            try (var battle = new CombatEffects(streams, SimulationRandom::stingerDraw)) {
               battle.register(List.of(source, target));
               if (watch == 1) battle.observe(events::add);
               velocity.set(old);

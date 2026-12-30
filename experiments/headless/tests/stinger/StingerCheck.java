@@ -3,7 +3,9 @@ import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.SoundPlayerAPI;
 import com.fs.starfarer.api.combat.*;
 import com.starsector.prepatcher.headless.CombatEffects;
+import com.starsector.prepatcher.headless.CombatEffects.StingerDraw;
 import com.starsector.prepatcher.headless.CombatSeeds;
+import java.nio.file.Path;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.reflect.Proxy;
@@ -42,6 +44,9 @@ public final class StingerCheck extends ClassLoader {
   private static <T> T mock(Class<T> type, BiFunction<String, Object[], Object> calls) {
     return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
         (p, method, args) -> calls.apply(method.getName(), args)));
+  }
+
+  private record Draw(long mount, int kind, long bits) {
   }
 
   private static void run(OnHitEffectPlugin original, OnHitEffectPlugin updated, long seed) {
@@ -90,11 +95,12 @@ public final class StingerCheck extends ClassLoader {
       return null;
     }));
     var expected = seeds.chance(MOUNT);
-    expected.nextDouble();
+    double chance = expected.nextDouble();
     double index = expected.nextDouble();
     double next = expected.nextDouble();
     var amount = seeds.damage(MOUNT);
-    float first = 10f - 5f * amount.nextFloat();
+    float raw = amount.nextFloat();
+    float first = 10f - 5f * raw;
     rolls = seeds.chance(MOUNT);
     MathUtils.getRandom().setSeed(seeds.damageSeed(MOUNT));
     try {
@@ -111,10 +117,16 @@ public final class StingerCheck extends ClassLoader {
       damage.clear();
       fx[0] = 0;
       var events = new ArrayList<Effect>();
-      try (var battle = new CombatEffects(seeds)) {
+      var draws = new ArrayList<Draw>();
+      try (var battle = observe ? new CombatEffects(seeds, (m, k, bits) -> draws.add(new Draw(m, k, bits)))
+          : new CombatEffects(seeds)) {
         battle.register(List.of(source, target));
         if (observe) battle.observe(events::add);
         updated.onHit(shot, target, point, false, null, engine);
+        if (observe && !draws.equals(List.of(new Draw(MOUNT, StingerDraw.CHANCE, Double.doubleToRawLongBits(chance)),
+            new Draw(MOUNT, StingerDraw.DAMAGE, Float.floatToRawIntBits(raw)),
+            new Draw(MOUNT, StingerDraw.DAMAGE_TYPE, Double.doubleToRawLongBits(index)))))
+          throw new AssertionError(draws);
         if (battle.id(target) != 2 || CombatEffects.chance(shot) != next
             || CombatEffects.damage(10f, 5f, shot) != second || !damage.equals(List.of(first)) || fx[0] != 0
             || events.size() != (observe ? 1 : 0))
@@ -125,7 +137,56 @@ public final class StingerCheck extends ClassLoader {
     }
   }
 
+  /** A malicious observer draws from an unmounted Stinger while reading elapsed time. */
+  private static void observerCheck() throws Exception {
+    var source = mock(ShipAPI.class, (method, args) -> {
+      throw new AssertionError(method);
+    });
+    var shot = mock(DamagingProjectileAPI.class, (method, args) -> switch (method) {
+      case "getSource" -> source;
+      case "getWeapon" -> null;
+      default -> throw new AssertionError(method);
+    });
+    SimulationRandom.start(42);
+    long initial = SimulationRandom.fingerprint();
+    SimulationRandom.dump(0);
+    int tick = 0;
+    for (var draw : List.<Runnable>of(() -> CombatEffects.chance(shot), () -> CombatEffects.damageTypeRoll(shot),
+        () -> CombatEffects.damage(1f, 1f, shot))) {
+      var engine = mock(CombatEngineAPI.class, (method, args) -> switch (method) {
+        case "getTotalElapsedTime" -> {
+          draw.run();
+          yield 0f;
+        }
+        case "getShips", "getProjectiles", "getMissiles", "getBeams" -> List.of();
+        default -> throw new AssertionError(method);
+      });
+      long after;
+      try (var battle = new CombatEffects(new CombatSeeds(42, 1), SimulationRandom::stingerDraw);
+          var trace = new StateTrace(Path.of("bad-" + tick + ".tsv"))) {
+        battle.register(List.of(source));
+        SimulationRandom.pause();
+        try {
+          trace.commit(engine, battle, tick);
+          throw new AssertionError("Undetected observer draw " + tick);
+        } catch (IllegalStateException expected) {
+          if (!"Trace consumed simulation RNG".equals(expected.getMessage())) throw expected;
+        } finally {
+          SimulationRandom.resume();
+        }
+        after = SimulationRandom.fingerprint();
+      }
+      if (after != SimulationRandom.fingerprint()) throw new AssertionError("Draw lost on close");
+      SimulationRandom.dump(++tick);
+    }
+    SimulationRandom.report();
+    SimulationRandom.start(42);
+    if (initial != SimulationRandom.fingerprint()) throw new AssertionError("State leaked into next battle");
+    SimulationRandom.report();
+  }
+
   public static void main(String[] args) throws Exception {
+    observerCheck();
     try (var in = StingerCheck.class.getResourceAsStream("/" + CombatAdapters.WEAPON + ".class")) {
       var bytes = in.readAllBytes();
       var original = load(reference(bytes));

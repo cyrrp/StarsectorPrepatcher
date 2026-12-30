@@ -8,7 +8,24 @@ core="$game/starsector-core"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cd "$out"
+mkdir classes
 cp="classes:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/log4j-1.2.9.jar:$core/json.jar"
 cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$game/mods/Blackrock Drive Yards (SOMEWHAT RARE, MODIFIED TO HAVE BETTER STATS)/jars/BR.jar"
-"$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/src/CombatAdapters.java "$session"/{CombatEvent,CombatEffects,CombatSeeds,MagicMotion}.java "$lab"/tests/stinger/StingerCheck.java
-"$jdk/java" -Djava.awt.headless=true -Xverify:all -Xmx128m -cp "$cp" StingerCheck
+"$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
+    "$lab"/src/{CombatAdapters,StateTrace,SimulationRandom*,ScriptHierarchy}.java \
+    "$session"/{CombatEvent,CombatEffects,CombatSeeds,MagicMotion}.java "$lab"/tests/stinger/StingerCheck.java
+"$jdk/java" -Djava.awt.headless=true -DtraceStreams=true -Xverify:all -Xmx128m -cp "$cp" StingerCheck | tee log
+python3 -B - "$lab/tests" <<'PYTEST'
+import sys
+sys.path.insert(0, sys.argv[1])
+from replay import stream_records
+with open("log") as log:
+    lines = log.readlines()
+rows = list(stream_records(lines, 42))
+assert len(rows) == 4 and rows[0][1] == {}
+for count, (_, streams) in enumerate(rows[1:], 1):
+    assert streams["STINGER"][0] == count
+first, second = [line for line in lines if line.startswith("[Probe] RNG ")]
+assert f"fingerprint={rows[-1][0]:016x}" in first and " STINGER=3" in first
+assert f"fingerprint={rows[0][0]:016x}" in second and " STINGER=" not in second
+PYTEST
