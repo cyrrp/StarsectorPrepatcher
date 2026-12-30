@@ -38,7 +38,13 @@ public class ModRandomCalls extends Rc10RandomCalls {
     return false;
   }
 
+  private static boolean weaponScripts(String name) {
+    return name.startsWith("originem/al/scripts/weapons/") || name.startsWith("originem/al/scripts/plugins/")
+        || name.startsWith("originem/al/scripts/utils/") || name.equals("originem/utils/al/MyMath");
+  }
+
   private static ModRandom.Domain domain(String name) {
+    if (weaponScripts(name)) return ModRandom.Domain.MOD_WEAPON;
     return switch (name) {
       case "org/histidine/chatter/combat/ChatterCombatPlugin" -> ModRandom.Domain.CHATTER;
       case "org/dark/graphics/plugins/ArcEffectOnOverload" -> ModRandom.Domain.ARC;
@@ -116,6 +122,32 @@ public class ModRandomCalls extends Rc10RandomCalls {
       }
     }
     if (added != 5) throw new IllegalStateException("Unsupported LazyLib random helpers");
+  }
+
+  // Only an uninterrupted new Random() immediately stored to this class's static final field.
+  // Leave the original field, all aliases and any delegation (e.g. rollChance(float, Random)) intact.
+  private static boolean defaultStore(ClassModel model, CodeElement e, int state) {
+    return state == 3 && e instanceof FieldInstruction f && f.opcode() == Opcode.PUTSTATIC
+        && f.owner().equals(model.thisClass()) && f.typeSymbol().equals(RANDOM)
+        && model.fields().stream()
+            .anyMatch(field -> field.fieldName().equals(f.name()) && field.fieldTypeSymbol().equals(RANDOM)
+                && field.flags().has(java.lang.reflect.AccessFlag.STATIC)
+                && field.flags().has(java.lang.reflect.AccessFlag.FINAL));
+  }
+
+  private boolean defaultDraw(CodeBuilder b, CodeElement e, int slot) {
+    if (!(e instanceof InvokeInstruction i) || i.opcode() != Opcode.INVOKEVIRTUAL
+        || !i.owner().asSymbol().equals(RANDOM))
+      return false;
+    boolean bounded = i.name().equalsString("nextInt") && i.type().equalsString("(I)I");
+    if (!bounded && !switch (i.name().stringValue() + i.type().stringValue()) {
+      case "nextBoolean()Z", "nextFloat()F", "nextDouble()D", "nextLong()J", "nextInt()I", "nextGaussian()D" -> true;
+      default -> false;
+    }) return false;
+    if (bounded) b.swap();
+    b.ldc(slot).invokestatic(runtime, "battleSource", sig("(Ljava/util/Random;I)Ljava/util/Random;"));
+    if (bounded) b.swap();
+    return true;
   }
 
   private boolean modCall(CodeBuilder b, CodeElement e, ModRandom.Domain domain, String owner, String method) {
@@ -228,6 +260,7 @@ public class ModRandomCalls extends Rc10RandomCalls {
       }
     }
     if (!relevant) return null;
+    boolean defaults = weaponScripts(name);
     boolean[] edited = {false};
     int[] queueReads = {0};
     int[] surround = SURROUND.equals(name) ? new int[2] : null;
@@ -256,10 +289,29 @@ public class ModRandomCalls extends Rc10RandomCalls {
       boolean target = surround != null && method.equals("setTarget")
           && body.parent().orElseThrow().methodType().equalsString("(Lcom/fs/starfarer/api/combat/CombatEntityAPI;)V");
       if (launch || target) verifySurroundKey(body, launch);
+      boolean init = defaults && method.equals("<clinit>")
+          && model.fields().stream().anyMatch(f -> f.fieldTypeSymbol().equals(RANDOM))
+          && model.methods().stream().flatMap(m -> m.code().stream())
+              .noneMatch(c -> c.elementStream().anyMatch(e -> calls(e, "java/util/Random", "setSeed", "(J)V")));
+      boolean draws = defaults && !method.equals("<clinit>") && (body.parent().orElseThrow().methodTypeSymbol()
+          .parameterList().contains(RANDOM)
+          || body.elementStream().anyMatch(
+              e -> e instanceof FieldInstruction f && f.opcode() == Opcode.GETSTATIC && f.typeSymbol().equals(RANDOM)));
       CodeTransform code = new CodeTransform() {
+        int allocation;
         boolean direct;
         @Override
         public void accept(CodeBuilder b, CodeElement e) {
+          if (init) {
+            if (defaultStore(model, e, allocation)) {
+              b.dup().invokestatic(runtime, "registerDefault", sig("(Ljava/util/Random;)V"));
+              edited[0] = true;
+            }
+            allocation = e instanceof NewObjectInstruction n && n.className().asSymbol().equals(RANDOM) ? 1
+                : allocation == 1 && e instanceof Instruction op && op.opcode() == Opcode.DUP ? 2
+                    : allocation == 2 && calls(e, "java/util/Random", "<init>", "()V") ? 3 : 0;
+          }
+          if (draws && defaultDraw(b, e, lane.ordinal())) edited[0] = true;
           if ((launch || target) && calls(e, "java/lang/Object", "hashCode", "()I")) {
             if (launch) b.aload(2).invokestatic(runtime, "surroundMissile",
                 sig("(Ljava/lang/Object;Lcom/fs/starfarer/api/combat/ShipAPI;)I"));

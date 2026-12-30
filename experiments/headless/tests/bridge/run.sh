@@ -9,6 +9,7 @@ jdk="$game/jdk-28+13-linux/bin"
 core="$game/starsector-core"
 cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar:$core/lwjgl_util.jar:$core/lwjgl.jar:$core/json.jar:$core/log4j-1.2.9.jar:$core/xstream-1.4.10.jar"
 cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar"
+cp+=":$game/mods/ApproLight/jars/ApproLightCore.jar"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \

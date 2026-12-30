@@ -150,7 +150,7 @@ public final class SimulationRandom extends ModRandom {
         if (s.calls() != 0) usage.append(' ').append(battle.name(i)).append('=').append(s.calls());
       }
       if (battle.stingerDraws != 0) usage.append(" STINGER=").append(battle.stingerDraws);
-      System.out.printf("[Probe] RNG v16 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
+      System.out.printf("[Probe] RNG v17 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
           SimulationRandomCalls.classes.get(), usage);
     } finally {
       finish();

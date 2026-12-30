@@ -1,4 +1,9 @@
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.combat.ShipAPI;
+import com.starsector.prepatcher.headless.SimulationRandomStream;
+import originem.al.scripts.plugins.AL_FieryCorrosionPlugin;
+import originem.utils.al.MyMath;
+import originem.al.scripts.weapons.WeaponDefaults;
 import com.fs.starfarer.api.SettingsAPI;
 import com.fs.starfarer.api.util.IntervalUtil;
 import com.fs.starfarer.api.util.Misc;
@@ -16,6 +21,7 @@ public final class BridgeCheck {
   private static final boolean WORLD = Boolean.getBoolean("worldStreams");
   private static final boolean BOTH = Boolean.getBoolean("encounter");
   private static Instrumentation instrumentation;
+  private static final Random seeded = new Random(733);
 
   public static void premain(String args, Instrumentation inst) {
     instrumentation = inst;
@@ -67,12 +73,51 @@ public final class BridgeCheck {
     var task = new FutureTask<>(() -> {
       require(!CampaignRandom.active() && !SimulationRandom.active());
       sample();
+      MyMath.getRandomAngle();
       reject(CampaignRandom::enterEncounter);
       reject(CampaignRandom::leaveEncounter);
       return true;
     });
     Thread.ofPlatform().start(task);
     require(task.get());
+  }
+
+  private static void staticSources() {
+    var ship = (ShipAPI) Proxy.newProxyInstance(BridgeCheck.class.getClassLoader(), new Class<?>[]{ShipAPI.class},
+        (p, method, params) -> {
+          throw new AssertionError(method);
+        });
+    var reference = SimulationRandomStream.named(42, "MOD_WEAPON");
+    var explicit = new Random(733);
+    var expected = new Random(733);
+    var before = SimulationRandom.fingerprint();
+    require(!AL_FieryCorrosionPlugin.couldAddCorrosion(ship, true, .5f));
+    require(MyMath.rollChance(1f));
+    for (int i = 0; i < 32; i++) require(MyMath.rollChance(.5f, explicit) == (expected.nextFloat() < .5f));
+    require(MyMath.rollChance(.5f, new Random(1) {
+      @Override
+      public float nextFloat() {
+        return .25f;
+      }
+      @Override
+      public boolean equals(Object other) {
+        throw new AssertionError();
+      }
+      @Override
+      public int hashCode() {
+        throw new AssertionError();
+      }
+    }));
+    require(SimulationRandom.fingerprint() == before);
+    for (int i = 0; i < 32; i++) {
+      require(AL_FieryCorrosionPlugin.couldAddCorrosion(ship, false, .5f) == (reference.nextFloat() < .5f));
+      require(MyMath.getRandomAngle() == reference.nextFloat() * 360f);
+      require(MyMath.roll() == reference.nextBoolean());
+    }
+    require(WeaponDefaults.original().getClass() == Random.class);
+    require(WeaponDefaults.bounded() == reference.nextInt(19));
+    WeaponDefaults.verify(seeded);
+    require(SimulationRandom.fingerprint() != before && MyMath.RANDOM.getClass() == Random.class);
   }
 
   private static void combat() throws Exception {
@@ -86,11 +131,13 @@ public final class BridgeCheck {
       }
       SimulationRandom.start(42);
       try {
+        staticSources();
         System.out.println("Battle " + sample());
         long before = SimulationRandom.fingerprint();
         SimulationRandom.pause();
         try {
           require(!SimulationRandom.active() && !CampaignRandom.active());
+          MyMath.getRandomAngle();
           sample();
         } finally {
           SimulationRandom.resume();
@@ -123,6 +170,7 @@ public final class BridgeCheck {
           case "getFloat" -> 1f;
           default -> throw new AssertionError(method);
         }));
+    MyMath.getRandomAngle(); // initialize one static RNG outside combat, the other at the first hit
     sample(); // complete static initialization outside either lifetime
     if (WORLD) {
       CampaignRandom.start(137);
@@ -138,7 +186,7 @@ public final class BridgeCheck {
     }
     if (!WORLD || BOTH) combat();
     if (BOTH) instrumentation.retransformClasses(IntervalUtil.class, WeightedRandomPicker.class, Misc.class,
-        MathUtils.class, BridgeConsumer.class);
+        MathUtils.class, BridgeConsumer.class, MyMath.class, AL_FieryCorrosionPlugin.class, WeaponDefaults.class);
     if (WORLD) System.out.println("Sector " + sample());
     if (!WORLD || BOTH) combat();
     if (WORLD) {

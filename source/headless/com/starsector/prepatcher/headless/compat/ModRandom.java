@@ -98,6 +98,20 @@ public class ModRandom extends CombatRandom {
     return SimulationRandomStream.mix(key + Float.floatToRawIntBits(delayMult));
   }
 
+  // Static defaults survive every battle. Only objects from plain new Random() are registered.
+  private static final java.util.concurrent.CopyOnWriteArrayList<Random> defaults =
+      new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  public static void registerDefault(Random original) {
+    defaults.addIfAbsent(original);
+  }
+
+  public static Random battleSource(Random original, int slot) {
+    // Exact type first. Never call a mod's equals() or replace its own Random subclass.
+    return active() && original != null && original.getClass() == Random.class && defaults.contains(original)
+        ? stream(slot) : original;
+  }
+
   public static Random lazy(Random original, int slot) {
     return active() && original != null ? stream(slot) : original;
   }
