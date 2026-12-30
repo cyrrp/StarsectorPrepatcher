@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.core.ContrailEvents;
+import com.starsector.prepatcher.headless.core.ContrailProbe;
 import com.starsector.prepatcher.headless.core.CollisionProbe;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
@@ -70,7 +72,7 @@ final class CombatRun {
   private static void runMission(StandaloneBattle battle, int steps, String scenario, long seed, Path folder)
       throws Exception {
     try {
-      ContrailEvents.begin(System.getProperty("contrails", "engine"), Boolean.getBoolean("scene") || SAMPLE_MS > 0);
+      ContrailProbe.begin(System.getProperty("contrails", "engine"), Boolean.getBoolean("scene") || SAMPLE_MS > 0);
       try {
         try {
           prepareAndPlay(battle, steps, scenario, seed, folder);

@@ -1,3 +1,6 @@
+package com.starsector.prepatcher.headless.core;
+
+import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatEvent.Exhaust;
 import com.fs.starfarer.combat.entities.ContrailEngine;
 import com.fs.starfarer.prototype.Utils;
@@ -20,9 +23,12 @@ public final class ContrailCheck {
   private static final Map<String, Method> calls = new HashMap<>();
   private static byte[] emitted;
   private static int textureLookups;
+  private static boolean cli;
 
   public static void premain(String args, Instrumentation inst) {
-    ContrailEvents.register(inst);
+    cli = "cli".equals(args);
+    if (cli) ContrailProbe.register(inst);
+    else ContrailEvents.register(inst);
     inst.addTransformer(new ClassFileTransformer() {
       @Override
       public byte[] transform(ClassLoader l, String name, Class<?> c, ProtectionDomain d, byte[] input) {
@@ -51,7 +57,7 @@ public final class ContrailCheck {
     int hook = -1, original = -1;
     for (int k = 0; k < elements.size(); k++) {
       if (!(elements.get(k) instanceof InvokeInstruction i)) continue;
-      if (i.owner().asInternalName().equals("ContrailEvents")) hook = k;
+      if (i.owner().asSymbol().equals(ContrailEvents.class.describeConstable().orElseThrow())) hook = k;
       if (i.owner().asInternalName().equals(ENGINE)) original = k;
     }
     if (hook < 0 && original < 0) return;
@@ -103,7 +109,7 @@ public final class ContrailCheck {
     var errors = CF.verify(RepairFixture.apply(G, emitted));
     check(errors.isEmpty(), errors.toString());
     var methods = CF.parse(emitted).methods();
-    var shell = CF.build(ClassDesc.of("TrailSites"), b -> methods.forEach(m -> copySite(b, m)));
+    var shell = CF.build(ClassDesc.of(ContrailCheck.class.getPackageName(), "TrailSites"), b -> methods.forEach(m -> copySite(b, m)));
     for (var m : MethodHandles.lookup().defineClass(shell).getDeclaredMethods()) calls.put(m.getName(), m);
     check(calls.size() == 5, "incomplete hooks");
     reject(emitted);
@@ -140,7 +146,8 @@ public final class ContrailCheck {
     var other = new ContrailEngine();
     Object key = new String("slot"), equal = new String("slot");
     start(other, key);
-    ContrailEvents.begin(defer ? "defer" : "trace", record);
+    if (cli) ContrailProbe.begin(defer ? "defer" : "trace", record);
+    else ContrailEvents.begin(defer, record);
     var point = calls.get("point");
     var extra = calls.get("extra");
     var interrupt = calls.get("interrupt");
@@ -181,7 +188,7 @@ public final class ContrailCheck {
     advance.invoke(engine, .01f);
     check(!engine.Ò00000(key), "engine retained stopped slot");
     check(!ContrailEvents.point(engine, key, pos, v, .75f), "dead source suppressed");
-    var output = new ArrayList<Exhaust>();
+    var output = new ArrayList<CombatEvent>();
     ContrailEvents.drain(output::add);
     ContrailEvents.drain(output::add);
     check(output.equals(record
@@ -189,7 +196,10 @@ public final class ContrailCheck {
             new Exhaust.Point(1, 10, 2, 3, 4, .25f), new Exhaust.Break(1), new Exhaust.Point(1, 20, 2, -1, -2, 0),
             new Exhaust.Stop(1), new Exhaust.Start(2, -65536, 4, 1, 2, 50, 3, "WIDEN", "GLOW"), new Exhaust.Stop(2))
         : List.of()), "Contrail records");
+    if (!cli) start(engine, key);
     ContrailEvents.end();
+    check(!ContrailEvents.point(engine, key, pos, v, .75f), "session was not cleared");
+    ContrailEvents.drain(event -> { throw new AssertionError("event escaped session"); });
   }
 
   public static void main(String[] args) throws Exception {

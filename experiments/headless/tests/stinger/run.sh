@@ -14,7 +14,7 @@ cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$game/mods/Blackrock Drive Yards (SOME
 cp+=":$game/mods/ApproLight/jars/ApproLightCore.jar"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes "$session"/compat/MixedCallbacks.java \
     "$lab"/src/{CombatAdapters,StateTrace,SimulationRandom*}.java \
-    "$session"/{core/ScriptHierarchy,core/*Random*,compat/ModRandom*,core/CombatRegistry,CombatEvent,CombatSeeds,SimulationRandomStream,compat/{CombatEffects,MagicMotion,TemplarCooldown,DivisionWaves,DelayedDamage}}.java "$lab"/tests/stinger/StingerCheck.java
+    "$session"/{core/ScriptHierarchy,core/ArcGeometry,core/*Random*,compat/ModRandom*,core/CombatRegistry,CombatEvent,CombatSeeds,SimulationRandomStream,compat/{CombatEffects,MagicMotion,TemplarCooldown,DivisionWaves,DelayedDamage}}.java "$lab"/tests/stinger/StingerCheck.java
 "$jdk/java" -Djava.awt.headless=true -DtraceStreams=true -Xverify:all -Xmx128m -cp "$cp" StingerCheck | tee log
 python3 -B - "$lab/tests" <<'PYTEST'
 import sys

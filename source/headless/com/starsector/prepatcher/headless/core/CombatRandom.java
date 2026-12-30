@@ -19,7 +19,7 @@ public class CombatRandom {
   private final Enum<?>[] domains;
   private final int engine, glow, id, split;
   private int suspended;
-  private boolean deployed;
+  private boolean deployed, deferArcs;
   protected final long seed;
   protected final SimulationRandomStream[] streams;
 
@@ -64,6 +64,16 @@ public class CombatRandom {
   public static boolean active() {
     var battle = local();
     return battle != null && battle.suspended == 0;
+  }
+
+  /** Select before deployment. This battle still advances arc lifetime, flicker and damage. */
+  public static void deferArcs() {
+    owner().deferArcs = true;
+  }
+
+  public static boolean buildArc() {
+    var battle = local();
+    return battle == null || battle.suspended != 0 || !battle.deferArcs;
   }
 
   public static void pause() {

@@ -10,7 +10,7 @@ cp="$core/starfarer.api.jar:$core/starfarer_obf.jar:$core/fs.common_obf.jar:$cor
 base="$src/com/starsector/prepatcher/headless"
 case "${3:-all}" in
     all) sources=("$base"/{,core/,compat/,client/}*.java) ;;
-    core) sources=("$base"/{CombatView,CombatSeeds,SimulationRandomStream}.java "$base"/core/*.java) ;;
+    core) sources=("$base"/{CombatView,CombatEvent,CombatSeeds,SimulationRandomStream}.java "$base"/core/*.java) ;;
     client)
         # Compiled using only the JDK, including the shared records and event seed derivation.
         sources=("$base"/{CombatView,CombatEvent,CombatFrame,CombatSeeds,SimulationRandomStream}.java "$base"/client/*.java)

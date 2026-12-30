@@ -17,7 +17,7 @@ public final class CombatRandomCheck {
 
   private static void inactive() {
     var original = new Random(41);
-    if (CombatRandom.active() || CombatRandom.splitSource(original) != original
+    if (!CombatRandom.buildArc() || CombatRandom.active() || CombatRandom.splitSource(original) != original
         || CombatRandom.gameSeed(47, 0) != 47) throw new AssertionError("Fallback");
     CombatRandom.draw(0);
     CombatRandom.gameId();
@@ -28,6 +28,7 @@ public final class CombatRandomCheck {
   private static long sample(long seed) {
     CombatRandom.start(seed);
     try {
+      if (!CombatRandom.buildArc()) throw new AssertionError("Inherited arc mode");
       if (CombatRandom.engineGlowPhase() != SimulationRandomStream.named(seed, "ENGINE").nextDouble())
         throw new AssertionError("Setup glow");
       CombatRandom.deployed();
@@ -53,10 +54,13 @@ public final class CombatRandomCheck {
     CombatRandom.start(42);
     reject(() -> CombatRandom.start(99));
     reject(CombatRandom::resume);
+    CombatRandom.deferArcs();
+    if (CombatRandom.buildArc()) throw new AssertionError("Unexpected arc geometry");
     long before = CombatRandom.fingerprint();
     var worker = new FutureTask<Void>(() -> {
       inactive();
       reject(CombatRandom::finish);
+      reject(CombatRandom::deferArcs);
       reject(CombatRandom::fingerprint);
       return null;
     });

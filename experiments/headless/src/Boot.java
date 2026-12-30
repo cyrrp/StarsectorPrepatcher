@@ -95,7 +95,6 @@ public class Boot {
       if (!scenario.equals("campaign") || Boolean.getBoolean("encounter")) {
         SwarmCompatibility.register(Backend.inst);
         SimulationRandom.register(Backend.inst);
-        Backend.inst.addTransformer(new ArcGeometry(), SimulationRandom.ENCOUNTER);
       }
       // The JVM invokes the retransform-capable group after all ordinary transformers.
       if (Backend.NO_STUBS) Backend.inst.addTransformer(new InputPolling(Boolean.getBoolean("heldInput")), true);
@@ -137,7 +136,7 @@ public class Boot {
       TextureCapture.export(Path.of("../textures"));
       if (!scenario.equals("campaign") || Boolean.getBoolean("encounter")) {
         SwarmCompatibility.report();
-        ArcGeometry.report();
+        SimulationRandom.reportArcs();
         InputClockHooks.report();
       }
       Backend.check();

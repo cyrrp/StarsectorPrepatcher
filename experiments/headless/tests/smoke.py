@@ -178,6 +178,8 @@ if __name__ == "__main__":
             ("fr-plugin-order", "use FR's combat plugin order"),
             ("queries", "enable accelerated combat lookups"),
             ("projectile-scan", "share mod projectile filters in the all agent"),
+            ("defer-trails", "omit simulation-side engine trail geometry"),
+            ("defer-arcs", "omit simulation-side electrical arc geometry"),
             ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
         cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()

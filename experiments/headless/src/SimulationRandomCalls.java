@@ -20,6 +20,7 @@ final class SimulationRandomCalls implements ClassFileTransformer {
   private static final ClassDesc RANDOM = ClassDesc.of("java.util.Random");
   static final AtomicInteger classes = new AtomicInteger();
   private static volatile Throwable failure;
+  static volatile boolean arcInstalled;
 
   private static final GameCalls GAME = new GameCalls();
 
@@ -64,13 +65,7 @@ final class SimulationRandomCalls implements ClassFileTransformer {
   public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
     if (name == null || loader == null || previous != null && !SimulationRandom.ENCOUNTER) return null;
     try {
-      var result = GAME.rewrite(loader, name, input);
-      if (result != null) {
-        if (TRACE_SITES && !name.equals(ModRandomVisuals.RIG) && !name.equals(ModRandomVisuals.LINE))
-          traceSites(name, ClassFile.of().parse(result));
-        classes.incrementAndGet();
-      }
-      return result;
+      return GAME.transformCombat(loader, name, input);
     } catch (RuntimeException | LinkageError problem) {
       failure = new IllegalStateException(name, problem);
       failure.printStackTrace();
@@ -82,6 +77,14 @@ final class SimulationRandomCalls implements ClassFileTransformer {
   private static final class GameCalls extends ModRandomCalls {
     GameCalls() {
       super(HERE);
+    }
+
+    @Override
+    protected void sampled(String name, byte[] output) {
+      if (TRACE_SITES && !name.equals(ModRandomVisuals.RIG) && !name.equals(ModRandomVisuals.LINE))
+        traceSites(name, ClassFile.of().parse(output));
+      if (com.starsector.prepatcher.headless.core.ArcGeometry.GRAPHIC.equals(name)) arcInstalled = true;
+      classes.incrementAndGet();
     }
 
     @Override

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ArcGeometry;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.Rc10RandomCalls;
@@ -42,7 +43,6 @@ public final class RandomChecks {
       }
     });
     SimulationRandom.register(inst);
-    inst.addTransformer(new ArcGeometry());
   }
 
   static void require(boolean ok) {
@@ -177,7 +177,7 @@ public final class RandomChecks {
           && captured.getFirst().toY() == end.y);
       var entity = (com.fs.starfarer.api.combat.EmpArcEntityAPI) actual;
       entity.setWarping(.5f);
-      ArcGeometry.report();
+      SimulationRandom.reportArcs();
       var graphic = actual.getClass().getDeclaredField("graphic");
       graphic.setAccessible(true);
       var visual = graphic.get(actual);
@@ -315,6 +315,21 @@ public final class RandomChecks {
     var standalone = new Rc10RandomCalls();
     var reduced = standalone.transform(loader, name, null, null, raw);
     standalone.check();
+    if (name.equals(ArcGeometry.GRAPHIC)) {
+      var wrong = new Rc10RandomCalls() {
+        @Override
+        protected void draw(java.lang.classfile.CodeBuilder b, int slot, String owner, String method) {
+          super.draw(b, CombatRandom.Domain.WEAPON.ordinal(), owner, method);
+        }
+      };
+      require(wrong.transform(loader, name, null, null, raw) == null);
+      try {
+        wrong.check();
+        throw new AssertionError("Shared EMP RNG accepted");
+      } catch (IllegalStateException expected) {
+        require(expected.getCause().getCause().getMessage().contains("Shared random stream"));
+      }
+    }
     if (name.startsWith("com/fs/") && !requested.contains("intervalCaller")) {
       require(reduced != null && cf.verify(reduced).isEmpty());
       var sites = routes(cf.parse(reduced), CombatRandom.class, CombatRandom.Domain.values());

@@ -1,4 +1,5 @@
-import com.starsector.prepatcher.headless.core.ScriptHierarchy;
+package com.starsector.prepatcher.headless.core;
+
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.fs.starfarer.api.combat.CombatEntityAPI;
 import com.fs.starfarer.api.combat.EmpArcEntityAPI;
@@ -10,16 +11,16 @@ import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.instrument.ClassFileTransformer;
-import java.security.ProtectionDomain;
 import java.util.ArrayList;
 import java.util.function.Consumer;
 import org.lwjgl.util.vector.Vector2f;
 
 /** Keep EMP damage, target selection, lifetime and flicker in RC10. Tessellate only on a client. */
-public final class ArcGeometry implements ClassFileTransformer {
-  static final String SYSTEM = "com/fs/starfarer/combat/systems/O0" + "O".repeat(254);
-  static final String GRAPHIC = SYSTEM + "$oo";
+public final class ArcGeometry {
+  private ArcGeometry() {}
+
+  public static final String SYSTEM = "com/fs/starfarer/combat/systems/O0" + "O".repeat(254);
+  public static final String GRAPHIC = SYSTEM + "$oo";
   private static final String ENTITY = "com/fs/starfarer/combat/systems/EmpArcEntity";
   private static final String COMBAT = "com/fs/starfarer/api/combat/CombatEntityAPI";
   private static final String SHIP = "Lcom/fs/starfarer/combat/entities/Ship;";
@@ -29,11 +30,7 @@ public final class ArcGeometry implements ClassFileTransformer {
       + "ZLcom/fs/starfarer/api/combat/EmpArcEntityAPI$EmpArcParams;)V";
   private static final String INPUT =
       VEC + VEC + "Ljava/awt/Color;Ljava/awt/Color;" + "Lcom/fs/starfarer/api/combat/EmpArcEntityAPI$EmpArcParams;";
-  private static final ClassDesc HERE = ClassDesc.of("ArcGeometry");
-  private static final boolean DEFER = Boolean.getBoolean("deferArcs");
-  private static volatile Throwable failure;
-  private static int builds;
-  private static boolean installed;
+  private static final ClassDesc HERE = ArcGeometry.class.describeConstable().orElseThrow();
 
   private static final class Pending {
     final Object graphic;
@@ -62,31 +59,25 @@ public final class ArcGeometry implements ClassFileTransformer {
   }
   private static ArrayList<Pending> pending;
 
-  static void recording(boolean enabled) {
+  public static void recording(boolean enabled) {
     pending = enabled ? new ArrayList<>() : null;
   }
 
   /** Deliver primitive values in construction order. No engine objects escape this tick. */
-  static void drain(Consumer<Arc> consumer) {
+  public static void drain(Consumer<Arc> consumer) {
     if (pending == null) return;
     for (var item : pending) if (item.valid) consumer.accept(item.world());
     pending.clear();
   }
 
-  public static boolean build() {
-    if (!SimulationRandom.active()) return true;
-    builds++;
-    return !DEFER;
-  }
-
   public static void record(Object graphic, Vector2f start, Vector2f end, Color fringe, Color core,
       EmpArcParams params) {
-    if (pending == null || !SimulationRandom.active()) return;
+    if (pending == null || !CombatRandom.active()) return;
     pending.add(new Pending(graphic, start, end, fringe, core, params));
   }
 
   private static Pending find(Object graphic) {
-    if (pending == null || !SimulationRandom.active()) return null;
+    if (pending == null || !CombatRandom.active()) return null;
     for (int i = pending.size() - 1; i >= 0; i--) {
       Pending item = pending.get(i);
       if (item.graphic == graphic) return item;
@@ -109,7 +100,7 @@ public final class ArcGeometry implements ClassFileTransformer {
   }
 
   public static void translateShip(Object graphic, CombatEntityAPI ship) {
-    if (pending != null && SimulationRandom.active()) translate(graphic, ship.getLocation());
+    if (pending != null && CombatRandom.active()) translate(graphic, ship.getLocation());
   }
 
   // This setter replaces the initial target with a world-space shield contact or
@@ -125,13 +116,8 @@ public final class ArcGeometry implements ClassFileTransformer {
     }
   }
 
-  static void report() {
-    if (failure != null) throw new IllegalStateException("EMP arc separation failed", failure);
-    if (installed) System.out.printf("[Probe] arc geometry deferred=%s builds=%d%n", DEFER, builds);
-  }
-
   /** The shared sampler pass must have isolated every draw in this builder first. */
-  private static void verifySampler(ClassModel model) {
+  private static void verifySampler(ClassModel model, ClassDesc runtime, int slot) {
     int draws = 0;
     for (var m : model.methods()) {
       String name = m.methodName().stringValue(), descriptor = m.methodType().stringValue();
@@ -145,9 +131,9 @@ public final class ArcGeometry implements ClassFileTransformer {
           throw new IllegalStateException("Unknown reader of arc geometry " + name + descriptor);
         if (builder && element instanceof InvokeInstruction i) {
           var owner = i.owner().asInternalName();
-          if (owner.equals("SimulationRandom") && i.name().equalsString("draw") && i.type().equalsString("(I)D")) {
-            if (!(last instanceof ConstantInstruction k)
-                || !Integer.valueOf(SimulationRandom.Domain.ARC_GEOMETRY.ordinal()).equals(k.constantValue()))
+          if (i.name().equalsString("draw") && i.type().equalsString("(I)D")) {
+            if (i.opcode() != Opcode.INVOKESTATIC || !i.owner().asSymbol().equals(runtime)
+                || !(last instanceof ConstantInstruction k) || !Integer.valueOf(slot).equals(k.constantValue()))
               throw new IllegalStateException("Shared random stream in EMP geometry");
             draws++;
           } else if (owner.equals("java/lang/Math") && i.name().equalsString("random")) {
@@ -160,10 +146,20 @@ public final class ArcGeometry implements ClassFileTransformer {
     if (draws != 3) throw new IllegalStateException("Unexpected RC10 arc sampler " + draws);
   }
 
-  static byte[] apply(byte[] input) {
+  static byte[] apply(ClassLoader loader, String name, byte[] input, byte[] sampled, ClassDesc runtime, int slot) {
+    if (GRAPHIC.equals(name)) {
+      if (sampled == null) throw new IllegalStateException("Missing RC10 arc sampler");
+      return graphic(sampled, runtime, slot);
+    }
+    if (ENTITY.equals(name) || SYSTEM.equals(name))
+      return anchors(loader, sampled == null ? input : sampled, ENTITY.equals(name));
+    return sampled;
+  }
+
+  private static byte[] graphic(byte[] input, ClassDesc runtime, int slot) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
-    verifySampler(model);
+    verifySampler(model, runtime, slot);
     int[] counts = new int[3];
     byte[] out = cf.transformClass(model,
         ClassTransform.transformingMethods(
@@ -182,7 +178,7 @@ public final class ArcGeometry implements ClassFileTransformer {
                     && call.owner().asInternalName().equals(GRAPHIC) && call.name().equalsString("super")
                     && call.type().equalsString("(Ljava/util/List;Z)V")) {
                   counts[init ? 0 : 1]++;
-                  b.invokestatic(HERE, "build", MethodTypeDesc.ofDescriptor("()Z"));
+                  b.invokestatic(runtime, "buildArc", MethodTypeDesc.ofDescriptor("()Z"));
                   b.ifThenElse(yes -> yes.with(e), no -> no.pop2().pop());
                   if (init) b.aload(0).aload(1).aload(2).aload(3).aload(4).aload(5).invokestatic(HERE, "record",
                       MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;" + INPUT + ")V"));
@@ -197,7 +193,7 @@ public final class ArcGeometry implements ClassFileTransformer {
               });
             }));
     for (int n : counts) if (n != 1) throw new IllegalStateException("Unexpected EMP geometry control flow");
-    verifySampler(cf.parse(out));
+    verifySampler(cf.parse(out), runtime, slot);
     return out;
   }
 
@@ -281,20 +277,5 @@ public final class ArcGeometry implements ClassFileTransformer {
     byte[] out = cf.transformClass(model, transform);
     if (entity && retargets[0] != 1) throw new IllegalStateException("Unexpected RC10 arc retarget exit");
     return out;
-  }
-
-  @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
-    if (!GRAPHIC.equals(name) && !ENTITY.equals(name) && !SYSTEM.equals(name)) return null;
-    try {
-      if (!GRAPHIC.equals(name)) return anchors(loader, input, ENTITY.equals(name));
-      byte[] out = apply(input);
-      installed = true;
-      return out;
-    } catch (RuntimeException | LinkageError problem) {
-      failure = problem;
-      problem.printStackTrace();
-      return null;
-    }
   }
 }

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ArcGeometry;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.fs.starfarer.api.combat.CombatEntityAPI;
 import com.fs.starfarer.api.combat.DamageType;
@@ -99,6 +100,6 @@ final class ArcChecks {
           && arc.fringe() == fringe.getRGB() && arc.core() == core.getRGB());
     }
     ArcGeometry.recording(false);
-    ArcGeometry.report();
+    SimulationRandom.reportArcs();
   }
 }

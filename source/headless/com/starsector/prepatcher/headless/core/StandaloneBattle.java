@@ -23,6 +23,7 @@ public final class StandaloneBattle implements AutoCloseable {
   private boolean prepared;
   private boolean input = true;
   private boolean seeded;
+  private boolean trails;
   private CombatRegistry registry;
 
   private StandaloneBattle(Consumer<CombatEngine> beforeInit, Runnable beforeDestroy) {
@@ -65,6 +66,7 @@ public final class StandaloneBattle implements AutoCloseable {
     HeadlessAgent.profile().startRandom(seed);
     seeded = true;
     registry = HeadlessAgent.profile().openRegistry(seed);
+    trails = HeadlessAgent.beginGeometry();
     var mission = prepare(size, placements);
     var ships = mission.deploy();
     HeadlessAgent.checkDeployment();
@@ -108,7 +110,11 @@ public final class StandaloneBattle implements AutoCloseable {
       if (registry != null) registry.close();
     } finally {
       try {
-        endClock();
+        try {
+          endClock();
+        } finally {
+          if (trails) ContrailEvents.end();
+        }
       } finally {
         if (seeded) CombatRandom.finish();
       }

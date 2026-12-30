@@ -21,8 +21,6 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   private static final String RIFT = "com/fs/starfarer/api/impl/combat/RiftBeamEffect";
   private static final String SHOCK = "com/fs/starfarer/api/impl/combat/ShockRepeaterOnFireEffect";
   private static final String DISRUPTOR = "com/fs/starfarer/api/impl/combat/RealityDisruptorChargeGlow";
-  // RC10 EmpArcVisual.graphic. Segment count depends on the arc length.
-  private static final String ARC_GRAPHIC = "com/fs/starfarer/combat/systems/O0" + "O".repeat(254) + "$oo";
   private static final String EXPLOSION = "com/fs/starfarer/api/loading/DamagingExplosionSpec";
   private static final String SHIP_SPEC = "(Lcom/fs/starfarer/api/combat/ShipAPI;)L" + EXPLOSION + ";";
   private static final String MISSILE_FACTORY = "com/fs/starfarer/loading/specs/ifsuper";
@@ -173,12 +171,21 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   public final byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
     if (name == null || loader == null || previous != null) return null;
     try {
-      return rewrite(loader, name, input);
+      return transformCombat(loader, name, input);
     } catch (RuntimeException | LinkageError problem) {
       failure = new IllegalStateException(name, problem);
       return null;
     }
   }
+
+  /** Geometry consumes the current RNG rewrite and verifies the selected stream before and after the edit. */
+  public final byte[] transformCombat(ClassLoader loader, String name, byte[] input) {
+    byte[] sampled = rewrite(loader, name, input);
+    if (sampled != null) sampled(name, sampled);
+    return ArcGeometry.apply(loader, name, input, sampled, runtime, slots[Domain.ARC_GEOMETRY.ordinal()]);
+  }
+
+  protected void sampled(String name, byte[] output) {}
 
   protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
     return apply(loader, name, input, gameDomain(name));
@@ -252,7 +259,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   }
 
   private static Domain methodDomain(String name, String method, CodeModel body, Domain domain) {
-    if (ARC_GRAPHIC.equals(name) && method.equals("super")
+    if (ArcGeometry.GRAPHIC.equals(name) && method.equals("super")
         && body.parent().orElseThrow().methodType().equalsString("(Ljava/util/List;Z)V"))
       return Domain.ARC_GEOMETRY;
     if (DISRUPTOR.equals(name) && method.equals("pickNoTargetDest")) return Domain.ARC_ENDPOINT;

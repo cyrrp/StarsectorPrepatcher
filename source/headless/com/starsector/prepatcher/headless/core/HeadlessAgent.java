@@ -15,6 +15,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static boolean frPluginOrder;
   private static boolean queries;
   private static boolean indexedAssets;
+  private static boolean deferTrails, deferArcs;
   private static Profile profile = new Profile();
   private static volatile IllegalStateException failure;
   private final Transform transform;
@@ -79,6 +80,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
         case "fr-plugin-order" -> frPluginOrder = true;
         case "queries" -> queries = true;
         case "indexed-assets" -> indexedAssets = true;
+        case "defer-trails" -> deferTrails = true;
+        case "defer-arcs" -> deferArcs = true;
         default -> {
           if (!profile.option(option)) throw new IllegalArgumentException("Unknown headless option: " + option);
         }
@@ -90,6 +93,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       InitPaths.register(inst, profile.lookupOwner(), false, true, false);
       profile.installLookup(inst);
     }
+    if (deferTrails) ContrailEvents.register(inst);
     if (compatibility != null) {
       profile.install(inst);
       inst.addTransformer(new HeadlessAgent(profile::adapt));
@@ -140,6 +144,12 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   static void missionThread(Thread thread) {
     if (queries) CollisionQueries.mission(thread);
+  }
+
+  static boolean beginGeometry() {
+    if (deferArcs) CombatRandom.deferArcs();
+    if (deferTrails) ContrailEvents.begin(true, false);
+    return deferTrails;
   }
 
   private static byte[] core(ClassLoader loader, String name, byte[] input) {

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ArcGeometry;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
@@ -36,7 +37,6 @@ public final class BridgeCheck {
     if (WORLD) CampaignRandom.register(inst);
     if (!WORLD || BOTH) {
       SimulationRandom.register(inst);
-      inst.addTransformer(new ArcGeometry(), SimulationRandom.ENCOUNTER);
     }
   }
 
@@ -160,7 +160,7 @@ public final class BridgeCheck {
     if (!WORLD || BOTH) {
       SimulationRandom.resources(List.of());
       Class.forName(ArcGeometry.GRAPHIC.replace('/', '.'), false, ClassLoader.getSystemClassLoader());
-      ArcGeometry.report();
+      SimulationRandom.reportArcs();
     }
     Global.setSettings((SettingsAPI) Proxy.newProxyInstance(BridgeCheck.class.getClassLoader(),
         new Class<?>[]{SettingsAPI.class}, (p, method, params) -> switch (method.getName()) {

@@ -15,6 +15,8 @@ public final class SimulationRandom extends ModRandom {
   static final int TRACE_TIMERS = Math.min(12, TRACE_LIMIT);
   static final boolean TRACE_STREAMS = Boolean.getBoolean("traceStreams");
   static final boolean ENCOUNTER = Boolean.getBoolean("encounter") && Boolean.getBoolean("worldStreams");
+  private static final boolean DEFER_ARCS = Boolean.getBoolean("deferArcs");
+  private static int arcBuilds;
   private static int setupIndex;
   private SetupTrace setup;
   private final java.util.TreeMap<String, long[]> weaponCalls = TRACE_LIMIT > 0 ? new java.util.TreeMap<>() : null;
@@ -26,8 +28,7 @@ public final class SimulationRandom extends ModRandom {
   }
 
   public static void register(Instrumentation inst) {
-    // In encounter mode the order must be CampaignRandom, SimulationRandom, ArcGeometry.
-    // All three belong to the same transformer group, after Prepatcher.
+    // In encounters instrument RNG and arc geometry together after CampaignRandom.
     inst.addTransformer(new SimulationRandomCalls(), ENCOUNTER);
   }
 
@@ -40,7 +41,19 @@ public final class SimulationRandom extends ModRandom {
     SimulationRandomCalls.check();
     var battle = new SimulationRandom(seed);
     begin(battle);
+    if (DEFER_ARCS) deferArcs();
     if (TRACE_LIMIT > 0) battle.setup = new SetupTrace(++setupIndex, seed);
+  }
+
+  public static boolean buildArc() {
+    if (active()) arcBuilds++;
+    return CombatRandom.buildArc();
+  }
+
+  static void reportArcs() {
+    SimulationRandomCalls.check();
+    if (SimulationRandomCalls.arcInstalled)
+      System.out.printf("[Probe] arc geometry deferred=%s builds=%d%n", DEFER_ARCS, arcBuilds);
   }
 
   private static SimulationRandom requireOwner() {

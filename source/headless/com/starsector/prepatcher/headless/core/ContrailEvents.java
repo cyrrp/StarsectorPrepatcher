@@ -1,4 +1,5 @@
-import com.starsector.prepatcher.headless.core.ScriptHierarchy;
+package com.starsector.prepatcher.headless.core;
+
 import com.starsector.prepatcher.headless.CombatEvent.Exhaust;
 import java.awt.Color;
 import java.lang.classfile.*;
@@ -25,7 +26,7 @@ public final class ContrailEvents implements ClassFileTransformer {
       + "$ContrailWidthMode;Lcom/fs/starfarer/loading/specs/EngineSlot$BlendMode;)V";
   private static final String ADD = "(Ljava/lang/Object;" + VEC + VEC + "F)V";
   private static final String SLOT = "(Ljava/lang/Object;)V";
-  private static final ClassDesc HERE = ClassDesc.of("ContrailEvents");
+  private static final ClassDesc HERE = ContrailEvents.class.describeConstable().orElseThrow();
   private static volatile Throwable failure;
   private static volatile boolean installed;
   private static volatile ContrailEvents active;
@@ -33,37 +34,48 @@ public final class ContrailEvents implements ClassFileTransformer {
   private final boolean deferred;
   private record Source(Object engine, int id) {
   }
-  private final IdentityHashMap<Object, Source> ids;
+  // Bare engine identity suffices unless the consumer needs an emitter number.
+  private final IdentityHashMap<Object, Object> ids;
   private final List<Exhaust> pending;
   private int sequence;
-  private long points;
+  private final Probe probe;
 
-  private ContrailEvents(boolean deferred, boolean recording) {
+  interface Probe {
+    void sample();
+    void report(boolean deferred, int sources);
+  }
+
+  private ContrailEvents(boolean deferred, boolean recording, Probe probe) {
+    this.probe = probe;
     this.deferred = deferred;
     ids = recording || deferred ? new IdentityHashMap<>() : null;
     pending = recording ? new ArrayList<>() : null;
   }
 
-  static void register(Instrumentation instrumentation) {
-    if (!"engine".equals(System.getProperty("contrails", "engine")))
-      instrumentation.addTransformer(new ContrailEvents(false, false));
+  /** Install before loading the RC10 emitter. Omit for unmodified engine trails. */
+  public static void register(Instrumentation instrumentation) {
+    instrumentation.addTransformer(new ContrailEvents(false, false, null));
   }
 
-  static void begin(String mode, boolean record) {
-    if (mode.equals("engine")) return;
-    if (active != null || !(mode.equals("trace") || mode.equals("defer")))
-      throw new IllegalStateException("Invalid contrail session");
-    active = new ContrailEvents(mode.equals("defer"), record);
+  /** Open before placement. Recording queues immutable events for drain on the battle thread. */
+  public static void begin(boolean deferred, boolean record) {
+    begin(deferred, record, null);
   }
 
-  static void end() {
+  static synchronized void begin(boolean deferred, boolean record, Probe probe) {
+    if (active != null) throw new IllegalStateException("Invalid contrail session");
+    active = new ContrailEvents(deferred, record, probe);
+  }
+
+  public static synchronized void end() {
     var scope = active;
+    if (scope != null && scope.owner != Thread.currentThread())
+      throw new IllegalStateException("Contrail session belongs to another thread");
     active = null;
     if (failure != null) throw new IllegalStateException("Failed to instrument RC10 engine trails", failure);
     if (scope == null) return;
     if (!installed) throw new IllegalStateException("No emitter transformer");
-    System.out.printf("[Probe] contrails deferred=%s sources=%d samples=%d%n", scope.deferred, scope.sequence,
-        scope.points);
+    if (scope.probe != null) scope.probe.report(scope.deferred, scope.sequence);
   }
 
   private static ContrailEvents local() {
@@ -72,7 +84,7 @@ public final class ContrailEvents implements ClassFileTransformer {
   }
 
   // Only values reach the subscriber. Engine slots never leave this thread.
-  static void drain(Consumer<Exhaust> sink) {
+  public static void drain(Consumer<? super Exhaust> sink) {
     var scope = local();
     if (scope == null || scope.pending == null) return;
     scope.pending.forEach(sink);
@@ -83,11 +95,13 @@ public final class ContrailEvents implements ClassFileTransformer {
       float maxSeg, float mult, Enum<?> mode, Enum<?> blend) {
     var scope = local();
     if (scope == null || !engine.getClass().getName().equals("com.fs.starfarer.combat.entities.ContrailEngine")) return;
-    int id = Math.incrementExact(scope.sequence);
-    scope.sequence = id;
-    if (scope.ids == null) return;
-    Source old = scope.ids.put(slot, new Source(engine, id));
-    if (scope.pending == null) return;
+    if (scope.pending != null || scope.probe != null) scope.sequence = Math.incrementExact(scope.sequence);
+    if (scope.pending == null) {
+      if (scope.deferred) scope.ids.put(slot, engine);
+      return;
+    }
+    int id = scope.sequence;
+    Source old = (Source) scope.ids.put(slot, new Source(engine, id));
     if (old != null) scope.pending.add(new Exhaust.Stop(old.id));
     scope.pending
         .add(new Exhaust.Start(id, color.getRGB(), width, duration, minSeg, maxSeg, mult, mode.name(), blend.name()));
@@ -96,21 +110,27 @@ public final class ContrailEvents implements ClassFileTransformer {
   public static void closeSlot(Object engine, Object slot, boolean stop) {
     var scope = local();
     if (scope == null || scope.ids == null) return;
-    Source source = scope.ids.get(slot);
+    if (scope.pending == null) {
+      if (stop && scope.ids.get(slot) == engine) scope.ids.remove(slot);
+      return;
+    }
+    Source source = (Source) scope.ids.get(slot);
     if (source == null || source.engine != engine) return;
     if (stop) scope.ids.remove(slot);
-    if (scope.pending != null) scope.pending.add(stop ? new Exhaust.Stop(source.id) : new Exhaust.Break(source.id));
+    scope.pending.add(stop ? new Exhaust.Stop(source.id) : new Exhaust.Break(source.id));
   }
 
   public static boolean point(Object engine, Object slot, Vector2f position, Vector2f velocity, float alpha) {
     var scope = local();
     if (scope == null) return false;
-    scope.points++;
-    Source source = scope.ids == null ? null : scope.ids.get(slot);
+    if (scope.probe != null) scope.probe.sample();
     // Extra points may target particle slots, an already closed slot, or a foreign engine.
-    if (source == null || source.engine != engine || failure != null) return false;
-    if (scope.pending != null)
-      scope.pending.add(new Exhaust.Point(source.id, position.x, position.y, velocity.x, velocity.y, alpha));
+    Object owner = scope.ids == null ? null : scope.ids.get(slot);
+    if (owner == null || failure != null) return false;
+    if (scope.pending == null) return owner == engine;
+    Source source = (Source) owner;
+    if (source.engine != engine) return false;
+    scope.pending.add(new Exhaust.Point(source.id, position.x, position.y, velocity.x, velocity.y, alpha));
     return scope.deferred;
   }
 
@@ -217,7 +237,7 @@ public final class ContrailEvents implements ClassFileTransformer {
       var m = body.parent().orElseThrow();
       String signature = m.methodName().stringValue() + m.methodType().stringValue();
       mb.transformCode(body, (b, e) -> {
-        if (e instanceof InvokeInstruction existing && existing.owner().asInternalName().equals("ContrailEvents"))
+        if (e instanceof InvokeInstruction existing && existing.owner().asSymbol().equals(HERE))
           throw new IllegalStateException("Repeated RC10 trail hooks");
         if (!(e instanceof InvokeInstruction i) || !i.owner().asInternalName().equals(ENGINE)) {
           b.with(e);
