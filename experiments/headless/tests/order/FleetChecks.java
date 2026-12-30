@@ -12,6 +12,7 @@ public final class FleetChecks {
           byte[] input) {
         if (name == null || !name.startsWith("com/fs/")) return null;
         // jvm.sh starts Backend first. PP repairs the resulting class before Boot adds RNG.
+        if ("registration".equals(args)) input = RegistrationCheck.Fixture.prepare(name, input);
         if (name.equals(OrderedMaps.MISSION)) input = OrderedMaps.fleets(input);
         else if (name.equals(OrderedMaps.CONTACTS)) input = OrderedMaps.contacts(input);
         else if (name.equals(OrderedLandings.BAY)) input = OrderedLandings.apply(input);

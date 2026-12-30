@@ -35,6 +35,10 @@
   после ошибки. Чтение снимка и передача команд проверяют владельца и активный движок.
   Реестр доступен с конца конструирования до закрытия боя. Стенд открывает его с
   [правилами совместимости](../../source/headless/com/starsector/prepatcher/headless/compat/CombatEffects.java).
+  В RC10 [регистрация корабля](../../source/headless/com/starsector/prepatcher/headless/core/ShipRegistration.java)
+  происходит в `CombatEngine.new(Object)` перед `Ship.applyEffectsAfterShipAddedToCombatEngine()`.
+  Прибывшие подкрепления получают ID до запуска модификаций корпуса независимо от настроек HUD.
+  За рисование панели MagicLib отвечает отдельный [адаптер](../../source/headless/com/starsector/prepatcher/headless/compat/MagicHud.java).
   Владелец может взять под управление отдельные корабли по ID. Остальными управляет штатный ИИ.
   После проверки команд [отложенный урон](../../source/headless/com/starsector/prepatcher/headless/compat/DelayedDamage.java)
   завершается за фактическое время предыдущего шага. Затем обновляются входные часы, передаются

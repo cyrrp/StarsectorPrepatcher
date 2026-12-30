@@ -12,10 +12,14 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
-    "$here"/../../src/Ordered*.java "$here"/../../src/{SimulationRandom*,ScriptHierarchy}.java \
-    "$session"/{core/CombatRegistry,CombatSeeds,SimulationRandomStream}.java \
+    "$here"/../../src/Ordered*.java "$here"/../../src/{SimulationRandom*,ScriptHierarchy,TickBoundary}.java \
+    "$session"/{core/CombatRegistry,core/ShipRegistration,compat/MagicHud,CombatSeeds,SimulationRandomStream}.java \
     "$here"/*.java "$here"/../random/RepairFixture.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo "Premain-Class: FleetChecks" > manifest
 "$jdk/jar" --create --file test.jar --manifest manifest -C classes .
 "$jdk/java" -Xverify:all -javaagent:test.jar -Dlog4j.defaultInitOverride=true -XX:ActiveProcessorCount=2 -Xmx256m -cp "classes:$cp" FleetChecks
+for hud in false true; do
+    "$jdk/java" -Xverify:all -javaagent:test.jar=registration -Dlog4j.defaultInitOverride=true -DnoHudChecks="$hud" \
+        -XX:ActiveProcessorCount=2 -Xmx256m -cp "classes:$cp" RegistrationCheck
+done
