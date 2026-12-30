@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from replay import FIELDS, bits, compare, event_seed, mix, parts, sampled, scene, states, stream_trace, validate_battle
+from replay import FIELDS, bits, compare, compare_battle, event_seed, mix, parts, sampled, scene, states, stream_trace, validate_battle
 from sector import STAGES, generators, check_campaign, check_encounter, check_view, random_table, compare_generators
 
 HEADER = "SCENE\t1\t1\t60\nTICK\t0\t0.0\t0\n"
@@ -337,6 +337,30 @@ class Records(unittest.TestCase):
             compare([(0, 0)], [], "trace")
         with self.assertRaises(ValueError):
             compare([(0, 0)], [(0, 1)], "trace")
+
+    def test_final_state(self):
+        opts = dict(steps=1, seed=7, scenario="combat", scene=False, traceState=False, finalState=True)
+        full = dict(opts, traceState=True, finalState=False)
+        other = self.root / "other"
+        other.mkdir()
+        header = "\t".join(FIELDS) + "\n"
+        zero = "0\t0\t0\t1\t2\t3\t4\t5\t6\n"
+        one = "1\t3c888889\t0\t1\t2\t3\t4\t5\t6\n"
+        (other / "state.tsv").write_text(header + zero + one)
+        path = self.root / "state.tsv"
+        run = dict(mods=1)
+        for bad in ("", zero, one + one, one.replace("3c888889", "0")):
+            path.write_text(header + bad)
+            with self.assertRaises(ValueError):
+                validate_battle(run, self.root, opts, "")
+        path.write_text(header + one)
+        validate_battle(run, self.root, opts, "")
+        compare_battle(other, self.root, full, opts, "", "")
+        with self.assertRaises(ValueError):
+            validate_battle(run, self.root, full, "")
+        path.write_text(header + one.replace("\t5\t", "\t9\t"))
+        with self.assertRaisesRegex(ValueError, "missile"):
+            compare_battle(self.root, other, opts, full, "", "")
 
     def test_streams(self):
         path = self.root / "simulation.log"

@@ -22,9 +22,11 @@ def smoke(game, out):
                            stdout=log, stderr=subprocess.STDOUT, check=True)
         return path
 
-    common = ("--profile", "core", "--scenario", "damage", "--strict-tick",
-              "--steps", "1800", "--trace-state")
+    mission = ("--profile", "core", "--scenario", "damage", "--strict-tick", "--steps", "1800")
+    common = (*mission, "--trace-state")
     silent = run("silent", *common)
+    final = run("final", *mission, "--final-state")
+    identical(final, silent)
     scene = run("scene", *common, "--scene")
     repeat = run("repeat", *common, "--scene", "--sample-frames", "250", "--live-view")
     identical(silent, scene)
@@ -103,13 +105,15 @@ def smoke(game, out):
     log = (reloaded / "simulation.log").read_text(errors="replace")
     require("[Campaign] stop=limit" in log and "elapsedMs=86400000 " in log and "groups=600 ticks=600 " in log,
             "A native save and reload must preserve progression")
-    meeting = ("--profile", "core", "--scenario", "campaign", "--steps", "60", "--seed", "123456",
-               "--world-streams", "--encounter", "12", "kite_Standard", "24000", "--trace-streams", "--trace-state",
-               "--strict-tick")
+    engagement = ("--profile", "core", "--scenario", "campaign", "--steps", "60", "--seed", "123456",
+                  "--world-streams", "--encounter", "12", "kite_Standard", "24000", "--strict-tick")
+    meeting = (*engagement, "--trace-streams", "--trace-state")
     from sector import compare as compare_sectors
     with_view = run("meeting", *meeting, "--scene", "--live-view")
     without = run("meeting-silent", *meeting)
     compare_sectors(with_view, without)
+    endpoint = run("meeting-final", *engagement, "--final-state")
+    compare_sectors(with_view, endpoint)
     log = (without / "simulation.log").read_text(errors="replace")
     require("[Campaign] stop=limit" in log and "groups=60 ticks=60 " in log
             and "callbacks=1 player=1 enemy=0" in log, "Expected one loss and campaign resumption")

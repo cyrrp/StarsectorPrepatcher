@@ -136,7 +136,7 @@ final class CombatRun {
         var trace = Boolean.getBoolean("traceState") ? new StateTrace(folder.resolve("state.tsv")) : null) {
       SplinterEvents.identifyWith(effects::id);
       MagicEvents.identifyWith(effects::knownId);
-      return operation.run(new Observers(effects, view, archive, reader, trace, traceRng));
+      return operation.run(new Observers(effects, view, archive, reader, trace, traceRng, folder));
     } finally {
       SplinterEvents.identifyWith(null);
       MagicEvents.identifyWith(null);
@@ -168,6 +168,9 @@ final class CombatRun {
     float elapsed = engine.getTotalElapsedTime(false);
     int peak = 0;
     float maxFlux = 0;
+    var clock = java.lang.management.ManagementFactory.getThreadMXBean();
+    boolean timeCpu = clock.isCurrentThreadCpuTimeSupported() && clock.isThreadCpuTimeEnabled();
+    long cpuStart = timeCpu ? clock.getCurrentThreadCpuTime() : -1;
     long started = System.nanoTime();
     for (int step = 1; step <= steps; step++) {
       if (FacingTrace.ENABLED) FacingTrace.tick = step;
@@ -184,11 +187,14 @@ final class CombatRun {
             engine.getProjectiles().size(), SimulationRandom.fingerprint());
     }
     double seconds = (System.nanoTime() - started) / 1e9;
+    long cpuEnd = timeCpu ? clock.getCurrentThreadCpuTime() : -1;
     float advanced = engine.getTotalElapsedTime(false) - elapsed;
     if (!(advanced > 0)) throw new IllegalStateException("Simulation stalled");
     Counts.phase = "setup";
     System.out.printf(Locale.ROOT, "[Probe] peak_projectiles=%d max_total_flux=%.1f ticks=%d wall=%.4f game=%.4f%n",
         peak, maxFlux, steps, seconds, advanced);
+    System.out.printf("[Timing] combat mainCpuNs=%d%n", cpuStart >= 0 && cpuEnd >= cpuStart ? cpuEnd - cpuStart : -1);
+    observers.finish(battle, engine);
     FacingTrace.report();
     Presentation.report();
     DivisionWaves.report();
@@ -197,7 +203,15 @@ final class CombatRun {
   }
 
   record Observers(CombatEffects effects, SceneEvents events, FrameArchive archive, FrameSampler reader,
-      StateTrace trace, int traceRng) {
+      StateTrace trace, int traceRng, Path folder) {
+    /** One read after the measured loop, without a trace or scene reader in the loop. */
+    void finish(CombatSession session, CombatEngine engine) throws IOException {
+      if (!Boolean.getBoolean("finalState")) return;
+      try (var last = new StateTrace(folder.resolve("state.tsv"))) {
+        last.commit(engine, effects, session.tick());
+      }
+    }
+
     void commit(CombatSession session, CombatEngine engine) throws IOException {
       boolean dump = traceRng > 0 && session.tick() <= traceRng;
       if (events == null && trace == null && !dump) return;

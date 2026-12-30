@@ -78,7 +78,9 @@ def arguments():
                         help="atomically publish the latest combat view, implies --sample-frames 8 unless specified")
     parser.add_argument("--texture", action="append", default=[], metavar="RESOURCE",
                         help="copy selected sprite pixels to TXR1, repeat per resource, implies --scene unless --live-view")
-    parser.add_argument("--trace-state", action="store_true", help="record combat checksums for every tick")
+    trace = parser.add_mutually_exclusive_group()
+    trace.add_argument("--trace-state", action="store_true", help="record combat checksums for every tick")
+    trace.add_argument("--final-state", action="store_true", help="read combat checksums once after the last tick")
     parser.add_argument("--trace-facing", action="store_true", help="trace excessive ship angles and their angular velocity writers")
     parser.add_argument("--defer-arcs", action="store_true", help="transfer EMP arc tessellation to the renderer")
     parser.add_argument("--mod-index", action="store_true", help="verify positive mod ID hints in combat runs")
@@ -172,7 +174,7 @@ def arguments():
         last = tick
     if not 0 <= opt.trace_rng <= opt.steps:
         parser.error("--trace-rng must be in [0, steps]")
-    if opt.scenario == "campaign" and (opt.trace_state or opt.trace_streams) and not opt.encounter:
+    if opt.scenario == "campaign" and (opt.trace_state or opt.trace_streams or opt.final_state) and not opt.encounter:
         parser.error("Campaign combat traces require --encounter")
     if opt.scenario == "campaign" and opt.texture and not opt.encounter:
         parser.error("--texture requires a combat scenario or a campaign encounter")
@@ -219,7 +221,7 @@ def run(opt, out):
                  "contours": opt.contours != "off", "contourVerify": opt.contours == "verify",
                  "contourCompare": opt.contours == "compare",
                  "traceCallers": opt.trace_callers, "strictTick": opt.strict_tick, "cpuTextures": not opt.control_textures, "scene": opt.scene,
-                 "traceState": opt.trace_state, "traceFacing": opt.trace_facing, "traceRng": opt.trace_rng,
+                 "traceState": opt.trace_state, "finalState": opt.final_state, "traceFacing": opt.trace_facing, "traceRng": opt.trace_rng,
                  "traceStreams": opt.trace_streams, "marketTasks": opt.market_tasks, "traceMarketTasks": opt.trace_market_tasks,
                  "worldStreams": opt.world_streams,
                  "sampleFrames": opt.sample_frames, "liveView": opt.live_view,
@@ -320,7 +322,7 @@ def run(opt, out):
             raise RuntimeError((out / "build.log").read_text(errors="replace")[-2400:])
         text = log.read_text(errors="replace")
         for line in text.splitlines():
-            if line.startswith(("[Probe]", "[Campaign]", "[Encounter]", "[Live] PASS", "IMPACT end", "[Scene]", "[Sampler]", "[Hostility]")):
+            if line.startswith(("[Probe]", "[Timing]", "[Campaign]", "[Encounter]", "[Live] PASS", "IMPACT end", "[Scene]", "[Sampler]", "[Hostility]")):
                 print(line[:280])
         if result.returncode or "[Probe] PASS" not in text or "JAVA27_STANDARD" not in text:
             print(text[-2400:])

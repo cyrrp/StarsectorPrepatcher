@@ -471,7 +471,7 @@ def validate(folder):
     streams = random_table(folder, log, opt.get("campaignReload")) if opt.get("worldStreams") else {}
     if opt["scene"]:
         print(f"{folder.name} sector frames={check_view(folder / 'sector.tsv', observations)}")
-    if opt.get("encounter") and any(opt.get(k) for k in ("scene", "traceState", "sampleFrames", "traceStreams")):
+    if opt.get("encounter") and any(opt.get(k) for k in ("scene", "traceState", "finalState", "sampleFrames", "traceStreams")):
         validate_battle(run, folder, battle_options(opt, observations), log)
     print(f"{folder.name} mods={run['mods']} seed={opt['seed']} callbacks={len(callbacks)} "
           f"streams={len(streams)} {observations[-1]}")
@@ -495,7 +495,8 @@ def compare(left, right):
     if checkpoints != observed:
         print("First different sector checkpoint", next(pair for pair in zip_longest(checkpoints, observed)
                                                         if pair[0] != pair[1]))
-    if opt.get("encounter") and any(opt.get(k) and other.get(k) for k in ("scene", "traceState")):
+    if opt.get("encounter") and (opt["scene"] and other["scene"] or
+                                 all(o.get("traceState") or o.get("finalState") for o in (opt, other))):
         compare_battle(left, right, battle_options(opt, checkpoints), battle_options(other, observed),
                        (left / "simulation.log").read_text(errors="replace"),
                        (right / "simulation.log").read_text(errors="replace"))

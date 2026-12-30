@@ -243,6 +243,7 @@ final class CombatEncounter {
         observers.commit(battle, ce);
       }
       if (!ce.isCombatOver()) throw new IllegalStateException("Encounter timed out at " + battle.tick());
+      observers.finish(battle, ce);
       var end = Arrays.stream(CombatState.class.getDeclaredMethods())
           .filter(m -> m.getName().equals("endCombatAndShowDialogIfMission") && m.getParameterCount() == 1).findFirst()
           .orElseThrow();

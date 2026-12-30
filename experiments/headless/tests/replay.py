@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check completed RC10 combat records and optionally compare two runs, with no game dependency."""
-from collections import Counter
+from collections import Counter, deque
 import argparse
 import csv
 from itertools import repeat, zip_longest
@@ -47,11 +47,11 @@ def rows(path):
         yield from csv.reader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
 
 
-def states(path):
+def states(path, start=0):
     trace = rows(path)
     require(tuple(next(trace, ())) == FIELDS, "Unexpected state header")
-    clock = -1
-    for tick, row in enumerate(trace):
+    clock = 0 if start else -1
+    for tick, row in enumerate(trace, start):
         require(len(row) == len(FIELDS) and int(row[0]) == tick, f"Malformed state on tick {tick}")
         nums = [int(x, 16) for x in row[1:]]
         require(all(0 <= n <= MASK for n in nums), f"Invalid state hash on tick {tick}")
@@ -245,6 +245,11 @@ def compare(first, second, what):
     n = 0
     for left, right in zip_longest(first, second):
         if left != right:
+            if what == "RNG streams" and left is not None and right is not None:
+                a, b = left[1], right[1]
+                changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+                detail = ", ".join(f"{k} {a.get(k)} vs {b.get(k)}" for k in changed[:3])
+                raise ValueError(f"{what} differ at tick {n} ({len(changed)} changed): {detail or 'fingerprint'}")
             raise ValueError(f"{what} differs at tick {n}: {left} vs {right}")
         n += 1
     return n
@@ -340,6 +345,13 @@ def validate_battle(run, folder, opt, log):
         require("[Probe] firstHit input=150.0 callbacks=1/1" in log, "First hit")
     streams = []
     sampling = bool(opt.get("sampleFrames"))
+    if opt.get("finalState"):
+        require(not opt.get("traceState"), "Ambiguous state trace")
+        final = list(states(folder / "state.tsv", steps))
+        require(len(final) == 1, "Expected exactly one final combat state")
+        if not (opt["scene"] or sampling or opt.get("traceStreams")):
+            print(f"{folder.name} steps={steps} mods={run['mods']} seed={opt['seed']} OK final state only")
+            return
     if opt["scene"]:
         streams.append(scene(folder / "scene.tsv", opt["seed"], with_events=sampling))
     if opt.get("traceState"):
@@ -364,6 +376,9 @@ def validate_battle(run, folder, opt, log):
         streams[0] = verify_streams(streams[0])
     count = compare(*streams, "Camera and trace") if len(streams) == 2 else sum(1 for _ in streams[0])
     require(count == steps + 1, f"Expected {steps + 1} records, got {count}")
+    if opt.get("finalState") and opt.get("traceStreams"):
+        last, _ = deque(stream_records(StringIO(log), opt["seed"]), maxlen=1)[0]
+        require(last == final[0][1], "Final RNG fingerprint does not match the trace")
     if opt.get("liveView"):
         from view import check, committed
         require(sampling, "Live output needs an active frame consumer")
@@ -408,6 +423,13 @@ def compare_battle(left, right, a, b, logs, other):
     if a.get("traceStreams") and b.get("traceStreams"):
         compare(stream_records(StringIO(logs), a["seed"]), stream_records(StringIO(other), b["seed"]), "RNG streams")
     common = False
+    if (a.get("finalState") or b.get("finalState")) and all(
+            opt.get("traceState") or opt.get("finalState") for opt in (a, b)):
+        x, y = (deque(rows(path / "state.tsv"), maxlen=1)[0] for path in (left, right))
+        changed = [key for key, l, r in zip(FIELDS, x, y, strict=True) if l != r]
+        require(not changed, f"Final state differs: {', '.join(changed)}")
+        print(f"Final state identical at tick {x[0]} (no comparison of intermediate states)")
+        common = True
     for option, name in [("traceState", "state.tsv"), ("scene", "scene.tsv")]:
         if not (a.get(option) and b.get(option)):
             continue
