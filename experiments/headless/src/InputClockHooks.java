@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import com.starsector.prepatcher.headless.core.InputClock;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;

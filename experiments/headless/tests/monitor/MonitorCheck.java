@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.lang.classfile.*;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.instruction.ConstantInstruction;

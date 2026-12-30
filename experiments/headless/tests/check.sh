@@ -28,7 +28,7 @@ core="$game/starsector-core"
     -cp "device:core.jar:$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar" StartupDeviceCheck
 cp="$scratch/classes:$scratch/session.jar:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/fs.common_obf.jar"
 "$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
-    "$source_dir"/{SceneEvents,FirstHit,RunPhase,ArcGeometry,ContrailEvents,DebrisEvents,SplinterEvents,SplinterTick,MagicEvents,MagicWeave,SimulationRandom*,ScriptHierarchy}.java \
+    "$source_dir"/{SceneEvents,FirstHit,RunPhase,ArcGeometry,ContrailEvents,DebrisEvents,SplinterEvents,SplinterTick,MagicEvents,MagicWeave,SimulationRandom*}.java \
     "$tests"/{SeedCheck,ObserverCheck,CaptureCheck}.java
 for test in com.starsector.prepatcher.headless.SeedCheck ObserverCheck com.starsector.prepatcher.headless.core.CaptureCheck; do
     "$JAVA_HOME/bin/java" -Xverify:all -Xmx256m -XX:ActiveProcessorCount=2 -cp "$cp" "$test"

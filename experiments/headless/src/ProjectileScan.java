@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import com.fs.starfarer.api.combat.DamagingProjectileAPI;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.entities.BallisticProjectile;

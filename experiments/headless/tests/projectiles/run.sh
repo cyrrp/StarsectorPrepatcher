@@ -19,8 +19,8 @@ cp+=":$mods/JP_RC/jars/JunkPirates.jar"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$lab"/../../source/headless/com/starsector/prepatcher/headless/SimulationRandomStream.java \
-    "$lab"/src/{RunPhase,Counts,LazyRay,ProjectileScan*,IdentityRemoval,ScriptHierarchy,SimulationRandom*,stubs/timer/Sys}.java \
+    "$lab"/../../source/headless/com/starsector/prepatcher/headless/{SimulationRandomStream,core/ScriptHierarchy}.java \
+    "$lab"/src/{RunPhase,Counts,LazyRay,ProjectileScan*,IdentityRemoval,SimulationRandom*,stubs/timer/Sys}.java \
     "$lab"/tests/random/RepairFixture.java "$lab"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java \
     "$here"/*.java
 echo "Premain-Class: ProjectileFixture" > "$tmp/m"

@@ -10,7 +10,7 @@ cd "$tmp"
 jdk="$game/jdk-28+13-linux/bin"
 core="$game/starsector-core"
 cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar:$core/lwjgl_util.jar:$core/lwjgl.jar:$core/json.jar:$core/log4j-1.2.9.jar:$core/xstream-1.4.10.jar"
-"$jdk/javac" -Xlint:all -Werror -proc:none -d classes -cp "$cp" "$tests"/../../src/{ContrailEvents,ScriptHierarchy}.java "$session"/CombatEvent.java \
+"$jdk/javac" -Xlint:all -Werror -proc:none -d classes -cp "$cp" "$tests"/../../src/ContrailEvents.java "$session"/{core/ScriptHierarchy,CombatEvent}.java \
   "$tests"/../random/RepairFixture.java "$tests"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java \
   "$tests"/ContrailCheck.java
 echo 'Premain-Class: ContrailCheck' > manifest

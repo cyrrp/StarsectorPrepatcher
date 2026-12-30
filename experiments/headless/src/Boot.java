@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import probe.RunPhase;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.fs.starfarer.launcher.ModManager;

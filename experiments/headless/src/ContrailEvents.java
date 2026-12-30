@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import com.starsector.prepatcher.headless.CombatEvent.Exhaust;
 import java.awt.Color;
 import java.lang.classfile.*;

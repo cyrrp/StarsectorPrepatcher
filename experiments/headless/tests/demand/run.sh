@@ -10,5 +10,6 @@ core="$game/starsector-core"
 cp="$core/starfarer.api.jar:$core/starfarer_obf.jar:$core/fs.common_obf.jar:$core/lwjgl_util.jar:$core/log4j-1.2.9.jar:$core/json.jar"
 cp+=":$game/mods/zz AoTD - Theory of Toolbox - Scheduler Fork-2.0.2-spp2/jars/AoTDToolboxTheory.jar"
 cp+=":$game/mods/Ashlib-2.3.1/jars/ashlib.jar"
-"$j/javac" -Xlint:all -Werror -proc:none -d "$classes" -cp "$cp" ../../src/{DemandSources,ScriptHierarchy}.java DemandCheck.java
+"$j/javac" -Xlint:all -Werror -proc:none -d "$classes" -cp "$cp" ../../src/DemandSources.java \
+    ../../../../source/headless/com/starsector/prepatcher/headless/core/ScriptHierarchy.java DemandCheck.java
 "$j/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx128m -cp "$classes:$cp" DemandCheck

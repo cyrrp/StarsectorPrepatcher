@@ -12,7 +12,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
-    "$here"/../../src/Ordered*.java "$here"/../../src/{SimulationRandom*,ScriptHierarchy,TickBoundary}.java \
+    "$here"/../../src/Ordered*.java "$here"/../../src/{SimulationRandom*,TickBoundary}.java \
     "$session"/{core/*,compat/MagicHud,CombatView,CombatSeeds,SimulationRandomStream}.java \
     "$here"/*.java "$here"/../random/RepairFixture.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java

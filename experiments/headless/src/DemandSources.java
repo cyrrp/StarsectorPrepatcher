@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import com.fs.starfarer.api.combat.MutableStat;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;

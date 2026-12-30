@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.io.OutputStream;
 import java.lang.classfile.*;
 import java.nio.file.*;

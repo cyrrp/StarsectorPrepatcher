@@ -9,7 +9,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$api" -d fixture "$tests/CallbackFixture.java"
 "$jdk/javac" -Xlint:all -Werror -proc:none -d classes \
-    "$tests"/../../../../source/headless/com/starsector/prepatcher/headless/core/StartupDevice.java \
-    "$tests"/../../src/{RunPhase,Monitor,ResourceOrder,ScriptHierarchy}.java "$tests/MonitorCheck.java"
+    "$tests"/../../../../source/headless/com/starsector/prepatcher/headless/core/{StartupDevice,ScriptHierarchy}.java \
+    "$tests"/../../src/{RunPhase,Monitor,ResourceOrder}.java "$tests/MonitorCheck.java"
 "$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx192m -cp "classes:$api:$game/mikohime/lwjgl_util.jar:$game/starsector-core/*" \
     MonitorCheck "$game/mods/ItCameFromBeyond/jars/ItCameFromBeyond.jar" "$api"
