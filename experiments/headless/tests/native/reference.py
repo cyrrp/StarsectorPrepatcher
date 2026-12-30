@@ -21,7 +21,7 @@ def launcher(script, fr):
     patches = {
         'lib=../nonexistent\nunset DISPLAY XAUTHORITY WAYLAND_DISPLAY':
             'lib=../mikohime/linux\n[[ -n "$DISPLAY" && -n "$XAUTHORITY" ]]\nexport LP_NUM_THREADS=2',
-        'Premain-Class: Backend': 'Premain-Class: NativeAgent',
+        'agent=StubBackend': 'agent=NativeAgent',
         '-DnativeGL=false': '-DnativeGL=true',
         '-cp "$cp" Boot': '-cp "$cp" NativeTest',
     }

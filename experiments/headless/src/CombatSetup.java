@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.lwjgl.util.vector.Vector2f;
-import probe.Counts;
+import probe.RunPhase;
 
 /** Builds a mission on RC10's native objects. Its UI shell supports mods querying state, without traversing it. */
 record CombatSetup(CombatEngine engine, List<ShipAPI> deployed) {
@@ -44,7 +44,7 @@ record CombatSetup(CombatEngine engine, List<ShipAPI> deployed) {
   }
 
   static Mission loadMission() throws Exception {
-    Counts.phase = "setup";
+    RunPhase.current = "setup";
     observe("start");
     MissionDefinitionAPI m =
         (MissionDefinitionAPI) Class.forName("com.fs.starfarer.title.C.for").getConstructor().newInstance();

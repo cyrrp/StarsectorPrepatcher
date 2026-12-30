@@ -43,7 +43,7 @@ public final class DistantCheck extends ClassLoader {
   }
 
   private void run(boolean cpu) throws Exception {
-    Counts.phase = cpu ? "advance" : "boot";
+    probe.RunPhase.current = cpu ? "advance" : "boot";
     // Keep only the configuration fields used here. No game singleton or mod initialization.
     int stat = ClassFile.ACC_STATIC | ClassFile.ACC_PUBLIC;
     var settings = load(CpuTextureHydro.SETTINGS, CF.build(ClassDesc.ofInternalName(CpuTextureHydro.SETTINGS),

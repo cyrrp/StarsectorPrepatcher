@@ -8,7 +8,7 @@ cd "$scratch"
 jdk="$game/jdk-28+13-linux/bin"
 lwjgl="$game/mikohime/lwjgl.jar"
 "$jdk/javac" --release 17 -proc:none -cp "$lwjgl" -d stubs \
-    "$lab"/src/stubs/*/*.java "$lab"/src/{Counts,HeldInput,CpuTextureStore}.java
+    "$lab"/src/stubs/*/*.java "$lab"/src/{RunPhase,Counts,HeldInput,CpuTextureStore}.java
 "$jdk/javac" -proc:none -cp "stubs:$lwjgl" -d classes "$lab"/src/StubSymbols.java "$lab"/tests/device/DeviceCheck.java
 echo 'Premain-Class: DeviceCheck' > agent.mf
 "$jdk/jar" --create --file device.jar --manifest agent.mf -C classes . -C stubs probe

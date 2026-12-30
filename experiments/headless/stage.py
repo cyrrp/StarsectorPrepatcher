@@ -102,13 +102,18 @@ def configure_mod(mid, source, root, campaign):
     return source
 
 
-def prepare(game, root, profile, campaign=False, extra=()):
+def stage_sources(root, no_stubs):
+    ignore = shutil.ignore_patterns("stubs", "StubBackend.java", "StubSymbols.java", "Counts.java") if no_stubs else None
+    shutil.copytree(HERE / "src", root / "src", ignore=ignore)
+
+
+def prepare(game, root, profile, campaign=False, extra=(), *, no_stubs=False):
     """Only this temporary directory is writable by the game process."""
     work = root / "set"
     core = work / "starsector-core"
     mods = work / "mods"
     for folder in ("home", "logs", "saves", "screenshots", "tmp", "starsector-core/classes",
-                   "starsector-core/nullgl", "mods/StarsectorPrepatcher/logs"):
+                   "mods/StarsectorPrepatcher/logs"):
         (work / folder).mkdir(parents=True, exist_ok=True)
     (root / "hosts").write_text("127.0.0.1 localhost lab\n")
     stage = mods / "StarsectorPrepatcher"
@@ -140,7 +145,7 @@ def prepare(game, root, profile, campaign=False, extra=()):
         shutil.copyfile(source, target)
     (core / "cp").write_text(":".join(jars))
     # Compile precisely the inputs recorded by run.py, even during concurrent development.
-    shutil.copytree(HERE / "src", root / "src")
+    stage_sources(root, no_stubs)
     shutil.copytree(PROJECT / "source/headless", root / "headless")
     shutil.copyfile(HERE / "jvm.sh", root / "jvm.sh")
     shutil.copyfile(root / "src/quiet.properties", core / "quiet.properties")

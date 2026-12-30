@@ -35,6 +35,17 @@ def end(events=0):
 
 
 class Records(unittest.TestCase):
+    def test_device_sources(self):
+        from runpy import run_path
+        stage = run_path(str(Path(__file__).resolve().parents[1] / "stage.py"))["stage_sources"]
+        for original in (True, False):
+            with TemporaryDirectory() as work:
+                root = Path(work)
+                stage(root, original)
+                self.assertTrue((root / "src/Monitor.java").is_file())
+                for name in ("stubs", "StubBackend.java", "StubSymbols.java", "Counts.java"):
+                    self.assertEqual((root / "src" / name).exists(), not original, name)
+
     def test_native_splinter_boundary(self):
         from runpy import run_path
         impact = run_path(str(Path(__file__).parent / "native/match.py"))["impact"]

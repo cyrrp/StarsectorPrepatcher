@@ -11,7 +11,7 @@ CORE="$G/starsector-core"
 CP=".:$CORE/starfarer_obf.jar:$CORE/starfarer.api.jar:$CORE/fs.common_obf.jar:$CORE/lwjgl_util.jar:$CORE/lwjgl.jar:$CORE/log4j-1.2.9.jar:$CORE/json.jar:$CORE/xstream-1.4.10.jar"
 "$J/javac" -J-Xmx512m -proc:none -Xlint:all -Werror -cp "$CP" -d . \
     "$here"/{RayAgent,CheckRay}.java \
-    "$ROOT"/experiments/headless/src/{RayCells,ContourFilter,Counts,stubs/timer/Sys}.java \
+    "$ROOT"/experiments/headless/src/{RayCells,ContourFilter,RunPhase,Counts,stubs/timer/Sys}.java \
     "$ROOT"/experiments/headless/tests/random/RepairFixture.java \
     "$ROOT"/source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo 'Premain-Class: RayAgent' > ray.mf

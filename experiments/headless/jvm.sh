@@ -15,12 +15,14 @@ for flag in "$@"; do
 done
 if [[ ! -f backend.jar ]]; then
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
+    agent=Backend
     if "$stubs"; then
+        agent=StubBackend
         /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -cp "$cp" -d nullgl \
-            /lab/src/stubs/*/*.java /lab/src/{Counts,HeldInput,CpuTextureStore}.java
+            /lab/src/stubs/*/*.java /lab/src/{RunPhase,Counts,HeldInput,CpuTextureStore}.java
     fi
     /jdk/bin/javac -encoding UTF-8 -proc:none -cp "$cp" -d classes /lab/src/*.java
-    printf 'Premain-Class: Backend\nCan-Retransform-Classes: true\n' > premain.mf
+    printf 'Premain-Class: %s\nCan-Retransform-Classes: true\n' "$agent" > premain.mf
     /jdk/bin/jar --create --file backend.jar --manifest premain.mf -C classes .
 fi
 
@@ -38,8 +40,11 @@ flags+=(-Djava.awt.headless=true -Duser.home="$HOME" -Djava.util.prefs.userRoot=
     -Dcom.fs.starfarer.settings.paths.logs=../logs -Dcom.fs.starfarer.settings.paths.saves=../saves
     -Dcom.fs.starfarer.settings.paths.screenshots=../screenshots -Dcom.fs.starfarer.settings.linux=true
     -Xmx"$HEAP" -Xss4m -Dlog4j.configuration="file:$PWD/quiet.properties" -Djava.library.path="$lib"
-    -DnativeGL=false -Darena.glEnableState=true --enable-native-access=ALL-UNNAMED
+    --enable-native-access=ALL-UNNAMED
     --enable-final-field-mutation=ALL-UNNAMED -Dtest.root=/lab/set)
+if "$stubs"; then
+    flags+=(-DnativeGL=false -Darena.glEnableState=true)
+fi
 flags+=(-javaagent:backend.jar
     -javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar)
 if [[ "$HEAP" != 3g ]]; then

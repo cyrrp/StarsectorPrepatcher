@@ -1,4 +1,4 @@
-import probe.Counts;
+import probe.RunPhase;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.starfarer.api.*;
@@ -156,10 +156,10 @@ public class Boot {
       Thread loading = Thread.currentThread();
       Thread.ofPlatform().daemon().name("Loader-probe").start(() -> {
         try {
-          while (!Counts.phase.equals("after")) {
+          while (!RunPhase.current.equals("after")) {
             Thread.sleep(20000);
-            if (Counts.phase.equals("after")) break;
-            System.out.println(String.format(Locale.ROOT, "[Progress] %s %.1f s, %s", Counts.phase,
+            if (RunPhase.current.equals("after")) break;
+            System.out.println(String.format(Locale.ROOT, "[Progress] %s %.1f s, %s", RunPhase.current,
                 (System.nanoTime() - start) / 1e9, Arrays.stream(loading.getStackTrace()).limit(12)
                     .map(e -> e.getClassName() + "." + e.getMethodName()).toList()));
           }
@@ -200,7 +200,7 @@ public class Boot {
         CoreTimer.check();
         InputPolling.check();
         OriginalClasses.check();
-      } else Counts.verify(Boolean.getBoolean("strictTick"), Boolean.getBoolean("cpuTextures"));
+      } else Backend.diagnostics.verify();
       if (Arrays.stream(Backend.inst.getAllLoadedClasses())
           .anyMatch(c -> c.getName().startsWith("com.genir.renderer.")))
         throw new AssertionError("FR loaded");
@@ -214,12 +214,12 @@ public class Boot {
       }
       System.out.println("[Probe] no native LWJGL/GL mappings at exit");
       MountIndex.report();
-      if (!Backend.NO_STUBS) Counts.report();
+      if (!Backend.NO_STUBS) Backend.diagnostics.report();
       System.out.println("[Probe] PASS");
       System.exit(0);
     } catch (Throwable t) {
       t.printStackTrace();
-      if (!Backend.NO_STUBS) Counts.report();
+      if (!Backend.NO_STUBS) Backend.diagnostics.report();
       System.exit(1);
     }
   }

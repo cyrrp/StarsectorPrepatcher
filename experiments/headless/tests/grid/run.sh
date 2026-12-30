@@ -7,7 +7,7 @@ cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar:$cor
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$here"/../../src/{Counts,GridSnapshot,stubs/timer/Sys}.java "$here"/GridCheck.java \
+    "$here"/../../src/{RunPhase,Counts,GridSnapshot,stubs/timer/Sys}.java "$here"/GridCheck.java \
     "$here"/../random/RepairFixture.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo 'Premain-Class: GridCheck' > "$tmp/test.mf"

@@ -7,7 +7,7 @@ import com.starsector.prepatcher.headless.CampaignSession.Stop;
 import java.lang.instrument.Instrumentation;
 import java.util.ArrayDeque;
 import java.util.Locale;
-import probe.Counts;
+import probe.RunPhase;
 
 /** Command-line driver. The live campaign can also be stepped directly by its owner. */
 public final class CampaignTicks {
@@ -59,7 +59,7 @@ public final class CampaignTicks {
     }
     var plan = System.getProperty("campaignCommands");
     if (plan != null) for (String id : plan.split(",", -1)) commands.addLast(Action.parse(id));
-    Counts.phase = "setup";
+    RunPhase.current = "setup";
     var clock = java.lang.management.ManagementFactory.getThreadMXBean();
     boolean timeCpu = clock.isCurrentThreadCpuTimeSupported() && clock.isThreadCpuTimeEnabled();
     long start = System.nanoTime(), startCpu = timeCpu ? clock.getCurrentThreadCpuTime() : 0;
@@ -71,7 +71,7 @@ public final class CampaignTicks {
     System.out.println(
         "[Campaign] scheduler components=" + System.getProperty("starsector.prepatcher.marketSchedulerCapabilityMask"));
     System.out.println("[Campaign] claimed " + session.marketCounters());
-    Counts.phase = "advance";
+    RunPhase.current = "advance";
     var snapshot = session.snapshot();
     boolean notices = Boolean.getBoolean("acknowledgeNotices");
     int saveAt = CampaignGenerators.SAVE_AT;
@@ -134,11 +134,11 @@ public final class CampaignTicks {
         if (reload) {
           System.out.println("[Resume] leaving " + session.marketCounters());
           CampaignBudget.report();
-          Counts.phase = "setup";
+          RunPhase.current = "setup";
           session = session.reload(() -> setup.reload(checkpoint));
           if (streams) CampaignRandom.enterSimulation();
           CampaignBudget.start(session);
-          Counts.phase = "advance";
+          RunPhase.current = "advance";
           snapshot = session.snapshot();
           System.out.println("[Resume] claimed " + session.marketCounters());
           publish(session, view, "reload");
@@ -151,7 +151,7 @@ public final class CampaignTicks {
     if (!moves.isEmpty())
       throw new IllegalStateException("Campaign stopped before an ordered move " + moves.getFirst());
     if (encounter != null && battleTicks == 0) throw new IllegalStateException("Campaign stopped before encounter");
-    Counts.phase = "after";
+    RunPhase.current = "after";
     System.out.printf(Locale.ROOT,
         "[Campaign time] creationMs=%.1f creationCpuMs=%.1f sessionMs=%.1f sessionCpuMs=%.1f%n",
         (created - start) / 1e6, timeCpu ? (createdCpu - startCpu) / 1e6 : -1, (System.nanoTime() - created) / 1e6,

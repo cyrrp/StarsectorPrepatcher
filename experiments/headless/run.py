@@ -239,7 +239,8 @@ def arguments():
 def run(opt, out):
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as tmp:
         campaign = opt.scenario == "campaign"
-        work, mounts, hashes, mods = prepare(opt.game, Path(tmp), opt.profile, campaign, opt.with_mod)
+        work, mounts, hashes, mods = prepare(opt.game, Path(tmp), opt.profile, campaign, opt.with_mod,
+                                              no_stubs=opt.no_stubs)
         props = {"mode": "campaign" if campaign else "combat", "steps": opt.steps, "seed": opt.seed, "a": opt.a, "b": opt.b,
                  "distance": opt.distance, "mapSize": opt.map_size, "scenario": opt.scenario,
                  "imageWorkers": opt.image_workers, "scopedLookup": not opt.control_lookup,

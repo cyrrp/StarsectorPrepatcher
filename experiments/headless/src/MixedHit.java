@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.lwjgl.util.vector.Vector2f;
-import probe.Counts;
+import probe.RunPhase;
 
 /** A controlled, pre-tick probe of the same adapters as normal play. The target's armor accumulates damage. */
 final class MixedHit {
@@ -18,7 +18,7 @@ final class MixedHit {
   }
 
   static void run(CombatEngineAPI engine, ShipAPI source, ShipAPI target) {
-    Counts.phase = "damage";
+    RunPhase.current = "damage";
     var settings = Global.getSettings();
     var system = (ShipSystemStatsScript) settings.getInstanceOfScript(CombatAdapters.SYSTEM.replace('/', '.'));
     var effect = (OnHitEffectPlugin) settings.getInstanceOfScript(CombatAdapters.WEAPON.replace('/', '.'));
@@ -95,7 +95,7 @@ final class MixedHit {
       target.removeListener(incoming);
       target.removeListener(applied);
       engine.removeEntity(shot);
-      Counts.phase = "setup";
+      RunPhase.current = "setup";
     }
     check(emitted == 117 && seen[0] == 18 && seen[1] == 18, "Insufficient coverage");
     System.out.println("[Live] PASS 18 damage inputs and callbacks, 9 matched thrust pairs, 117 events");

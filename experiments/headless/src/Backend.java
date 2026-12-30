@@ -1,8 +1,6 @@
 import java.lang.instrument.*;
-import java.util.*;
-import java.nio.file.*;
 import java.security.ProtectionDomain;
-import probe.Counts;
+import probe.RunPhase;
 
 /** RC10-only transformer order. The regular Prepatcher agent is still installed by the launcher. */
 public final class Backend implements ClassFileTransformer {
@@ -24,24 +22,21 @@ public final class Backend implements ClassFileTransformer {
   private static final boolean DEMAND_SOURCES =
       "campaign".equals(System.getProperty("mode")) && Boolean.getBoolean("demandSources");
   static final boolean NO_STUBS = Boolean.getBoolean("noStubs");
-  private final Map<String, byte[]> stubs;
-
-  private Backend() throws java.io.IOException {
-    if (NO_STUBS) {
-      stubs = null;
-      return;
-    }
-    stubs = new HashMap<>();
-    for (String file : List.of("opengl/ContextCapabilities", "opengl/GLContext", "opengl/GL11", "opengl/GL13",
-        "opengl/GL14", "opengl/GL15", "opengl/GL30", "opengl/GL20", "opengl/GL40", "opengl/Display",
-        "opengl/SharedDrawable", "input/Keyboard", "input/Mouse", "input/Cursor", "Sys")) {
-      String name = "org/lwjgl/" + file;
-      stubs.put(name, Files.readAllBytes(Path.of("nullgl", name + ".class")));
-    }
+  interface Diagnostics {
+    byte[] apply(String name, byte[] input);
+    void verify();
+    void report();
   }
+  static Diagnostics diagnostics;
 
   public static void premain(String variant, Instrumentation instrumentation) throws Exception {
+    register(variant, instrumentation, null);
+  }
+
+  static void register(String variant, Instrumentation instrumentation, Diagnostics device) throws Exception {
+    if (NO_STUBS != (device == null)) throw new IllegalStateException("Wrong device profile");
     if (variant != null || inst != null) throw new IllegalStateException("Duplicate headless backend");
+    diagnostics = device;
     inst = instrumentation;
     if ("campaign".equals(System.getProperty("mode"))) {
       if (HOSTILITY) HostilitySums.start();
@@ -81,16 +76,16 @@ public final class Backend implements ClassFileTransformer {
   static void check() {
     if (failure != null) throw new IllegalStateException("Headless adapter failed", failure);
     if (MOD_INDEX && !EnabledModIndex.installed) throw new IllegalStateException("Missing ModManager lookup hook");
-    if (GRID && "after".equals(Counts.phase) && !GridSnapshot.installed)
+    if (GRID && "after".equals(RunPhase.current) && !GridSnapshot.installed)
       throw new IllegalStateException("Missing grid snapshot hook");
-    if (RAY_CELLS && "after".equals(Counts.phase)) RayCells.report();
-    if (IDENTITY_REMOVAL && "after".equals(Counts.phase) && !IdentityRemoval.installed)
+    if (RAY_CELLS && "after".equals(RunPhase.current)) RayCells.report();
+    if (IDENTITY_REMOVAL && "after".equals(RunPhase.current) && !IdentityRemoval.installed)
       throw new IllegalStateException("Missing identity removal hook");
-    if (RELATION_KEYS && "after".equals(Counts.phase) && !RelationKeys.installed)
+    if (RELATION_KEYS && "after".equals(RunPhase.current) && !RelationKeys.installed)
       throw new IllegalStateException("Missing faction relation lookup hook");
-    if (CODEX && "after".equals(Counts.phase) && !CodexLinks.installed)
+    if (CODEX && "after".equals(RunPhase.current) && !CodexLinks.installed)
       throw new IllegalStateException("Missing Codex links hook");
-    if (DEMAND_SOURCES && "after".equals(Counts.phase)) DemandSources.report();
+    if (DEMAND_SOURCES && "after".equals(RunPhase.current)) DemandSources.report();
     if (FacingGuard.failure != null) throw FacingGuard.failure;
     if (!FacingGuard.installed && !"campaign".equals(System.getProperty("mode")))
       throw new IllegalStateException("No Ship.setFacing instrumentation");
@@ -147,8 +142,7 @@ public final class Backend implements ClassFileTransformer {
       if ("org/boxutil/config/BoxConfigGUI".equals(name)) return NoGpuBoxUtil.apply(input);
       if ("cmu/shaders/BaseRenderPlugin".equals(name)) return NoGpuCmu.apply(input);
       if (NO_STUBS) return CoreTimer.CONSUMERS.contains(name) ? CoreTimer.apply(loader, name, input) : null;
-      byte[] stub = stubs.get(name);
-      return stub == null ? null : StubSymbols.supplement(name, input, stub);
+      return diagnostics.apply(name, input);
     } catch (RuntimeException | LinkageError problem) {
       failure = new IllegalStateException(name, problem);
       failure.printStackTrace();

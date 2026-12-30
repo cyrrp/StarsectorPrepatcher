@@ -5,7 +5,7 @@ import com.fs.starfarer.api.combat.listeners.DamageTakenModifier;
 import org.lwjgl.util.vector.Vector2f;
 import java.util.ArrayList;
 import java.util.Locale;
-import probe.Counts;
+import probe.RunPhase;
 
 /** Controlled damage before the first map or engine advance. No particle system has seen a viewport. */
 final class FirstHit {
@@ -28,7 +28,7 @@ final class FirstHit {
     target.addListener(applied);
     var events = new ArrayList<Debris>();
     try {
-      Counts.phase = "damage";
+      RunPhase.current = "damage";
       DebrisEvents.observe(event -> {
         events.add(event);
         if (view != null) view.event(event);
@@ -46,7 +46,7 @@ final class FirstHit {
       target.removeListener(base);
       target.removeListener(applied);
       DebrisEvents.observe(view == null ? null : view::event);
-      Counts.phase = "setup";
+      RunPhase.current = "setup";
     }
   }
 }

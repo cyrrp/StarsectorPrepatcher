@@ -12,7 +12,7 @@ import com.starsector.prepatcher.headless.InputClock;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
-import probe.Counts;
+import probe.RunPhase;
 import probe.HeldInput;
 
 /** Drives the experimental RC10 scenarios. Input files and optional observers live outside the step. */
@@ -55,7 +55,7 @@ final class CombatRun {
       Path folder = Path.of("..");
       if (index > 1) folder = Files.createDirectory(folder.resolve("battle-" + index));
       System.out.printf("[Battle] begin index=%d seed=%d%n", index, seed);
-      Counts.phase = "setup";
+      RunPhase.current = "setup";
       DivisionWaves.reset();
       SimulationRandom.start(seed);
       try {
@@ -79,7 +79,7 @@ final class CombatRun {
       Monitor.report(Math.multiplyExact(steps, index));
       System.out.printf("[Battle] end index=%d seed=%d%n", index, seed);
     }
-    Counts.phase = "after";
+    RunPhase.current = "after";
   }
 
   private static void runMission(int steps, String scenario, long seed, Path folder) throws Exception {
@@ -168,7 +168,7 @@ final class CombatRun {
     if (scenario.equals("damage")) FirstHit.check(engine, a, b, observers.events());
     if (splinter) Impact.attach(engine, a, b);
     observers.commit(battle, engine);
-    Counts.phase = "advance";
+    RunPhase.current = "advance";
     float elapsed = engine.getTotalElapsedTime(false);
     int peak = 0;
     float maxFlux = 0;
@@ -194,7 +194,7 @@ final class CombatRun {
     long cpuEnd = timeCpu ? clock.getCurrentThreadCpuTime() : -1;
     float advanced = engine.getTotalElapsedTime(false) - elapsed;
     if (!(advanced > 0)) throw new IllegalStateException("Simulation stalled");
-    Counts.phase = "setup";
+    RunPhase.current = "setup";
     System.out.printf(Locale.ROOT, "[Probe] peak_projectiles=%d max_total_flux=%.1f ticks=%d wall=%.4f game=%.4f%n",
         peak, maxFlux, steps, seconds, advanced);
     System.out.printf("[Timing] combat mainCpuNs=%d%n", cpuStart >= 0 && cpuEnd >= cpuStart ? cpuEnd - cpuStart : -1);

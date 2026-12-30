@@ -9,7 +9,6 @@ public final class Counts {
   private static final ConcurrentHashMap<String, LongAdder> calls = new ConcurrentHashMap<>();
   private static final Set<String> seen = ConcurrentHashMap.newKeySet();
   private static final boolean trace = Boolean.getBoolean("traceCallers");
-  public static volatile String phase = "boot";
 
   private static int category(String method) {
     if (method.startsWith("GL")) return 0;
@@ -19,7 +18,7 @@ public final class Counts {
   }
 
   public static void hit(String method) {
-    String at = phase;
+    String at = RunPhase.current;
     String key = at + " " + method;
     calls.computeIfAbsent(key, k -> new LongAdder()).increment();
     if (!trace && at.equals("boot")) return;

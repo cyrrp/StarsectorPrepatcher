@@ -35,7 +35,7 @@ public final class Monitor implements ClassFileTransformer {
 
   public static void onVisual(String name) {
     visual++;
-    var error = new IllegalStateException("Presentation attempted during " + probe.Counts.phase + " in " + name);
+    var error = new IllegalStateException("Presentation attempted during " + probe.RunPhase.current + " in " + name);
     failure = error;
     throw error;
   }

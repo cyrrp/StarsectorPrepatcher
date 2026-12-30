@@ -8,6 +8,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$api" -d fixture "$tests/CallbackFixture.java"
-"$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$tests"/../../src/{Counts,Monitor,ResourceOrder,ScriptHierarchy}.java "$tests/MonitorCheck.java"
+"$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$tests"/../../src/{RunPhase,Monitor,ResourceOrder,ScriptHierarchy}.java "$tests/MonitorCheck.java"
 "$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx192m -cp "classes:$api:$game/mikohime/lwjgl_util.jar:$game/starsector-core/*" \
     MonitorCheck "$game/mods/ItCameFromBeyond/jars/ItCameFromBeyond.jar" "$api"
