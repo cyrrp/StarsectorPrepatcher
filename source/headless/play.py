@@ -62,8 +62,11 @@ def display(opt, exe, endpoint):
         with process([*cmd, "--layer", str(fd)], cwd=endpoint.parent, pass_fds=(fd,)) as window:
             vk_side.close()
             yield window
-        if adapter.wait(timeout=5):
-            raise RuntimeError(f"Legacy display exited with status {adapter.returncode}")
+        try:
+            if adapter.wait(timeout=5):
+                print(f"Legacy display exited with status {adapter.returncode}", file=sys.stderr)
+        except subprocess.TimeoutExpired:
+            print("Stopping unresponsive legacy display", file=sys.stderr)
 
 
 def host(opt, folder, exe):

@@ -49,6 +49,9 @@ struct PilotInput {
             int x=k.x-viewport.x, y=k.y-viewport.y;
             dst[i]={k.kind,k.detail,int(std::floor(x*1024./viewport.w)),
                     639-int(std::floor(y*640./viewport.h)),k.state};
+            // A panel can change the pause or map state on mouse-down. Resolve its
+            // action before dispatching later keys, even when both arrived together.
+            if (k.kind==buttonDown && k.detail==1) routed=i+1;
         }
         return routed;
     }
