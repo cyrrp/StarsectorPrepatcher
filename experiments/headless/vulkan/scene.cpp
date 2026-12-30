@@ -1,4 +1,6 @@
 // Offscreen Vulkan 1.3. stdout is a sequence of P6 RGB images.
+// build.sh OUT --window adds --stream/--views --window. GPU blit to X11, silent unless
+// --no-readback is explicit, in which case the same uint32 completion counts go to stdout.
 // Single frame: [TXR1] count instances. Camera on command line.
 // --stream: 0 or TXR1 once, then (x y span count instances)*. All words are little endian.
 // --views [--atlas] [--profile] [--no-readback] x y span: HLV1/2 snapshots or HLV3 with EMP arcs.
@@ -33,7 +35,14 @@ static void check(VkResult r) {
     if (r != VK_SUCCESS) throw std::runtime_error("Vulkan error " + std::to_string(r));
 }
 
+#ifdef VK_USE_PLATFORM_XCB_KHR
+#include "window.hpp"
+#endif
+
 struct Scene {
+#ifdef VK_USE_PLATFORM_XCB_KHR
+    std::optional<Window> window;
+#endif
     VkInstance api{};
     VkPhysicalDevice gpu{};
     VkDevice device{};
@@ -75,6 +84,12 @@ struct Scene {
     ~Scene() {
         if (device) {
             vkDeviceWaitIdle(device);
+#ifdef VK_USE_PLATFORM_XCB_KHR
+            if (window) {
+                vkDestroySemaphore(device, window->acquired, nullptr);
+                vkDestroySwapchainKHR(device, window->chain, nullptr);
+            }
+#endif
             if (vertices) vkUnmapMemory(device, upload);
             if (rgba) vkUnmapMemory(device, download);
             vkDestroyFence(device, ready, nullptr);
@@ -98,13 +113,26 @@ struct Scene {
             for (auto mem : {texture, upload, download, staged, atlasMemory}) vkFreeMemory(device, mem, nullptr);
             vkDestroyDevice(device, nullptr);
         }
+#ifdef VK_USE_PLATFORM_XCB_KHR
+        if (window && window->surface) vkDestroySurfaceKHR(api, window->surface, nullptr);
+#endif
         if (api) vkDestroyInstance(api, nullptr);
     }
 
     void open() {
         VkApplicationInfo app{.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion=VK_API_VERSION_1_3};
         VkInstanceCreateInfo info{.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo=&app};
+#ifdef VK_USE_PLATFORM_XCB_KHR
+        const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XCB_SURFACE_EXTENSION_NAME};
+        if (window) {
+            info.enabledExtensionCount = 2;
+            info.ppEnabledExtensionNames = extensions;
+        }
+#endif
         check(vkCreateInstance(&info, nullptr, &api));
+#ifdef VK_USE_PLATFORM_XCB_KHR
+        if (window) window->attach(api);
+#endif
         uint32_t count = 0;
         check(vkEnumeratePhysicalDevices(api, &count, nullptr));
         std::vector<VkPhysicalDevice> devices(count);
@@ -122,12 +150,22 @@ struct Scene {
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, families.data());
             for (uint32_t i = 0; i < count; ++i) {
                 if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
+#ifdef VK_USE_PLATFORM_XCB_KHR
+                if (window && !window->supported(candidate, i)) continue;
+#endif
                 gpu = candidate;
                 float priority = 1;
                 VkDeviceQueueCreateInfo q{.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                     .queueFamilyIndex=i, .queueCount=1, .pQueuePriorities=&priority};
                 VkDeviceCreateInfo create{.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                     .pNext=&dyn, .queueCreateInfoCount=1, .pQueueCreateInfos=&q};
+#ifdef VK_USE_PLATFORM_XCB_KHR
+                const char* swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+                if (window) {
+                    create.enabledExtensionCount = 1;
+                    create.ppEnabledExtensionNames = &swapchain;
+                }
+#endif
                 check(vkCreateDevice(gpu, &create, nullptr, &device));
                 vkGetDeviceQueue(device, i, 0, &queue);
                 VkCommandPoolCreateInfo commands{.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex=i};
@@ -533,11 +571,17 @@ struct Scene {
             toHost();
             if (timestamps && !first) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 2);
         }
-        check(vkEndCommandBuffer(cmd));
         VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
+#ifdef VK_USE_PLATFORM_XCB_KHR
+        if (window) window->blit(gpu, device, cmd, image, submit);
+#endif
+        check(vkEndCommandBuffer(cmd));
         auto submitting = Clock::now();
         check(vkQueueSubmit(queue, 1, &submit, ready));
         check(vkWaitForFences(device, 1, &ready, VK_TRUE, UINT64_MAX));
+#ifdef VK_USE_PLATFORM_XCB_KHR
+        if (window) window->present(queue);
+#endif
         auto done = Clock::now();
         if (readback) {
             for (size_t i = 0; i < width * height; ++i)
@@ -597,10 +641,17 @@ int main(int argc, char** argv) try {
     if ((views && argc < 5) || (!stream && argc != 4))
         throw std::runtime_error("Expected x y cameraHeight, --stream or --views [options] x y cameraHeight");
     Scene scene;
+    bool silent = false;
     if (stream) for (int i = 2; i < argc - (views ? 3 : 0); ++i) {
         std::string_view arg(argv[i]);
         if (arg == "--no-readback") scene.readback = false;
-        else if (arg == "--profile") scene.profile = true;
+        else if (arg == "--window") {
+#ifdef VK_USE_PLATFORM_XCB_KHR
+            scene.window.emplace();
+#else
+            throw std::runtime_error("Build with build.sh OUT --window for X11 presentation");
+#endif
+        } else if (arg == "--profile") scene.profile = true;
         else if (views && arg == "--atlas") atlas = true;
         else if (views && arg == "--materials") materials = true;
         else if (views && arg == "--follow" && i + 1 < argc - 3 && run.empty() && argv[i+1][0])
@@ -631,13 +682,28 @@ int main(int argc, char** argv) try {
         y = argument(argc - 2);
         span = argument(argc - 1);
     }
+#ifdef VK_USE_PLATFORM_XCB_KHR
+    if (scene.window) {
+        silent = scene.readback;
+        scene.readback = false;
+        scene.window->open();
+    }
+#endif
     Views snapshots;
+    auto next = [&] {
+        return latest->next(snapshots, [&](pollfd& p, int ms) {
+#ifdef VK_USE_PLATFORM_XCB_KHR
+            if (scene.window) return scene.window->wait(p, ms);
+#endif
+            return ::poll(&p, 1, ms);
+        });
+    };
     uint32_t header = views && !atlas ? 0 : Scene::word();
     if (atlas && header != txr1) throw std::runtime_error("Expected TXR1 live atlas");
     if (stream && header != 0 && header != txr1) throw std::runtime_error("Invalid stream header");
 
     // The first committed snapshot establishes both the binding format and startup index.
-    if (materials && !latest->next(snapshots)) throw std::runtime_error("No initial view");
+    if (materials && !next()) throw std::runtime_error("No initial view");
     Latest* source = materials && snapshots.bound() ? &*latest : nullptr;
     auto started = Clock::now();
     scene.open();
@@ -664,7 +730,7 @@ int main(int argc, char** argv) try {
         else warm += elapsed;
         if (frames && scene.profile) scene.timings();
         auto writing = Clock::now();
-        scene.output(count);
+        if (!silent) scene.output(count);
         if (frames) scene.outputTime += Clock::now() - writing;
         ++frames;
     };
@@ -679,7 +745,7 @@ int main(int argc, char** argv) try {
         uint32_t count;
         if (views) {
             if (latest) {
-                if ((!materials || received) && !latest->next(snapshots)) break;
+                if ((!materials || received) && !next()) break;
             } else snapshots.read(std::cin);
             ++received;
             if (scene.dynamicAtlas) scene.update(snapshots, *latest);
@@ -712,6 +778,10 @@ int main(int argc, char** argv) try {
         }
     }
     return 0;
+#ifdef VK_USE_PLATFORM_XCB_KHR
+} catch (const Window::Closed&) {
+    return 0;
+#endif
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

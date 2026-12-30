@@ -190,7 +190,7 @@ public:
         return {header[2],std::move(pixels)};
     }
 
-    bool next(Views& views) {
+    template<class Wait> bool next(Views& views, Wait wait) {
         auto deadline = Clock::now() + std::chrono::milliseconds(waitMs);
         bool initial = previous.fd < 0;
         while (!done) {
@@ -198,7 +198,7 @@ public:
                 auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
                 pollfd p{events.fd, POLLIN, 0};
                 if (left <= 0) throw std::runtime_error("No new view after tick " + std::to_string(views.tick()));
-                int rc = ::poll(&p, 1, left);
+                int rc = wait(p, left);
                 if (rc < 0 && errno == EINTR) continue;
                 if (rc < 0 || p.revents & (POLLERR | POLLHUP | POLLNVAL))
                     throw std::runtime_error("View watch failed");

@@ -37,6 +37,51 @@ def output(pipe, record):
     require(pipe.stdout.read(4) == reference(record)[:4], "Wrong frame")
 
 
+def window(renderer, frames):
+    """Run on a private 24-bit Xvfb. Compare the rendered area and both axes of padding."""
+    args = [renderer, "--views", "--window", "--no-readback", *map(str, CAMERA)]
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pipe:
+        try:
+            ids = subprocess.check_output(["xdotool", "search", "--sync", "--name", "^scene-vk$"],
+                                          timeout=5).splitlines()
+            require(len(ids) == 1, "Use a private display")
+            for frame, x, y in zip(frames, [0, 64, 0], [0, 0, 64]):
+                w, h = 1024 + x * 2, 640 + y * 2
+                if x or y:
+                    subprocess.run(["xdotool", "windowsize", "--sync", ids[0], str(w), str(h)], check=True, timeout=5)
+                pipe.stdin.write(frame)
+                pipe.stdin.flush()
+                output(pipe, frame)
+                image, _ = run(renderer, frame, CAMERA, readback=True)
+                pixels = image.removeprefix(b"P6\n1024 640\n255\n")
+                require(len(pixels) == 1024 * 640 * 3 and any(pixels), "Empty comparison frame")
+                target = bytearray(w * h * 3)
+                for row in range(640):
+                    start = ((y + row) * w + x) * 3
+                    target[start:start+3072] = pixels[row*3072:(row+1)*3072]
+                # The presentation engine may display the submitted image after its fence signals.
+                for _ in range(50):
+                    raw = subprocess.check_output(["xwd", "-silent", "-id", ids[0]], timeout=5)
+                    hd = struct.unpack_from(">25I", raw)
+                    require(hd[4:6] == (w, h) and hd[7] == 0 and hd[11] == 32, "Unexpected X11 surface")
+                    bgra = raw[hd[0]+hd[19]*12:]
+                    if all(bgra[2-i::4] == target[i::3] for i in range(3)):
+                        break
+                    time.sleep(.02)
+                else:
+                    raise AssertionError("Presented image or padding differs")
+            pipe.stdin.write(frames[-1][:15])
+            pipe.stdin.flush()
+            subprocess.run(["xdotool", "windowclose", ids[0]], check=True, timeout=5)
+            code = pipe.wait(timeout=3)
+            require(code == 0 and not pipe.stdout.read() and b"Validation" not in pipe.stderr.read(),
+                    "Window did not close cleanly with a partial input")
+        finally:
+            if pipe.poll() is None:
+                pipe.kill()
+    print("PASS Vulkan presentation, X11 pixels, resize and partial input")
+
+
 def burst(renderer, saved, battle, handover):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -259,9 +304,12 @@ if __name__ == "__main__":
     for name in ("renderer", "hlv1", "hlv2"):
         cli.add_argument(name, type=Path)
     cli.add_argument("--textures", type=Path)
+    cli.add_argument("--window", action="store_true", help="also check X11 output inside a private Xvfb")
     args = cli.parse_args()
     for battle, (path, magic) in enumerate(((args.hlv1, b"HLV1"), (args.hlv2, b"HLV2")), start=1):
         saved = records(path, magic)
+        if args.window and magic == b"HLV1":
+            window(args.renderer, [saved[0], saved[len(saved)//2], saved[-1]])
         for handover in (False, True, "paused"):
             burst(args.renderer, saved, battle, handover)
         last = saved[-1]

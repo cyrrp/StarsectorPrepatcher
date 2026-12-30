@@ -1,0 +1,222 @@
+#pragma once
+
+// Optional Linux WSI. The only source image is the renderer's existing transfer source.
+struct Window : std::streambuf {
+    struct Closed {};
+    xcb_connection_t* x{};
+    xcb_window_t id{};
+    xcb_atom_t protocols{}, close{};
+    std::streambuf* input{};
+    char buffer[32768];
+    VkSurfaceKHR surface{};
+    VkSwapchainKHR chain{};
+    VkSemaphore acquired{};
+    VkExtent2D extent{};
+    std::vector<VkImage> images;
+    uint32_t index{};
+    bool dirty = true;
+
+    ~Window() {
+        if (input) {
+            std::cin.exceptions(std::ios::goodbit);
+            std::cin.rdbuf(input);
+        }
+        if (x) xcb_disconnect(x);
+    }
+
+    void open() {
+        int screen;
+        x = xcb_connect(nullptr, &screen);
+        if (!x || xcb_connection_has_error(x)) throw std::runtime_error("Cannot connect to X11");
+        auto it = xcb_setup_roots_iterator(xcb_get_setup(x));
+        while (screen-- > 0) xcb_screen_next(&it);
+        id = xcb_generate_id(x);
+        uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+        xcb_create_window(x, XCB_COPY_FROM_PARENT, id, it.data->root, 0, 0, width, height, 0,
+            XCB_WINDOW_CLASS_INPUT_OUTPUT, it.data->root_visual, XCB_CW_EVENT_MASK, &mask);
+        auto atom = [&](const char* name) {
+            auto* reply = xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, std::strlen(name), name), nullptr);
+            if (!reply) throw std::runtime_error("Cannot initialize X11 window");
+            auto value = reply->atom;
+            std::free(reply);
+            return value;
+        };
+        protocols = atom("WM_PROTOCOLS");
+        close = atom("WM_DELETE_WINDOW");
+        xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, protocols, XCB_ATOM_ATOM, 32, 1, &close);
+        xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, 8, "scene-vk");
+        xcb_map_window(x, id);
+        xcb_flush(x);
+        input = std::cin.rdbuf(this);
+        std::cin.exceptions(std::ios::badbit);
+    }
+
+    void events() {
+        while (auto* e = xcb_poll_for_event(x)) {
+            auto kind = e->response_type & 127;
+            if (kind == XCB_CONFIGURE_NOTIFY) {
+                auto* size = reinterpret_cast<xcb_configure_notify_event_t*>(e);
+                if (size->width != extent.width || size->height != extent.height) dirty = true;
+            }
+            auto* msg = reinterpret_cast<xcb_client_message_event_t*>(e);
+            bool done = kind == XCB_DESTROY_NOTIFY || (kind == XCB_CLIENT_MESSAGE && msg->type == protocols
+                        && msg->format == 32 && msg->data.data32[0] == close);
+            std::free(e);
+            if (done) throw Closed{};
+            if (!kind) throw std::runtime_error("X11 window error");
+        }
+        if (xcb_connection_has_error(x)) throw std::runtime_error("Lost X11 connection");
+    }
+
+    // Wait for either stdin / inotify or a close request, even halfway through a packet.
+    int wait(pollfd& data, int ms) {
+        events();
+        pollfd fds[] = {data, {xcb_get_file_descriptor(x), POLLIN, 0}};
+        // The presentation driver may read the socket and queue WM_DELETE inside XCB.
+        // Recheck the queue even when a producer stalls halfway through a packet.
+        int rc = ::poll(fds, 2, ms < 0 ? 150 : std::min(ms, 150));
+        if (rc <= 0) return rc;
+        if (fds[1].revents) events();
+        data.revents = fds[0].revents;
+        return data.revents != 0;
+    }
+
+    int_type underflow() override {
+        for (;;) {
+            pollfd p{STDIN_FILENO, POLLIN, 0};
+            int rc = wait(p, -1);
+            if (!rc || (rc < 0 && errno == EINTR)) continue;
+            auto n = rc < 0 ? -1 : ::read(p.fd, buffer, sizeof(buffer));
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) throw std::runtime_error("Cannot read stdin");
+            if (!n) return traits_type::eof();
+            setg(buffer, buffer, buffer+n);
+            return traits_type::to_int_type(*gptr());
+        }
+    }
+
+    void check(VkResult rc) {
+        // XDestroyWindow during a present may be reported by Vulkan first.
+        if (rc == VK_ERROR_SURFACE_LOST_KHR) events();
+        ::check(rc);
+    }
+
+    void attach(VkInstance api) {
+        VkXcbSurfaceCreateInfoKHR info{.sType=VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR,
+            .connection=x, .window=id};
+        check(vkCreateXcbSurfaceKHR(api, &info, nullptr, &surface));
+    }
+
+    bool supported(VkPhysicalDevice gpu, uint32_t family) {
+        VkBool32 yes{};
+        check(vkGetPhysicalDeviceSurfaceSupportKHR(gpu, family, surface, &yes));
+        events();
+        if (!yes) return false;
+        uint32_t n{};
+        check(vkEnumerateDeviceExtensionProperties(gpu, nullptr, &n, nullptr));
+        std::vector<VkExtensionProperties> extensions(n);
+        check(vkEnumerateDeviceExtensionProperties(gpu, nullptr, &n, extensions.data()));
+        if (std::none_of(extensions.begin(), extensions.end(), [](const auto& ext) {
+            return !std::strcmp(ext.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        })) return false;
+        check(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n, nullptr));
+        std::vector<VkSurfaceFormatKHR> formats(n);
+        check(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n, formats.data()));
+        VkFormatProperties src{}, dst{};
+        vkGetPhysicalDeviceFormatProperties(gpu, format, &src);
+        vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_B8G8R8A8_UNORM, &dst);
+        for (auto f : formats)
+            if (f.format == VK_FORMAT_B8G8R8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+                return (src.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) &&
+                       (dst.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT);
+        events();
+        return false;
+    }
+
+    void create(VkPhysicalDevice gpu, VkDevice device) {
+        if (chain) {
+            check(vkDeviceWaitIdle(device));
+            vkDestroySwapchainKHR(device, chain, nullptr);
+            chain = {};
+        }
+        VkSurfaceCapabilitiesKHR caps;
+        check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps));
+        if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+            !(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
+            throw std::runtime_error("X11 surface does not support opaque transfers");
+        extent = caps.currentExtent;
+        VkSwapchainCreateInfoKHR info{.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            .surface=surface, .minImageCount=caps.minImageCount, .imageFormat=VK_FORMAT_B8G8R8A8_UNORM,
+            .imageColorSpace=VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageExtent=extent, .imageArrayLayers=1,
+            .imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT, .preTransform=caps.currentTransform,
+            .compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode=VK_PRESENT_MODE_FIFO_KHR,
+            .clipped=VK_TRUE};
+        check(vkCreateSwapchainKHR(device, &info, nullptr, &chain));
+        uint32_t n;
+        check(vkGetSwapchainImagesKHR(device, chain, &n, nullptr));
+        images.resize(n);
+        check(vkGetSwapchainImagesKHR(device, chain, &n, images.data()));
+        dirty = false;
+    }
+
+    void blit(VkPhysicalDevice gpu, VkDevice device, VkCommandBuffer cmd, VkImage src, VkSubmitInfo& submit) {
+        if (!acquired) {
+            VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            check(vkCreateSemaphore(device, &info, nullptr, &acquired));
+        }
+        for (;;) {
+            events();
+            if (dirty) create(gpu, device);
+            auto rc = vkAcquireNextImageKHR(device, chain, 50000000, acquired, VK_NULL_HANDLE, &index);
+            if (rc == VK_TIMEOUT || rc == VK_NOT_READY) continue;
+            dirty = rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR;
+            if (rc == VK_ERROR_OUT_OF_DATE_KHR) continue;
+            if (!dirty) check(rc);
+            break;
+        }
+        static constexpr VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &acquired;
+        submit.pWaitDstStageMask = &stage;
+        VkImageMemoryBarrier dst{.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout=VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED, .image=images[index],
+            .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &dst);
+        // Fit the camera image without changing world proportions on window resize.
+        int w = int(extent.width), h = int(extent.height);
+        int fittedWidth = std::clamp(h * int(width) / int(height), 1, w);
+        int fittedHeight = std::clamp(w * int(height) / int(width), 1, h);
+        int x0 = (w - fittedWidth) / 2, y0 = (h - fittedHeight) / 2;
+        if (w != fittedWidth || h != fittedHeight) {
+            VkClearColorValue black{{0,0,0,1}};
+            vkCmdClearColorImage(cmd, dst.image, dst.newLayout, &black, 1, &dst.subresourceRange);
+            dst.oldLayout = dst.newLayout;
+            dst.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 0, 0, nullptr, 0, nullptr, 1, &dst);
+        }
+        VkImageSubresourceLayers layer{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        VkImageBlit region{layer, {{},{width,height,1}}, layer,
+                           {{x0,y0,0},{x0+fittedWidth,y0+fittedHeight,1}}};
+        vkCmdBlitImage(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image, dst.newLayout,
+                       1, &region, VK_FILTER_NEAREST);
+        dst.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        dst.dstAccessMask = 0;
+        dst.oldLayout = dst.newLayout;
+        dst.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &dst);
+    }
+
+    void present(VkQueue queue) {
+        // Scene already waited for this submission's fence before reusing its resources.
+        VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+            .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
+        auto rc = vkQueuePresentKHR(queue, &info);
+        if (rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR) dirty = true;
+        else check(rc);
+    }
+};
