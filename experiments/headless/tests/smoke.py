@@ -234,6 +234,7 @@ if __name__ == "__main__":
     cli.add_argument("--steps", type=int, help="sector ticks, default 600 or 60 with an encounter")
     cli.add_argument("--save-at", type=int, metavar="TICK", help="save a private slot after this sector step")
     cli.add_argument("--campaign-reload", action="store_true", help="reopen the checkpoint before stepping again")
+    cli.add_argument("--ef-station-key", action="store_true", help="use the existing Europa Station market on reload")
     cli.add_argument("--encounter", metavar="VARIANT", help="engage this opponent before a sector step")
     cli.add_argument("--encounter-tick", type=int, metavar="TICK", help="sector step before which to fight, default 12")
     cli.add_argument("--profile", choices=["core", "mini", "pack"], help="base mod set for the embedded agent")
@@ -253,6 +254,8 @@ if __name__ == "__main__":
             ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
         cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()
+    if args.ef_station_key and (args.profile != "pack" or "campaign" not in (args.options or [])):
+        cli.error("--ef-station-key requires --campaign --profile pack")
     if (args.steps is not None or args.save_at is not None or args.encounter is not None or args.encounter_tick is not None or
             args.move or args.campaign_command or args.acknowledge_notices or args.market_tasks or args.trace_market_tasks):
         if "campaign" not in (args.options or []):
@@ -286,6 +289,8 @@ if __name__ == "__main__":
         if args.image_workers:
             options.append(f"workers={args.image_workers}")
         props = []
+        if args.ef_station_key:
+            props.append("-DefStationKey=true")
         if args.save_at is not None:
             options.append("checkpoints")
             props.append(f"-DsaveAt={args.save_at}")

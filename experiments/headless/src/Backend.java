@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.CampaignEuropa;
 import com.starsector.prepatcher.headless.core.CodexLinks;
 import com.starsector.prepatcher.headless.core.FacingGuard;
 import com.starsector.prepatcher.headless.core.HostilitySums;

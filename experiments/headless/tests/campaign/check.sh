@@ -58,7 +58,7 @@ done
 fox="$work/foxtwo.jar"
 cp "$game/mods/(TESTING)(ANNOYING) FoxTwo Ship Pack!/src/gcsJar.jar" "$fox"
 cd "$work"
-"$j/javac" -proc:none -sourcepath "$session/../../../.." -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder}.java "$session"/{core/Campaign*,core/NewCampaign,compat/NexCampaign,core/GameResources,core/StartupDevice,core/PluginOrder,core/ScriptHierarchy,compat/ModCampaignRandom*,compat/CampaignTrade,compat/CampaignBudget,compat/CampaignDialogs,compat/CampaignModDevices,SimulationRandomStream}.java \
+"$j/javac" -proc:none -sourcepath "$session/../../../.." -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder}.java "$session"/{core/Campaign*,core/NewCampaign,compat/NexCampaign,compat/CampaignEuropa,core/GameResources,core/StartupDevice,core/PluginOrder,core/ScriptHierarchy,compat/ModCampaignRandom*,compat/CampaignTrade,compat/CampaignBudget,compat/CampaignDialogs,compat/CampaignModDevices,SimulationRandomStream}.java \
     "$lab/tests/random/RepairFixture.java" "$lab/tests/campaign/"*.java
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" PromotionCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" CampaignBootCheck

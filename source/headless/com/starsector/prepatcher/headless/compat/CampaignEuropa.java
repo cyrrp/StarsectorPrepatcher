@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.campaign.StarSystemAPI;
 import java.lang.classfile.*;
@@ -6,8 +8,10 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.List;
 
 /** In the installed Europa Federation pack, addMarketplace uses the primary entity's ID. */
-final class CampaignEuropa {
-  static final String TARGET = "author/modname/EFModPlugin";
+public final class CampaignEuropa {
+  private CampaignEuropa() {}
+
+  public static final String TARGET = "author/modname/EFModPlugin";
   private static final String API = "com/fs/starfarer/api/campaign/";
   private static final String ID = "EUS1";
   private static volatile ClassLoader installed;
@@ -39,7 +43,7 @@ final class CampaignEuropa {
     return method;
   }
 
-  static byte[] apply(ClassLoader loader, byte[] input) {
+  public static byte[] apply(ClassLoader loader, byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     var method = lookup(model, "shard_station");
@@ -52,7 +56,7 @@ final class CampaignEuropa {
     return output;
   }
 
-  static void require(List<?> plugins) {
+  public static void require(List<?> plugins) {
     if (installed == null || plugins.stream()
         .filter(
             p -> p.getClass().getName().equals(TARGET.replace('/', '.')) && p.getClass().getClassLoader() == installed)
@@ -81,7 +85,7 @@ final class CampaignEuropa {
       throw new IllegalStateException("Unexpected EF entity or market " + id + " in " + system.getBaseName());
   }
 
-  static void verify(SectorAPI sector, String phase) {
+  public static void verify(SectorAPI sector, String phase) {
     var europa = system(sector, "Europa", "Aurelion");
     var carthage = system(sector, "Carthage", "Epona");
     market(sector, europa, "Aurelion", "Aurelion", "EF", 5);

@@ -107,6 +107,12 @@
 перед `resume` и начинает его для полученной сессии. Оба режима требуют поддерживаемый
 планировщик AoTD. Без этих параметров его рабочий цикл сохраняется.
 
+Для отдельной проверки загрузки сектора с Europa Federation служит `-DefStationKey=true`.
+[Обработчик совместимости](../../source/headless/com/starsector/prepatcher/headless/compat/CampaignEuropa.java)
+меняет один ключ поиска в `EFModPlugin`. При проверке существования Europa Station используется
+`EUS1`, идентификатор основного объекта её рынка. Иначе при загрузке мод может добавить
+содержимое системы повторно. Режим выключен по умолчанию.
+
 Опция `campaign,codex-links` предназначена для запуска с инициализацией справочника.
 [Индекс чертежей](../../source/headless/com/fs/starfarer/api/campaign/impl/items/CodexBlueprints.java)
 на один вызов [`CodexDataV2.linkRelatedEntries`](../../source/headless/com/starsector/prepatcher/headless/core/CodexLinks.java)

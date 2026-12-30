@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.CampaignEuropa;
 import com.fs.starfarer.api.BaseModPlugin;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.ModPlugin;

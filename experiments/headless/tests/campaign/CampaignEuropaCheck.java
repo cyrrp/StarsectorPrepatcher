@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.CampaignEuropa;
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.campaign.*;
 import com.fs.starfarer.api.campaign.econ.*;

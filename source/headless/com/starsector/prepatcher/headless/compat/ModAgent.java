@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.compat;
 
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.CombatEngineAPI;
+import com.fs.starfarer.launcher.ModManager;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import java.lang.constant.ClassDesc;
@@ -10,7 +11,7 @@ import java.security.NoSuchAlgorithmException;
 
 /** Entry point of the all JAR when used as a standalone agent. */
 public final class ModAgent extends HeadlessAgent.Profile {
-  private boolean projectiles;
+  private boolean projectiles, efStation;
   private ModAgent() {}
 
   public static void premain(String arguments, Instrumentation inst) {
@@ -51,6 +52,7 @@ public final class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected void install(Instrumentation inst) {
     if (campaign()) {
+      efStation = Boolean.getBoolean("efStationKey");
       inst.addTransformer(new CampaignTrade(), true);
       CampaignBudget.register(inst);
     }
@@ -73,6 +75,7 @@ public final class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected byte[] adapt(ClassLoader loader, String name, byte[] input) {
     if (name == null) return null;
+    if (efStation && CampaignEuropa.TARGET.equals(name)) return CampaignEuropa.apply(loader, input);
     var callbacks = ModCallbacks.apply(name, input, true, null);
     if (callbacks != null) return callbacks;
     var guarded = campaign() ? CampaignModDevices.apply(loader, name, input) : null;
@@ -100,6 +103,7 @@ public final class ModAgent extends HeadlessAgent.Profile {
 
   @Override
   protected NexCampaign newCampaign() {
+    if (efStation) CampaignEuropa.require(ModManager.getInstance().getEnabledModPlugins());
     return new NexCampaign();
   }
 
