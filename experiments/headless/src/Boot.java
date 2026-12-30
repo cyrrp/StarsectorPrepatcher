@@ -103,7 +103,10 @@ public class Boot {
       System.out.printf("[Probe] java=%s cpus=%d PP=%s route=%s%n", Runtime.version(),
           Runtime.getRuntime().availableProcessors(), System.getProperty("starsector.prepatcher.version"), route);
       var keys = Boolean.getBoolean("heldInput") ? java.lang.constant.ClassDesc.of("probe.HeldInput") : null;
-      runtime.register(Backend.inst, true, Backend.NO_STUBS ? new InputQueries(keys) : null);
+      // The damage fixture observes the first hit even without an archive or a frame reader.
+      boolean debris = runtime.battle() != null
+          && (scenario.equals("damage") || Boolean.getBoolean("scene") || Integer.getInteger("sampleFrames", 0) > 0);
+      runtime.register(Backend.inst, debris, Backend.NO_STUBS ? new InputQueries(keys) : null);
       // Guard the final callback bodies, including wrappers introduced by Prepatcher.
       // The monitor never requests a retransformation.
       Backend.inst.addTransformer(new Monitor(), true);
