@@ -12,6 +12,7 @@ import java.security.ProtectionDomain;
 /** RC10 campaign sources. Explicit seeds and passed generators retain their original semantics. */
 public class CampaignRandomCalls implements ClassFileTransformer {
   protected static final String MISC = "com/fs/starfarer/api/util/Misc";
+  private static final String SHIP_NAMES = "com/fs/starfarer/loading/ShipNameStore";
   private static final String FLEET_SPEC = "com/fs/starfarer/loading/FleetCreationSpec";
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
   protected static final String PICKER = "com/fs/starfarer/api/util/WeightedRandomPicker";
@@ -53,7 +54,7 @@ public class CampaignRandomCalls implements ClassFileTransformer {
   protected static boolean eligible(String name) {
     return name.startsWith("com/fs/starfarer/campaign/") || name.startsWith("com/fs/starfarer/api/impl/campaign/")
         || name.startsWith("com/fs/starfarer/api/util/") || name.startsWith("com/fs/starfarer/util/")
-        || name.equals(FLEET_SPEC);
+        || name.equals(FLEET_SPEC) || name.equals(SHIP_NAMES);
   }
 
   protected static boolean hasCalls(ClassModel model) {
@@ -91,6 +92,15 @@ public class CampaignRandomCalls implements ClassFileTransformer {
     var owner = call.owner().asInternalName();
     if (call.opcode() == Opcode.INVOKESTATIC) {
       if (owner.equals("java/lang/Math") && call.name().equalsString("random") && call.type().equalsString("()D")) {
+        // RC10 computes a fallback even when the explicit generator will override its index.
+        // Leave that discarded draw outside the implicit name sequence.
+        if (name.equals(SHIP_NAMES) && method.equals("o00000") && key.endsWith(
+            "(Lcom/fs/starfarer/campaign/fleet/FleetMember;Ljava/lang/String;Ljava/util/List;)Ljava/lang/String;")) {
+          b.getstatic(ClassDesc.ofInternalName(SHIP_NAMES), "class", RNG).ifThenElse(Opcode.IFNULL,
+              yes -> yes.ldc(key + "/draw").invokestatic(runtime, "draw", sig("(Ljava/lang/String;)D")),
+              no -> no.with(call));
+          return true;
+        }
         boolean shared = name.equals(INTERVAL) && (method.equals("nextInterval") || method.equals("randomize"))
             || name.equals(PICKER) && method.equals("pick");
         b.ldc(key + "/draw").invokestatic(runtime, shared ? "libraryDraw" : "draw", sig("(Ljava/lang/String;)D"));

@@ -666,9 +666,17 @@ RC10 добавляет элементы только в конец. Удале�
 вызовы не продвигают потоки кампании.
 [Маршрутизация RC10](../../source/headless/com/starsector/prepatcher/headless/core/CampaignRandomCalls.java)
 привязывает неявные броски к методу и виду операции. Явные аргументы Random сохраняются.
+В `ShipNameStore.o00000(Ship,String,List)` и перегрузке для `FleetMember` к этим броскам
+относится выбор имени. Если в перегрузке для `FleetMember` задан генератор группы,
+предварительный бросок RC10 остаётся в `Math.random()`. Его результат отбрасывается,
+а индекс по-прежнему даёт генератор группы. Это сохраняет и продолжение его последовательности.
 [Правила модов](../../source/headless/com/starsector/prepatcher/headless/compat/ModCampaignRandomCalls.java)
 расширяют этот проход. [Адаптеры библиотек](../../source/headless/com/starsector/prepatcher/headless/compat/ModCampaignRandom.java)
 используют те же фазы и владельца потоков.
+В RogueSynth локальный `Random()` в `RS_Misc.rollVariant(float,HullSize,FleetMemberAPI)`
+получает seed из потока этого метода. Правило охватывает открытие диалога флота и вызовы
+того же метода из консоли в кампании. Выбор варианта влияет на характеристики корабля до
+первого такта боя, в том числе на броню.
 На доске заказов MagicLib потоки кампании задают вероятность проверки персонального заказа
 и лимит таких заказов. В `BountyBoardIntelPlugin.advance(float)` и `getCurrMaxPersonalBounties()`
 учтены вызовы `Math.random()`. Проверка доступности может создать флот ещё до проверки лимита.
