@@ -76,8 +76,35 @@ public final class ViewCheck {
       require(expected.getMessage().contains("Missing surface"));
       require(read(Files.readAllBytes(path)).getInt(8) == 6);
     }
+    Path aborted = Files.createDirectory(path.resolveSibling("abort")).resolve("frames.tsv");
+    try (var reader = new FrameSampler(aborted, 10)) {
+      reader.publish(frame(0, null, List.of(shot)));
+      try {
+        reader.complete(1);
+        throw new AssertionError("Wrong final tick accepted");
+      } catch (IllegalStateException expected) {
+        require(expected.getMessage().contains("final tick"));
+      }
+    }
+    require(!Files.exists(aborted) && Files.exists(aborted.resolveSibling("view.hlv")));
+    Path failed = Files.createDirectory(path.resolveSibling("broken")).resolve("frames.tsv");
+    Files.createDirectory(failed.resolveSibling("view.hlv"));
+    try (var reader = new FrameSampler(failed, 10)) {
+      reader.publish(frame(0, null, List.of(shot)));
+      reader.complete(0);
+    } catch (IOException expected) {
+      require(expected.getMessage().contains("Frame consumer failed"));
+    }
+    require(!Files.exists(failed));
     try (var reader = new FrameSampler(path.resolveSibling("frames.tsv"), 10)) {
       for (int tick = 0; tick <= 2048; tick++) reader.publish(frame(tick, null, List.of(shot)));
+      reader.complete(2048);
+      try {
+        reader.publish(frame(2049, null, List.of(shot)));
+        throw new AssertionError("Publication after final tick accepted");
+      } catch (IllegalStateException expected) {
+        require(expected.getMessage().contains("after final tick"));
+      }
       require(!Files.exists(path.resolveSibling("frames.tsv")));
     }
     require(Files.exists(path.resolveSibling("frames.tsv")) && !Files.exists(path.resolveSibling("frames.tsv.part")));

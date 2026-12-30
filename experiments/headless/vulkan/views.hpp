@@ -122,7 +122,11 @@ public:
         }
     }
 
-    void read(std::istream& source) {
+    int32_t tick() const { return lastTick; }
+    uint32_t size() const { return header.size; }
+
+    template<typename Source>
+    void read(Source& source) {
         if (!source.read(reinterpret_cast<char*>(&header), sizeof(header)))
             throw std::runtime_error("Truncated HLV1 header");
         // The layout is fixed and only valid on the little-endian 64-bit target.

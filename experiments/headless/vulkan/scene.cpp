@@ -2,11 +2,13 @@
 // Single frame: [TXR1] count instances. Camera on command line.
 // --stream: 0 or TXR1 once, then (x y span count instances)*. All words are little endian.
 // --views [--atlas] [--profile] [--no-readback] x y span: HLV1 or HLV2 snapshots.
+// --views --follow RUN [--battle N] [--timeout-ms N] reads live snapshots, optional atlas on stdin.
 // --atlas prefixes HLV2 with TXR1 then count + sorted (id, x, y, w, h) rectangles.
 // --stream --no-readback: same input, one uint32 instance count after each completed frame.
 // --stream --profile: add warm-frame host and queue timings to stderr, with either output mode.
 // style.w is the shield arc for glyph 2, otherwise -1 selects additive blending.
-#include "views.hpp"
+#include "latest.hpp"
+#include <optional>
 #include <algorithm>
 #include <vulkan/vulkan.h>
 #include <bit>
@@ -274,7 +276,6 @@ struct Scene {
     }
 
     uint32_t snapshot(Views& views, Milliseconds& preparation) {
-        views.read(std::cin);
         auto start = Clock::now();
         auto data = views.instances();
         auto upload = Clock::now();
@@ -481,6 +482,9 @@ int main(int argc, char** argv) try {
     std::cin.tie(nullptr);
     bool views = argc >= 2 && std::string_view(argv[1]) == "--views";
     bool materials = false;
+    std::filesystem::path run;
+    int battle = 0, timeout = 0;
+    std::optional<Latest> latest;
     bool stream = views || (argc >= 2 && std::string_view(argv[1]) == "--stream");
     if ((views && argc < 5) || (!stream && argc != 4))
         throw std::runtime_error("Expected x y cameraHeight, --stream or --views [options] x y cameraHeight");
@@ -490,8 +494,17 @@ int main(int argc, char** argv) try {
         if (arg == "--no-readback") scene.readback = false;
         else if (arg == "--profile") scene.profile = true;
         else if (views && arg == "--atlas") materials = true;
-        else throw std::runtime_error("Unknown stream option");
+        else if (views && arg == "--follow" && i + 1 < argc - 3 && run.empty() && argv[i+1][0])
+            run = argv[++i];
+        else if (views && (arg == "--battle" || arg == "--timeout-ms") && i + 1 < argc - 3) {
+            size_t end;
+            int value = std::stoi(argv[++i], &end);
+            if (argv[i][end] || value < 1) throw std::runtime_error("Expected positive option");
+            (arg == "--battle" ? battle : timeout) = value;
+        } else throw std::runtime_error("Unknown stream option");
     }
+    if (!run.empty()) latest.emplace(run, battle ? battle : 1, timeout ? timeout : 900000);
+    else if (battle || timeout) throw std::runtime_error("Expected --follow RUN");
     float x{}, y{}, span{};
     if (!stream || views) {
         auto argument = [&](int i) {
@@ -525,8 +538,12 @@ int main(int argc, char** argv) try {
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(span) || span <= 0)
             throw std::runtime_error("Invalid camera");
         uint32_t count;
-        if (views) count = scene.snapshot(snapshots, preparation);
-        else {
+        if (views) {
+            if (latest) {
+                if (!latest->next(snapshots)) break;
+            } else snapshots.read(std::cin);
+            count = scene.snapshot(snapshots, preparation);
+        } else {
             count = stream || header == txr1 ? Scene::word() : header;
             scene.batch(count);
         }
@@ -543,7 +560,9 @@ int main(int argc, char** argv) try {
         scene.output(count);
         if (frames) scene.outputTime += Clock::now() - writing;
         ++frames;
-    } while (stream && std::cin.peek() != EOF);
+    } while (stream && (latest || std::cin.peek() != EOF));
+    if (latest) std::cerr << "views=" << frames << " skipped=" << uint64_t(snapshots.tick())+1-frames
+                          << " last=" << snapshots.tick() << '\n';
     if (stream) {
         std::cerr << "setup_ms=" << setup.count() << " first_ms=" << first.count()
                   << " warm_frames=" << frames - 1 << " warm_ms=" << warm.count()

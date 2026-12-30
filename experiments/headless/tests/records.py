@@ -438,6 +438,19 @@ class LiveReader(unittest.TestCase):
             prefix = struct.pack("<4sIII", b"TXR1", 1, 2, 1) + pixels[16:] + struct.pack("<6I", 1, 31, 0, 0, 2, 1)
             frame = record.pack(b"HLV2", record.size, 0, 0, 0, 0, 0, 0, 0)
             self.assertEqual(upload(directory, frame), prefix)
+            script = Path(__file__).resolve().parents[1] / "vulkan" / "live.py"
+            options = {"liveView": True, "mode": "combat", "steps": 2}
+            (directory / "run.json").write_text(json.dumps({"options": options}))
+            (directory / "view.hlv").write_bytes(frame)
+            cmd = [sys.executable, "-B", str(script), tmp, "--atlas-only", "--timeout", "2"]
+            atlas = subprocess.run(cmd, check=True, capture_output=True, timeout=5)
+            self.assertEqual(atlas.stdout, prefix)
+            conflict = subprocess.run(cmd + ["--atlas"], capture_output=True, timeout=5)
+            self.assertNotEqual(conflict.returncode, 0)
+            (directory / "view.hlv").write_bytes(b"HLV1" + frame[4:])
+            missing = subprocess.run(cmd, capture_output=True, timeout=5)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn(b"requires --texture", missing.stderr)
             self.assertEqual(check(archive, BytesIO(prefix + frame), materials), 1)
             self.assertEqual(check(archive, BytesIO(frame)), 1)
             (materials / "live-index.tsv").write_text((materials / "index.tsv").read_text())
@@ -479,6 +492,10 @@ class LiveReader(unittest.TestCase):
             self.assertNotEqual(lost.returncode, 0)
             self.assertIn(b"ended at tick 1", lost.stderr)
             end = at(2)
+            lost = subprocess.run(cmd, capture_output=True, timeout=5)
+            self.assertNotEqual(lost.returncode, 0)
+            self.assertIn(b"ended at tick 2", lost.stderr)
+            (directory / "frames.tsv").touch()
             completed = subprocess.run(cmd, capture_output=True, timeout=5, check=True)
             self.assertEqual(completed.stdout, end)
             reader, writer = os.pipe()
@@ -488,7 +505,6 @@ class LiveReader(unittest.TestCase):
             self.assertEqual(stopped.returncode, 0, stopped.stderr)
             options.update(mode="campaign", encounter=True, steps=1, encounterLimit=20)
             (directory / "run.json").write_text(json.dumps({"options": options}))
-            (directory / "frames.tsv").touch()
             campaign = subprocess.run(cmd, capture_output=True, timeout=5, check=True)
             self.assertEqual(campaign.stdout, end)
 

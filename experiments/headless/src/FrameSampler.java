@@ -12,29 +12,37 @@ import java.util.concurrent.locks.LockSupport;
 final class FrameSampler implements AutoCloseable {
   private final LatestFrames feed = new LatestFrames(8);
   private final Thread worker;
+  private final Path index, partial;
   private Throwable failure;
   private int count;
   private long events;
+  private boolean complete;
 
   FrameSampler(Path path, int intervalMs) {
     if (intervalMs < 1) throw new IllegalArgumentException("Positive sample interval required");
+    index = path;
+    partial = path.resolveSibling(path.getFileName() + ".part");
     worker = Thread.ofPlatform().name("Independent frame reader").inheritInheritableThreadLocals(false)
-        .start(() -> read(path, TimeUnit.MILLISECONDS.toNanos(intervalMs)));
+        .start(() -> read(TimeUnit.MILLISECONDS.toNanos(intervalMs)));
   }
 
   void publish(CombatFrame frame) {
+    if (complete) throw new IllegalStateException("Frame after final tick");
     feed.publish(frame);
     count++;
     events += frame.events().size();
   }
 
-  private void read(Path path, long interval) {
-    // An encounter can end before its tick limit. Publish the completed index
-    // only after the final live view is in place and all counters agree.
-    var partial = path.resolveSibling(path.getFileName() + ".part");
+  // An encounter can end before its limit. Only its owner knows the actual final tick.
+  void complete(int lastTick) {
+    if (complete || lastTick < 0 || count != lastTick + 1L)
+      throw new IllegalStateException("Invalid final tick " + lastTick + " after " + count + " frames");
+    complete = true;
+  }
+
+  private void read(long interval) {
     try {
-      sample(partial, path.resolveSibling("view.hlv"), interval);
-      Files.move(partial, path, StandardCopyOption.ATOMIC_MOVE);
+      sample(partial, index.resolveSibling("view.hlv"), interval);
     } catch (Throwable problem) {
       failure = problem;
     }
@@ -90,5 +98,8 @@ final class FrameSampler implements AutoCloseable {
     if (interrupted) Thread.currentThread().interrupt();
     if (failure != null) throw new IOException("Frame consumer failed", failure);
     if (interrupted) throw new IOException("Interrupted while finishing frame samples");
+    // Closing on the producer's exceptional path still drains the worker. Never
+    // turn the last available sample of an aborted battle into a success marker.
+    if (complete) Files.move(partial, index, StandardCopyOption.ATOMIC_MOVE);
   }
 }

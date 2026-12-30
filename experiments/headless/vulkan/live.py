@@ -86,7 +86,7 @@ def follow(directory, battle, interval, timeout):
                     path = stage / "set" / relative
             # The sampler atomically publishes this index after the last view.
             # Check first, so that a racing close never makes an earlier read final.
-            closed = encounter and path.with_name("frames.tsv").is_file()
+            closed = path.with_name("frames.tsv").is_file()
             data, (tick, now, _) = read(path)
         except FileNotFoundError:
             if (directory / "simulation.log").exists() and not any(directory.glob("stage-*")) and not (directory / relative).exists():
@@ -98,12 +98,14 @@ def follow(directory, battle, interval, timeout):
                 yield data
                 previous, elapsed, seen = tick, now, seen + 1
                 deadline = time.monotonic() + timeout
-            if closed or not encounter and tick == limit:
+            if closed:
+                if not encounter and tick != limit:
+                    raise ValueError(f"Incorrect final tick {tick}, expected {limit}")
                 print(f"views={seen} skipped={tick+1-seen} last={tick}", file=sys.stderr)
                 return
             if (path == directory / relative and (directory / "simulation.log").exists()
-                    and not any(directory.glob("stage-*"))):
-                raise RuntimeError(f"Simulation ended at tick {tick}, expected {limit} or a completed encounter")
+                    and not any(directory.glob("stage-*")) and not path.with_name("frames.tsv").is_file()):
+                raise RuntimeError(f"Simulation ended at tick {tick} without a completed frame index")
         time.sleep(interval)
     raise TimeoutError(f"No new view after tick {previous}")
 
@@ -112,7 +114,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("--battle", type=int, default=1)
-    parser.add_argument("--atlas", action="store_true", help="send startup materials once to scene-vk --views --atlas")
+    materials = parser.add_mutually_exclusive_group()
+    materials.add_argument("--atlas", action="store_true", help="send startup materials before the snapshots")
+    materials.add_argument("--atlas-only", action="store_true", help="send only startup materials for native --follow")
     parser.add_argument("--interval-ms", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=900, help="seconds without a new view")
     args = parser.parse_args()
@@ -120,8 +124,11 @@ if __name__ == "__main__":
         parser.error("Expected positive arguments")
     try:
         for i, record in enumerate(follow(args.run, args.battle, args.interval_ms / 1000., args.timeout)):
-            if not i and args.atlas:
+            if not i and (args.atlas or args.atlas_only):
                 sys.stdout.buffer.write(upload(args.run, record))
+                if args.atlas_only:
+                    sys.stdout.buffer.flush()
+                    break
             sys.stdout.buffer.write(record)
             sys.stdout.buffer.flush()
     except BrokenPipeError:
