@@ -738,18 +738,27 @@ public:
         if (target) {
             const auto& events = target->interval ? *target->interval : target->active;
             auto first = std::partition_point(events.begin(), events.end(), [&](auto& a) { return a.tick <= header.tick; });
-            // RC10 rounds each clock addition to binary32. At a whole tick,
-            // use its recorded clock if the difference fits accumulated
-            // rounding (at most span*t*(1-t) ULPs for a constant step).
+            // RC10 rounds each clock addition to binary32. Reconstruct silent
+            // whole ticks at CombatSession's rate only if the endpoint agrees.
             const auto span = target->header.tick - header.tick;
             const double offset = span * t;
             if (target->interval && offset == int(offset)) {
-                const auto tick = header.tick + int(offset);
-                auto event = std::lower_bound(first, events.end(), tick, [](auto& a, int key) { return a.tick < key; });
                 const auto stop = target->header.elapsed;
-                const double ulp = stop - std::nextafter(stop, 0.f);
-                if (event != events.end() && event->tick == tick && std::abs(event->time - time) <= ulp * span * .25)
-                    time = event->time;
+                float clock = header.elapsed, pose = clock;
+                for (int step = 1; step <= span; ++step) {
+                    clock += 1.f / 60;
+                    if (step == offset) pose = clock;
+                }
+                if (clock == stop) time = pose;
+                else {
+                    // Time multipliers can change the step. Snap to a recorded
+                    // event only within the accumulated rounding of interpolation.
+                    const auto tick = header.tick + int(offset);
+                    auto event = std::lower_bound(first, events.end(), tick, [](auto& a, int key) { return a.tick < key; });
+                    const double ulp = stop - std::nextafter(stop, 0.f);
+                    if (event != events.end() && event->tick == tick && std::abs(event->time - time) <= ulp * span * .25)
+                        time = event->time;
+                }
             }
             auto end = std::partition_point(first, events.end(), [&](auto& a) { return a.time <= time; });
             incoming = {first, end};

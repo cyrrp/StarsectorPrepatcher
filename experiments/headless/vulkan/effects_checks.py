@@ -155,7 +155,7 @@ def sprites(renderer):
         return struct.unpack("<f", struct.pack("<f", value))[0]
 
     clock = [0.]
-    for _ in range(4):
+    for _ in range(8):
         clock.append(single(clock[-1] + single(1 / 60)))
 
     def born(now, start):
@@ -182,6 +182,14 @@ def sprites(renderer):
     require(birth != direct and data == blank + birth + blank and "fakeBeams=1 " in log, log)
     data, log = run(renderer, packet(event(11, beam), growing()))
     require(data == struct.pack("<I", 2) and "sprites=1 " in log and "fakeBeams=1 " in log, log)
+
+    # No signal at tick 7. A double-precision midpoint of 6 and 8 would
+    # expire this beam one frame before the direct binary32 simulation.
+    full = FIELDS[11].pack(.05, 0, 4, -50, 0, 0, 100, 0xffffffff, 0xff4040ff)
+    held = [TAG.pack(4, clock[4], 103, 0, 11, len(full)) + full]
+    seventh = pixels(timed(7, held))[0]
+    ends = pixels(timed(6, held) + timed(8, held), steps=2)[0]
+    require(seventh != blank and ends == seventh * 2 + blank, "Beam expired early on a silent tick")
 
     # An earlier, still visible sprite keeps the window open across a silent
     # tick. Its elapsed time is known from the preceding input.
