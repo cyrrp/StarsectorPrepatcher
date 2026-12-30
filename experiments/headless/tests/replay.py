@@ -265,7 +265,8 @@ def sampled(records, path, log, options=None):
                         "Wrong live event window")
             if options["scene"]:
                 live.seek(0)
-                require(check(path.with_name("scene.tsv"), live) == 1, "Unexpected live history")
+                require(check(path.with_name("scene.tsv"), live, trails=options.get("liveTrails")) == 1,
+                        "Unexpected live history")
 
 
 def compare(first, second, what):

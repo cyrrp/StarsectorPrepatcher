@@ -1,6 +1,7 @@
 """Cross-check each delivered binary snapshot against the independent, lossless TSV archive."""
 import argparse
 from collections import deque
+from contextlib import nullcontext
 import csv
 import math
 from pathlib import Path
@@ -14,8 +15,33 @@ from capture import CapturedAtlas
 from legacy_magic import _parse as parse_magic
 
 
+HEAD = struct.Struct("<iifffffIfffffIf")
+
+
+def check_heads(payload, first, tick, lower, times, clocks):
+    if not payload or len(payload) % HEAD.size:
+        raise ValueError("Invalid live trail length")
+    seen = {}
+    for fields in HEAD.iter_unpack(payload):
+        emitter, segment, *_, flags, now = fields
+        at = tick - (flags >> 8)
+        prior = seen.get(emitter)
+        expected = clocks.get(at) if clocks else None
+        if (emitter <= 0 or segment < 0 or fields[6] <= 0 or not all(map(math.isfinite, fields))
+                or flags & ~0x71f or flags & 3 == 3 or at < first or (at == 0) != (now == 0)
+                or (at > 0 and now <= lower) or times.setdefault(at, now) != now
+                or (prior and (segment <= prior[0] or at < prior[1] or prior[2] & 24 != 8))
+                or (expected is not None and struct.pack("<f", now) != struct.pack("<I", expected))):
+            raise ValueError("Invalid live trail head")
+        seen[emitter] = segment, at, flags
+    ordered = [times[t] for t in sorted(times)]
+    if any(a >= b for a, b in zip(ordered, ordered[1:])):
+        raise ValueError("Invalid live trail clock")
+
+
 def committed(stream, clocks=None):
     last, last_elapsed, version = -1, 0., None
+    last_through = 0
     while head := stream.read(HEADER.size):
         if len(head) != HEADER.size:
             raise ValueError("Truncated live header")
@@ -28,9 +54,11 @@ def committed(stream, clocks=None):
         if (version and layout != version) or tick <= last:
             raise ValueError("Changed live format or unordered ticks")
         if window:
-            _, first, previous, count, _, _, total = window
+            _, first, previous, count, before, through, total = window
+            available = through - max(before, last_through)
+            last_through = through
             clock, at, missing = previous, first - 1, total - count
-            orders = {}
+            orders, times = {}, {}
             lower = start = clock
             record = EXTENDED[data[:4]]
             body = memoryview(data)[len(data) - count * record.size:]
@@ -41,7 +69,16 @@ def committed(stream, clocks=None):
                     step, now, _, *fields, order = frame
                     kind = 9
                 else:
-                    step, now, _, payload, order, kind = frame
+                    step, now, seed, payload, order, kind = frame
+                    times[step] = now
+                    if record is TAG and kind == 13:
+                        if (i + 1 != count or total != count or order or step != tick
+                                or not max(first, last + 1) <= seed <= tick
+                                or len(payload) // HEAD.size > available):
+                            raise ValueError("Invalid live trail batch")
+                        check_heads(payload, seed, tick, max(previous, last_elapsed), times, clocks)
+                    if step > last:
+                        available -= 1
                     if kind not in formats and record is not TAG:
                         raise ValueError("Invalid live effect kind")
                     fields = formats[kind].unpack(payload) if kind in formats else ()
@@ -142,7 +179,50 @@ def archived_effect(version, tick, elapsed, row, start, textures, orders):
     return EFFECT.pack(*prefix, PAYLOAD[kind].pack(*fields), ordinal, kind)
 
 
-def check(archive, stream, textures=None):
+class Trails:
+    """Replay only the fresh part of a sampled window, even if the reader skipped files."""
+    def __init__(self, index):
+        self.index = csv.DictReader(index, delimiter="\t")
+        self.sources = {}
+
+    def begin(self, tick, window):
+        self.first = next((int(r["first"]) for r in self.index if int(r["last"]) == tick), -1)
+        if not window[1] <= self.first <= tick:
+            raise ValueError("Missing or invalid trail sample")
+        self.heads, self.latest = {}, {}
+
+    def event(self, row, tick, elapsed):
+        action, emitter = row[6], int(row[7])
+        if action == "START":
+            flags = ("CONSTANT", "WIDEN", "NARROW").index(row[14]) + 4 * ("GLOW", "SMOKE").index(row[15])
+            self.sources[emitter] = [0, int(row[8]) & 0xffffffff, *map(float, row[9:14]), flags]
+            return
+        source = self.sources[emitter]
+        if action == "POINT":
+            if tick >= self.first and float(row[12]) > 0 and len(self.heads) * HEAD.size <= 256 * EFFECT.size:
+                key = emitter, source[0]
+                self.latest[emitter] = key
+                self.heads[key] = [*map(float, row[8:13]), *source[1:], tick, elapsed]
+        else:
+            if emitter in self.latest:
+                self.heads[self.latest[emitter]][-3] |= 8 if action == "BREAK" else 16
+            if action == "BREAK":
+                source[0] += 1
+            else:
+                del self.sources[emitter]
+
+    def packet(self, tick, elapsed, total, used):
+        size = len(self.heads) * HEAD.size
+        if not size or total >= 256 or used + TAG.size + size > 256 * EFFECT.size:
+            return b""
+        out = bytearray(TAG.pack(tick, elapsed, self.first, 0, 13, size))
+        for key, fields in self.heads.items():
+            *values, flags, at, now = fields
+            out += HEAD.pack(*key, *values, flags | (tick - at) << 8, now)
+        return out
+
+
+def check(archive, stream, textures=None, *, trails=False):
     if textures is not None:
         expected = atlas_header(CapturedAtlas(textures, startup=True))
         if stream.read(len(expected)) != expected:
@@ -155,6 +235,8 @@ def check(archive, stream, textures=None):
     assets = {}
     surfaces = {}
     version = data[:4]
+    if trails and version != b"HLV5":
+        raise ValueError("Live trails require HLV5")
     if version == b"HLV5":
         if textures is None:
             # Missions in a series share their root atlas. view.hlv itself has no TXR1 prefix.
@@ -169,7 +251,11 @@ def check(archive, stream, textures=None):
     history = deque(maxlen=8)
     effect_count = 0
     effects = deque(maxlen=256)
-    with archive.open(encoding="utf-8") as file:
+    index = archive.with_name("frames.tsv").open(encoding="utf-8") if trails else nullcontext()
+    with index as samples, archive.open(encoding="utf-8") as file:
+        heads = Trails(samples) if trails else None
+        if heads:
+            heads.begin(wanted, window)
         rows = csv.reader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
         for row in rows:
             tag = row[0]
@@ -182,6 +268,8 @@ def check(archive, stream, textures=None):
                 ships, mounts, shots, beams = bytearray(), bytearray(), bytearray(), bytearray()
             elif tag == "EVENT" and window:
                 signals += 1
+                if heads and row[5] == "EXHAUST":
+                    heads.event(row, tick, elapsed)
                 if effect := archived_effect(version, tick, elapsed, row, start, textures, orders):
                     effect_count += 1
                     effects.append(effect)
@@ -218,13 +306,18 @@ def check(archive, stream, textures=None):
                         raise ValueError(f"Missing start of live window at tick {window[1]}")
                     _, previous, before, prior = history[-n]
                     total = effect_count - prior
-                    extra = WINDOW.pack(bound, window[1], previous, min(total, 256), before, signals, total)
                     if total:
                         payload = b"".join(list(effects)[-total:])
+                    if heads and (packet := heads.packet(tick, elapsed, total, len(payload))):
+                        payload += packet
+                        total += 1
+                    extra = WINDOW.pack(bound, window[1], previous, min(total, 256), before, signals, total)
                 if data != header + extra + ships + mounts + shots + beams + payload:
                     raise ValueError(f"Different live view at tick {tick}")
                 sent += 1
                 wanted, data, window = next(frames, (None, None, None))
+                if heads and wanted is not None:
+                    heads.begin(wanted, window)
         if wanted is not None or not sent:
             raise ValueError("Missing or incomplete view")
     return sent
@@ -235,6 +328,8 @@ if __name__ == "__main__":
     cli.add_argument("archive", type=Path)
     cli.add_argument("stream", type=Path)
     cli.add_argument("--textures", type=Path, help="Verify the atlas prefix against a matching material set")
+    cli.add_argument("--trails", action="store_true", help="Verify compact trails against adjacent frames.tsv")
     args = cli.parse_args()
     with args.stream.open("rb") as stream:
-        print(f"Matched {check(args.archive, stream, args.textures)} live views against the combat archive")
+        count = check(args.archive, stream, args.textures, trails=args.trails)
+        print(f"Matched {count} live views against the combat archive")

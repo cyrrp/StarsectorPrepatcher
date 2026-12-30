@@ -1,5 +1,6 @@
 #pragma once
 
+#include "exhaust.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -303,6 +304,59 @@ private:
     // Keep only fresh events before the endpoint, separate from the live replay cursor.
     std::optional<std::vector<Effect>> interval;
 
+    std::optional<Exhaust> exhaust;
+    uint64_t trailHeads = 0;
+
+    // Tag 13 belongs only to the new batch. Its seed is that batch's first tick,
+    // even when other effects replay an earlier, overlapping window.
+    void heads(const Effect& e, Window w, std::span<const char> records,
+               std::array<float,8> times, uint64_t signalsLeft) {
+        struct Head {
+            int32_t emitter, segment;
+            float x, y, vx, vy, alpha;
+            uint32_t argb;
+            float width, ttl, minimum, maximum, mult;
+            uint32_t flags;
+            float time;
+        };
+        static_assert(sizeof(Head) == 60);
+        if (e.tick != header.tick || e.ordinal || e.seed < uint64_t(w.first) ||
+            e.seed > uint64_t(e.tick) || int64_t(e.seed) <= lastTick || w.total != w.count)
+            throw std::runtime_error("Invalid exhaust batch");
+
+        if (records.empty() || records.size() % sizeof(Head) || records.size()/sizeof(Head) > signalsLeft)
+            throw std::runtime_error("Invalid exhaust length");
+
+        trailHeads += records.size()/sizeof(Head);
+        if (!exhaust) exhaust.emplace();
+        exhaust->begin(header.elapsed, int64_t(e.seed) > int64_t(lastTick)+1);
+        std::map<int32_t,Head> seen;
+        while (!records.empty()) {
+            Head h;
+            std::memcpy(&h, records.data(), sizeof(h));
+            records = records.subspan(sizeof(h));
+            validate({h.x,h.y,h.vx,h.vy,h.alpha,h.width,h.ttl,h.minimum,h.maximum,h.mult,h.time});
+            auto offset = h.flags >> 8;
+            if (h.emitter <= 0 || h.segment < 0 || h.alpha <= 0 || (h.flags & 3) == 3 ||
+                (h.flags & ~0x71fu) || offset > header.tick-e.seed ||
+                (offset == uint32_t(header.tick) ? h.time != 0 : h.time <= std::max(lastElapsed,w.previous)) ||
+                (times[offset] >= 0 && times[offset] != h.time))
+                throw std::runtime_error("Invalid exhaust point");
+            times[offset] = h.time;
+            auto& prev = seen[h.emitter];
+            if (prev.emitter && (h.segment <= prev.segment || offset > prev.flags >> 8 || (prev.flags & 24) != 8))
+                throw std::runtime_error("Invalid exhaust sequence");
+            prev = h;
+            exhaust->point(h.emitter,h.segment,h.argb,h.width,h.ttl,h.minimum,h.mult,
+                           h.flags & 3, !(h.flags & 4), h.x,h.y,h.vx,h.vy,h.alpha,h.time,h.flags & 24);
+        }
+        double upper = std::numeric_limits<double>::infinity();
+        for (float time : times) if (time >= 0) {
+            if (time >= upper) throw std::runtime_error("Invalid exhaust time");
+            upper = time;
+        }
+    }
+
     template<typename Source>
     void advance(Source& source, Window w, size_t length) {
         if (w.first < 0 || w.first > header.tick || header.tick - w.first >= 8 ||
@@ -334,9 +388,14 @@ private:
         int32_t tick = -1;
         float previous = w.previous, start = -1, lower = previous;
         std::array<uint64_t,single + 1> next{};
+        std::array<float,8> times;
+        times.fill(-1);
         if (interval) interval->clear();
+        bool hasHeads = false;
         auto omitted = w.total - w.count;
+        auto fresh = w.through - std::max(w.before, signals);
         for (size_t i = 0; i < w.count; i++) {
+            auto record = tail;
             Effect a;
             bool known = true;
             if (version == '5') known = a.decode(tail);
@@ -354,6 +413,13 @@ private:
                 (a.tick == header.tick) != (a.time == header.elapsed) || (a.tick == 0) != (a.time == 0) ||
                 a.tick < tick || (a.tick == tick ? a.time != previous : a.tick && a.time == previous))
                 throw std::runtime_error("Invalid live effect order");
+            times[header.tick - a.tick] = a.time;
+            if (version == '5' && a.kind == 13) {
+                if (i+1 != w.count || !tail.empty() || i-repeated >= fresh)
+                    throw std::runtime_error("Invalid exhaust batch");
+                heads(a, w, record.subspan(sizeof(EventHeader)), times, fresh - (i-repeated));
+                hasHeads = true;
+            }
             if (tick != a.tick) {
                 next.fill(0);
                 if (i) omitted = 0;
@@ -401,10 +467,10 @@ private:
             }
         }
         if (!tail.empty()) throw std::runtime_error("Trailing live effects");
-        auto fresh = w.through - std::max(w.before, signals);
         if (cursor != retained || (gap < 0 && (!repeated || repeated > signals - w.before)) ||
             w.total - repeated > fresh)
             throw std::runtime_error("Invalid live replay counts");
+        if (exhaust && !hasHeads) exhaust->begin(header.elapsed, gap > 0);
         other += fresh - (w.total - repeated);
         signals = w.through;
         dropped += w.total - w.count;
@@ -479,6 +545,7 @@ public:
     void report(std::ostream& out) const {
         if (version < '3') return;
         bool mixed = version >= '4';
+        if (trailHeads) out << "trailHeads=" << trailHeads << ' ';
         if (received[fakeBeam]) out << "fakeBeams=" << received[fakeBeam] << ' ';
         if (received[single]) out << "singles=" << received[single] << ' ';
         if (received[magic]) out << "sprites=" << received[magic] << ' ';
@@ -639,7 +706,7 @@ public:
             && target.header.elapsed > header.elapsed && target.header.elapsed - header.elapsed <= .15f;
     }
 
-    struct Packet { std::span<const std::byte> data; uint32_t additive; };
+    struct Packet { std::span<const std::byte> data; uint32_t additive, strips; };
     Packet instances(bool index = false, const Views* target = nullptr, double t = 0) {
         if (index) {
             ships.values.clear();
@@ -818,7 +885,18 @@ public:
             if (e.kind == single && visible(e)) drawSprite(std::bit_cast<SingleSprite>(e.data), time, target);
         if (fakeBeams) for (auto events : {current, incoming}) for (const auto& e : events)
             if (e.kind == fakeBeam) drawBeam(std::bit_cast<FakeBeam>(e.data), time - e.time);
-        if (!atlasW) return {std::as_bytes(std::span(batch)), uint32_t(batch.size() - normal)};
-        return {std::as_bytes(std::span(sampled)), uint32_t(sampled.size() - normal)};
+        // Fill only unused slots. The renderer submits this suffix below the hulls.
+        auto ordinary = batch.size() + sampled.size();
+        const auto& trails = target ? target->exhaust : exhaust;
+        if (trails) trails->draw(time, [&](float x, float y, float tx, float ty, float w, float tw,
+                                           float r, float g, float b, float alpha, float blend) {
+            if (batch.size() + sampled.size() == capacity) { clipped = true; return; }
+            validate({x,y,tx,ty,w,tw});
+            Instance item{{x,y,tx,ty}, {w,tw,6,blend}, {r,g,b,alpha}};
+            if (atlasW) sampled.push_back({item,{}});
+            else batch.push_back(item);
+        });
+        auto data = atlasW ? std::as_bytes(std::span(sampled)) : std::as_bytes(std::span(batch));
+        return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary)};
     }
 };

@@ -17,7 +17,7 @@ public final class LatestFrames implements AutoCloseable {
   /**
    * Advance effects through frames in order, then display latest(). Its signals already
    * occur in frames. The consumer may keep that state for redraws without replaying them.
-   * After lostTicks > 0, reset temporal state and skip orphan trail commands until START.
+   * After lostTicks > 0, break old trails. A point with an attached START can begin a new one.
    * previousElapsed is the clock immediately before the first retained tick, even after
    * overflow. Texture bindings belong to this battle's separately supplied resources.
    */

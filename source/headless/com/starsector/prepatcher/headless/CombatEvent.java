@@ -121,7 +121,17 @@ public sealed interface CombatEvent {
         Objects.requireNonNull(blend);
       }
     }
-    record Point(int emitter, float x, float y, float vx, float vy, float alpha) implements Exhaust {
+    /** A recorded point shares its emitter's immutable style even if a reader missed the initial frame. */
+    record Point(int emitter, float x, float y, float vx, float vy, float alpha, Start start, int segment)
+        implements Exhaust {
+      public Point(int emitter, float x, float y, float vx, float vy, float alpha) {
+        this(emitter, x, y, vx, vy, alpha, null, 0);
+      }
+
+      public Point {
+        if (segment < 0 || start != null && start.emitter() != emitter)
+          throw new IllegalArgumentException("Invalid exhaust source");
+      }
     }
     record Break(int emitter) implements Exhaust {
     }

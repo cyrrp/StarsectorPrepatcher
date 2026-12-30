@@ -118,8 +118,12 @@ final class CombatRun {
     if (SAMPLE_MS == 0) return null;
     if (!Boolean.getBoolean("liveView")) return new FrameSampler(folder, SAMPLE_MS);
     boolean bindings = Boolean.getBoolean("captureTextures");
-    if (Boolean.getBoolean("liveMagic")) return FrameSampler.liveMagic(folder, SAMPLE_MS,
-        TextureCapture::publishPending, Set.copyOf(Files.readAllLines(Path.of("../textures.txt"))));
+    if (Boolean.getBoolean("liveMagic")) {
+      var resources = Set.copyOf(Files.readAllLines(Path.of("../textures.txt")));
+      if (Boolean.getBoolean("liveTrails"))
+        return FrameSampler.liveTrails(folder, SAMPLE_MS, view -> TextureCapture.publishPending(), resources);
+      return FrameSampler.liveMagic(folder, SAMPLE_MS, TextureCapture::publishPending, resources);
+    }
     return FrameSampler.live(folder, SAMPLE_MS, bindings, Boolean.getBoolean("liveEffects"),
         bindings ? TextureCapture::publishPending : null);
   }

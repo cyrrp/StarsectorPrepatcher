@@ -4,6 +4,7 @@ import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatEvent.Arc;
 import com.starsector.prepatcher.headless.CombatEvent.Debris;
+import com.starsector.prepatcher.headless.CombatEvent.Exhaust;
 import com.starsector.prepatcher.headless.CombatEvent.Magic.Beam;
 import com.starsector.prepatcher.headless.CombatEvent.Magic.Sprite;
 import java.io.IOException;
@@ -31,6 +32,57 @@ final class ViewPublisher {
   private final boolean bindings;
   private final Set<String> sprites;
   private ByteBuffer buffer;
+  private final Heads heads;
+
+  // One self-contained TLV for the current batch. Never add it to Replay or evict another event.
+  private static final class Heads {
+    private static final int TAG = 13, SIZE = 60;
+    private static final int CAP = (MAX_EFFECTS * EFFECT - 24) / SIZE;
+    // At most 306 heads fit. No boxed map entries or allocations per exhaust point.
+    final int[] index = new int[512], flags = new int[CAP];
+    final float[] times = new float[CAP];
+    final Exhaust.Point[] points = new Exhaust.Point[CAP];
+    int count;
+
+    void clear() {
+      java.util.Arrays.fill(index, 0);
+      count = 0;
+    }
+
+    void accept(Exhaust e, int tick, float time, int end) {
+      if (count > CAP || e instanceof Exhaust.Start) return;
+      int key = e.emitter() & (index.length - 1);
+      while (index[key] != 0 && points[index[key] - 1].emitter() != e.emitter()) key = (key + 1) & (index.length - 1);
+      int i = index[key] - 1;
+      if (e instanceof Exhaust.Point p) {
+        if (p.start() == null || !(p.alpha() > 0)) return;
+        if (i < 0 || points[i].segment() != p.segment()) {
+          i = count++;
+          if (i == CAP) return;
+          index[key] = i + 1;
+        }
+        points[i] = p;
+        times[i] = time;
+        flags[i] = (end - tick) << 8;
+      } else if (i >= 0) flags[i] |= e instanceof Exhaust.Stop ? 16 : 8;
+    }
+
+    void append(ByteBuffer b, int from, int first, int tick, float time, long total) {
+      int n = count;
+      if (n == 0 || total >= MAX_EFFECTS || n > (MAX_EFFECTS * EFFECT - (b.position() - from) - 24) / SIZE) return;
+      b.putInt(tick).putFloat(time).putLong(first).putInt(0).putShort((short) TAG).putShort((short) (SIZE * n));
+      for (int j = 0; j < n; j++) {
+        var p = points[j];
+        var s = p.start();
+        int flags = (s.mode().equals("WIDEN") ? 1 : s.mode().equals("NARROW") ? 2 : 0)
+            | (s.blend().equals("SMOKE") ? 4 : 0) | this.flags[j];
+        b.putInt(s.emitter()).putInt(p.segment()).putFloat(p.x()).putFloat(p.y()).putFloat(p.vx()).putFloat(p.vy())
+            .putFloat(p.alpha()).putInt(s.argb()).putFloat(s.width()).putFloat(s.duration()).putFloat(s.minSeg())
+            .putFloat(s.maxSeg()).putFloat(s.mult()).putInt(flags).putFloat(times[j]);
+      }
+      b.putInt(HEADER + 12, (int) total + 1).putLong(HEADER + 32, total + 1);
+    }
+  }
 
   // Only keep the encoded effects, never the scene. Drop whole old batches at the
   // window limit so any truncation belongs exclusively to the newest batch.
@@ -43,6 +95,12 @@ final class ViewPublisher {
   }
 
   ViewPublisher(Path out, boolean bindings, Set<String> sprites) {
+    this(out, bindings, sprites, false);
+  }
+
+  ViewPublisher(Path out, boolean bindings, Set<String> sprites, boolean trails) {
+    if (trails && !bindings) throw new IllegalArgumentException("HLV5 requires material bindings");
+    heads = trails ? new Heads() : null;
     this.sprites = Set.copyOf(sprites);
     dest = out;
     this.bindings = bindings;
@@ -51,7 +109,7 @@ final class ViewPublisher {
 
   private boolean visible(CombatEvent event) {
     if (event instanceof Arc || event instanceof Debris) return true;
-    if (sprites.isEmpty()) return false;
+    if (sprites.isEmpty() && heads == null) return false;
     if (event instanceof Beam b)
       return b.duration() >= 0 && b.fade() >= 0 && b.duration() + b.fade() > 0 && b.width() > 0 && b.length() > 0;
     if (!(event instanceof Sprite s)) return false;
@@ -62,8 +120,8 @@ final class ViewPublisher {
         || i.alpha() != 1 || i.u() != 0 || i.v() != 0 || i.du() != 1 || i.dv() != 1 || i.src() != 770 || i.dst() != 1)
       return false;
     if (s.kind().equals("SINGLE")) return i.width() > 0 && i.height() > 0;
-    return s.kind().equals("BATTLE") && s.vx() == 0 && s.vy() == 0 && s.gx() > 0 && s.gy() > 0
-        && s.fadeIn() >= 0 && s.full() >= s.fadeIn() && s.fadeOut() > s.full() && i.width() == 0 && i.height() == 0;
+    return s.kind().equals("BATTLE") && s.vx() == 0 && s.vy() == 0 && s.gx() > 0 && s.gy() > 0 && s.fadeIn() >= 0
+        && s.full() >= s.fadeIn() && s.fadeOut() > s.full() && i.width() == 0 && i.height() == 0;
   }
 
   // Encode the fields once for both formats. HLV4 adds padding after this payload.
@@ -81,9 +139,8 @@ final class ViewPublisher {
           b.putFloat(i.width()).putFloat(i.height()).putFloat(i.angle()).putInt(i.argb()).putInt(i.id());
           yield 0;
         }
-        b.putFloat(s.gx()).putFloat(s.gy()).putFloat(i.angle()).putFloat(s.spin())
-            .putFloat(s.fadeIn()).putFloat(s.full()).putFloat(s.fadeOut()).putFloat(previous).putInt(i.argb())
-            .putInt(i.id());
+        b.putFloat(s.gx()).putFloat(s.gy()).putFloat(i.angle()).putFloat(s.spin()).putFloat(s.fadeIn())
+            .putFloat(s.full()).putFloat(s.fadeOut()).putFloat(previous).putInt(i.argb()).putInt(i.id());
         yield (double) previous + s.fadeOut() - elapsed;
       }
       case Arc a -> {
@@ -131,20 +188,25 @@ final class ViewPublisher {
       throw new IOException("Oversized live snapshot at " + view.tick());
     long total = 0;
     if (batch != null) {
-      for (var item : batch.frames()) for (var signal : item.events()) if (visible(signal.payload())) total++;
+      if (heads != null) heads.clear();
+      for (var item : batch.frames()) for (var signal : item.events()) {
+        if (visible(signal.payload())) total++;
+        else if (heads != null && signal.payload() instanceof Exhaust e)
+          heads.accept(e, item.view().tick(), item.view().elapsed(), view.tick());
+      }
       if (batch.lostTicks() != 0) history.clear();
       for (var old : history) total += old.count;
       while (!history.isEmpty() && (total > MAX_EFFECTS || view.tick() - history.getFirst().first >= 8
           || view.elapsed() >= history.getFirst().expires))
         total -= history.removeFirst().count;
-      bytes += WINDOW + EFFECT * Math.min(total, MAX_EFFECTS);
+      bytes += WINDOW + EFFECT * (heads == null ? Math.min(total, MAX_EFFECTS) : MAX_EFFECTS);
     }
     long maximum = HEADER + stride * CAPACITY + (batch == null ? 0 : WINDOW + EFFECT * MAX_EFFECTS);
     if (buffer == null || buffer.capacity() < bytes)
       buffer = ByteBuffer.allocate((int) Math.min(maximum, Math.max(4096, bytes * 2))).order(ByteOrder.LITTLE_ENDIAN);
     var b = buffer.clear();
-    boolean magic = !sprites.isEmpty();
-    int format = batch != null ? (magic ? 5 : 4) : (bindings ? 2 : 1);
+    boolean tagged = !sprites.isEmpty() || heads != null;
+    int format = batch != null ? (tagged ? 5 : 4) : (bindings ? 2 : 1);
     b.putInt(0x30564c48 | (format << 24)).putInt((int) bytes).putInt(view.tick()).putFloat(view.elapsed())
         .putLong(frame.fingerprint()).putInt(ships).putInt((int) mounts).putInt(shots).putInt(beams);
     // Cumulative counts let a late reader detect losses at either side of the atomic file.
@@ -183,6 +245,7 @@ final class ViewPublisher {
       b.putLong(beam.id()).putFloat(beam.x()).putFloat(beam.y()).putFloat(beam.toX()).putFloat(beam.toY())
           .putFloat(beam.width()).putFloat(beam.brightness());
     }
+    int effectStart = b.position();
     if (total > 0) {
       for (var old : history) b.put(old.data);
       int start = b.position();
@@ -209,10 +272,10 @@ final class ViewPublisher {
           if (omit-- > 0) continue;
           b.putInt(at.tick()).putFloat(at.elapsed()).putLong(signal.seed());
           // HLV5 prefixes each payload with its type and size so older readers can skip a new effect.
-          if (magic) b.putInt(order).putShort((short) tag).putShort((short) 0);
+          if (tagged) b.putInt(order).putShort((short) tag).putShort((short) 0);
           int offset = b.position();
           expires = Math.max(expires, at.elapsed() + payload(b, event, previous, at.elapsed()));
-          if (magic) {
+          if (tagged) {
             b.putShort(offset - 2, (short) (b.position() - offset));
           } else {
             while (b.position() < offset + 48) b.putInt(0);
@@ -229,7 +292,11 @@ final class ViewPublisher {
             new Replay(batch.frames().getFirst().view().tick(), batch.previousElapsed(), before, expires, count, data));
       }
     }
-    if (magic && b.position() <= bytes) b.putInt(4, b.position());
+    if (batch != null && heads != null) {
+      heads.append(b, effectStart, batch.frames().getFirst().view().tick(), view.tick(), view.elapsed(), total);
+      java.util.Arrays.fill(heads.points, null);
+    }
+    if (tagged && b.position() <= bytes) b.putInt(4, b.position());
     else if (b.position() != bytes) throw new IOException("Wrong live snapshot length");
     return b.flip();
   }

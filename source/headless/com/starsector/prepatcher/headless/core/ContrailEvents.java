@@ -32,7 +32,15 @@ public final class ContrailEvents implements ClassFileTransformer {
   private static volatile ContrailEvents active;
   private final Thread owner = Thread.currentThread();
   private final boolean deferred;
-  private record Source(Object engine, int id) {
+  private static final class Source {
+    final Object engine;
+    final Exhaust.Start start;
+    int segment;
+
+    Source(Object engine, Exhaust.Start start) {
+      this.engine = engine;
+      this.start = start;
+    }
   }
   // Bare engine identity suffices unless the consumer needs an emitter number.
   private final IdentityHashMap<Object, Object> ids;
@@ -101,10 +109,10 @@ public final class ContrailEvents implements ClassFileTransformer {
       return;
     }
     int id = scope.sequence;
-    Source old = (Source) scope.ids.put(slot, new Source(engine, id));
-    if (old != null) scope.pending.add(new Exhaust.Stop(old.id));
-    scope.pending
-        .add(new Exhaust.Start(id, color.getRGB(), width, duration, minSeg, maxSeg, mult, mode.name(), blend.name()));
+    var start = new Exhaust.Start(id, color.getRGB(), width, duration, minSeg, maxSeg, mult, mode.name(), blend.name());
+    Source old = (Source) scope.ids.put(slot, new Source(engine, start));
+    if (old != null) scope.pending.add(new Exhaust.Stop(old.start.emitter()));
+    scope.pending.add(start);
   }
 
   public static void closeSlot(Object engine, Object slot, boolean stop) {
@@ -117,7 +125,9 @@ public final class ContrailEvents implements ClassFileTransformer {
     Source source = (Source) scope.ids.get(slot);
     if (source == null || source.engine != engine) return;
     if (stop) scope.ids.remove(slot);
-    scope.pending.add(stop ? new Exhaust.Stop(source.id) : new Exhaust.Break(source.id));
+    else source.segment++;
+    int id = source.start.emitter();
+    scope.pending.add(stop ? new Exhaust.Stop(id) : new Exhaust.Break(id));
   }
 
   public static boolean point(Object engine, Object slot, Vector2f position, Vector2f velocity, float alpha) {
@@ -130,7 +140,8 @@ public final class ContrailEvents implements ClassFileTransformer {
     if (scope.pending == null) return owner == engine;
     Source source = (Source) owner;
     if (source.engine != engine) return false;
-    scope.pending.add(new Exhaust.Point(source.id, position.x, position.y, velocity.x, velocity.y, alpha));
+    scope.pending.add(new Exhaust.Point(source.start.emitter(), position.x, position.y, velocity.x, velocity.y, alpha,
+        source.start, source.segment));
     return scope.deferred;
   }
 

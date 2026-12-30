@@ -407,6 +407,16 @@ struct Scene {
         check(vkCreateFence(device, &fence, nullptr, &ready));
     }
 
+    void blendRuns(const std::byte* data, uint32_t begin, uint32_t count) {
+        for (uint32_t i = begin; i < count; ++i) {
+            float style[2];
+            std::memcpy(style, data + i * stride + 6 * sizeof(float), sizeof(style));
+            const bool add = style[0] != 2 && style[1] == -1;
+            if (runs.empty() || runs.back().additive != add) runs.push_back({i, 1, add});
+            else ++runs.back().count;
+        }
+    }
+
     void batch(uint32_t count) {
         if (count > capacity) throw std::runtime_error("Invalid instance count");
         runs.clear();
@@ -417,27 +427,23 @@ struct Scene {
         if (!std::cin.read(packed.data(), packed.size()))
             throw std::runtime_error("Truncated packet");
         auto start = Clock::now();
-        for (uint32_t i = 0; i < count; ++i) {
-            float style[2];
-            std::memcpy(style, packed.data() + i * stride + 6 * sizeof(float), sizeof(style));
-            const bool add = style[0] != 2 && style[1] == -1;
-            if (runs.empty() || runs.back().additive != add) runs.push_back({i, 1, add});
-            else ++runs.back().count;
-        }
+        blendRuns(reinterpret_cast<const std::byte*>(packed.data()), 0, count);
         std::memcpy(vertices, packed.data(), packed.size());
         if (!first) uploadTime += Clock::now() - start;
     }
 
     uint32_t snapshot(Views::Packet packet) {
-        auto [data, tail] = packet;
+        auto [data, tail, strips] = packet;
         auto upload = Clock::now();
         if (data.size() % stride || data.size() / stride > capacity) throw std::runtime_error("Invalid view batch");
         uint32_t count = data.size() / stride;
         runs.clear();
         if (count) {
-            // The live client emits additive sprites last. No per-instance scan for regular views.
-            if (count > tail) runs.push_back({0, count - tail, false});
-            if (tail) runs.push_back({count - tail, tail, true});
+            // Draw the exhaust suffix first. No per-instance scan for regular views.
+            if (strips) blendRuns(data.data(), count - strips, count);
+            uint32_t normal = count - strips - tail;
+            if (normal) runs.push_back({0, normal, false});
+            if (tail) runs.push_back({normal, tail, true});
             std::memcpy(vertices, data.data(), data.size());
         }
         if (!first) uploadTime += Clock::now() - upload;

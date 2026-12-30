@@ -104,6 +104,8 @@ def arguments(argv=None):
     parser.add_argument("--live-effects", action="store_true", help="include EMP arcs and debris in --live-view snapshots (HLV4)")
     parser.add_argument("--live-magic", action="store_true",
                         help="send additive MagicRender sprites and MagicFakeBeam events in HLV5")
+    parser.add_argument("--live-trails", action="store_true",
+                        help="include sampled engine trails in HLV5, implies --live-view --live-effects --live-magic")
     parser.add_argument("--texture", action="append", default=[], metavar="RESOURCE",
                         help="copy selected sprite pixels to TXR1, repeat per resource, implies --scene unless --live-view")
     trace = parser.add_mutually_exclusive_group()
@@ -127,7 +129,7 @@ def arguments(argv=None):
                         help="check or reuse repeated faction hostility sums during campaign economics")
     parser.add_argument("--dmod-index", action="store_true", help="scan the native hullmod registry in Veteran Standard")
     parser.add_argument("--demand-sources", action="store_true", help="avoid copying empty AoTD production sources")
-    parser.add_argument("--contrails", choices=["engine", "trace", "defer"], default="engine",
+    parser.add_argument("--contrails", choices=["engine", "trace", "defer"],
                         help="trace emits engine exhaust, defer also moves the point history out of the simulation")
     parser.add_argument("--trace-rng", type=int, default=0, metavar="N", help="show active streams for initial state and first N combat ticks")
     parser.add_argument("--trace-rng-sites", action="store_true", help="list transformed RNG calls when each combat class is loaded")
@@ -135,6 +137,12 @@ def arguments(argv=None):
     parser.add_argument("--patchlib-classes", action="store_true", help="select PatchLib's class file backend by input version")
     parser.add_argument("--trace-streams", action="store_true", help="record counts and digests for every stream at every combat step")
     opt = parser.parse_args(argv)
+    if opt.live_trails:
+        if not opt.texture or opt.contrails == "engine":
+            parser.error("--live-trails needs --texture and contrail events (trace or defer)")
+        opt.live_view = opt.live_effects = opt.live_magic = True
+    if opt.contrails is None:
+        opt.contrails = "trace" if opt.live_trails else "engine"
     if opt.no_stubs:
         if opt.strict_tick or opt.trace_callers or opt.control_textures:
             parser.error("--no-stubs has no stub diagnostics or GL texture control")
@@ -289,7 +297,7 @@ def run(opt, out, *, builds=None):
                  "traceStreams": opt.trace_streams, "marketTasks": opt.market_tasks, "traceMarketTasks": opt.trace_market_tasks,
                  "worldStreams": opt.world_streams,
                  "sampleFrames": opt.sample_frames, "liveView": opt.live_view, "liveEffects": opt.live_effects,
-                 "liveMagic": opt.live_magic,
+                 "liveMagic": opt.live_magic, "liveTrails": opt.live_trails,
                  "specSource": opt.spec_source, "modIndex": opt.mod_index, "relationKeys": opt.relation_keys,
                  "codexLinks": opt.codex_links,
                  "hostility": opt.hostility, "dmodIndex": opt.dmod_index, "demandSources": opt.demand_sources,

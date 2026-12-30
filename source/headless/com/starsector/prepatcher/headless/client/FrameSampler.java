@@ -52,6 +52,14 @@ public final class FrameSampler implements AutoCloseable {
         true, view -> materials.publish());
   }
 
+  /** HLV5 with self-contained exhaust samples. Ships alone need no explicit sprite selection. */
+  public static FrameSampler liveTrails(Path directory, int intervalMs, VisibleMaterials materials,
+      Set<String> resources) {
+    java.util.Objects.requireNonNull(materials);
+    return new FrameSampler(directory, intervalMs,
+        new ViewPublisher(directory.resolve("view.hlv"), true, resources, true), true, materials);
+  }
+
   /** Only request materials for the scene the reader actually publishes. */
   public static FrameSampler live(Path directory, int intervalMs, boolean effects, VisibleMaterials materials) {
     return new FrameSampler(directory, intervalMs, new ViewPublisher(directory.resolve("view.hlv"), true), effects,

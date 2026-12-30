@@ -109,7 +109,8 @@ public final class ContrailCheck {
     var errors = CF.verify(RepairFixture.apply(G, emitted));
     check(errors.isEmpty(), errors.toString());
     var methods = CF.parse(emitted).methods();
-    var shell = CF.build(ClassDesc.of(ContrailCheck.class.getPackageName(), "TrailSites"), b -> methods.forEach(m -> copySite(b, m)));
+    var shell = CF.build(ClassDesc.of(ContrailCheck.class.getPackageName(), "TrailSites"),
+        b -> methods.forEach(m -> copySite(b, m)));
     for (var m : MethodHandles.lookup().defineClass(shell).getDeclaredMethods()) calls.put(m.getName(), m);
     check(calls.size() == 5, "incomplete hooks");
     reject(emitted);
@@ -191,15 +192,21 @@ public final class ContrailCheck {
     var output = new ArrayList<CombatEvent>();
     ContrailEvents.drain(output::add);
     ContrailEvents.drain(output::add);
-    check(output.equals(record
-        ? List.of(new Exhaust.Start(1, -65536, 4, 1, 2, 50, 3, "WIDEN", "GLOW"), new Exhaust.Point(1, 1, 2, 1, 0, .5f),
-            new Exhaust.Point(1, 10, 2, 3, 4, .25f), new Exhaust.Break(1), new Exhaust.Point(1, 20, 2, -1, -2, 0),
-            new Exhaust.Stop(1), new Exhaust.Start(2, -65536, 4, 1, 2, 50, 3, "WIDEN", "GLOW"), new Exhaust.Stop(2))
-        : List.of()), "Contrail records");
+    var first = new Exhaust.Start(1, -65536, 4, 1, 2, 50, 3, "WIDEN", "GLOW");
+    check(
+        output.equals(record ? List.of(first, new Exhaust.Point(1, 1, 2, 1, 0, .5f, first, 0),
+            new Exhaust.Point(1, 10, 2, 3, 4, .25f, first, 0), new Exhaust.Break(1),
+            new Exhaust.Point(1, 20, 2, -1, -2, 0, first, 1), new Exhaust.Stop(1),
+            new Exhaust.Start(2, -65536, 4, 1, 2, 50, 3, "WIDEN", "GLOW"), new Exhaust.Stop(2)) : List.of()),
+        "Contrail records");
+    if (record) for (var event : output) if (event instanceof Exhaust.Point sample)
+      check(sample.start() == output.getFirst(), "Expected the original immutable start");
     if (!cli) start(engine, key);
     ContrailEvents.end();
     check(!ContrailEvents.point(engine, key, pos, v, .75f), "session was not cleared");
-    ContrailEvents.drain(event -> { throw new AssertionError("event escaped session"); });
+    ContrailEvents.drain(event -> {
+      throw new AssertionError("event escaped session");
+    });
   }
 
   public static void main(String[] args) throws Exception {
