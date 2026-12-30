@@ -18,7 +18,7 @@ struct PilotHUD {
         uint32_t tick,player,lostUntil;
         float maxHP,maxFlux,hardFlux,speed,arena;
         int selected;
-        bool paused,tactical,help;
+        bool paused,tactical,help,autopilot;
         float mouseX,mouseY,cameraX,cameraY,span;
         std::string shipName;
         std::vector<Group> groups;
@@ -309,10 +309,11 @@ private:
                 {"W / S","Thrust / reverse"},{"A / D","Turn"},{"Q / E","Strafe"},{"SHIFT","Face cursor"},
                 {"C","Brake"},{"F","Ship system"},{"V","Vent flux"},{"TAB","Tactical map"},
                 {"LMB","Fire"},{"RMB","Shield"},{"1 - 7","Weapon group"},{"CTRL","Plus group for auto"},
-                {"WHEEL","Zoom"},{"MMB","Pan camera"},{"HOME","Center on ship"},{"SPACE","Pause / resume"}
+                {"WHEEL","Zoom"},{"MMB","Pan camera"},{"HOME","Center on ship"},{"SPACE","Pause / resume"},
+                {"T","View target"},{"U","Autopilot"}
             };
-            for (int i=0;i<16;++i) {
-                int x=163+i/8*365, y=180+i%8*37;
+            for (int i=0;i<18;++i) {
+                int x=163+i/9*365, y=176+i%9*34;
                 key(x,y,82,commands[i][0],mint);
                 text(x+98,y+5,commands[i][1],white);
             }
@@ -363,6 +364,10 @@ private:
                     text(81,58,"BACK",muted);
                 }
                 if (!s.tactical && !lost) target(s,*p,back);
+                if (s.autopilot && !lost && !s.tactical) {
+                    panel(430,16,164,28,mint);
+                    center(512,23,"AUTOPILOT - U",mint);
+                }
                 if (lost || s.paused) {
                     Color accent=lost?red:gold;
                     int x=s.tactical?900:512, y=s.tactical?293:lost?260:542;

@@ -2,12 +2,13 @@ package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.WeaponGroupAPI;
+import com.fs.starfarer.combat.CombatState;
 import java.util.ArrayList;
 import java.util.List;
 
 /** Current player readout. No engine objects escape the simulation thread. */
 public record Instruments(String hull, float maxHP, float maxFlux, float hardFlux, float speed,
-    int selected, List<Group> groups, Target target, boolean largeHull) {
+    int selected, List<Group> groups, Target target, boolean largeHull, boolean onTarget, boolean autopilot) {
   public Instruments {
     groups = List.copyOf(groups);
   }
@@ -35,7 +36,7 @@ public record Instruments(String hull, float maxHP, float maxFlux, float hardFlu
   public record Target(int id, String hull, float maxHP, float maxFlux, float radius, boolean overloaded, boolean venting) {
   }
 
-  static Instruments read(ShipAPI ship, int targetId) {
+  static Instruments read(ShipAPI ship, int targetId, CombatState ui) {
     var t = ship.getShipTarget();
     var target = targetId == 0 ? null : new Target(targetId, t.getHullSpec().getHullName(), t.getMaxHitpoints(),
         t.getMaxFlux(), t.getCollisionRadius(), t.getFluxTracker().isOverloaded(), t.getFluxTracker().isVenting());
@@ -45,6 +46,7 @@ public record Instruments(String hull, float maxHP, float maxFlux, float hardFlu
     return new Instruments(ship.getHullSpec().getHullName(), ship.getMaxHitpoints(), ship.getMaxFlux(),
         ship.getFluxTracker().getHardFlux(), ship.getVelocity().length(),
         groups.indexOf(ship.getSelectedGroupAPI()), result, target,
-        ship.getHullSize().compareTo(ShipAPI.HullSize.CRUISER) >= 0);
+        ship.getHullSize().compareTo(ShipAPI.HullSize.CRUISER) >= 0,
+        ui != null && target != null && ui.isViewOnTarget(), ui != null && ui.isAutopilotOn());
   }
 }

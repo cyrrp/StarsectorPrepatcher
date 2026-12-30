@@ -55,7 +55,7 @@ struct Pilot {
         f.span=state.span;
         f.mouseX=state.mouseX;
         f.mouseY=height-1-state.mouseY;
-        f.flags=state.paused | state.tactical<<1 | state.help<<2 | fitting<<3;
+        f.flags=state.paused | state.tactical<<1 | state.help<<2 | fitting<<3 | state.autopilot<<5;
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         // Deliver cancellation even on an empty batch, before any input after focus returns.
         if (fitting && scene.window->cancelPanelInput) {
@@ -165,7 +165,15 @@ struct Pilot {
         if (in.get<uint32_t>()!=0x314d4143) throw std::runtime_error("Missing pilot viewport");
         viewOffset.minScale=in.number();
         viewOffset.maxScale=in.number();
-        viewOffset.large=in.get<uint32_t>()!=0;
+        auto cameraFlags=in.get<uint32_t>();
+        if (cameraFlags>7 || ((cameraFlags&2) && !target.id)) throw std::runtime_error("Invalid pilot camera flags");
+        viewOffset.large=cameraFlags&1;
+        state.autopilot=cameraFlags&4;
+        bool focused=cameraFlags&2;
+        if (focused!=viewOffset.focused || (focused && target.id!=oldTarget)) {
+            viewOffset.focus(focused);
+            following=true;
+        }
         if (!(viewOffset.minScale>0 && viewOffset.maxScale>=viewOffset.minScale))
             throw std::runtime_error("Invalid pilot zoom range");
         auto before=views.tick();
@@ -267,13 +275,24 @@ struct Pilot {
             input.dragX=input.dragY=0;
             following=false;
         }
+        float sx=0,sy=0;
         if (following) {
             for (auto& s : state.ships) if (s.id==state.player) {
                 // Follow the displayed RC10 pivot, including its fractional tick.
                 // Turning in place must leave both the pivot and the aim point fixed.
-                offsetX=s.x+playerBackX*back+viewOffset.x;
-                offsetY=s.y+playerBackY*back+viewOffset.y;
+                offsetX=s.x+playerBackX*back;
+                offsetY=s.y+playerBackY*back;
             }
+            if (viewOffset.focused) for (auto& s : state.ships) if (s.id==state.target.id) {
+                sx=offsetX;
+                sy=offsetY;
+                offsetX=s.x+state.target.dx*back;
+                offsetY=s.y+state.target.dy*back;
+                sx-=offsetX;
+                sy-=offsetY;
+            }
+            offsetX+=viewOffset.x;
+            offsetY+=viewOffset.y;
         }
         state.cameraX=offsetX=PilotCamera::limit(offsetX,width*viewOffset.factor(),state.arena);
         state.cameraY=offsetY=PilotCamera::limit(offsetY,zoom,state.arena);
@@ -289,7 +308,7 @@ struct Pilot {
         // The current mouse target uses this frame's view. Movement towards
         // the cursor and zoom changes appear on the next displayed frame.
         if (!input.tactical && !input.help)
-            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,input.scroll,dt);
+            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,input.scroll,dt,sx,sy,height);
         input.scroll=0;
     }
 

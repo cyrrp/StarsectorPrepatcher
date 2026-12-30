@@ -87,7 +87,8 @@ public final class Play {
           .putInt((target.overloaded() ? 1 : 0) | (target.venting() ? 2 : 0));
       label(b, target.hull());
     }
-    b.putInt(0x314d4143).putFloat(minZoom).putFloat(maxZoom).putInt(deck.largeHull() ? 1 : 0);
+    b.putInt(0x314d4143).putFloat(minZoom).putFloat(maxZoom).putInt((deck.largeHull() ? 1 : 0)
+        | (deck.onTarget() ? 2 : 0) | (deck.autopilot() ? 4 : 0));
     return b.array();
   }
 

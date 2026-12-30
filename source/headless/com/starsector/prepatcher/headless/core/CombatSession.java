@@ -161,7 +161,8 @@ public final class CombatSession {
     boolean visible = target != null && ship.isAlive() && target != ship && (pilot != null
         ? target.isAlive() && target.isTargetable() && engine.isEntityInPlay(target) : enemy(ship, target));
     int targetId = visible ? registry.knownId(target) : 0;
-    return Instruments.read(ship, targetId);
+    var ui = pilot != null && ship == engine.getPlayerShip() ? engine.getCombatUI() : null;
+    return Instruments.read(ship, targetId, (com.fs.starfarer.combat.CombatState) ui);
   }
 
   private boolean enemy(ShipAPI ship, ShipAPI other) {
@@ -197,7 +198,7 @@ public final class CombatSession {
   public void fly(int held, byte[] edges, float x, float y) throws ReflectiveOperationException {
     checkBoundary();
     if (!Float.isFinite(x) || !Float.isFinite(y)) throw new IllegalArgumentException("Invalid pilot cursor");
-    for (byte edge : edges) if ((edge & 96) != 0) throw new IllegalArgumentException("Invalid pilot key");
+    for (byte edge : edges) if ((edge & 127) > 32) throw new IllegalArgumentException("Invalid pilot key");
     if (pilot == null) {
       if (!HeadlessAgent.hasPilotInput()) throw new IllegalStateException("Start with HeadlessAgent.loadPilot");
       if (tick != 0 || !controlled.get(registry.knownId(engine.getPlayerShip())))

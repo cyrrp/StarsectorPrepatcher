@@ -4,6 +4,7 @@ import static com.fs.starfarer.api.combat.CollisionClass.*;
 import static com.fs.starfarer.api.input.InputEventClass.*;
 import static com.fs.starfarer.api.input.InputEventType.*;
 
+import com.fs.starfarer.api.combat.WeaponAPI.AIHints;
 import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.api.input.InputEventClass;
 import com.fs.starfarer.api.input.InputEventType;
@@ -12,6 +13,7 @@ import com.fs.starfarer.combat.CombatState;
 import com.fs.starfarer.combat.ai.N;
 import com.fs.starfarer.combat.entities.Ship;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
 import org.lwjgl.util.vector.Vector2f;
@@ -45,10 +47,14 @@ public final class PilotControls {
   private int previous = -1;
   private final Constructor<?> event;
   private Ship pick, locked;
+  private final Field viewOnTarget;
+  private boolean autoView;
 
   PilotControls(CombatEngine engine, Class<?> inputs) throws ReflectiveOperationException {
     ui = (CombatState) engine.getCombatUI();
     player = engine.getPlayerShip();
+    viewOnTarget = CombatState.class.getDeclaredField("viewOnTarget");
+    viewOnTarget.setAccessible(true);
     control = CombatState.class.getDeclaredMethod("controlPlayerShip", inputs, float.class);
     control.setAccessible(true);
     Class<?> c = Class.forName(inputs.getPackageName() + ".C");
@@ -63,10 +69,12 @@ public final class PilotControls {
   // The actual RC10 event generator records modifier keys in static fields. Both
   // its held-key matcher and its per-event bindings read those fields.
   private InputEventAPI change(int index, boolean down) throws ReflectiveOperationException {
-    boolean mouse = KEY[index] < 0;
+    // U is edge-only. It does not alias W in the complete 32-bit held mask.
+    int code = index == 32 ? 22 : KEY[index];
+    boolean mouse = code < 0;
     var e = (InputEventAPI) event.newInstance(mouse ? MOUSE_EVENT : KEYBOARD_EVENT,
         mouse ? down ? MOUSE_DOWN : MOUSE_UP : down ? KEY_DOWN : KEY_UP, 512, 384,
-        mouse ? index - 8 : KEY[index], '\0');
+        mouse ? index - 8 : code, '\0');
     modifiers.invoke(null, e);
     return e;
   }
@@ -77,17 +85,23 @@ public final class PilotControls {
     if (!player.isAlive() || engine.getPlayerShip() != player || !engine.isInPlay(player)) return;
     locked = player.getShipTarget();
     if (locked != null && !engine.isInPlay(locked)) ui.setTargetShip(locked = null);
+    if (ui.isViewOnTarget()) {
+      if (!visible(locked)) {
+        ui.setTargetShip(locked = null);
+        focus(false);
+      } else ui.setVideoFeedSource(locked);
+    }
 
     // Focus loss and the tactical map can clear held keys without sending releases.
     int first = held;
-    for (byte edge : edges) first ^= 1 << (edge & 31);
+    for (byte edge : edges) if ((edge & 32) == 0) first ^= 1 << (edge & 31);
     int reset = (previous == -1 ? -1 : previous ^ first) & MODIFIERS;
     for (; reset != 0; reset &= reset - 1) {
       int index = Integer.numberOfTrailingZeros(reset);
       change(index, (first & (1 << index)) != 0);
     }
     for (byte edge : edges) {
-      var e = change(edge & 31, edge >= 0);
+      var e = change(edge & 127, edge >= 0);
       // traverse computes both candidates before physics and processes unconsumed R after it.
       if (e.isControlDownEvent("SHIP_TARGET_SHIP")) pick = target(new Vector2f(x, y));
       ((List<InputEventAPI>) input).add(e);
@@ -125,12 +139,46 @@ public final class PilotControls {
         && ship.isTargetable();
   }
 
-  void after(Object input) {
+  private boolean visible(Ship target) {
+    if (target == null) return false;
+    var fog = CombatEngine.getInstance().getFogOfWar(player.getOriginalOwner());
+    return fog == null || fog.isVisible(target);
+  }
+
+  private void focus(boolean on) throws IllegalAccessException {
+    viewOnTarget.setBoolean(ui, on);
+    if (!on) ui.setVideoFeedSource(null);
+    ui.getViewMouseOffset().setDest(0, 0);
+    ui.getViewMouseOffset().setCurr(0, 0);
+  }
+
+  private boolean autoZoom() {
+    var group = player.getSelectedGroup();
+    if (group != null && !ui.isAutopilotOn())
+      for (var weapon : group.getWeapons()) if (weapon.hasAIHint(AIHints.AUTOZOOM)) return true;
+    return false;
+  }
+
+  void after(Object input) throws IllegalAccessException {
     for (var raw : (List<?>) input) {
       var e = (InputEventAPI) raw;
-      if (!e.isConsumed() && e.isControlDownEvent("SHIP_TARGET_SHIP")) {
-        ui.setTargetShip(pick == player || pick == locked ? null : pick);
+      if (e.isConsumed()) continue;
+      if (e.isControlDownEvent("C2_TOGGLE_AUTOPILOT") && !player.controlsLocked()) {
+        ui.setAutopilot(!ui.isAutopilotOn());
         e.consume();
+      } else if (e.isControlDownEvent("SHIP_TARGET_SHIP")) {
+        ui.setTargetShip(pick == player || pick == locked ? null : pick);
+        if (ui.isViewOnTarget()) focus(false);
+        e.consume();
+      } else {
+        // CombatState.traverse evaluates AUTOZOOM here, on unconsumed events only.
+        boolean auto = autoZoom(), manual = e.isControlDownEvent("SHIP_TOGGLE_XPAN_MODE");
+        boolean focused = ui.isViewOnTarget();
+        if (auto ? !focused && player.getShipTarget() != null : manual || focused && autoView) {
+          focus(!focused && visible(player.getShipTarget()));
+          autoView = !manual && ui.isViewOnTarget();
+          if (manual) e.consume();
+        }
       }
     }
     pick = locked = null;

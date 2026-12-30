@@ -53,7 +53,8 @@ struct PilotInput {
         c.held=held;
         // A particularly busy frame can cross the fixed packet boundary.
         // Undo the unreported transitions for the end state of this batch.
-        for (auto k : changes) c.held^=1u<<(k&31);
+        for (auto k : changes) if (!(k&32)) c.held^=1u<<(k&31);
+        reported=c.held;
     }
 
     // Let old UI plugins consume input before applying it as a flight command. The first
@@ -132,8 +133,7 @@ struct PilotInput {
         queue.clear();
         paused = true;
         dragging = false;
-        held = 0;
-        changes.clear();
+        releaseControls();
         for (auto& k : down) k = 0;
         released = 0;
     }
@@ -192,11 +192,20 @@ private:
         return true;
     }
 
+    // A previous packet may still be waiting for the host's next poll. Match
+    // modifier downs already sent, discarding changes never sent to RC10.
+    uint32_t reported{};
+    void releaseControls() {
+        changes.clear();
+        held = 0;
+        for (int bit : {6, 14, 15})
+            if (reported & (1u << bit)) changes.push_back(uint8_t(bit | 128));
+    }
+
     void toggle(bool pause) {
         if (pause) paused = !paused;
         else tactical = !tactical;
-        held = 0;
-        changes.clear();
+        releaseControls();
         released = 0;
         for (auto& state : down) if (state) state = 1;
     }
@@ -227,6 +236,7 @@ private:
             released = k; when = e.time; previous = down[k];
             down[k] = 0;
             int other=alias==50 ? 62 : alias==37 ? 105 : alias==64 ? 108 : alias;
+            if (k==30 && previous==2) changes.push_back(160);
             if (previous==2 && down[alias]!=2 && down[other]!=2) change(action,false);
             return;
         }
@@ -235,6 +245,7 @@ private:
         // Core X11 auto-repeat is a release/press pair stamped with the same time.
         if (k == released && when == e.time && previous) {
             down[k] = previous;
+            if (k==30 && previous==2 && !changes.empty() && changes.back()==160) changes.pop_back();
             if (previous==2 && action && !(held&action)) {
                 if (!changes.empty() && changes.back()==(std::countr_zero(action)|128)) changes.pop_back();
                 held |= action;
@@ -251,6 +262,8 @@ private:
             case 65: case 23: toggle(k==65); return;
         }
         if (paused || tactical) return;
+        // U follows the 32 held keys as an edge-only toggle.
+        if (k==30) { down[k]=2; changes.push_back(32); }
         if (action) { down[k]=2; change(action,true); }
     }
 };

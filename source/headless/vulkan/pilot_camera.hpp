@@ -8,7 +8,7 @@ struct PilotCamera {
     float x{}, y{}, destX{}, destY{};
     float scale=1, target=1, largeShip{};
     float minScale=.5f, maxScale=2;
-    bool moving=true, large{};
+    bool moving=true, large{}, focused{};
 
     float factor() const { return scale+.25f*largeShip; }
 
@@ -16,10 +16,14 @@ struct PilotCamera {
         return moving || target!=scale || largeShip!=(large ? 1.f : 0.f);
     }
 
-    void track(float mx,float my,float z,float dt) {
+    void focus(bool on) {
+        focused=on;
+        x=y=0; // O0OO.setDest updates a pending value. Keep the prior destination until advance().
+    }
+
+    void track(float dx,float dy,float z,float dt) {
         auto length=[](float a,float b) { return std::sqrt(a*a+b*b); };
         float old=length(destX-x,destY-y);
-        float dx=2*mx*z, dy=2*my*z;
         if (std::abs(dx-destX)>=14*z || std::abs(dy-destY)>=14*z) {
             destX=dx;
             destY=dy;
@@ -28,7 +32,7 @@ struct PilotCamera {
         if (!moving) return;
         // The stopping decision uses the previous destination. Even on that
         // final frame the offset advances towards the new mouse position.
-        float speed=25+std::min(old/750,1.f)*(old>300 ? 675 : 325);
+        float speed=25+std::min(old/750,1.f)*(old>300 || focused ? 675 : 325);
         if (old>500) speed*=1.25f;
         if (old<=speed*dt) moving=false;
         float u=destX-x, v=destY-y, d=length(u,v);
@@ -39,9 +43,18 @@ struct PilotCamera {
         }
     }
 
-    void advance(float mx,float my,float wheel,float dt) {
+    // XPAN anchors the view to the target. Project the cursor onto the
+    // direction back to the player before applying RC10's nonlinear pan.
+    void advance(float mx,float my,float wheel,float dt,float sx=0,float sy=0,float height=640) {
         dt=std::min(dt,1.f/30);
-        track(mx,my,factor(),dt);
+        float z=factor(), pan=2*z;
+        if (focused) {
+            float distance=std::hypot(sx,sy), mouse=std::hypot(mx,my);
+            float limit=std::min(height/2,height/4+std::max(0.f,distance-2000)/10);
+            float toward=distance>0 ? (mx*sx+my*sy)/distance : 0;
+            pan=mouse>0 ? distance*std::pow(std::clamp(toward/limit,0.f,1.f),1.5f)/mouse : 0;
+        }
+        track(mx*pan,my*pan,z,dt);
         target=std::clamp(target-.25f*wheel,minScale,maxScale);
         float delta=target-scale;
         float step=dt*(.5f+3*std::abs(delta));
