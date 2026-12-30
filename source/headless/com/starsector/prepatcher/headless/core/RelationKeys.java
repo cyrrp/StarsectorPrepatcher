@@ -1,6 +1,7 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
-import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -9,10 +10,16 @@ import java.util.Map;
 /** Reuse only the String for the first relations.get(). Both puts still build their own keys.
  * The manager, relation, reputation, faction policy and market state are read on every call. */
 public final class RelationKeys {
-  static final String TARGET = "com/fs/starfarer/campaign/FactionManager";
+  public static final String TARGET = "com/fs/starfarer/campaign/FactionManager";
   private static final String PAIR = "(Ljava/lang/String;Ljava/lang/String;)";
   private static final String RESULT = PAIR + "L" + TARGET + "$Relation;";
-  static volatile boolean installed;
+  private static volatile boolean installed;
+
+  private RelationKeys() {}
+
+  public static boolean installed() {
+    return installed;
+  }
 
   // Bounded per-thread working set. Retain no game objects or references to a sector.
   private static final class Table {
@@ -79,7 +86,7 @@ public final class RelationKeys {
         && i.name().equalsString(name) && i.type().equalsString(descriptor);
   }
 
-  static byte[] apply(byte[] input) {
+  public static byte[] apply(byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     var method = model.methods().stream()
@@ -106,7 +113,7 @@ public final class RelationKeys {
         || code.get(19).opcode() != Opcode.ALOAD_3
         || !call(code.get(20), "java/util/Map", "get", "(Ljava/lang/Object;)Ljava/lang/Object;"))
       throw new IllegalStateException("Unknown RC10 relation lookup");
-    var here = ClassDesc.of("RelationKeys");
+    var here = RelationKeys.class.describeConstable().orElseThrow();
     byte[] result = cf.transformClass(model, ClassTransform.transformingMethodBodies(
         m -> m.methodName().equalsString("getRelation") && m.methodType().equalsString(RESULT), new CodeTransform() {
           int instruction;
@@ -127,7 +134,6 @@ public final class RelationKeys {
           }
         }));
     installed = true;
-    System.out.println("[Probe] FactionManager relation lookup keys installed");
     return result;
   }
 }

@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.core.HostilitySums;
+import com.starsector.prepatcher.headless.core.RelationKeys;
 import com.fs.starfarer.api.campaign.FactionAPI;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
 import com.fs.starfarer.campaign.Faction;
@@ -268,13 +270,16 @@ public final class HostilityCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    if (Agent.OPT) HostilitySums.start();
+    boolean standalone = args.length != 0;
+    if (standalone) HostilitySums.start();
+    else if (Agent.OPT) HostilityProbe.start();
     test();
     edges();
-    if (Agent.failure != null || !Agent.shortened || !Agent.redirected || Agent.KEYS && !RelationKeys.installed)
+    if (Agent.failure != null || !Agent.shortened || !Agent.redirected || Agent.KEYS && !RelationKeys.installed())
       throw new AssertionError("RC10 instrumentation", Agent.failure);
     if (Agent.OPT) {
-      HostilitySums.finish();
+      if (standalone) HostilitySums.finish();
+      else HostilityProbe.finish();
       rejectSubtraction();
     }
   }

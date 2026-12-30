@@ -16,7 +16,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Rc10RandomCalls calls;
   private static CampaignRandomCalls worldCalls;
   private static boolean campaignMode;
-  private static boolean codexLinks;
+  private static boolean codexLinks, relationKeys, hostility;
   private static int imageWorkers;
   private static boolean frPluginOrder;
   private static boolean queries;
@@ -98,6 +98,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
         case "fr-plugin-order" -> frPluginOrder = true;
         case "campaign" -> campaignMode = true;
         case "codex-links" -> codexLinks = true;
+        case "relation-keys" -> relationKeys = true;
+        case "hostility" -> hostility = true;
         case "queries" -> queries = true;
         case "indexed-assets" -> indexedAssets = true;
         case "defer-trails" -> deferTrails = true;
@@ -108,7 +110,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
       }
     }
-    if (codexLinks && !campaignMode) throw new IllegalArgumentException("codex-links requires campaign");
+    if (!campaignMode && (codexLinks || relationKeys || hostility))
+      throw new IllegalArgumentException("Campaign options require campaign");
     instrumentation = inst;
     if (campaignMode) inst.addTransformer(new CampaignCreation());
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
@@ -156,15 +159,24 @@ public final class HeadlessAgent implements ClassFileTransformer {
     load(expectedOrder, world);
     CampaignRandom.activate(world);
     try {
+      if (hostility) HostilitySums.start();
       var session = profile.newCampaign().create(seed, configure);
       CampaignRandom.enterSimulation();
       check();
       if (codexLinks && !CodexLinks.installed()) throw new IllegalStateException("Missing Codex links hook");
+      if (relationKeys && !RelationKeys.installed()) throw new IllegalStateException("Missing faction lookup hook");
       return session;
     } catch (Exception | Error failure) {
+      if (hostility) HostilitySums.release();
       CampaignRandom.finish();
       throw failure;
     }
+  }
+
+  /** End the sector owner's streams and release any retained economy snapshot. */
+  public static void finishCampaign() {
+    CampaignRandom.finish();
+    if (hostility) HostilitySums.finish();
   }
 
   private static void load(List<String> expectedOrder, CampaignRandom world) throws Exception {
@@ -225,6 +237,9 @@ public final class HeadlessAgent implements ClassFileTransformer {
     return switch (name) {
       case DirectImages.TARGET -> imageWorkers == 0 ? null : DirectImages.apply(input, imageWorkers);
       case CodexLinks.TARGET -> codexLinks ? CodexLinks.apply(input) : null;
+      case RelationKeys.TARGET -> relationKeys ? RelationKeys.apply(input) : null;
+      case HostilitySums.AGGREGATE -> hostility ? HostilitySums.aggregate(input) : null;
+      case HostilitySums.RELATION -> hostility ? HostilitySums.relations(input) : null;
       case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input, imageWorkers != 0);
       case FacingGuard.SHIP -> FacingGuard.apply(input);
       case LazyRay.TARGET -> LazyRay.apply(name, input);

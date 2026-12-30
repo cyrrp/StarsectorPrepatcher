@@ -38,7 +38,7 @@ public final class EmbeddedCampaign {
       System.out.printf("Sector tick=%d stop=%s elapsedMs=%d inputs=%d full=%d draws=%d%n", now.tick(), now.stop(),
           now.elapsedMs(), now.marketInputs(), now.marketDeliveries(), CampaignRandom.draws());
     } finally {
-      CampaignRandom.finish();
+      HeadlessAgent.finishCampaign();
     }
   }
 

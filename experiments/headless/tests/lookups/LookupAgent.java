@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.RelationKeys;
 import com.starsector.prepatcher.headless.core.EnabledModIndex;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;

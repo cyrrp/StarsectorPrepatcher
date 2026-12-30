@@ -131,7 +131,7 @@ public class Boot {
         CombatAdapters.reportDrawing();
         OrbitPlacement.report();
         AutofitIndex.report();
-        if (!"off".equals(System.getProperty("hostility", "off"))) HostilitySums.finish();
+        if (!"off".equals(System.getProperty("hostility", "off"))) HostilityProbe.finish();
         if (Boolean.getBoolean("dmodIndex")) DmodIndex.report();
         Monitor.report(combatTicks);
       } else {

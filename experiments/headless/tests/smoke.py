@@ -204,6 +204,8 @@ if __name__ == "__main__":
             ("fr-plugin-order", "use FR's combat plugin order"),
             ("campaign", "create and advance a new sector in the standalone agent"),
             ("codex-links", "index blueprint tags when the campaign initializes the Codex"),
+            ("relation-keys", "reuse faction relation lookup strings"),
+            ("hostility", "reuse consecutive campaign hostility sums"),
             ("queries", "enable accelerated combat lookups"),
             ("projectile-scan", "share mod projectile filters in the all agent"),
             ("defer-trails", "omit simulation-side engine trail geometry"),

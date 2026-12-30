@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.fs.starfarer.api.campaign.FactionAPI;
 import com.fs.starfarer.campaign.Faction;
 import com.fs.starfarer.campaign.FactionManager;
@@ -20,23 +22,39 @@ import java.util.concurrent.atomic.AtomicLong;
  * In verification mode every original pass still runs and checks the predicted sums.
  */
 public final class HostilitySums {
-  static final String AGGREGATE = "com/fs/starfarer/campaign/econ/reach/CommodityMarketData$o";
-  static final String RELATION = "com/fs/starfarer/campaign/FactionManager$Relation";
+  public static final String AGGREGATE = "com/fs/starfarer/campaign/econ/reach/CommodityMarketData$o";
+  public static final String RELATION = "com/fs/starfarer/campaign/FactionManager$Relation";
   private static final String MAP = "Ljava/util/Map;";
   private static final String ARGS = "(" + MAP + MAP + ")";
-  private static final ClassDesc HERE = ClassDesc.of("HostilitySums");
-  private static final boolean VERIFY = "verify".equals(System.getProperty("hostility"));
+  private static final ClassDesc HERE = HostilitySums.class.describeConstable().orElseThrow();
   private static final AtomicLong revision = new AtomicLong();
   private static volatile boolean sumsInstalled, changeInstalled;
   private static Thread owner;
   private static Snapshot last;
-  private static long visits, hits, pairs, checked, eligible, comparisons;
+  private static Probe probe;
   private static volatile RuntimeException failure;
 
-  static void start() {
+  private HostilitySums() {}
+
+  /** An optional observer can request the original pass to verify a predicted result. */
+  public interface Probe {
+    void visit();
+    boolean verify(int factions, boolean hit);
+    void checked();
+  }
+
+  public static boolean installed() {
+    return sumsInstalled && changeInstalled;
+  }
+
+  public static void start() {
+    start(null);
+  }
+
+  public static void start(Probe observer) {
     owner = Thread.currentThread();
     last = null;
-    visits = hits = pairs = checked = eligible = comparisons = 0;
+    probe = observer;
   }
 
   /** New relations can populate both map directions. A changed value may cross a reputation tier. */
@@ -127,7 +145,7 @@ public final class HostilitySums {
   @SuppressWarnings("deprecation") // Match the exact manager queried by RC10 Faction.getRelation().
   public static boolean reuse(Map<FactionAPI, Integer> weights, Map<FactionAPI, Integer> result) {
     if (Thread.currentThread() != owner || !changeInstalled) return false;
-    visits++;
+    if (probe != null) probe.visit();
     pending = null;
     candidate = null;
     if (weights.getClass() != LinkedHashMap.class || result.getClass() != HashMap.class || weights.size() < 2
@@ -142,18 +160,12 @@ public final class HostilitySums {
     if (manager == null || manager.getClass() != FactionManager.class) return false;
     var relations = Table.get(manager);
     if (relations == null || relations.getClass() != HashMap.class) return false;
-    eligible++;
-    long work = (long) weights.size() * (weights.size() - 1);
-    comparisons += work;
     long before = revision.get();
     compare = last != null && last.matches(manager, relations, weights, before);
-    if (compare) {
-      hits++;
-      pairs += work;
-      if (!VERIFY) {
-        last.copyTo(result);
-        return true;
-      }
+    boolean verify = probe != null && probe.verify(weights.size(), compare);
+    if (compare && !verify) {
+      last.copyTo(result);
+      return true;
     }
     candidate = compare ? last : new Snapshot(manager, relations, weights, before);
     pending = weights;
@@ -167,20 +179,21 @@ public final class HostilitySums {
     candidate = null;
     if (snapshot.version != revision.get()) return;
     snapshot.read(result, compare);
-    if (compare) checked++;
+    if (compare) probe.checked();
     last = snapshot;
   }
 
-  static void finish() {
+  static void release() {
     owner = null;
     last = candidate = null;
     pending = null;
+    probe = null;
+  }
+
+  public static void finish() {
+    release();
     if (failure != null) throw failure;
-    if (!sumsInstalled || !changeInstalled || VERIFY && hits != checked)
-      throw new IllegalStateException("Incomplete hostility-sum experiment");
-    System.out.printf(
-        "[Hostility] verification=%s visits=%d matches=%d checked=%d pairs=%d eligible=%d comparisons=%d%n", VERIFY,
-        visits, hits, checked, pairs, eligible, comparisons);
+    if (!installed()) throw new IllegalStateException("Incomplete hostility sum hooks");
   }
 
   private static boolean write(CodeElement e) {
@@ -188,7 +201,7 @@ public final class HostilitySums {
         && f.owner().asInternalName().equals(RELATION) && f.name().equalsString("value") && f.type().equalsString("F");
   }
 
-  static byte[] relations(byte[] input) {
+  public static byte[] relations(byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     int constructors = 0, setters = 0;
@@ -300,7 +313,7 @@ public final class HostilitySums {
     }
   }
 
-  static byte[] aggregate(byte[] input) {
+  public static byte[] aggregate(byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     var init = model.methods().stream()

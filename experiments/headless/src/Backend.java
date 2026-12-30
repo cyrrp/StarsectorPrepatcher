@@ -1,5 +1,7 @@
 import com.starsector.prepatcher.headless.core.CodexLinks;
 import com.starsector.prepatcher.headless.core.FacingGuard;
+import com.starsector.prepatcher.headless.core.HostilitySums;
+import com.starsector.prepatcher.headless.core.RelationKeys;
 import com.starsector.prepatcher.headless.core.Spreadsheet;
 import com.starsector.prepatcher.headless.core.ContrailProbe;
 import com.starsector.prepatcher.headless.compat.ProjectileProbe;
@@ -59,7 +61,7 @@ public final class Backend implements ClassFileTransformer {
     diagnostics = device;
     inst = instrumentation;
     if ("campaign".equals(System.getProperty("mode"))) {
-      if (HOSTILITY) HostilitySums.start();
+      if (HOSTILITY) HostilityProbe.start();
       if (Boolean.getBoolean("dmodIndex")) DmodIndex.register(inst);
       CampaignTicks.register(inst);
       OrbitPlacement.register(inst);
@@ -96,7 +98,7 @@ public final class Backend implements ClassFileTransformer {
     if (RAY_CELLS && "after".equals(RunPhase.current)) CollisionProbe.rays();
     if (IDENTITY_REMOVAL && "after".equals(RunPhase.current) && !IdentityRemoval.installed())
       throw new IllegalStateException("Missing identity removal hook");
-    if (RELATION_KEYS && "after".equals(RunPhase.current) && !RelationKeys.installed)
+    if (RELATION_KEYS && "after".equals(RunPhase.current) && !RelationKeys.installed())
       throw new IllegalStateException("Missing faction relation lookup hook");
     if (CODEX && "after".equals(RunPhase.current) && !CodexLinks.installed())
       throw new IllegalStateException("Missing Codex links hook");
@@ -135,7 +137,11 @@ public final class Backend implements ClassFileTransformer {
         System.out.println("[Probe] ObjectRepository identity removal installed");
         return result;
       }
-      if (RELATION_KEYS && RelationKeys.TARGET.equals(name)) return RelationKeys.apply(input);
+      if (RELATION_KEYS && RelationKeys.TARGET.equals(name)) {
+        var result = RelationKeys.apply(input);
+        System.out.println("[Probe] FactionManager relation lookup keys installed");
+        return result;
+      }
       if (CODEX && CodexLinks.TARGET.equals(name))
         return CodexLinks.apply(input, java.lang.constant.ClassDesc.of("CodexProbe"));
       if (EF_STATION && CampaignEuropa.TARGET.equals(name)) return CampaignEuropa.apply(loader, input);
