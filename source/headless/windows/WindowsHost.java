@@ -27,7 +27,7 @@ public final class WindowsHost {
   private String profile = "core", player = "hammerhead_Balanced", enemy = "lasher_Standard";
   private long seed = 42;
   private float distance = 880;
-  private boolean record;
+  private boolean record, refit, legacy;
   private Path out;
 
   WindowsHost(String[] args) throws Exception {
@@ -37,6 +37,8 @@ public final class WindowsHost {
     while (i < args.length) {
       String key = args[i++];
       if (key.equals("--record")) { record = true; continue; }
+      if (key.equals("--refit")) { refit = true; continue; }
+      if (key.equals("--legacy")) { legacy = true; continue; }
       if (i == args.length) throw new IllegalArgumentException("Expected a value for " + key);
       String value = args[i++];
       switch (key) {
@@ -57,6 +59,7 @@ public final class WindowsHost {
     if (seed <= 0 || !(distance > 0 && distance <= 7000) || player.isBlank() || enemy.isBlank())
       throw new IllegalArgumentException("Expected two variant IDs, a positive seed and a distance within 7000");
     if (record && out == null) throw new IllegalArgumentException("Use --record with a fresh --out directory");
+    if (refit && legacy) throw new IllegalArgumentException("Choose --refit or --legacy");
   }
 
   private static String text(Path path) throws IOException {
@@ -244,8 +247,11 @@ public final class WindowsHost {
   }
 
   ProcessBuilder prepare(Path work) throws Exception {
-    var mods = mods();
-    boolean coreOnly = profile.equals("core") && extra.isEmpty();
+    return prepare(work, mods(), false);
+  }
+
+  private ProcessBuilder prepare(Path work, Map<String, Path> mods, boolean panel) throws Exception {
+    boolean coreOnly = panel || profile.equals("core") && extra.isEmpty();
     var core = work.resolve("starsector-core");
     for (String name : List.of("starsector-core", "tmp", "home", "mods", "logs", "screenshots", "saves", "output"))
       Files.createDirectory(work.resolve(name));
@@ -255,9 +261,16 @@ public final class WindowsHost {
       if (!agent.equals(jar.getManifest().getMainAttributes().getValue("Premain-Class")))
         throw new IOException("Wrong agent for " + profile);
     }
-    var cp = new ArrayList<>(List.of("host.jar", LIBRARY));
-    if (coreOnly) cp.add("client.jar");
+    var cp = new ArrayList<>(List.of(panel ? "display.jar" : "host.jar", LIBRARY));
+    if (coreOnly && !panel) cp.add("client.jar");
     for (String jar : cp) if (!jar.equals(LIBRARY)) Files.copy(bin.resolve(jar), core.resolve(jar));
+    if (panel && legacy) {
+      for (String part : List.of("MagicLib/jars/MagicLib.jar", "LazyLib/jars/internal/Kotlin-Runtime.jar")) {
+        var path = game.resolve("mods").resolve(part);
+        if (!Files.isRegularFile(path)) throw new NoSuchFileException(path.toString());
+        cp.add(path.toString());
+      }
+    }
     try (var quiet = WindowsHost.class.getResourceAsStream("/quiet.properties")) {
       Files.copy(Objects.requireNonNull(quiet), core.resolve("quiet.properties"));
     }
@@ -278,21 +291,26 @@ public final class WindowsHost {
     var tmp = work.resolve("tmp").toString();
     var cmd = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
         "-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationLocal", "-XX:-BytecodeVerificationRemote",
-        "-XX:ActiveProcessorCount=4", "-XX:+ExitOnOutOfMemoryError", "-Xss4m", "-Xmx" + switch (profile) {
+        "-XX:ActiveProcessorCount=4", "-XX:+ExitOnOutOfMemoryError", "-Xss4m", panel ? "-Xmx3g" : "-Xmx" + switch (profile) {
           case "core" -> coreOnly ? "2g" : "3g"; case "mini" -> "3g"; default -> "8g";
         }));
     for (String pkg : List.of("java.nio", "sun.nio.ch", "sun.nio", "jdk.internal.ref", "java.util", "java.lang",
         "java.lang.reflect", "java.util.concurrent", "java.util.concurrent.atomic", "java.util.concurrent.locks",
         "java.lang.ref", "java.text")) cmd.add("--add-opens=java.base/" + pkg + "=ALL-UNNAMED");
     cmd.addAll(List.of("--add-opens=java.desktop/java.awt.font=ALL-UNNAMED", "--add-opens=java.desktop/java.awt=ALL-UNNAMED",
-        "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED", "-Djava.awt.headless=true",
+        "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED", "-Djava.awt.headless=" + !panel,
         "-Duser.home=" + home, "-Djava.util.prefs.userRoot=" + home, "-Djava.io.tmpdir=" + tmp,
-        "-Dlog4j.configuration=" + core.resolve("quiet.properties").toUri(), "-Djava.library.path=../nonexistent"));
+        "-Dlog4j.configuration=" + core.resolve("quiet.properties").toUri(),
+        "-Djava.library.path=" + (panel ? game.resolve("mikohime/windows") : "../nonexistent")));
     for (String name : List.of("mods", "logs", "saves", "screenshots"))
       cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=../" + name);
     if (fullSet()) cmd.addAll(List.of("-Djava.util.Arrays.useLegacyMergeSort=true", "-Djdk.xml.maxElementDepth=0"));
-    cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS);
-    cmd.addAll(agents(mods));
+    if (panel) {
+      cmd.add("-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar");
+    } else {
+      cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS);
+      cmd.addAll(agents(mods));
+    }
     cmd.addAll(List.of("-cp", String.join(";", cp)));
     var child = new ProcessBuilder(cmd).directory(core.toFile()).inheritIO();
     var env = child.environment();
@@ -300,6 +318,60 @@ public final class WindowsHost {
     for (String key : List.of("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME")) env.put(key, home);
     env.put("TMP", tmp); env.put("TEMP", tmp); env.put("ALSOFT_DRIVERS", "null");
     return child;
+  }
+
+  private void play(Path work, Path exe) throws Exception {
+    var mods = mods();
+    var child = prepare(work, mods, false);
+    child.command().addAll(List.of("Play", Long.toString(seed), player, enemy, Float.toString(distance),
+        Boolean.toString(record), "compact", exe.toString()));
+    if (out != null) {
+      System.out.println("Host log: " + out.resolve("host.log"));
+      child.redirectErrorStream(true).redirectOutput(out.resolve("host.log").toFile());
+    }
+
+    Process display = null;
+    var file = work.resolve("output/panel.bin");
+    if (refit || legacy) {
+      try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+        data.write(java.nio.ByteBuffer.allocate(1), 64 + 65536 + 1024 * 640 * 4 - 1);
+      }
+      var panel = prepare(Files.createDirectory(work.resolve("ui")), Map.of(PP, mods.get(PP)), true);
+      panel.command().addAll(List.of("Panel", file.toString()));
+      child.command().add(refit ? "--refit" : "--panel");
+      if (refit) {
+        var fleet = List.of("hammerhead_Balanced", "lasher_Standard", "heron_Strike");
+        panel.command().addAll(fleet);
+        child.command().addAll(fleet);
+      }
+      if (out != null) panel.redirectErrorStream(true).redirectOutput(out.resolve("panel.log").toFile());
+      display = panel.start();
+    }
+    try {
+      var process = child.start();
+      try {
+        // Also notify Vulkan of failures before Panel.main (for example a missing native library).
+        if (display != null) {
+          while (!process.waitFor(250, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            if (display.isAlive()) continue;
+            if (display.exitValue() != 0) {
+              System.err.println("WGL adapter exited " + display.exitValue());
+              try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE)) {
+                data.write(java.nio.ByteBuffer.allocate(4).putInt(-1).flip(), 8);
+              }
+            }
+            break;
+          }
+        }
+        int result = process.waitFor();
+        if (result != 0) throw new IOException("Battle process exited " + result);
+      } finally {
+        if (process.isAlive()) process.destroyForcibly().waitFor();
+      }
+    } finally {
+      if (display != null && !display.waitFor(2, java.util.concurrent.TimeUnit.SECONDS))
+        display.destroyForcibly().waitFor();
+    }
   }
 
   void run() throws Exception {
@@ -315,25 +387,16 @@ public final class WindowsHost {
     System.out.println("Preparing isolated " + profile + " battle");
     Path work = Files.createTempDirectory(temp, "ss-");
     try {
-      var child = prepare(work);
-      child.command().addAll(List.of("Play", Long.toString(seed), player, enemy, Float.toString(distance),
-          Boolean.toString(record), "compact", exe.toString()));
-      if (out != null) {
-        System.out.println("Host log: " + out.resolve("host.log"));
-        child.redirectErrorStream(true).redirectOutput(out.resolve("host.log").toFile());
-      }
-      var process = child.start();
-      try {
-        int result = process.waitFor();
-        if (result != 0) throw new IOException("Battle process exited " + result);
-      } finally {
-        if (process.isAlive()) process.destroyForcibly().waitFor();
-      }
+      play(work, exe);
       if (record) {
         var log = work.resolve("output/pilot.tsv");
         if (!Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing pilot log");
         Files.createDirectory(out.resolve("run"));
         Files.copy(log, out.resolve("run/pilot.tsv"));
+        for (String name : List.of("launch.variant", "battle.tsv")) {
+          var data = work.resolve("output").resolve(name);
+          if (Files.isRegularFile(data, LinkOption.NOFOLLOW_LINKS)) Files.copy(data, out.resolve("run").resolve(name));
+        }
       }
     } finally {
       remove(work);

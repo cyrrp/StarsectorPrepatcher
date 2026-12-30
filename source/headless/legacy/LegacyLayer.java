@@ -6,6 +6,7 @@ import java.util.Objects;
  * Single display thread. Open before binding LWJGL 2 with GLContext.useContext(token,false).
  * Unbind LWJGL in a finally block before leaving the try-with-resources scope.
  */
+@SuppressWarnings("restricted") // LWJGL and this JNI adapter run in the display VM with native access enabled.
 public final class LegacyLayer implements AutoCloseable {
     static { System.loadLibrary("legacy_layer"); }
 

@@ -317,5 +317,12 @@ private:
         }
     };
 public:
+    void loading(std::vector<Instance>& out,bool refit,int phase) {
+        Paint p{out};
+        p.panel(301,255,422,130,mint);
+        p.center(512,278,"LOCAL PILOT",white,3);
+        p.center(512,322,refit?"LOADING SHIPYARD":"PREPARING BATTLE",muted);
+        for (int i=0;i<24;i++) p.box(370+i*12,357,9,3,(phase+24-i)%24<5 ? mint : grid);
+    }
     void draw(const State& s,std::vector<Instance>& out) { Paint{out}.draw(s); }
 };

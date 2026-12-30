@@ -20,7 +20,10 @@ public final class ReplayPilot {
       HeadlessAgent.loadCombat(Files.readAllLines(Path.of("../order.txt")));
       try (var scope = StandaloneBattle.open();
           var rows = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
-        var mission = Play.deploy(scope, seed, args[1], args[2], Float.parseFloat(args[3]), false);
+        java.nio.ByteBuffer variant = null;
+        if (args.length == 5 && args[4].equals("refit"))
+          variant = java.nio.ByteBuffer.wrap(rows.readLine().getBytes(StandardCharsets.UTF_8));
+        var mission = Play.deploy(scope, seed, args[1], args[2], Float.parseFloat(args[3]), false, variant);
         var actual = new StringWriter();
         var output = new BufferedWriter(actual);
         var pilot = new Play(mission, null, null, output);

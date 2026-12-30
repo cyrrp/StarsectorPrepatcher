@@ -732,9 +732,10 @@ int main(int argc, char** argv) try {
     if (argc >= 3 && std::string_view(argv[1]) == "--play") {
         Pilot pilot;
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-        if (argc == 5 && std::string_view(argv[3]) == "--panel")
+        if (argc == 5 && (std::string_view(argv[3]) == "--panel" || std::string_view(argv[3]) == "--refit")) {
+            pilot.fitting=std::string_view(argv[3])=="--refit";
             pilot.scene.layer.connect(argv[4]);
-        else if (argc != 3) throw std::runtime_error("Expected --play - [--panel FILE]");
+        } else if (argc != 3) throw std::runtime_error("Expected --play - [--panel FILE | --refit FILE]");
         // Resolve shaders next to the executable even on a non-ASCII installation path.
         std::wstring name(32768,L'\0');
         auto n=GetModuleFileNameW(nullptr,name.data(),DWORD(name.size()));

@@ -614,6 +614,7 @@ WASD задают тягу, Q и E поворачивают, Shift довора�
 
 Для локальной проверки в Windows x64 собрать каталог `Headless` на Linux с JDK 28,
 MinGW-w64 с потоками POSIX и статической zlib, заголовками Vulkan 1.3 и glslangValidator.
+Для компиляции панелей нужны установленные MagicLib и LazyLib.
 Поместить его рядом с `starsector-core` в установке RC10 с Prepatcher, `Miko_Simple.txt`
 и `jdk-28+29` или `jdk-28+13`. На этой машине нужен драйвер Vulkan 1.3 с dynamic rendering.
 
@@ -632,6 +633,14 @@ junction удалены, а исходные ресурсы и штатные с
 Для установки SectorLab к `--profile installed` добавить `--mod-agent sectorlab`.
 Убедиться, что перед Prepatcher запущен SectorLabAgent и плагин находит `SectorLabBridge`.
 
+Для проверки WGL открыть `Play.cmd --refit --record --out "$env:TEMP\first-refit"`
+на рабочем столе Windows. В Local pilot выбрать Lasher противником, Hammerhead своим кораблём.
+Изменить вооружение, вентиляцию и модификации, подтвердить кнопкой Launch или Enter.
+Проверить сборку в окне и в `run/launch.variant`. В `run/battle.tsv` находятся вариант игрока,
+противник, дистанция и seed. При отмене инвентарь и сохранения игрока должны остаться прежними.
+Отдельно запустить `Play.cmd --legacy` с установленными MagicLib и LazyLib и проверить
+действия боевых панелей. Проверку назначения устройств проводить также на гибридной графике.
+
 Повторить принятый ввод без окна, сокета, событий и загрузки материалов клиента.
 Передавать тот же профиль, варианты, seed и дистанцию. Сопоставить строки журнала на
 каждом такте, включая выбранную группу, состояние корабля, число снарядов и лучей и
@@ -643,6 +652,9 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPi
     --options indexed-assets,workers=3,queries,fr-plugin-order,defer-trails,defer-arcs \
     -- 42 hammerhead_Balanced lasher_Standard 880 < "$OUT/flight/run/pilot.tsv"
 ```
+
+Для повтора после изменения оснащения добавить `refit` пятым аргументом хоста и подать в stdin
+одну строку из `launch.variant`, перевод строки и затем `pilot.tsv`.
 
 Для разделённого запуска на машине с игрой выполнить
 `python3 -B source/headless/play.py "$GAME" --serve "$OUT/flight-host"`.

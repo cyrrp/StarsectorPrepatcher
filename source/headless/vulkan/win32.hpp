@@ -31,7 +31,7 @@ struct PlatformWindow {
         RECT r{0,0,width,height};
         if (!klass || !AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE))
             throw std::runtime_error("Cannot initialize Win32 window");
-        id = CreateWindowExW(0, wc.lpszClassName, controls ? L"Prepatcher | Flight" : L"scene-vk",
+        id = CreateWindowExW(0, wc.lpszClassName, controls ? L"Prepatcher | Loading" : L"scene-vk",
             WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right-r.left, r.bottom-r.top,
             nullptr, nullptr, instance, this);
         if (!id) throw std::runtime_error("Cannot create Win32 window");

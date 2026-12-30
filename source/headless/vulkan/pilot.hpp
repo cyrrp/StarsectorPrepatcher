@@ -20,7 +20,7 @@ struct Pilot {
     std::unordered_set<uint64_t> shots, nextShots;
     PilotStream stream;
     int32_t sequence{}, acknowledged{}, gap{};
-    bool following = true, frozen = true;
+    bool following = true, frozen = true, fitting{};
     float offsetX{}, offsetY{}, zoom=1400;
     Clock::time_point arrival{}, lastSend{};
     uint64_t frames{}, received{};
@@ -53,7 +53,7 @@ struct Pilot {
         f.span=state.span;
         f.mouseX=state.mouseX;
         f.mouseY=height-1-state.mouseY;
-        f.flags=state.paused | state.tactical<<1 | state.help<<2;
+        f.flags=state.paused | state.tactical<<1 | state.help<<2 | fitting<<3;
         f.count=input.collect(f.events);
         auto bytes=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         scene.layer.frame(std::as_bytes(std::span{&f,1}).first(bytes));
@@ -257,6 +257,41 @@ struct Pilot {
         sent+=stream.write(reinterpret_cast<char*>(&command)+sent,sizeof(command)-sent,quit);
     }
 
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    void prepare() {
+        state.span=zoom;
+        state.mouseX=input.mouseX;
+        state.mouseY=input.mouseY;
+        overlay.clear();
+        if (!input.route) hud.loading(overlay,fitting,int(GetTickCount64()/80%24));
+        scene.snapshot({});
+        scene.overlay(overlay,0,0,zoom);
+        if (scene.layer.active()) submitLayer(0);
+        scene.draw(0,0,zoom);
+        if (fitting && !scene.layer.active()) throw std::runtime_error("Refit display unavailable");
+        if (!input.route) {
+            stream.wait(*scene.window,false,40);
+            return;
+        }
+        auto mask=scene.layer.reply();
+        input.resume(mask & ((1ull<<56)-1));
+        auto action=mask>>56;
+        if (action==255) input.quit=true;
+        else if (action==1) {
+            auto result=scene.layer.response();
+            if (result.size()<=8) throw std::runtime_error("Empty refit");
+            std::array<uint32_t,8> header{0x31524156,uint32_t(result.size())};
+            if (stream.write(reinterpret_cast<const char*>(header.data()),sizeof(header),false)!=sizeof(header)
+                || stream.write(reinterpret_cast<const char*>(result.data()),result.size(),false)!=result.size())
+                throw std::runtime_error("Incomplete refit");
+            scene.layer.finish();
+            fitting=false;
+            input.blur();
+            SetWindowTextW(scene.window->id,L"Prepatcher | Loading");
+        }
+    }
+#endif
+
     int run(const char* path,const std::filesystem::path& shaders) {
         stream.connect(path);
         scene.readback=false;
@@ -270,15 +305,36 @@ struct Pilot {
         try {
             while (!input.quit) {
                 auto start=Clock::now();
-                input.route=scene.layer.running() && views.tick()>=0;
+                bool wasRouting=input.route;
+                input.route=scene.layer.running() && (fitting || views.tick()>=0);
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+                if (fitting && input.route && !wasRouting) {
+                    input.blur();
+                    SetWindowTextW(scene.window->id,L"Prepatcher | Refit");
+                }
+#else
+                (void)wasRouting;
+#endif
                 scene.window->events();
                 sound.mute(input.muted);
                 sound.pause(input.paused);
                 if (!receive()) break;
                 if (views.tick()<0) {
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+                    prepare();
+#else
                     stream.wait(*scene.window,false,16);
+#endif
                     continue;
                 }
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+                if (!frames) {
+                    input.blur();
+                    input.help=input.tactical=false;
+                    input.scroll=input.dragX=input.dragY=0;
+                    SetWindowTextW(scene.window->id,L"Prepatcher | Flight");
+                }
+#endif
                 camera();
                 if (!input.route) transmit(false);
                 sound.engine(std::clamp(state.speed/220.f+((input.held&15) ? .35f : .04f),0.f,1.f));

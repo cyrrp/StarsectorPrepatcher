@@ -76,6 +76,7 @@ public:
     bool matches(VkPhysicalDevice) const { return true; }
     uint64_t reply() const { return mask; }
     std::span<const std::byte> response() const { return answer; }
+    void finish() { disconnect(); }
     void frame(std::span<const std::byte> bytesIn) {
         if (bytesIn.size()>limit) throw std::runtime_error("Oversized panel input");
         packet=bytesIn;

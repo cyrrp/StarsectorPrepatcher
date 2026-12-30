@@ -26,6 +26,7 @@ import java.util.zip.Deflater;
 public final class PilotLink implements AutoCloseable {
   private static final int INPUT = 0x314e4950, FRAME = 0x31534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
   private static final int COMPRESSED = 0x315a4554; // TEZ1
+  private static final int VARIANT = 0x31524156; // VAR1
   private static final int PAUSE = 1, QUIT = 2;
 
   public record Control(int sequence, int held, int pressed, int group, float x, float y, boolean paused,
@@ -58,6 +59,8 @@ public final class PilotLink implements AutoCloseable {
   private final HashSet<Integer> supplied = new HashSet<>();
   private volatile boolean done;
   private volatile boolean quit;
+  public record Selection(int player, int opponent, ByteBuffer variant) {}
+  private volatile Selection selection;
   private float elapsed;
   private long signals;
   private int nextTick;
@@ -68,7 +71,7 @@ public final class PilotLink implements AutoCloseable {
       listener.bind(UnixDomainSocketAddress.of(endpoint));
       try {
         var client = listener.accept();
-        return new PilotLink(client, client, null, directory, materials);
+        return new PilotLink(client, client, null, directory, materials, false);
       } finally {
         Files.deleteIfExists(endpoint);
       }
@@ -78,15 +81,23 @@ public final class PilotLink implements AutoCloseable {
   /** Local client with two private pipes. Only the child's stderr is a log. */
   public static PilotLink launch(Path executable, Path directory, FrameSampler.VisibleMaterials materials)
       throws IOException {
-    var child = new ProcessBuilder(executable.toAbsolutePath().toString(), "--play", "-")
-        .directory(executable.toAbsolutePath().getParent().toFile())
-        .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    return launch(executable, directory, materials, "");
+  }
+
+  public static PilotLink launch(Path executable, Path directory, FrameSampler.VisibleMaterials materials, String mode)
+      throws IOException {
+    var window = new ProcessBuilder(executable.toAbsolutePath().toString(), "--play", "-");
+    if (!mode.isEmpty()) {
+      if (!mode.equals("--panel") && !mode.equals("--refit")) throw new IllegalArgumentException("Invalid panel mode");
+      window.command().addAll(java.util.List.of(mode, "../output/panel.bin"));
+    }
+    var child = window.redirectError(ProcessBuilder.Redirect.INHERIT).start();
     return new PilotLink(Channels.newChannel(child.getInputStream()),
-        Channels.newChannel(child.getOutputStream()), child, directory, materials);
+        Channels.newChannel(child.getOutputStream()), child, directory, materials, mode.equals("--refit"));
   }
 
   private PilotLink(ReadableByteChannel commands, WritableByteChannel display, Process child, Path directory,
-      FrameSampler.VisibleMaterials materials) {
+      FrameSampler.VisibleMaterials materials, boolean refit) {
     this.commands = commands;
     this.display = display;
     this.child = child;
@@ -94,7 +105,7 @@ public final class PilotLink implements AutoCloseable {
     this.directory = directory;
     reader = Thread.ofPlatform().name("Pilot commands").inheritInheritableThreadLocals(false).start(() -> {
       try {
-        receive();
+        receive(refit);
       } catch (Throwable failure) {
         if (!done) fault.compareAndSet(null, failure);
       } finally {
@@ -142,7 +153,16 @@ public final class PilotLink implements AutoCloseable {
     return ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
   }
 
-  private void receive() throws IOException {
+  /** Called by the simulation owner before it opens a mission. Null means the pilot left the menu. */
+  public Selection awaitSelection() throws IOException {
+    while (poll() != null) {
+      if (selection != null) return selection;
+      LockSupport.park();
+    }
+    return null;
+  }
+
+  private void receive(boolean refit) throws IOException {
     var b = buffer(32);
     int last = 0;
     while (!done) {
@@ -153,6 +173,17 @@ public final class PilotLink implements AutoCloseable {
         return;
       }
       b.flip();
+      if (refit && b.getInt(0) == VARIANT) {
+        int length = b.getInt(4);
+        if (length <= 8 || length > 65536) throw new IOException("Invalid refit packet");
+        var data = buffer(length);
+        while (data.hasRemaining()) if (commands.read(data) < 0) throw new EOFException("Incomplete refit");
+        data.flip();
+        selection = new Selection(data.getInt(), data.getInt(), data.asReadOnlyBuffer());
+        refit = false;
+        LockSupport.unpark(owner);
+        continue;
+      }
       int magic = b.getInt(), seq = b.getInt(), held = b.getInt(), pressed = b.getInt(), group = b.getInt();
       float x = b.getFloat(), y = b.getFloat();
       int flags = b.getInt();
@@ -163,6 +194,7 @@ public final class PilotLink implements AutoCloseable {
         quit = true;
         return;
       }
+      if (refit) throw new IOException("Expected a loadout before flight controls");
       last = seq;
       var cmd = new Control(seq, held, pressed, group, x, y, (flags & PAUSE) != 0, System.nanoTime());
       input.updateAndGet(cmd::merge);

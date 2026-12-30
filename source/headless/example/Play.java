@@ -53,9 +53,14 @@ public final class Play {
 
   static StandaloneBattle.Deployment deploy(StandaloneBattle scope, long seed, String player, String enemy,
       float distance, boolean textures) throws ReflectiveOperationException {
+    return deploy(scope, seed, player, enemy, distance, textures, null);
+  }
+
+  static StandaloneBattle.Deployment deploy(StandaloneBattle scope, long seed, String player, String enemy,
+      float distance, boolean textures, ByteBuffer variant) throws ReflectiveOperationException {
     var ships = List.of(new Placement(0, player, "A", 0, -distance * .5f, 90),
         new Placement(1, enemy, "B", 0, distance * .5f, 270));
-    return scope.start(seed, ARENA, ships, textures);
+    return scope.start(seed, ARENA, ships, textures, variant);
   }
 
   private static void label(ByteBuffer b, String text) {
@@ -154,28 +159,52 @@ public final class Play {
     System.out.printf("Pilot tick=%d player=%d rng=%016x%n", battle.tick(), player, CombatRandom.fingerprint());
   }
 
-  public static void main(String[] args) {
-    try {
-      long seed = Long.parseLong(args[0]);
-      float distance = Float.parseFloat(args[3]);
-      var out = Path.of("../output");
-      var textures = args.length > 5 && args[5].equals("compact") ? null : out.resolve("textures");
-      ShipMaterials.select();
+  private static void launch(String[] args) throws Exception {
+    long seed = Long.parseLong(args[0]);
+    float distance = Float.parseFloat(args[3]);
+    var out = Path.of("../output");
+    var textures = args.length > 5 && args[5].equals("compact") ? null : out.resolve("textures");
+    String mode = args.length > 7 ? args[7] : "";
+    ShipMaterials.select();
+    try (var window = args.length > 6 ? PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode) : null;
+        var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
       HeadlessAgent.loadCombat(Files.readAllLines(Path.of("../order.txt")));
-      if (textures != null) TextureCapture.publishLive(textures);
-      try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
-        var deployment = deploy(scope, seed, args[1], args[2], distance, true);
-        System.out.printf("Pilot ready seed=%d player=%s opponent=%s%n", seed, args[1], args[2]);
-        try (var link = args.length > 6 ? PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish)
-                : PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish);
-            var events = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
-          if (textures == null) TextureCapture.stream(link::image);
-          new Play(deployment, signals, link, events).run();
+      if (window != null && window.poll() == null) return;
+      String player = args[1], enemy = args[2];
+      ByteBuffer variant = null;
+      if (mode.equals("--refit")) {
+        var selection = window.awaitSelection();
+        if (selection == null) return;
+        var roster = List.of(args).subList(8, args.length);
+        player = roster.get(selection.player());
+        enemy = roster.get(selection.opponent());
+        variant = selection.variant();
+        if (log != null) {
+          byte[] bytes = new byte[variant.remaining()];
+          variant.duplicate().get(bytes);
+          Files.write(out.resolve("launch.variant"), bytes);
+          Files.writeString(out.resolve("battle.tsv"), player + "\t" + enemy + "\t" + distance + "\t" + seed + "\n");
         }
       }
-      HeadlessAgent.check();
-      if (textures == null) TextureCapture.finishStream();
-      else TextureCapture.export(textures);
+      if (textures != null) TextureCapture.publishLive(textures);
+      try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
+        var deployment = deploy(scope, seed, player, enemy, distance, true, variant);
+        System.out.printf("Pilot ready seed=%d player=%s opponent=%s%n", seed, player, enemy);
+        try (var peer = window == null ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish) : null) {
+          var link = window != null ? window : peer;
+          if (textures == null) TextureCapture.stream(link::image);
+          new Play(deployment, signals, link, log).run();
+        }
+      }
+    }
+    HeadlessAgent.check();
+    if (textures == null) TextureCapture.finishStream();
+    else TextureCapture.export(textures);
+  }
+
+  public static void main(String[] args) {
+    try {
+      launch(args);
     } catch (Throwable failure) {
       failure.printStackTrace();
       System.exit(1);
