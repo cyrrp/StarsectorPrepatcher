@@ -1,5 +1,6 @@
 import com.starsector.prepatcher.headless.core.RelationKeys;
 import com.starsector.prepatcher.headless.core.EnabledModIndex;
+import com.starsector.prepatcher.headless.core.SpecSource;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.instrument.*;
@@ -10,6 +11,8 @@ public final class LookupAgent {
     inst.addTransformer(new ClassFileTransformer() {
       @Override
       public byte[] transform(ClassLoader loader, String name, Class<?> prior, ProtectionDomain domain, byte[] input) {
+        if (SpecSource.TARGET.equals(name))
+          return com.starsector.prepatcher.agent.RepairFixture.apply(name, SpecSource.apply(input));
         if (RelationKeys.TARGET.equals(name)) return RelationKeys.apply(input);
         if (!EnabledModIndex.TARGET.equals(name)) return null;
         // Keep both real lookup methods. Omit only the constructor's filesystem scan.

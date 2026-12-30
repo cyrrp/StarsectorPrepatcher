@@ -10,6 +10,7 @@ import com.starsector.prepatcher.headless.compat.ScopedLookup;
 import com.starsector.prepatcher.headless.core.InitPaths;
 import com.starsector.prepatcher.headless.core.CollisionProbe;
 import com.starsector.prepatcher.headless.core.EnabledModIndex;
+import com.starsector.prepatcher.headless.core.SpecSource;
 import com.starsector.prepatcher.headless.core.IdentityRemoval;
 import com.starsector.prepatcher.headless.core.LazyRay;
 import com.starsector.prepatcher.headless.compat.ModDevices;
@@ -30,6 +31,7 @@ public final class Backend implements ClassFileTransformer {
   static final java.util.Set<String> magicQueues = new java.util.concurrent.ConcurrentSkipListSet<>();
   private static volatile Throwable failure;
   private static final boolean COMBAT = "combat".equals(System.getProperty("mode")) || Boolean.getBoolean("encounter");
+  private static final boolean SPEC_SOURCE = Boolean.getBoolean("specSource");
   private static final boolean MOD_INDEX = COMBAT && Boolean.getBoolean("modIndex");
   private static final boolean GRID = COMBAT && Boolean.getBoolean("gridSnapshot");
   private static final boolean RAY_CELLS = COMBAT && Boolean.getBoolean("rayCells");
@@ -93,6 +95,7 @@ public final class Backend implements ClassFileTransformer {
   // JVM class loading may proceed after a transformation exception. Never accept such a run.
   static void check() {
     if (failure != null) throw new IllegalStateException("Headless adapter failed", failure);
+    if (SPEC_SOURCE && !SpecSource.installed()) throw new IllegalStateException("Missing SpecStore source filter");
     if (MOD_INDEX && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
     if (GRID && "after".equals(RunPhase.current) && !GridSnapshot.installed)
       throw new IllegalStateException("Missing grid snapshot hook");
@@ -127,6 +130,7 @@ public final class Backend implements ClassFileTransformer {
         var ordered = OrderProbe.apply(name, input);
         if (ordered != null) return ordered;
       }
+      if (SPEC_SOURCE && SpecSource.TARGET.equals(name)) return SpecSource.apply(input);
       if (MOD_INDEX && EnabledModIndex.TARGET.equals(name)) {
         var result = EnabledModIndex.apply(input);
         System.out.println("[Probe] ModManager positive ID hints installed");

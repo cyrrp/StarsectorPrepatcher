@@ -1,5 +1,7 @@
 import com.starsector.prepatcher.headless.core.RelationKeys;
 import com.starsector.prepatcher.headless.core.EnabledModIndex;
+import com.starsector.prepatcher.headless.core.SpecSource;
+import com.fs.starfarer.loading.SpecStore;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.launcher.ModManager.ModSpec;
 import com.fs.starfarer.campaign.FactionManager;
@@ -22,6 +24,30 @@ public final class LookupCheck {
     var value = new ModSpec();
     value.setId(id);
     return value;
+  }
+
+  private static void sources() {
+    var list = ModManager.getInstance().getEnabledMods();
+    list.clear();
+    int[] reads = {0};
+    var first = new ModSpec() {
+      @Override public String getDirName() {
+        reads[0]++;
+        return super.getDirName();
+      }
+    };
+    var second = spec("second");
+    list.addAll(List.of(first, second));
+    first.setDirName("a+");
+    second.setDirName("a+b");
+    check(SpecStore.o00000("mods/a+b/file") == first && reads[0] == 1);
+    first.setDirName("missing");
+    check(SpecStore.o00000("mods/a+b/file") == first && reads[0] == 1); // existing RC10 cache
+    check(SpecStore.o00000("mods/a+b/new") == second && reads[0] == 2);
+    check(SpecStore.o00000("mods/other/a+b") == null && reads[0] == 3);
+    first.setDirName(null);
+    expectNull(() -> SpecStore.o00000("mods/a+b/last"));
+    check(SpecSource.installed());
   }
 
   private static void mods() throws Exception {
@@ -110,6 +136,7 @@ public final class LookupCheck {
 
   public static void main(String[] args) throws Exception {
     mods();
+    sources();
     relations();
     check(EnabledModIndex.installed() && RelationKeys.installed());
     System.out.println("PASS live mod IDs and faction relation keys");

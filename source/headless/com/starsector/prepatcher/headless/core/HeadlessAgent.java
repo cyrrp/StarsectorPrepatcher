@@ -211,6 +211,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       if (queries && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
       resources.load(campaignMode);
       if (indexedAssets) Spreadsheet.requireInstalled();
+      if (indexedAssets && !SpecSource.installed()) throw new IllegalStateException("Missing SpecStore lookup hook");
       PluginOrder.check(frPluginOrder);
     } finally {
       if (indexedAssets) profile.finishLoading();
@@ -259,6 +260,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         var files = CpuTextureLoader.files();
         yield files == null ? null : DirectImages.observe(input, files);
       }
+      case SpecSource.TARGET -> indexedAssets ? SpecSource.apply(input) : null;
       case CodexLinks.TARGET -> codexLinks ? CodexLinks.apply(input) : null;
       case RelationKeys.TARGET -> relationKeys ? RelationKeys.apply(input) : null;
       case HostilitySums.AGGREGATE -> hostility ? HostilitySums.aggregate(input) : null;

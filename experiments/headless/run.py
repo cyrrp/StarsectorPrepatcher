@@ -107,6 +107,7 @@ def arguments(argv=None):
     trace.add_argument("--final-state", action="store_true", help="read combat checksums once after the last tick")
     parser.add_argument("--trace-facing", action="store_true", help="trace excessive ship angles and their angular velocity writers")
     parser.add_argument("--defer-arcs", action="store_true", help="transfer EMP arc tessellation to the renderer")
+    parser.add_argument("--spec-source", action="store_true", help="skip impossible source-mod regex matches")
     parser.add_argument("--mod-index", action="store_true", help="verify positive mod ID hints in combat runs")
     parser.add_argument("--grid-snapshot", action="store_true", help="compact small combat grid query results")
     parser.add_argument("--ai-cells", action="store_true", help="reuse candidate snapshots for RC10 AI polls with --ray-cells")
@@ -281,7 +282,7 @@ def run(opt, out, *, builds=None):
                  "traceStreams": opt.trace_streams, "marketTasks": opt.market_tasks, "traceMarketTasks": opt.trace_market_tasks,
                  "worldStreams": opt.world_streams,
                  "sampleFrames": opt.sample_frames, "liveView": opt.live_view, "liveEffects": opt.live_effects,
-                 "modIndex": opt.mod_index, "relationKeys": opt.relation_keys,
+                 "specSource": opt.spec_source, "modIndex": opt.mod_index, "relationKeys": opt.relation_keys,
                  "codexLinks": opt.codex_links,
                  "hostility": opt.hostility, "dmodIndex": opt.dmod_index, "demandSources": opt.demand_sources,
                  "gridSnapshot": opt.grid_snapshot, "aiCells": opt.ai_cells,
