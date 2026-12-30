@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.TextureCapture;
 import com.starsector.prepatcher.headless.compat.DamageProbe;
 import com.starsector.prepatcher.headless.compat.ScopedLookup;
 import com.starsector.prepatcher.headless.core.MountIndex;
@@ -121,7 +122,8 @@ public class Boot {
       });
       boot();
       Backend.check();
-      TextureCapture.publishLive(Path.of("../textures"));
+      if (Boolean.getBoolean("liveView") && Boolean.getBoolean("captureTextures"))
+        TextureCapture.publishLive(Path.of("../textures"));
       System.out.printf(Locale.ROOT, "[Probe] startupMs=%.1f%n", LoadTiming.mark("startup") / 1e6);
       if (scenario.equals("campaign")) {
         OrbitPlacement.prepare();
@@ -135,7 +137,7 @@ public class Boot {
       } else {
         CombatRun.series(steps, scenario, Long.getLong("seed", 42L));
       }
-      TextureCapture.export(Path.of("../textures"));
+      if (Boolean.getBoolean("captureTextures")) TextureCapture.export(Path.of("../textures"));
       if (!scenario.equals("campaign") || Boolean.getBoolean("encounter")) {
         SwarmCompatibility.report();
         SimulationRandom.reportArcs();

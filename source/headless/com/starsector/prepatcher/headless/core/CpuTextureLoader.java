@@ -26,7 +26,22 @@ public final class CpuTextureLoader {
     this.capture = capture;
   }
 
-  /** Transform the original RC10 bytes before defining TARGET. No worker or recording hooks. */
+  // The host chooses once, before the loader is defined. No recording class is
+  // resolved or referenced by the transformed loader when capture is off.
+  private static ClassDesc selected;
+  private static boolean bound;
+
+  static synchronized void select(ClassDesc owner) {
+    if (bound || selected != null)
+      throw new IllegalStateException("Select textures once, before defining the RC10 TextureLoader");
+    selected = owner;
+  }
+
+  static synchronized boolean capturing() {
+    return bound && selected != null;
+  }
+
+  /** Transform the original RC10 bytes before defining TARGET. No worker hooks. */
   public static byte[] apply(byte[] input) {
     return apply(input, false);
   }
@@ -40,6 +55,12 @@ public final class CpuTextureLoader {
   /** Bind static rows() and optional startFile()/discard() on the same statistics owner.
    * A non-null capture owner receives pixels() after filtering and complete() after a successful file load. */
   public static byte[] apply(byte[] input, ClassDesc statistics, boolean prepare, ClassDesc capture) {
+    synchronized (CpuTextureLoader.class) {
+      if (capture != null && selected != null && !capture.equals(selected))
+        throw new IllegalStateException("Conflicting texture capture owners");
+      if (capture == null) capture = selected;
+      bound = true;
+    }
     return new CpuTextureLoader(statistics, prepare, capture).transform(input);
   }
 

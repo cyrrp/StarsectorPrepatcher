@@ -61,6 +61,12 @@ public final class StandaloneBattle implements AutoCloseable {
   /** Use the installed profile. Closing this scope also releases the registry and RNG. */
   public Deployment start(long seed, int size, List<CombatMission.Placement> placements)
       throws ReflectiveOperationException {
+    return start(seed, size, placements, false);
+  }
+
+  /** Include sprite bindings only for views that request them. No capture is taken until a reader asks. */
+  public Deployment start(long seed, int size, List<CombatMission.Placement> placements, boolean textureBindings)
+      throws ReflectiveOperationException {
     requireOwner();
     if (prepared || seeded || !input) throw new IllegalStateException("Mission already started or stopped");
     HeadlessAgent.profile().startRandom(seed);
@@ -72,7 +78,7 @@ public final class StandaloneBattle implements AutoCloseable {
     HeadlessAgent.checkDeployment();
     // Look up IDs before constructing the session. Its initial scan must not hide a missing registration hook.
     var ids = ships.stream().map(registry::id).toList();
-    return new Deployment(new CombatSession(mission.engine(), registry), ids);
+    return new Deployment(new CombatSession(mission.engine(), registry, textureBindings), ids);
   }
 
   /** Load once and initialize the logical UI. Call deploy on the returned mission before stepping. */

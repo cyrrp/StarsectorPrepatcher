@@ -1,6 +1,7 @@
 import com.fs.graphics.Texture;
 import com.fs.graphics.TextureLoader;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
+import com.starsector.prepatcher.headless.core.TextureCapture;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.classfile.ClassFile;
@@ -11,7 +12,7 @@ import java.util.*;
 import javax.imageio.ImageIO;
 
 final class CaptureCheck {
-  private static final String NAME = "graphics/Мод/Корабль.png";
+  static final String NAME = "graphics/Мод/Корабль.png";
   private static final Path OUTPUT = Path.of("../textures");
   private static Map<String, BufferedImage> cache;
   private static TextureLoader loader;
@@ -47,9 +48,10 @@ final class CaptureCheck {
   private static void verifyHook(boolean enabled) throws Exception {
     try (var in = CaptureCheck.class.getResourceAsStream("/" + CpuTexture.TARGET + ".class")) {
       int hooks = 0;
+      var hook = TextureCapture.class.describeConstable().orElseThrow();
       var model = ClassFile.of().parse(CpuTexture.apply(in.readAllBytes()));
       for (var method : model.methods()) for (var e : method.code().orElseThrow()) {
-        if (e instanceof InvokeInstruction i && i.owner().asInternalName().equals("TextureCapture")) hooks++;
+        if (e instanceof InvokeInstruction i && i.owner().asSymbol().equals(hook)) hooks++;
       }
       if (hooks != (enabled ? 2 : 0)) throw new AssertionError("Unexpected capture hooks " + hooks);
     }
@@ -59,11 +61,16 @@ final class CaptureCheck {
   public static void main(String[] args) throws Exception {
     boolean enabled = Boolean.getBoolean("captureTextures");
     verifyHook(enabled);
+    try {
+      TextureCapture.select(List.of(NAME));
+      throw new AssertionError("Late selection accepted");
+    } catch (IllegalStateException expected) {
+      if (!expected.getMessage().contains("before defining")) throw expected;
+    }
     var field = Class.forName("com.fs.graphics.L").getDeclaredField("Ø00000");
     field.setAccessible(true);
     cache = (Map<String, BufferedImage>) field.get(null);
     loader = new TextureLoader();
-    if (enabled) Files.write(Path.of("../textures.txt"), List.of(NAME, "astral", NAME, "missing"));
     if (args[0].equals("limit")) {
       loader.o00000(img -> img.getSubimage(0, 0, 1, 1));
       load(null, NAME, new BufferedImage(2049, 2049, BufferedImage.TYPE_INT_ARGB));
@@ -101,7 +108,6 @@ final class CaptureCheck {
         return;
       }
     }
-    System.setProperty("liveView", "true");
     TextureCapture.publishLive(OUTPUT);
     var boot = List.of(id + "\t3\t2\t" + NAME);
     if (Files.exists(OUTPUT.resolve("index.tsv")) || !Files.readAllLines(OUTPUT.resolve("live-index.tsv")).equals(boot))

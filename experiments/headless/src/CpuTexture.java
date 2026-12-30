@@ -1,18 +1,26 @@
 import com.starsector.prepatcher.headless.core.CpuTextureLoader;
+import com.starsector.prepatcher.headless.core.TextureCapture;
+import java.io.IOException;
 import java.lang.constant.ClassDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.ProtectionDomain;
 
 /** RC10 adapter for the headless experiment. Register before Prepatcher. */
 public final class CpuTexture implements ClassFileTransformer {
   static final String TARGET = CpuTextureLoader.TARGET;
-  private static final boolean CAPTURE = Boolean.getBoolean("captureTextures");
   private static volatile boolean installed;
   private static volatile Throwable failure;
 
-  public static void register(Instrumentation instrumentation) {
+  public static void register(Instrumentation instrumentation) throws IOException {
     instrumentation.addTransformer(new CpuTexture());
+    if (Boolean.getBoolean("captureTextures")) {
+      var file = Path.of("../textures.txt");
+      if (Files.size(file) > 256 * 1024) throw new IOException("Texture request file exceeds 256 KiB");
+      TextureCapture.select(Files.readAllLines(file));
+    }
   }
 
   public static void requireInstalled() {
@@ -37,7 +45,6 @@ public final class CpuTexture implements ClassFileTransformer {
   }
 
   static byte[] apply(byte[] input) {
-    return CpuTextureLoader.apply(input, ClassDesc.of("CpuTexturePixels"), CpuTexturePixels.PREPARE,
-        CAPTURE ? ClassDesc.of("TextureCapture") : null);
+    return CpuTextureLoader.apply(input, ClassDesc.of("CpuTexturePixels"), CpuTexturePixels.PREPARE, null);
   }
 }

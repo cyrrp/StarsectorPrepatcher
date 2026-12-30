@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.TextureCapture;
 import com.starsector.prepatcher.headless.core.ContrailEvents;
 import com.starsector.prepatcher.headless.core.ContrailProbe;
 import com.starsector.prepatcher.headless.core.CollisionProbe;

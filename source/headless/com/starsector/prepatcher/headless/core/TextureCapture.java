@@ -1,6 +1,6 @@
+package com.starsector.prepatcher.headless.core;
+
 import com.fs.graphics.Texture;
-import com.starsector.prepatcher.headless.core.CpuTextureStore;
-import com.starsector.prepatcher.headless.core.TextureExport;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -49,23 +49,24 @@ public final class TextureCapture {
     }
   }
 
-  private static Set<String> requests() throws IOException {
-    if (requested != null) return requested;
-    Path list = Path.of("../textures.txt");
-    if (Files.size(list) > 256 * 1024) throw new IOException("Texture request file exceeds 256 KiB");
+  /** Configure one process-wide set before loading game resources. Names are exact VFS keys. */
+  public static synchronized void select(List<String> resources) {
     var names = new LinkedHashSet<String>();
-    for (String line : Files.readAllLines(list)) {
-      if (line.isEmpty() || line.contains("\t")) throw new IOException("Expected one resource name per line");
-      names.add(line);
-      if (names.size() > LIMIT) throw new IOException("Too many texture requests");
+    int bytes = 0;
+    for (var name : resources) {
+      if (name.isEmpty() || name.indexOf('\t') >= 0 || name.indexOf('\r') >= 0 || name.indexOf('\n') >= 0
+          || name.indexOf(0) >= 0) throw new IllegalArgumentException("Expected one resource name per line");
+      if (names.add(name)) bytes += name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1;
+      if (names.size() > LIMIT || bytes > 256 * 1024) throw new IllegalArgumentException("Too many texture requests");
     }
-    return requested = names;
+    if (names.isEmpty()) throw new IllegalArgumentException("Empty texture selection");
+    CpuTextureLoader.select(TextureCapture.class.describeConstable().orElseThrow());
+    requested = names;
   }
 
-  // Only installed when captureTextures is enabled. Record failures for export so
-  // a recording error cannot change whether a mod succeeds at loading its texture.
+  // Defer recording failures to export so a mod's load result never depends on observation.
   public static synchronized void pixels(BufferedImage source, Texture texture) {
-    if (failure != null) return;
+    if (requested == null || failure != null) return;
     try {
       String name = texture.getResourceName();
       int id = texture.getTextureID();
@@ -75,7 +76,7 @@ public final class TextureCapture {
           throw new IllegalStateException("Reassigned texture " + id + " from " + previous.resource + " to " + name);
         previous.copyOrCompare(source, false);
         previous.pending = true;
-      } else if (name != null && requests().contains(name)) {
+      } else if (name != null && requested.contains(name)) {
         if (id <= 0 || CpuTextureStore.image(id) != null)
           throw new IllegalStateException("Previously defined or invalid texture " + id + " for " + name);
         long size = 4L * source.getWidth() * source.getHeight();
@@ -86,13 +87,13 @@ public final class TextureCapture {
         images.put(id, snapshot);
         decodedBytes += size;
       }
-    } catch (IOException | RuntimeException error) {
+    } catch (RuntimeException error) {
       failure = error;
     }
   }
 
   public static synchronized void complete(Texture texture) {
-    if (failure != null) return;
+    if (requested == null || failure != null) return;
     int id = texture.getTextureID();
     var snapshot = images.get(id);
     if (snapshot == null) return;
@@ -118,12 +119,10 @@ public final class TextureCapture {
 
   /** Publish the load-time material set before any reader can see a live frame. */
   public static synchronized void publishLive(Path directory) throws IOException {
-    if (Boolean.getBoolean("liveView") && Boolean.getBoolean("captureTextures")) {
-      if (published != null) throw new IllegalStateException("Materials already published");
-      write(directory, true);
-      startupCount = written;
-      published = directory;
-    }
+    if (published != null) throw new IllegalStateException("Materials already published");
+    write(directory, true);
+    startupCount = written;
+    published = directory;
   }
 
   // Only the sampler writes live updates. Submission and final export are separated by its join.
@@ -133,9 +132,13 @@ public final class TextureCapture {
 
   /** The final recording also contains requested assets decoded after boot. */
   public static synchronized void export(Path directory) throws IOException {
-    if (!Boolean.getBoolean("captureTextures")) return;
-    write(directory, false);
-    images.clear();
+    if (requested == null) return;
+    try {
+      write(directory, false);
+    } finally {
+      requested = null;
+      images.clear();
+    }
   }
 
   private record Upload(int id, Snapshot snapshot, CpuTextureStore.Image storage) {
@@ -148,7 +151,9 @@ public final class TextureCapture {
     Set<String> missing = null;
     synchronized (TextureCapture.class) {
       if (failure != null) throw new IOException("Texture capture failed", failure);
-      if (!update) missing = new LinkedHashSet<>(requests());
+      if (requested == null || !CpuTextureLoader.capturing())
+        throw new IOException("Missing texture capture hook. Select textures before defining the RC10 TextureLoader");
+      if (!update) missing = new LinkedHashSet<>(requested);
       for (var entry : images.entrySet()) {
         int id = entry.getKey();
         var s = entry.getValue();

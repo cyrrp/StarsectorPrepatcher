@@ -31,6 +31,8 @@ public final class TextureCheck {
         return null;
       }
     });
+    if (Boolean.getBoolean("captureTextures"))
+      Files.write(Path.of("../textures.txt"), Arrays.asList(CaptureCheck.NAME, "astral", CaptureCheck.NAME, "missing"));
     if (mode.equals("cpu")) CpuTexture.register(inst);
   }
 
