@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.PluginOrder;
 import com.starsector.prepatcher.headless.compat.CpuTextureHydro;
 import com.starsector.prepatcher.headless.compat.LazyFontBuffers;
 import com.starsector.prepatcher.headless.compat.ModDevices;
@@ -21,7 +22,7 @@ public final class BootCheck extends ClassLoader {
     for (String name : names) all.add(name);
     all.addAll(originals);
     var expected = all.stream().filter(originals::contains).toList();
-    var result = ResourceOrder.frOrder(List.copyOf(names), Collections.unmodifiableSet(originals));
+    var result = PluginOrder.frOrder(List.copyOf(names), Collections.unmodifiableSet(originals));
     if (!expected.equals(result) || result.equals(new ArrayList<>(originals)))
       throw new AssertionError("Wrong script order " + result);
 
@@ -32,9 +33,10 @@ public final class BootCheck extends ClassLoader {
       for (var method : out.methods()) {
         if (method.code().isEmpty()) continue;
         for (var element : method.code().get()) {
-          if (element instanceof InvokeInstruction i && i.owner().asInternalName().equals("ResourceOrder")) {
-            if (i.name().equalsString("partition")) partition++;
-            if (i.name().equalsString("plugins")) plugins++;
+          if (element instanceof InvokeInstruction i) {
+            if (i.owner().asInternalName().equals("ResourceOrder") && i.name().equalsString("partition")) partition++;
+            if (i.owner().asSymbol().equals(PluginOrder.class.describeConstable().orElseThrow())
+                && i.name().equalsString("plugins")) plugins++;
           }
         }
       }

@@ -10,6 +10,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static Rc10RandomCalls calls;
   private static int imageWorkers;
+  private static boolean frPluginOrder;
   private static Profile profile = new Profile();
   private static volatile IllegalStateException failure;
   private final Transform transform;
@@ -52,13 +53,16 @@ public final class HeadlessAgent implements ClassFileTransformer {
   /** The full agent can install compatibility rules after the core and before Prepatcher. */
   public static synchronized void install(String arguments, Instrumentation inst, Profile compatibility) {
     if (instrumentation != null) throw new IllegalStateException("Expected one headless agent");
-    imageWorkers = switch (arguments) {
-      case null -> 0;
-      case "workers=1" -> 1;
-      case "workers=2" -> 2;
-      case "workers=3" -> 3;
-      default -> throw new IllegalArgumentException("Expected workers=1, 2 or 3");
-    };
+    if (arguments != null) {
+      for (String option : arguments.split(",", -1)) switch (option) {
+        case "workers=1", "workers=2", "workers=3" -> {
+          if (imageWorkers != 0) throw new IllegalArgumentException("Repeated image worker count");
+          imageWorkers = Integer.parseInt(option.substring("workers=".length()));
+        }
+        case "fr-plugin-order" -> frPluginOrder = true;
+        default -> throw new IllegalArgumentException("Unknown headless option: " + option);
+      }
+    }
     instrumentation = inst;
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
     if (compatibility != null) {
@@ -84,6 +88,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       var resources = GameResources.configure(expectedOrder, (mods, jars) -> calls.resources(jars));
       check();
       resources.load(false);
+      PluginOrder.check(frPluginOrder);
     } finally {
       if (imageWorkers != 0) DirectImages.stop();
     }
@@ -103,6 +108,10 @@ public final class HeadlessAgent implements ClassFileTransformer {
       case DirectImages.TARGET -> imageWorkers == 0 ? null : DirectImages.apply(input, imageWorkers);
       case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input, imageWorkers != 0);
       case ShipRegistration.TARGET -> ShipRegistration.apply(input);
+      case StartupDevice.RESOURCES -> {
+        var out = StartupDevice.apply(name, input);
+        yield frPluginOrder ? PluginOrder.apply(out) : out;
+      }
       default -> {
         byte[] ordered = CombatOrder.apply(name, input);
         yield ordered != null ? ordered : StartupDevice.apply(name, input);

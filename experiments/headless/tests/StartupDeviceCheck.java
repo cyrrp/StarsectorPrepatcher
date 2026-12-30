@@ -1,5 +1,6 @@
 import com.starsector.prepatcher.agent.RepairFixture;
 import com.starsector.prepatcher.headless.core.StartupDevice;
+import com.starsector.prepatcher.headless.core.PluginOrder;
 import java.lang.classfile.*;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.instruction.*;
@@ -31,6 +32,28 @@ final class StartupDeviceCheck {
       throw new AssertionError("Unexpected window or drawing calls");
   }
 
+  private static void rejectOrder(byte[] input) {
+    try {
+      PluginOrder.apply(input);
+      throw new AssertionError("Unexpected plugin registration accepted");
+    } catch (IllegalStateException expected) {}
+  }
+
+  private static void order(byte[] input, int windows) throws Exception {
+    loading(input, windows);
+    byte[] out = PluginOrder.apply(input);
+    loading(out, windows);
+    var errors = CF.verify(RepairFixture.apply(StartupDevice.RESOURCES, out));
+    if (!errors.isEmpty()) throw errors.getFirst();
+    rejectOrder(out);
+    rejectOrder(CF.transformClass(CF.parse(input), ClassTransform.transformingMethodBodies(
+        m -> m.methodName().equalsString("init"), (b, e) -> {
+          if (e instanceof InvokeInstruction i && i.name().equalsString("Õ00000") && i.type().equalsString("()V")
+              && i.owner().asInternalName().equals("com/fs/starfarer/loading/scripts/ScriptStore")) b.nop();
+          else b.with(e);
+        })));
+  }
+
   private static void check(String name, String target) throws Exception {
     byte[] raw;
     try (var in = StartupDeviceCheck.class.getResourceAsStream("/" + name + ".class")) {
@@ -42,8 +65,10 @@ final class StartupDeviceCheck {
     reject(name, out);
     var model = CF.parse(raw);
     if (name.equals(StartupDevice.RESOURCES)) {
-      loading(out, 0);
-      loading(StartupDevice.omitLoadingScreen(raw), 3);
+      rejectOrder(raw);
+      order(out, 0);
+      order(StartupDevice.omitLoadingScreen(raw), 3);
+      PluginOrder.check(false);
       reject(name, CF.transformClass(model, ClassTransform.transformingMethodBodies(
           m -> m.methodName().equalsString("init"), (b, e) -> {
             if (e instanceof InvokeInstruction i && i.name().equalsString("renderBg")) b.pop();

@@ -19,7 +19,7 @@ print(":".join(str((game / "starsector-core" / jar).resolve(strict=True)) for ja
 PY
 )
 "$jdk/javac" -Xlint:all -Werror -proc:none -d classes \
-    "$tests"/../../../../source/headless/com/starsector/prepatcher/headless/core/{StartupDevice,ScriptHierarchy}.java \
+    "$tests"/../../../../source/headless/com/starsector/prepatcher/headless/core/{StartupDevice,PluginOrder,ScriptHierarchy}.java \
     "$tests"/../../src/{RunPhase,Monitor,ResourceOrder}.java \
     "$tests"/{PackCheck,MonitorCheck}.java
 "$jdk/java" -Djava.awt.headless=true -Xverify:all -XX:ActiveProcessorCount=2 -Xmx768m -cp "classes:$cp" \

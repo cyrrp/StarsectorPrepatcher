@@ -1,6 +1,7 @@
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import probe.RunPhase;
 import com.starsector.prepatcher.headless.core.GameResources;
+import com.starsector.prepatcher.headless.core.PluginOrder;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.api.*;
 import java.util.*;
@@ -45,6 +46,8 @@ public class Boot {
       ImagePrefetch.stop();
     }
     System.out.println("[Probe] loaderDone");
+    if (PluginOrder.queued() >= 0)
+      System.out.printf("[Probe] FR plugin order queued=%d plugins=%d%n", PluginOrder.queued(), PluginOrder.registered());
     if (Boolean.getBoolean("tracePluginOrder")) recordPlugins();
     System.out.printf("[Probe] hulls=%d plugins=%d variants=%d%n", Global.getSettings().getAllShipHullSpecs().size(),
         ModManager.getInstance().getEnabledModPlugins().size(), Global.getSettings().getAllVariantIds().size());

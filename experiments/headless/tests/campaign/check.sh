@@ -59,7 +59,7 @@ done
 fox="$work/foxtwo.jar"
 cp "$game/mods/(TESTING)(ANNOYING) FoxTwo Ship Pack!/src/gcsJar.jar" "$fox"
 cd "$work"
-"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder}.java "$session"/{core/Campaign*,core/GameResources,core/StartupDevice,core/ScriptHierarchy,compat/CampaignBudget,compat/CampaignDialogs,SimulationRandomStream}.java \
+"$j/javac" -proc:none -d classes -cp "$cp:$fox" "$lab/src/"{Campaign*,OrbitPlacement,SectorWriter,RunPhase,Monitor,ResourceOrder}.java "$session"/{core/Campaign*,core/GameResources,core/StartupDevice,core/PluginOrder,core/ScriptHierarchy,compat/CampaignBudget,compat/CampaignDialogs,SimulationRandomStream}.java \
     "$lab/src/EncounterDeployment.java" "$lab/tests/random/RepairFixture.java" "$lab/tests/campaign/"*.java
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" PromotionCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" CampaignBootCheck

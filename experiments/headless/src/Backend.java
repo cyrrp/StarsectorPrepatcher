@@ -1,6 +1,7 @@
 import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.compat.NoGpuBoxUtil;
 import com.starsector.prepatcher.headless.core.StartupDevice;
+import com.starsector.prepatcher.headless.core.PluginOrder;
 import com.starsector.prepatcher.headless.compat.MagicWeave;
 import java.lang.instrument.*;
 import java.security.ProtectionDomain;
@@ -106,8 +107,7 @@ public final class Backend implements ClassFileTransformer {
     Solace.check();
     Higgs.check();
     if (!DirectImages.installed || !ResourceOrder.invoked) throw new IllegalStateException("Incomplete CPU loader");
-    if (Boolean.getBoolean("frPluginOrder") != ResourceOrder.pluginsOrdered)
-      throw new IllegalStateException("Wrong plugin registration mode");
+    PluginOrder.check(Boolean.getBoolean("frPluginOrder"));
   }
 
   @Override
