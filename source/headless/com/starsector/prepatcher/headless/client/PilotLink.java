@@ -57,6 +57,7 @@ public final class PilotLink implements AutoCloseable {
   private final ArrayBlockingQueue<Sample> pending = new ArrayBlockingQueue<>(8);
   private final HashSet<Integer> supplied = new HashSet<>();
   private volatile boolean done;
+  private volatile boolean quit;
   private float elapsed;
   private long signals;
   private int nextTick;
@@ -158,7 +159,10 @@ public final class PilotLink implements AutoCloseable {
       if (magic != INPUT || seq <= last || (held & ~511) != 0 || (pressed & ~8191) != 0 || group < -1 || group > 9
           || !(Math.abs(x) <= 1_000_000 && Math.abs(y) <= 1_000_000) || (flags & ~(PAUSE | QUIT)) != 0)
         throw new IOException("Invalid pilot control");
-      if ((flags & QUIT) != 0) return;
+      if ((flags & QUIT) != 0) {
+        quit = true;
+        return;
+      }
       last = seq;
       var cmd = new Control(seq, held, pressed, group, x, y, (flags & PAUSE) != 0, System.nanoTime());
       input.updateAndGet(cmd::merge);
@@ -276,7 +280,12 @@ public final class PilotLink implements AutoCloseable {
         // On host failure the reader or sender may still be blocked in a native pipe.
         if (!child.waitFor(3, TimeUnit.SECONDS)) child.destroyForcibly().waitFor();
       }
-      display.close();
+      try {
+        display.close();
+      } catch (IOException failure) {
+        // A buffered pipe can retry a discarded frame during close after a clean QUIT.
+        if (child == null || !quit || child.exitValue() != 0) throw failure;
+      }
       commands.close();
       reader.join();
       sender.join();
