@@ -20,7 +20,23 @@ public final class RayCells {
   private static volatile boolean gridInstalled, raysInstalled;
   private static volatile Throwable failure;
   private static Thread owner;
-  static long calls, hits, misses, fallback, checked, entries;
+  private static final boolean AI = Boolean.getBoolean("aiCells");
+  static final String DEFENSE = "com/fs/starfarer/combat/ai/Object", FIRE = "com/fs/starfarer/combat/ai/O00O";
+  static final class Stats {
+    final String name;
+    long calls, hits, misses, fallback, checked, entries;
+    Stats(String name) {
+      this.name = name;
+    }
+
+    void report() {
+      System.out.printf("[%s] calls=%d hits=%d misses=%d fallback=%d verified=%d entries=%d%n", name, calls, hits,
+          misses, fallback, checked, entries);
+      if (VERIFY && (checked != hits + misses || calls != checked + fallback))
+        throw new AssertionError("Incomplete grid verification for " + name);
+    }
+  }
+  static final Stats rays = new Stats("RayCells"), defense = new Stats("DefenseCells"), fire = new Stats("FireCells");
 
   private RayCells() {}
 
@@ -30,12 +46,17 @@ public final class RayCells {
   }
 
   public static void report() {
-    System.out.printf("[RayCells] calls=%d hits=%d misses=%d fallback=%d verified=%d entries=%d%n", calls, hits, misses,
-        fallback, checked, entries);
+    rays.report();
+    if (AI) {
+      defense.report();
+      fire.report();
+    }
     if (!gridInstalled || !raysInstalled || failure != null)
       throw new AssertionError("Ray cell query unavailable", failure);
-    if (VERIFY && (hits == 0 || checked != hits + misses || calls != checked + fallback))
+    if (VERIFY && rays.hits == 0)
       throw new AssertionError("Ray cell verification requires a repeated query and complete accounting");
+    if (AI && VERIFY && (defense.checked == 0 || fire.checked == 0))
+      throw new AssertionError("Both AI queries must be verified");
   }
 
   private static byte[] initializer(ClassModel model) {
@@ -46,10 +67,13 @@ public final class RayCells {
   private record Hooks(boolean afterContours) implements ClassFileTransformer {
     @Override
     public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
-      if ((!RAYS.equals(name) && !GRID.equals(name)) || loader != RayCells.class.getClassLoader()) return null;
+      boolean ai = AI && (DEFENSE.equals(name) || FIRE.equals(name));
+      if ((!RAYS.equals(name) && !GRID.equals(name) && !ai) || loader != RayCells.class.getClassLoader()) return null;
       try {
         if (previous != null) throw new IllegalStateException("Late ray transformer");
-        var cf = ClassFile.of();
+        var cf = ai
+            ? ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.ofResourceParsing(loader)))
+            : ClassFile.of();
         var model = cf.parse(input);
         if (GRID.equals(name)) {
           var grid = model.thisClass().asSymbol();
@@ -80,19 +104,24 @@ public final class RayCells {
           gridInstalled = true;
           return out;
         }
-        if (afterContours) ContourFilter.requirePreserved(model);
+        if (!ai && afterContours) ContourFilter.requirePreserved(model);
+        // The two RC10 AI loops consume a private snapshot using only next and hasNext.
+        // Leave the separate missile selection loop and the public grid interface alone.
+        String descriptor = DEFENSE.equals(name) ? "(FLcom/fs/starfarer/combat/ai/Object$o;FFFZ)F"
+            : FIRE.equals(name) ? "()V" : "(Ljava/util/List;Ljava/util/List;F)V";
+        String helper = DEFENSE.equals(name) ? "assess" : FIRE.equals(name) ? "target" : "query";
         int[] edits = {0};
-        var out =
-            cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString("o00000")
-                && m.methodType().equalsString("(Ljava/util/List;Ljava/util/List;F)V"), (b, e) -> {
-                  if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEVIRTUAL
-                      && i.owner().asInternalName().equals(GRID) && i.name().equalsString("getCheckIterator")
-                      && i.type().equalsString(QUERY)) {
-                    edits[0]++;
-                    b.invokestatic(HERE, "query", MethodTypeDesc.ofDescriptor(HELPER));
-                  } else b.with(e);
-                }));
-        if (edits[0] != 1) throw new IllegalStateException("RC10 ray grid site");
+        var out = cf.transformClass(model, ClassTransform.transformingMethodBodies(
+            m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(descriptor), (b, e) -> {
+              if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEVIRTUAL
+                  && i.owner().asInternalName().equals(GRID) && i.name().equalsString("getCheckIterator")
+                  && i.type().equalsString(QUERY)) {
+                edits[0]++;
+                b.invokestatic(HERE, helper, MethodTypeDesc.ofDescriptor(HELPER));
+              } else b.with(e);
+            }));
+        if (edits[0] != 1) throw new IllegalStateException("RC10 grid site in " + name);
+        if (ai) return out;
         if (afterContours) ContourFilter.requirePreserved(cf.parse(out));
         raysInstalled = true;
         return out;
@@ -153,19 +182,19 @@ public final class RayCells {
   private Class<?> last;
 
   // Copy RC10's integer truncation exactly, including its rounding around a negative map origin.
-  private Object[] select(Vector2f p, float w, float h) {
+  private Object[] select(Vector2f p, float w, float h, Stats stats) {
     int a = Math.max(0, (int) (x + (p.x - w / 2) / step));
     int b = Math.min(cells.length - 1, (int) (x + (p.x + w / 2) / step));
     int c = Math.max(0, (int) (y + (p.y - h / 2) / step));
     int d = Math.min(cells[0].length - 1, (int) (y + (p.y + h / 2) / step));
     if (b < a || d < c) {
-      misses++;
+      stats.misses++;
       return EMPTY;
     }
     long key = ((long) a << 48) | ((long) b << 32) | ((long) c << 16) | d;
     int slot = (int) ((key * 0x9E3779B97F4A7C15L) >>> 56);
     if (keys[slot] == key && values[slot] != null) {
-      hits++;
+      stats.hits++;
       return values[slot];
     }
     ordered.clear();
@@ -185,21 +214,34 @@ public final class RayCells {
         if (seen.put(v, Boolean.TRUE) == null) ordered.add(v);
       }
     }
-    misses++;
+    stats.misses++;
     keys[slot] = key;
     return values[slot] = ordered.isEmpty() ? EMPTY : ordered.toArray();
   }
 
   public static Iterator<Object> query(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
+    return query(grid, p, w, h, rays);
+  }
+
+  public static Iterator<Object> assess(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
+    return query(grid, p, w, h, defense);
+  }
+
+  public static Iterator<Object> target(CollisionGridAPI grid, Vector2f p, float w, float h) throws Throwable {
+    return query(grid, p, w, h, fire);
+  }
+
+  private static Iterator<Object> query(CollisionGridAPI grid, Vector2f p, float w, float h, Stats stats)
+      throws Throwable {
     if (Thread.currentThread() != owner || !gridInstalled || grid.getClass() != Access.G)
       return grid.getCheckIterator(p, w, h);
-    calls++;
+    stats.calls++;
     RayCells cache = (RayCells) Access.GET.invokeExact(grid);
     if (cache == null) {
       cache = new RayCells();
       cache.cells = (List<?>[][]) Access.CELLS.invoke(grid);
       if (cache.cells.length == 0 || cache.cells.length > 65536 || cache.cells[0].length > 65536) {
-        fallback++;
+        stats.fallback++;
         return grid.getCheckIterator(p, w, h);
       }
       cache.x = (int) Access.X.invoke(grid);
@@ -207,23 +249,23 @@ public final class RayCells {
       cache.step = (float) Access.STEP.invoke(grid);
       Access.PUT.invokeExact(grid, cache);
     }
-    var data = cache.select(p, w, h);
+    var data = cache.select(p, w, h, stats);
     if (data == null) {
-      fallback++;
+      stats.fallback++;
       return grid.getCheckIterator(p, w, h);
     }
     if (VERIFY) {
       var ref = grid.getCheckIterator(p, w, h);
-      for (Object value : data) if (!ref.hasNext() || ref.next() != value) throw mismatch();
-      if (ref.hasNext()) throw mismatch();
-      checked++;
-      entries += data.length;
+      for (Object value : data) if (!ref.hasNext() || ref.next() != value) throw mismatch(stats);
+      if (ref.hasNext()) throw mismatch(stats);
+      stats.checked++;
+      stats.entries += data.length;
     }
     return data.length == 0 ? Collections.emptyIterator() : new Cursor(data);
   }
 
-  private static AssertionError mismatch() {
-    var error = new AssertionError("Different RC10 ray candidates at query " + calls);
+  private static AssertionError mismatch(Stats stats) {
+    var error = new AssertionError("Different RC10 grid candidates at " + stats.name + " query " + stats.calls);
     failure = error;
     return error;
   }

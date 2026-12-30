@@ -61,7 +61,7 @@ public final class CheckRay {
     compare(g, CENTER, 700, 700);
     int baseline = custom.calls;
     compare(g, CENTER, 700, 700);
-    check(baseline > 0 && baseline * 2 == custom.calls && RayCells.fallback == 2);
+    check(baseline > 0 && baseline * 2 == custom.calls && RayCells.rays.fallback == 2);
     alias.removeObject(custom, CENTER, 10, 10);
     alias.removeObject(custom, CENTER, 10, 10);
     Object remove = new Key() {
@@ -79,7 +79,7 @@ public final class CheckRay {
     check(drain(RayCells.query(g, CENTER, 700, 700)).equals(List.of(z)));
     g.addObject(new Ordered(), CENTER, 1, 1);
     compare(g, CENTER, 700, 700);
-    check(RayCells.fallback == 3);
+    check(RayCells.rays.fallback == 3);
     check(!RayCells.query(grid(), CENTER, 700, 700).hasNext());
   }
   static void fuzz() throws Throwable {
@@ -103,6 +103,9 @@ public final class CheckRay {
   public static void main(String[] args) throws Throwable {
     Class.forName("com.fs.starfarer.combat.E.A");
     check(RayAgent.confirmed);
+    for (String name : List.of(RayCells.DEFENSE, RayCells.FIRE))
+      Class.forName(name.replace('/', '.'), false, CheckRay.class.getClassLoader()).getDeclaredMethods();
+    check(RayAgent.checked == 2);
     try (var vanilla = ClassLoader.getSystemResourceAsStream(RayCells.RAYS + ".class")) {
       try {
         ContourFilter.requirePreserved(java.lang.classfile.ClassFile.of().parse(vanilla.readAllBytes()));
@@ -119,6 +122,22 @@ public final class CheckRay {
       } catch (AssertionError expected) {
         check(expected.getMessage().contains("repeated query"));
       }
+    }
+    if (Boolean.getBoolean("aiCells")) {
+      var g = grid();
+      Object a = new Object(), b = new Object();
+      g.addObject(a, CENTER, 500, 500);
+      g.addObject(a, CENTER, 500, 500);
+      var first = RayCells.assess(g, CENTER, 800, 800);
+      check(drain(RayCells.assess(g, CENTER, 800, 800)).equals(List.of(a)));
+      g.addObject(b, CENTER, 100, 100);
+      check(drain(RayCells.target(g, CENTER, 800, 800)).equals(List.of(a, b)));
+      check(drain(first).equals(List.of(a)));
+      check(RayCells.defense.hits == 1 && RayCells.fire.misses == 1);
+      var custom = new Key();
+      g.addObject(custom, CENTER, 100, 100);
+      check(drain(RayCells.target(g, CENTER, 800, 800)).equals(List.of(a, b, custom)));
+      check(custom.calls > 0 && RayCells.fire.fallback == 1);
     }
     mutations();
     fuzz();

@@ -2,6 +2,7 @@ import java.lang.instrument.*;
 import java.lang.classfile.*;
 public final class RayAgent {
   static boolean confirmed;
+  static int checked;
   public static void premain(String s, Instrumentation inst) {
     ContourFilter.register(inst);
     RayCells.register(inst, true);
@@ -10,6 +11,19 @@ public final class RayAgent {
       public byte[] transform(ClassLoader loader, String name, Class<?> previous, java.security.ProtectionDomain domain,
           byte[] input) {
         if (name == null || !name.startsWith("com/fs/")) return null;
+        if (name.equals(RayCells.DEFENSE) || name.equals(RayCells.FIRE)) {
+          boolean fire = name.equals(RayCells.FIRE);
+          int direct = 0, cached = 0;
+          for (var m : ClassFile.of().parse(input).methods()) if (m.code().isPresent()) {
+            for (var e : m.code().get()) if (e instanceof java.lang.classfile.instruction.InvokeInstruction i) {
+              if (i.owner().asInternalName().equals("RayCells") && i.name().equalsString(fire ? "target" : "assess"))
+                cached++;
+              if (i.owner().asInternalName().equals(RayCells.GRID) && i.name().equalsString("getCheckIterator"))
+                direct++;
+            }
+          }
+          if (cached == (Boolean.getBoolean("aiCells") ? 1 : 0) && direct + cached == (fire ? 2 : 1)) checked++;
+        }
         if (name.equals(RayCells.RAYS)) {
           int ours = 0, theirs = 0, grid = 0;
           for (var m : ClassFile.of().parse(input).methods()) if (m.code().isPresent()) {

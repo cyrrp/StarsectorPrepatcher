@@ -16,6 +16,8 @@ CP=".:$CORE/starfarer_obf.jar:$CORE/starfarer.api.jar:$CORE/fs.common_obf.jar:$C
     "$ROOT"/source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo 'Premain-Class: RayAgent' > ray.mf
 "$J/jar" -J-Xmx256m --create --file ray.jar --manifest ray.mf RayAgent.class
-for mode in true false; do
-  "$J/java" -Xverify:all -Xmx360m -Dlog4j.defaultInitOverride=true -XX:ActiveProcessorCount=2 -javaagent:ray.jar -cp "$CP" -DrayCellsVerify="$mode" CheckRay
+for ai in false true; do
+  for mode in true false; do
+    "$J/java" -Xverify:all -Xmx360m -Dlog4j.defaultInitOverride=true -XX:ActiveProcessorCount=2 -javaagent:ray.jar -cp "$CP" -DaiCells="$ai" -DrayCellsVerify="$mode" CheckRay
+  done
 done
