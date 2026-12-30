@@ -151,12 +151,13 @@ private:
     static RGB team(int32_t owner) { return owner == 0 ? RGB{.21f,.86f,.98f} : RGB{1,.33f,.24f}; }
     static constexpr double radians = std::numbers::pi / 180;
 
-    // A negative width tells the shader that a packed mip chain follows this square.
+    // Resolve both origins after any repack. A negative width encodes the last
+    // level and the 14-bit X of its strip, exactly representable in a flat float.
     UV mipRegion(uint32_t id) const {
-        if (auto r = material(id | Shields::mip))
-            return {float(r->x),float(r->y),-float(r->h),float(r->h)};
         auto r = material(id);
         if (!r) throw std::runtime_error("Missing mip texture");
+        if (auto strip = material(id | Shields::mip))
+            return {float(r->x),float(r->y),-float((std::countr_zero(r->w)<<14) | strip->x),float(strip->y)};
         return {float(r->x),float(r->y),float(r->w),float(r->h)};
     }
 

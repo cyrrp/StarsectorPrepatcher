@@ -35,9 +35,9 @@ bool weaponPixel() {
 }
 #endif
 // GL_REPEAT and linear filtering within one level, independent of atlas neighbors.
-vec4 atlasLevel(vec2 st, ivec2 origin, ivec2 size, int level) {
+vec4 atlasLevel(vec2 st, ivec2 origin, ivec2 strip, ivec2 size, int level) {
     ivec2 extent = size >> level;
-    if (level > 0) origin += ivec2(size.x,size.y-2*extent.y);
+    if (level > 0) origin = strip + ivec2(0,size.y-2*extent.y);
     vec2 p = st*extent - 0.5;
     ivec2 a = (ivec2(floor(p)) + extent) % extent;
     ivec2 b = (a + 1) % extent;
@@ -108,12 +108,16 @@ void main() {
         vec4 sheet = sprite ? bounds : tint;
         ivec2 origin = ivec2(sheet.xy);
         vec2 st = sprite ? vec2(0.5) + local * vec2(0.5,-0.5) : vec2(uv.x,1.0-uv.y);
-        vec2 size = abs(sheet.zw);
+        // mipRegion packs the last level and X of the mip strip into -sheet.z.
+        int packed = int(max(0.0,-sheet.z));
+        int last = packed >> 14;
+        ivec2 strip = ivec2(packed & 16383,int(sheet.w));
+        vec2 size = last > 0 ? vec2(1 << last) : sheet.zw;
         vec2 dx = dFdx(st*size), dy = dFdy(st*size);
-        float lod = sheet.z < 0.0 ? clamp(0.5*log2(max(dot(dx,dx),dot(dy,dy))),0.0,log2(size.x)) : 0.0;
-        vec4 texel = atlasLevel(st,origin,ivec2(size),int(floor(lod)));
+        float lod = last > 0 ? clamp(0.5*log2(max(dot(dx,dx),dot(dy,dy))),0.0,float(last)) : 0.0;
+        vec4 texel = atlasLevel(st,origin,strip,ivec2(size),int(floor(lod)));
         if (fract(lod) > 0.0)
-            texel = mix(texel,atlasLevel(st,origin,ivec2(size),int(ceil(lod))),fract(lod));
+            texel = mix(texel,atlasLevel(st,origin,strip,ivec2(size),int(ceil(lod))),fract(lod));
         vec3 rgb = unpackUnorm4x8(uint(style.y)).bgr;
         pixel = texel*(sprite ? tint : vec4(rgb,local.x));
         return;

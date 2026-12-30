@@ -128,13 +128,13 @@ struct Pilot {
     void mipImage(uint32_t id) {
         if (views.material(id | Shields::mip)) return;
         auto r = views.material(id);
-        if (!r || r->w != r->h || !std::has_single_bit(r->w) || r->w > 1024) return;
+        if (!r || r->w != r->h || r->w < 2 || !std::has_single_bit(r->w) || r->w > 1024) return;
         auto n = r->w, pitch = scene.atlasSize.width;
         void* data;
         check(vkMapMemory(scene.device,scene.staged,0,VK_WHOLE_SIZE,0,&data));
         auto pixels = Shields::pyramid(n,static_cast<const uint32_t*>(data)+r->y*pitch+r->x,pitch);
         vkUnmapMemory(scene.device,scene.staged);
-        scene.append(views,id | Shields::mip,n+n/2,n,n+n/2,pixels.data());
+        scene.append(views,id | Shields::mip,n/2,n,n/2,pixels.data());
     }
 
     void frame(Bytes& in) {
@@ -300,9 +300,13 @@ struct Pilot {
                 if (!prefix.bytes || prefix.bytes>64*1024*1024+24) throw std::runtime_error("Invalid pilot packet");
                 payload.resize(prefix.bytes);
             } else if (have==sizeof(prefix)+payload.size()) {
+                bool clear = sprites.empty();
                 message();
                 have=0;
                 packets++;
+                // Loading a material can put several poses in the pipe. Present the
+                // first sprite once before collapsing the remaining poses as usual.
+                if (clear && !sprites.empty()) break;
             }
         }
         return true;

@@ -236,13 +236,14 @@ struct Scene {
         check(vkAllocateMemory(device, &info, nullptr, &memory));
     }
 
-    void buffer(VkBuffer& buf, VkDeviceMemory& mem, size_t bytes, VkBufferUsageFlags usage) {
+    void buffer(VkBuffer& buf, VkDeviceMemory& mem, size_t bytes, VkBufferUsageFlags usage,
+                bool hostReads=false) {
         VkBufferCreateInfo info{.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size=bytes, .usage=usage};
         check(vkCreateBuffer(device, &info, nullptr, &buf));
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(device, buf, &req);
         allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, mem,
-                 usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0);
+                 hostReads ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0);
         check(vkBindBufferMemory(device, buf, mem, 0));
     }
 
@@ -310,7 +311,8 @@ struct Scene {
     template<class Fill>
     void createAtlas(Fill fill, bool flight=false) {
         auto bytes = size_t(atlasSize.width) * atlasSize.height * 4;
-        buffer(staging, staged, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        // Mip generation and shelf growth both read back the live atlas on the CPU.
+        buffer(staging, staged, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, dynamicAtlas);
         void* dst;
         check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
         fill(dst,bytes);
@@ -405,7 +407,7 @@ struct Scene {
             VkDeviceMemory memory = staged;
             staging = VK_NULL_HANDLE;
             staged = VK_NULL_HANDLE;
-            buffer(staging, staged, size_t(wide)*high*4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            buffer(staging, staged, size_t(wide)*high*4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
             void* from;
             check(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &from));
             check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
@@ -469,7 +471,7 @@ struct Scene {
         check(vkMapMemory(device, upload, 0, VK_WHOLE_SIZE, 0, &vertices));
         if (readback) {
             rgb.resize(width * height * 3);
-            buffer(pixels, download, width * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            buffer(pixels, download, width * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
             check(vkMapMemory(device, download, 0, VK_WHOLE_SIZE, 0, &rgba));
         }
         makeImage({width,height,1}, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,

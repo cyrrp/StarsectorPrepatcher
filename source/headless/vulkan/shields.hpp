@@ -50,27 +50,24 @@ struct Shields {
         }
     }
 
-    // Stock shield images are square powers of two. Pack the base at the
-    // left and smaller levels vertically at the right, with independent wrap.
+    // Keep level zero at its original position. Stack only the smaller squares.
     static std::vector<uint32_t> pyramid(uint32_t side, const uint32_t* src, uint32_t pitch) {
-        uint32_t stride = side + side/2;
+        uint32_t stride = side/2;
         std::vector<uint32_t> pixels(stride*side);
-        for (uint32_t y=0; y<side; ++y)
-            std::copy_n(src+y*pitch,side,pixels.data()+y*stride);
-        auto prev = pixels.data();
         for (uint32_t n=side/2; n; n/=2) {
-            auto out = pixels.data() + (side-2*n)*stride + side;
+            auto out = pixels.data() + (side-2*n)*stride;
             for (uint32_t y=0; y<n; ++y) for (uint32_t x=0; x<n; ++x) {
-                auto p = prev + 2*(y*stride+x);
+                auto p = src + 2*(y*pitch+x);
                 uint32_t value = 0;
                 for (int shift=0; shift<32; shift+=8) {
                     auto channel = [shift](uint32_t pixel) { return (pixel >> shift) & 255; };
-                    auto sum = channel(p[0])+channel(p[1])+channel(p[stride])+channel(p[stride+1]);
+                    auto sum = channel(p[0])+channel(p[1])+channel(p[pitch])+channel(p[pitch+1]);
                     value |= ((sum+2)/4) << shift;
                 }
                 out[y*stride+x] = value;
             }
-            prev = out;
+            src = out;
+            pitch = stride;
         }
         return pixels;
     }
