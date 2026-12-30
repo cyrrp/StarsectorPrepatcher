@@ -414,6 +414,14 @@ python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --campaign --indexed-asse
 `giveInitialAssignments` и `pickNext` у Threat MKX. Проверить также составы флотов в конце
 прогона и положение станции при первом такте. Снимок рынков этих данных не содержит.
 
+Для добывающих маршрутов Roider использовать `--profile mini --with-mod RetroLib
+--with-mod roider` и тот же срок. В двух процессах для каждого из seed 123456 и 654321
+сверить сектор, потоки пяти методов `RoiderMiningRouteManager`, создание орбит и число
+вызовов `RouteData.getRandom`. На seed 123456 добавить `--with-mod navarchy_of_tania
+--with-mod variants_lib --with-mod better_variants`. У флота Montressor без `$salvageSeed`
+проверить выбор оснащения и один `nextLong` в потоке конструктора `VariantsLibFleetParams`.
+У флотов с этим ключом сравнить его значение с фактически использованным seed мода.
+
 Кампания создаёт новый сектор. Для первого прогона можно остановиться на ближайшем выборе.
 При повторе передавать `--campaign-command` по одному разу на каждое решение в порядке поступления.
 Проверять адресатов и паузы, ход времени и результаты действий. Например, для проверки стартовых

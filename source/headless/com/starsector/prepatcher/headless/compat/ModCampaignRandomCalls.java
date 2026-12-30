@@ -40,6 +40,7 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
   private static final String RO_RESOURCES = "roiderUnion/world/SectorGenHelper";
   private static final String NEBULA = "data/scripts/world/nightcross/NAGen";
   private static final String RO_HELPER = "roiderUnion/helpers/Helper";
+  private static final String RO_MINING = "roiderUnion/fleets/mining/RoiderMiningRouteManager";
   private static final String RO_NOMADS = "roiderUnion/nomads/NomadsHelper";
   private static final String RO_NAMES = "roiderUnion/nomads/NomadsNameKeeper";
   protected static final String STATIONS = "indevo/exploration/stations/DerelictStationPlacer";
@@ -183,6 +184,9 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
           Set.of("generatePreCollapseFacilities()V", "spawnVeilPlanet()V",
               "getMegastructureSystems(Ljava/util/List;)Ljava/util/List;", "assignGenericFacilities()V",
               "setIndustriesOnModdedPlanets()V")),
+      entry(RO_MINING, Set.of("addRouteFleetIfPossible()V", "getSourceMarket()" + MARKET,
+          "pickType()Ljava/lang/String;", "pickFaction(" + MARKET + ")Lcom/fs/starfarer/api/campaign/FactionAPI;",
+          "pickDest(" + MARKET + "Ljava/lang/String;)" + SYSTEM)),
       entry(RO_NOMADS, Set.of("pickSystemForRoiderBase()" + SYSTEM)),
       entry(RO_NAMES,
           Set.of("pickPrefix(L" + RO_NAMES + "$Type;)Ljava/lang/String;",
@@ -643,6 +647,10 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
     if (sources != 1) throw new IllegalStateException("Expected one threat fleet RNG fallback");
   }
 
+  private void bindRoider(CodeBuilder b, String key) {
+    b.ldc(key + "/direct").invokestatic(runtime, "direct", sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"));
+  }
+
   private static void verifyRoiderUses(CodeModel body, String method) {
     var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
     int slot = switch (method) {
@@ -655,7 +663,21 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       var op = ops.get(at);
       if (op instanceof InvokeInstruction i && roiderSource(i)) {
         sources++;
-        if (method.equals("hasOrganics") || method.equals("hasRareOre") || method.equals("hasVolatiles")) {
+        if (method.equals("addRouteFleetIfPossible")) {
+          if (ops.get(at + 1) instanceof InvokeInstruction draw && draw.owner().asInternalName().equals(RANDOM)
+              && draw.name().equalsString("nextLong") && draw.type().equalsString("()J")
+              && ops.get(at + 7) instanceof InvokeInstruction route && route.name().equalsString("addRoute")
+              && route.owner().asInternalName().equals("com/fs/starfarer/api/impl/campaign/fleets/RouteManager"))
+            uses++;
+        } else if (method.equals("getSourceMarket") || method.equals("pickDest")) {
+          if (ops.get(at - 2) instanceof LoadInstruction list && ops.get(at + 1) instanceof LoadInstruction bound
+              && list.slot() == bound.slot() && ops.get(at + 2) instanceof InvokeInstruction size
+              && size.owner().asInternalName().equals("java/util/List") && size.name().equalsString("size")
+              && ops.get(at + 3) instanceof InvokeInstruction draw && draw.owner().asInternalName().equals(RANDOM)
+              && draw.name().equalsString("nextInt") && draw.type().equalsString("(I)I")
+              && ops.get(at + 4) instanceof InvokeInstruction get && get.name().equalsString("get")
+              && get.owner().asInternalName().equals("java/util/List")) uses++;
+        } else if (method.equals("hasOrganics") || method.equals("hasRareOre") || method.equals("hasVolatiles")) {
           if (ops.get(at + 1) instanceof InvokeInstruction draw && draw.opcode() == Opcode.INVOKEVIRTUAL
               && draw.owner().asInternalName().equals(RANDOM) && draw.name().equalsString("nextBoolean")
               && draw.type().equalsString("()Z"))
@@ -720,10 +742,52 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
     }));
   }
 
+  // Replace only the wall-clock default. Reuse the result of the mod's own memory test.
+  private byte[] fleetClock(ClassLoader loader, String name, byte[] input) {
+    var cf = ScriptHierarchy.reader(loader);
+    var model = cf.parse(input);
+    String desc = "(" + FLEET + ")V";
+    var ctor = model.methods().stream().filter(m -> m.methodName().equalsString("<init>")
+        && m.methodType().equalsString(desc)).findFirst().orElseThrow();
+    var body = ctor.code().orElseThrow();
+    if (routed(body)) return null;
+    var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
+    int test = -1;
+    boolean clock = false;
+    for (int j = 1; j + 1 < ops.size(); j++) {
+      if (!(ops.get(j) instanceof InvokeInstruction i)) continue;
+      if (i.opcode() == Opcode.INVOKESTATIC && i.owner().asInternalName().equals("java/lang/System")
+          && i.name().equalsString("currentTimeMillis") && ops.get(j + 1) instanceof FieldInstruction f
+          && f.opcode() == Opcode.PUTFIELD && f.name().equalsString("seed") && f.type().equalsString("J")
+          && f.owner().asInternalName().equals(name)) clock = true;
+      if (clock && ops.get(j - 1) instanceof ConstantInstruction k && "$salvageSeed".equals(k.constantValue())
+          && i.owner().asInternalName().equals("com/fs/starfarer/api/campaign/rules/MemoryAPI")
+          && i.name().equalsString("contains") && i.type().equalsString("(Ljava/lang/String;)Z")
+          && ops.get(j + 1).opcode() == Opcode.IFEQ) {
+        if (test >= 0) throw new IllegalStateException("Duplicate fleet seed test");
+        test = j;
+      }
+    }
+    if (test < 0) throw new IllegalStateException("Unknown VariantsLib fleet seed");
+    int at = test;
+    return cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m == ctor, new CodeTransform() {
+      int pos;
+      public void accept(CodeBuilder b, CodeElement e) {
+        b.with(e);
+        if (e instanceof Instruction && pos++ == at)
+          b.dup().ifThen(Opcode.IFEQ, absent -> absent.invokestatic(runtime, "active", sig("()Z"))
+              .ifThen(owner -> owner.aload(0).ldc(name + ".<init>" + desc + "/clock")
+                  .invokestatic(runtime, "nextSeed", sig("(Ljava/lang/String;)J"))
+                  .putfield(model.thisClass().asSymbol(), "seed", ConstantDescs.CD_long)));
+      }
+    }));
+  }
+
   @Override
   protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
     // A named generator in the game's package still requires its narrower method selection.
     if (eligible(name) && !GENERATORS.containsKey(name)) return super.rewrite(loader, name, input);
+    if (name.equals("variants_lib/data/VariantsLibFleetParams")) return fleetClock(loader, name, input);
     if (name.equals(STARPOCALYPSE)) {
       var cf = ScriptHierarchy.reader(loader);
       return startingDamage(cf, cf.parse(input));
@@ -910,12 +974,16 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
         changed[0] = true;
         return;
       }
-      if (name.equals(RO_NAMES) || name.equals(RO_NOMADS) || name.equals(RO_RESOURCES)) {
+      if (name.equals(RO_NAMES) || name.equals(RO_NOMADS) || name.equals(RO_RESOURCES) || name.equals(RO_MINING)) {
         verifyRoiderUses(body, method);
         mb.transformCode(body, (b, e) -> {
           b.with(e);
-          if (e instanceof InvokeInstruction i && roiderSource(i)) b.ldc(key + "/direct").invokestatic(runtime, "direct",
-              sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"));
+          if (e instanceof InvokeInstruction i && roiderSource(i)) {
+            // The route still owns the seed passed to addRoute.
+            if (name.equals(RO_MINING))
+              b.invokestatic(runtime, "simulating", sig("()Z")).ifThen(sim -> bindRoider(sim, key));
+            else bindRoider(b, key);
+          }
           if (name.equals(RO_NOMADS) && e instanceof InvokeInstruction i && roiderLocations(i)) afterNomadLocations(b);
         });
         changed[0] = true;
