@@ -218,7 +218,6 @@ struct Pilot {
         arrival=Clock::now();
         ++received;
 
-        // Only a new simulation tick produces sounds, never a repeated presentation.
         std::vector<PilotHUD::Ship> now;
         now.reserve(state.ships.size());
         playerBackX=playerBackY=0;
@@ -231,8 +230,6 @@ struct Pilot {
                 playerBackY=prior->y-s.y;
             }
             if (s.id==target.id) { target.dx=prior->x-s.x; target.dy=prior->y-s.y; }
-            float x=s.x-state.cameraX, y=s.y-state.cameraY;
-            if ((s.flags^prior->flags)&1) sound.at(PilotAudio::Phase,x,y);
         });
         state.ships.swap(now);
         if (target.id || oldTarget) {
@@ -364,7 +361,7 @@ struct Pilot {
                 return;
             command={0x334e4950,++sequence,0,0,0,x,y,(input.paused?1u:0u)|(quit?2u:0u),{},left,bottom,scale};
             input.drain(command);
-            if (command.pressed & (1023u<<20)) sound.cue(PilotAudio::Click,0,.7f);
+            if (command.pressed & (1023u<<20)) sound.click(0,.7f);
             sent=0;
             lastSend=now;
         }
