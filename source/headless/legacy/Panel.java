@@ -69,7 +69,7 @@ public final class Panel {
          var reply = windows ? new WinEvent(id, "-reply") : null) {
       if (windows) slot.putLong(32, id);
       try {
-        serve(slot, Arrays.copyOfRange(args, 2, args.length), args[1].equals("--hud"), request, reply);
+        serve(slot, Arrays.copyOfRange(args, 2, args.length), args[1], request, reply);
       } finally {
         if (reply != null) {
           WORD.setRelease(slot, 8, -1);
@@ -82,9 +82,9 @@ public final class Panel {
     }
   }
 
-  private static void serve(ByteBuffer slot, String[] variants, boolean direct,
+  private static void serve(ByteBuffer slot, String[] variants, String mode,
       WinEvent request, WinEvent reply) throws Throwable {
-    try (var ui = new DisplayUI(variants, direct)) {
+    try (var ui = new DisplayUI(variants, mode)) {
       var rgba = slot.slice(HEADER + MAX_MESSAGE, PIXELS);
       int completed = 0;
       WORD.setRelease(slot, 8, 1);

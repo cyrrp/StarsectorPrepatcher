@@ -10,6 +10,7 @@ import com.starsector.prepatcher.headless.core.CombatMission.Placement;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.CombatSession;
+import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.HudLines;
 import com.starsector.prepatcher.headless.core.Instruments;
@@ -213,9 +214,15 @@ public final class Play {
       if (refit) {
         var selection = window.awaitSelection();
         if (selection == null) return;
-        var roster = List.of(args).subList(8, args.length);
-        player = roster.get(selection.player());
-        enemy = roster.get(selection.opponent());
+        player = selection.player();
+        enemy = selection.opponent();
+        var settings = Global.getSettings();
+        var ids = settings.getAllVariantIds();
+        for (String id : List.of(player, enemy)) {
+          var stock = ids.contains(id) ? settings.getVariant(id) : null;
+          if (!GameResources.stockCombatShip(stock) || !id.equals(stock.getHullVariantId()))
+            throw new IllegalArgumentException("Expected a stock combat variant: " + id);
+        }
         variant = selection.variant();
         if (log != null) {
           byte[] bytes = new byte[variant.remaining()];

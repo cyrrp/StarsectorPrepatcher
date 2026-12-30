@@ -17,6 +17,7 @@ import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.channels.WritableByteChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -136,7 +137,17 @@ public final class PilotLink implements AutoCloseable {
   private final HashSet<Integer> supplied = new HashSet<>();
   private volatile boolean done;
   private volatile boolean quit;
-  public record Selection(int player, int opponent, ByteBuffer variant) {}
+  public record Selection(String player, String opponent, ByteBuffer variant) {
+    private static Selection decode(ByteBuffer data) throws IOException {
+      int a = data.getInt(), b = data.getInt();
+      if (a <= 0 || b <= 0 || a >= data.remaining() || b >= data.remaining() - a)
+        throw new IOException("Invalid refit IDs");
+      var utf8 = StandardCharsets.UTF_8.newDecoder();
+      String player = utf8.decode(data.slice(8, a)).toString();
+      String opponent = utf8.decode(data.slice(8 + a, b)).toString();
+      return new Selection(player, opponent, data.position(8 + a + b).asReadOnlyBuffer());
+    }
+  }
   private volatile Selection selection;
   private float elapsed;
   private long signals;
@@ -345,7 +356,7 @@ public final class PilotLink implements AutoCloseable {
         var data = buffer(length);
         while (data.hasRemaining()) if (commands.read(data) < 0) throw new EOFException("Incomplete refit");
         data.flip();
-        selection = new Selection(data.getInt(), data.getInt(), data.asReadOnlyBuffer());
+        selection = Selection.decode(data);
         refit = false;
         LockSupport.unpark(owner);
         continue;

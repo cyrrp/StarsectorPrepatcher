@@ -342,11 +342,6 @@ public final class WindowsHost {
       panel.command().addAll(List.of("Panel", file.toString(), mode));
       child.command().add(mode);
       if (hud) panel.command().addAll(List.of(player, enemy));
-      if (refit) {
-        var fleet = List.of("hammerhead_Balanced", "lasher_Standard", "heron_Strike");
-        panel.command().addAll(fleet);
-        child.command().addAll(fleet);
-      }
       if (out != null) panel.redirectErrorStream(true).redirectOutput(out.resolve("panel.log").toFile());
       display = panel.start();
     }

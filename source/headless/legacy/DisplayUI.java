@@ -4,6 +4,7 @@ import static org.lwjgl.opengl.GL30.*;
 import com.fs.graphics.util.GLListManager;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.FleetMemberPickerListener;
+import com.fs.starfarer.api.combat.ShipVariantAPI;
 import com.fs.starfarer.api.fleet.*;
 import com.fs.starfarer.api.input.*;
 import com.fs.starfarer.campaign.CampaignEngine;
@@ -22,6 +23,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -38,14 +41,11 @@ public final class DisplayUI implements AutoCloseable {
   private long sequence;
   private ByteBuffer reply;
 
-  /** Supply variant IDs in catalogue order, or no IDs for the in-flight MagicLib panels. */
-  public DisplayUI(String[] variants) throws Exception {
-    this(variants, false);
-  }
-
-  public DisplayUI(String[] variants, boolean direct) throws Exception {
-    if (direct && variants.length != 2) throw new IllegalArgumentException("Expected two HUD variants");
-    GameResources resources = variants.length == 0 ? null
+  public DisplayUI(String[] variants, String mode) throws Exception {
+    boolean direct = mode.equals("--hud");
+    if (!List.of("--panel", "--refit", "--hud").contains(mode) || variants.length != (direct ? 2 : 0))
+      throw new IllegalArgumentException("Invalid display mode or variant count");
+    GameResources resources = mode.equals("--panel") ? null
         : GameResources.configure(Files.readAllLines(Path.of("../order.txt")), (mods, jars) -> {});
     logicalHeight = resources == null ? HEIGHT : 768;
     Display.setDisplayMode(new DisplayMode(WIDTH, logicalHeight));
@@ -74,7 +74,7 @@ public final class DisplayUI implements AutoCloseable {
         Arrays.stream(com.fs.starfarer.combat.B.class.getDeclaredMethods())
             .filter(m -> Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0
                 && m.getReturnType() == HullVariantSpec.class).findFirst().orElseThrow().invoke(null);
-        refit = direct ? null : new Refit(List.of(variants));
+        refit = direct ? null : new Refit();
         if (direct) hud = new CombatHud(Refit.ship(variants[0]), Refit.ship(variants[1]), WIDTH, HEIGHT);
       }
       Display.setVSyncEnabled(false);
@@ -231,16 +231,16 @@ public final class DisplayUI implements AutoCloseable {
 
   private final class Refit {
     private static final int W = WIDTH, H = 768;
+    private static final List<String> FIRST = List.of("hammerhead_Balanced", "lasher_Standard", "heron_Strike");
     private final List<String> ids;
-    private final List<FleetMember> fleet;
     private final interfacenew root = new interfacenew(W, H);
     private final p core = p.getMissionInstance();
     private final G tab = (G) core.getCurrentTabData().Ò00000;
     private final RefitInput input;
     private FleetMember picked;
     private final com.fs.starfarer.title.B title = new com.fs.starfarer.title.B(item -> {});
-    private int enemy = -1;
-    private boolean open;
+    private String enemy, player;
+    private boolean open, home, back, expand, selected;
     private boolean confirmed, cancelled, done;
     private long last = System.nanoTime();
 
@@ -255,42 +255,86 @@ public final class DisplayUI implements AutoCloseable {
       return member;
     }
 
-    private Refit(List<String> ids) throws Exception {
-      this.ids = ids;
-      if (ids.isEmpty() || ids.size() > 254) throw new IllegalArgumentException("Invalid ship catalogue");
-      fleet = ids.stream().map(Refit::ship).toList();
+    private Refit() throws Exception {
+      var settings = Global.getSettings();
+      var ordered = new LinkedHashSet<>(FIRST);
+      var stock = settings.getAllVariantIds().stream().map(settings::getVariant)
+          .filter(GameResources::stockCombatShip)
+          .sorted(Comparator.comparing((ShipVariantAPI v) -> v.getHullSpec().getHullName())
+              .thenComparing(ShipVariantAPI::getHullVariantId))
+          .map(ShipVariantAPI::getHullVariantId).toList();
+      if (!stock.containsAll(FIRST)) throw new IllegalStateException("Missing starter ship");
+      ordered.addAll(stock);
+      ids = List.copyOf(ordered);
       input = new RefitInput();
+      for (var c : title.getChildrenCopy()) if (c instanceof com.fs.starfarer.ui.d) title.remove(c);
+      // RC10 Missions and Quit buttons. Bind by identity even when a translation replaces their text.
+      var menu = title.getMainMenu();
+      var missions = menu.getClass().getDeclaredField("Ô0Øo00");
+      var quit = menu.getClass().getDeclaredField("ÖOØo00");
+      missions.setAccessible(true);
+      quit.setAccessible(true);
+      bind(menu, missions.get(menu), quit.get(menu));
+      showTitle();
+    }
+
+    private void showTitle() {
+      player = enemy = null;
+      home = true;
       root.add(title);
       title.getPosition().inMid();
       title.show();
-      for (var c : title.getChildrenCopy())
-        if (c instanceof com.fs.starfarer.ui.d l && "Preloading...".equals(l.getText())) title.remove(c);
-      bind(title.getMainMenu());
     }
 
-    private void bind(interfacenew panel) {
+    private void bind(interfacenew panel, Object missions, Object quit) {
       for (var c : panel.getChildrenCopy()) {
-        if (c instanceof com.fs.starfarer.ui.o0O0 b) switch (b.getText()) {
-          case "Missions" -> {
+        if (c instanceof com.fs.starfarer.ui.o0O0 b) {
+          if (b == missions) {
             b.setText("Local pilot");
             b.setListener((action, source) -> open = true);
-          }
-          case "Quit" -> b.setListener((action, source) -> cancelled = true);
-          default -> b.setEnabled(false);
-        } else if (c instanceof interfacenew child) bind(child);
+          } else if (b == quit) b.setListener((action, source) -> cancelled = true);
+          else b.setEnabled(false);
+        } else if (c instanceof interfacenew child) bind(child, missions, quit);
       }
     }
 
-    private void picker() {
-      var picker = new com.fs.starfarer.ui.newui.String(enemy < 0 ? "Select an opponent" : "Select your ship",
-          enemy < 0 ? "Next" : "Refit", "Cancel", 1, 3, 155f,
-          true, false, new ArrayList<FleetMemberAPI>(fleet), root, null, new FleetMemberPickerListener() {
+    private void picker(boolean all) {
+      selected = false;
+      var ships = new ArrayList<FleetMemberAPI>();
+      for (var id : all ? ids : FIRST) ships.add(ship(id));
+      var text = enemy == null ? "Select an opponent" : "Select your ship";
+      var picker = new com.fs.starfarer.ui.newui.String(text, enemy == null ? "Next" : "Refit", "Cancel",
+          all ? 5 : 1, all ? 8 : FIRST.size(), all ? 110f : 155f,
+          true, false, ships, root, null, new FleetMemberPickerListener() {
             public void pickedFleetMembers(List<FleetMemberAPI> members) {
               if (members.size() == 1) picked = (FleetMember) members.getFirst();
-              else cancelled = true;
+              else back = true;
             }
-            public void cancelledFleetMemberPicking() { cancelled = true; }
+            public void cancelledFleetMemberPicking() { back = true; }
           });
+      var panel = picker.getInnerPanel();
+      if (!all) {
+        var more = com.fs.starfarer.ui.Q.Ò00000("All ships", "graphics/fonts/orbitron20aa.fnt", (action, source) -> {
+          expand = true;
+          picker.dismiss(0);
+        });
+        more.setSize(150, 25);
+        panel.add(more).inBL(10, 10);
+      }
+      var label = panel.getChildrenCopy().stream().filter(com.fs.starfarer.ui.d.class::isInstance)
+          .map(com.fs.starfarer.ui.d.class::cast).findFirst().orElseThrow();
+      for (var c : panel.getChildrenCopy()) if (c instanceof com.fs.starfarer.campaign.ui.supersuper grid) {
+        for (var m : grid.getMembers()) {
+          var button = grid.getButtonForMember(m);
+          var listener = button.getListener();
+          button.setListener((action, source) -> {
+            listener.actionPerformed(action, source);
+            selected = grid.getIconForMember(m).ÕO0000() == 1;
+            var v = m.getVariant();
+            label.setText(selected ? v.getFullDesignationWithHullName() + "  [" + v.getHullVariantId() + "]" : text);
+          });
+        }
+      }
       picker.show(.3f, .2f);
     }
 
@@ -298,7 +342,7 @@ public final class DisplayUI implements AutoCloseable {
       var plugin = new com.fs.starfarer.title.C.D(null, W, H) {
         public List<FleetMember> getFleetMembers() { return List.of(selected); }
         public void notifyFleetMemberChanged(U source, FleetMember member) { member.updateStats(); }
-        public void notifyCoreUIDismissed() { cancelled = true; }
+        public void notifyCoreUIDismissed() { back = true; }
       };
       core.showAsDialog(root, plugin, .66f);
       core.setPlugin(plugin);
@@ -309,13 +353,16 @@ public final class DisplayUI implements AutoCloseable {
       launch.setText("Launch [Enter]");
     }
 
-    private ByteBuffer encode(int player, HullVariantSpec variant) throws Exception {
+    private ByteBuffer encode(HullVariantSpec variant) throws Exception {
       if (!variant.getModuleSlots().isEmpty()) throw new IllegalArgumentException("Expected a single hull");
-      var json = variant.toJSONObject().put("variantId", ids.get(player));
+      var json = variant.toJSONObject().put("variantId", player);
       byte[] bytes = json.toString().getBytes(StandardCharsets.UTF_8);
-      if (bytes.length > 65536 - 8) throw new IllegalArgumentException("Oversized variant");
-      return ByteBuffer.allocate(8 + bytes.length).order(ByteOrder.LITTLE_ENDIAN)
-          .putInt(player).putInt(enemy).put(bytes).flip();
+      var a = player.getBytes(StandardCharsets.UTF_8);
+      var b = enemy.getBytes(StandardCharsets.UTF_8);
+      int size = 8 + a.length + b.length + bytes.length;
+      if (size > 65536) throw new IllegalArgumentException("Oversized variant");
+      return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
+          .putInt(a.length).putInt(b.length).put(a).put(b).put(bytes).flip();
     }
 
     private void dispatch(List<InputEventAPI> events) throws IllegalAccessException {
@@ -334,10 +381,16 @@ public final class DisplayUI implements AutoCloseable {
         int y = Math.floorDiv(packet.getInt() * H, HEIGHT);
         int mods = packet.getInt();
         if (kind == 2 || kind == 3) {
-          // The stock picker accepts Enter even with no selection. Reserve it for the launch button.
-          if (detail == 9 && kind == 2) cancelled = true;
-          if (detail == 36 && core.getPlugin() != null) events.add(input.make(InputEventClass.KEYBOARD_EVENT,
-              kind == 2 ? InputEventType.KEY_DOWN : InputEventType.KEY_UP, x, y, Keyboard.KEY_RETURN, '\r', mods));
+          boolean esc = detail == 9, enter = detail == 36 || detail == 104;
+          // The picker advertises G and also accepts Enter with no selection. Guard both shortcuts.
+          if (home) {
+            if (kind == 2 && esc) cancelled = true;
+            if (kind == 2 && enter) open = true;
+          } else if (esc || (enter && player != null) || (selected && (enter || detail == 42))) {
+            events.add(input.make(InputEventClass.KEYBOARD_EVENT,
+                kind == 2 ? InputEventType.KEY_DOWN : InputEventType.KEY_UP, x, y,
+                esc ? Keyboard.KEY_ESCAPE : Keyboard.KEY_RETURN, esc ? (char)27 : '\r', mods));
+          }
         } else if (kind == 6 || (kind == 4 || kind == 5) && detail >= 1 && detail <= (kind == 4 ? 5 : 3)) {
           if (kind == 5 && pressed) {
             // The RC10 vents/capacitors controls read their pressed state in advance().
@@ -368,16 +421,28 @@ public final class DisplayUI implements AutoCloseable {
       long now = System.nanoTime();
       root.advance(Math.min(.05f, (now - last) * 1e-9f));
       last = now;
-      if (open) {
-        open = false;
-        root.remove(title);
-        picker();
-      } else if (picked != null) {
-        if (enemy < 0) {
-          enemy = fleet.indexOf(picked);
-          picker();
-        } else refit(picked);
+      if (back) {
+        back = expand = confirmed = false;
         picked = null;
+        showTitle();
+      } else if (expand) {
+        expand = false;
+        picker(true);
+      } else if (open) {
+        open = home = false;
+        root.remove(title);
+        picker(false);
+      } else if (picked != null) {
+        var id = picked.getSpecId();
+        if (enemy == null) {
+          enemy = id;
+          picker(false);
+        } else {
+          player = id;
+          refit(picked);
+        }
+        picked = null;
+        selected = false;
       }
       glMatrixMode(GL_PROJECTION);
       glLoadIdentity();
@@ -397,8 +462,9 @@ public final class DisplayUI implements AutoCloseable {
       var panel = tab.getRefitPanel();
       panel.saveCurrentVariant();
       var member = panel.getMember();
-      reply = encode(fleet.indexOf(member), member.getVariant());
-      hud = new CombatHud(member, ship(ids.get(enemy)), WIDTH, HEIGHT);
+      if (!player.equals(member.getSpecId())) throw new IllegalStateException("Changed refit member");
+      reply = encode(member.getVariant());
+      hud = new CombatHud(member, ship(enemy), WIDTH, HEIGHT);
       return mask | (1L << 56);
     }
   }

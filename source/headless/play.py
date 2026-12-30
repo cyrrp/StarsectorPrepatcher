@@ -11,7 +11,6 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
-ROSTER = ("hammerhead_Balanced", "lasher_Standard", "heron_Strike")
 
 
 def client(opt, folder):
@@ -93,10 +92,10 @@ def host(opt, folder, exe):
     if opt.refit or opt.hud:
         from legacy.host import panels as panel_host
         mode = "--refit" if opt.refit else "--hud"
-        variants = ROSTER if opt.refit else (opt.player, opt.enemy)
+        variants = () if opt.refit else (opt.player, opt.enemy)
         mapping, gl = panel_host(game, folder / "ui", mode, variants)
         panels = mode, mapping
-        argv.extend(["--local-ui", mode, *variants])
+        argv.extend(["--local-ui", mode])
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
                          sources=[HERE / "example/HudSnapshot.java"], args=argv,
                          output=out, client=True, library=opt.library)
