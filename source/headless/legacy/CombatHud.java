@@ -45,7 +45,7 @@ final class CombatHud {
   private DisplayUI.RefitInput mapInput;
   private boolean onMap;
   private long mapTime;
-  private float last = -1;
+  private long lastFrame;
   private final Field indicator = field(Ship.class, "ffInd");
   private final Sprite allyCursor = new Sprite("graphics/cursors/cursor_red.png");
   private final LinkedHashMap<Integer, Contact> contacts = new LinkedHashMap<>();
@@ -440,8 +440,11 @@ final class CombatHud {
     int size = packet.getInt();
     require(size > 0 && size <= 60 * 1024 - 8 && size <= packet.remaining());
     var b = packet.slice(packet.position(), size).order(ByteOrder.LITTLE_ENDIAN);
-    float elapsed = number(b);
-    float dt = last < 0 ? .25f : Math.clamp(elapsed - last, 0, .1f);
+    number(b); // HUD1 battle time stops on pause. CombatState advances UI on the display clock.
+    long now = System.nanoTime();
+    boolean first = lastFrame == 0;
+    float dt = first ? .25f : Math.clamp((now - lastFrame) * 1e-9f, 0f, .1f);
+    lastFrame = now;
     boolean controlled = flag(b), visible = false, targeted = false;
     if (controlled) {
       apply(b, player);
@@ -462,6 +465,7 @@ final class CombatHud {
     view.setViewMult(scale);
     view.setScale(scale);
     player.getMouseTarget().set(view.convertScreenXToWorldX(mx), view.convertScreenYToWorldY(my));
+    messageStep.invoke(ui.getMessageWidget(), dt);
     if (autopilot != ((flags & 32) != 0)) {
       autopilot = !autopilot;
       ui.getMessageWidget().o00000(autopilot
@@ -470,12 +474,9 @@ final class CombatHud {
     }
     boolean pause = (flags & 1) != 0;
     engine.setPaused(pause);
-    boolean enteringPause = pause && !paused;
-    if (paused != pause) {
-      dt = .25f; // Complete the GUI fade even when the game clock is stopped.
-      paused = pause;
-      if (pause) ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
-    }
+    // RC10 posts this on a pause command. The first, frozen pilot frame is not one.
+    if (!first && pause && !paused) ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
+    paused = pause;
     boolean showPoints = controlled && points(b, dt);
     var target = fighters(b, controlled && (flags & 2) != 0, targeted ? enemy : null);
     var hover = controlled ? hover(visible, scale) : null;
@@ -486,8 +487,7 @@ final class CombatHud {
       reticle.o00000(0f);
       reticle.o00000(.25f);
     } else {
-      boolean settle = vanished || !visible && (lastTarget == enemy || lastHover == enemy)
-          || pause && (lastTarget != target || lastHover != hover);
+      boolean settle = vanished || !visible && (lastTarget == enemy || lastHover == enemy);
       if (settle) {
         reticle.o00000(0f);
         reticle.o00000(.25f);
@@ -498,15 +498,13 @@ final class CombatHud {
       lastTarget = target;
       lastHover = hover;
       // The pending ShipInfo widget only binds its ship at the end of its first advance.
-      if (last < 0) ui.getWidgetPanel().advance(0);
+      if (first) ui.getWidgetPanel().advance(0);
       ui.getWidgetPanel().advance(dt);
       wings(b);
       reticle.o00000(settle ? .25f : dt);
       fadeArc.invoke(arc, dt);
       if (arc.Ò00000() != player.getSelectedGroup()) switchArc.invoke(arc, player.getSelectedGroup());
     }
-    last = elapsed;
-    messageStep.invoke(ui.getMessageWidget(), enteringPause ? .5f : dt);
     if ((flags & 2) != 0) {
       packet.position(packet.position() + size);
       if (controlled) map(packet, visible, mx, my);
