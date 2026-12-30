@@ -4,6 +4,7 @@ import com.starsector.prepatcher.headless.core.PluginOrder;
 import java.lang.classfile.*;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.instruction.*;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -34,18 +35,29 @@ final class StartupDeviceCheck {
 
   private static void rejectOrder(byte[] input) {
     try {
-      PluginOrder.apply(input);
+      PluginOrder.apply(input, true, true);
       throw new AssertionError("Unexpected plugin registration accepted");
     } catch (IllegalStateException expected) {}
   }
 
   private static void order(byte[] input, int windows) throws Exception {
     loading(input, windows);
-    byte[] out = PluginOrder.apply(input);
-    loading(out, windows);
-    var errors = CF.verify(RepairFixture.apply(StartupDevice.RESOURCES, out));
-    if (!errors.isEmpty()) throw errors.getFirst();
-    rejectOrder(out);
+    for (boolean indexed : new boolean[]{true, false}) for (boolean fr : new boolean[]{true, false}) {
+      byte[] out = PluginOrder.apply(input, indexed, fr);
+      loading(out, windows);
+      var errors = CF.verify(RepairFixture.apply(StartupDevice.RESOURCES, out));
+      if (!errors.isEmpty()) throw errors.getFirst();
+      int priority = 0, plugins = 0;
+      for (var m : CF.parse(out).methods()) if (m.methodName().equalsString("init"))
+        for (var op : m.code().orElseThrow()) if (op instanceof InvokeInstruction i
+            && i.owner().asSymbol().equals(PluginOrder.class.describeConstable().orElseThrow())) {
+          if (i.name().equalsString("partition")) priority++;
+          if (i.name().equalsString("plugins")) plugins++;
+        }
+      if (priority != (indexed ? 1 : 0) || plugins != (fr ? 1 : 0)) throw new AssertionError("Wrong order hooks");
+      if (indexed || fr) rejectOrder(out);
+      else if (out != input) throw new AssertionError("Changed default RC10 order");
+    }
     rejectOrder(CF.transformClass(CF.parse(input), ClassTransform.transformingMethodBodies(
         m -> m.methodName().equalsString("init"), (b, e) -> {
           if (e instanceof InvokeInstruction i && i.name().equalsString("Õ00000") && i.type().equalsString("()V")
@@ -103,6 +115,12 @@ final class StartupDeviceCheck {
   public static void main(String[] args) throws Exception {
     for (String name : StartupDevice.TIMERS) check(name, "<clinit>()V");
     check(StartupDevice.RESOURCES, "init(Ljava/util/Map;)V");
+    Object a = new Object(), b = new Object(), c = new Object(), d = new Object();
+    var all = new ArrayList<>(List.of(a, b, d, b, c, a, d));
+    var chosen = new ArrayList<>(List.of(b, b, c));
+    var expected = new ArrayList<>(all);
+    if (expected.removeAll(chosen) != PluginOrder.partition(all, chosen) || !all.equals(expected)
+        || !chosen.equals(List.of(b, b, c))) throw new AssertionError("Resource order with repeated entries");
     check(StartupDevice.BATCH, "<init>(Lcom/fs/graphics/Texture;IZ)V");
     if (StartupDevice.apply("org/lwjgl/Sys", new byte[0]) != null) throw new AssertionError("Touched LWJGL");
     System.out.println("PASS RC10 timers, loading window and VBO extension query");

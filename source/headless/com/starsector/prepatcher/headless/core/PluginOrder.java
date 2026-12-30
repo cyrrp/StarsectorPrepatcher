@@ -6,10 +6,12 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.*;
 
-/** Optional Fast Rendering registration order for RC10. The normal script loader still runs to completion. */
+/** RC10 resource priority selection and optional Fast Rendering plugin registration order. */
 public final class PluginOrder {
   private static final ClassDesc HERE = PluginOrder.class.describeConstable().orElseThrow();
   private static final String TYPE = "(Ljava/util/Set;)Ljava/util/Iterator;";
+  private static final String PARTITION = "(Ljava/util/List;Ljava/util/Collection;)Z";
+  private static boolean partitioned;
   private static int queued = -1, registered;
 
   private PluginOrder() {}
@@ -26,6 +28,11 @@ public final class PluginOrder {
     if (enabled != (queued >= 0)) throw new IllegalStateException("Wrong plugin registration mode");
   }
 
+  static void check(boolean indexed, boolean fr) {
+    if (indexed != partitioned) throw new IllegalStateException("Wrong resource selection mode");
+    check(fr);
+  }
+
   private static boolean init(MethodModel method) {
     return method.methodName().equalsString("init") && method.methodType().equalsString("(Ljava/util/Map;)V");
   }
@@ -36,20 +43,32 @@ public final class PluginOrder {
   }
 
   /** Consume the current ResourceLoaderState after StartupDevice, with or without a window. */
-  public static byte[] apply(byte[] input) {
+  public static byte[] apply(byte[] input, boolean indexed, boolean fr) {
+    if (!indexed && !fr) return input;
+    return apply(ClassFile.of().parse(input), indexed ? HERE : null, fr);
+  }
+
+  // The runner wraps partition with timing and an independent identity check.
+  public static byte[] apply(ClassModel model, ClassDesc priority, boolean fr) {
     var cf = ClassFile.of();
-    var model = cf.parse(input);
     if (!model.thisClass().asInternalName().equals(StartupDevice.RESOURCES))
       throw new IllegalArgumentException("Expected ResourceLoaderState");
     Instruction[] previous = new Instruction[2];
     var expected = new ArrayList<Object>();
-    int[] sites = {0};
+    int[] sites = {0, 0};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies(PluginOrder::init, (b, e) -> {
       if (!(e instanceof Instruction op)) {
         b.with(e);
         return;
       }
-      if (scriptCall(previous[0], "Õ00000", "()V") && scriptCall(previous[1], "Ó00000", "()Ljava/util/Set;")
+      if (priority != null && op instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE
+          && i.owner().asInternalName().equals("java/util/List") && i.name().equalsString("removeAll")
+          && i.type().equalsString("(Ljava/util/Collection;)Z")) {
+        sites[1]++;
+        b.invokestatic(priority, "partition", MethodTypeDesc.ofDescriptor(PARTITION));
+        expected.add(List.of(Opcode.INVOKESTATIC, priority, "partition", PARTITION));
+      } else if (fr && scriptCall(previous[0], "Õ00000", "()V")
+          && scriptCall(previous[1], "Ó00000", "()Ljava/util/Set;")
           && op instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE
           && i.owner().asInternalName().equals("java/util/Set") && i.name().equalsString("iterator")
           && i.type().equalsString("()Ljava/util/Iterator;")) {
@@ -67,9 +86,34 @@ public final class PluginOrder {
     var result = cf.parse(out);
     var actual = result.methods().stream().filter(PluginOrder::init).findFirst().orElseThrow().code().orElseThrow()
         .elementStream().filter(Instruction.class::isInstance).map(e -> operation((Instruction) e)).toList();
-    if (sites[0] != 1 || StartupDevice.omittedLoadingCalls(result) != 5 || !expected.equals(actual))
+    if (sites[1] != (priority == null ? 0 : 1)) throw new IllegalStateException("Unrecognised resource selection");
+    if (sites[0] != (fr ? 1 : 0) || StartupDevice.omittedLoadingCalls(result) != 5 || !expected.equals(actual))
       throw new IllegalStateException("Unexpected RC10 plugin registration");
     return out;
+  }
+
+  // In RC10 the selected ArrayList is a subsequence filtered on the entry enum.
+  // Entries have identity equality. Repeated references are either all selected or all
+  // retained. Leave addAll(0, chosen) and the original selection intact.
+  public static boolean partition(List<Object> all, Collection<?> chosen) {
+    if (partitioned) throw new IllegalStateException("Unexpected second queue");
+    partitioned = true;
+    if (!(all instanceof ArrayList && chosen instanceof ArrayList<?> list))
+      throw new IllegalStateException("Unexpected RC10 lists");
+    if (list.isEmpty()) return false;
+    int n = all.size(), k = list.size(), keep = 0, skip = 0;
+    for (int i = 0; i < n; i++) {
+      var obj = all.get(i);
+      if (skip < k && obj == list.get(skip)) {
+        skip++;
+        continue;
+      }
+      if (i != keep) all.set(keep, obj);
+      keep++;
+    }
+    if (skip != k) throw new AssertionError("Selection is not a subsequence");
+    all.subList(keep, n).clear();
+    return true;
   }
 
   private static boolean scriptCall(Instruction instruction, String name, String descriptor) {

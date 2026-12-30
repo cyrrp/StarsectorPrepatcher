@@ -218,7 +218,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       resources.load(campaignMode);
       if (indexedAssets) Spreadsheet.requireInstalled();
       if (indexedAssets && !SpecSource.installed()) throw new IllegalStateException("Missing SpecStore lookup hook");
-      PluginOrder.check(frPluginOrder);
+      PluginOrder.check(indexedAssets, frPluginOrder);
     } finally {
       if (indexedAssets) profile.finishLoading();
       if (directImages()) DirectImages.stop();
@@ -279,10 +279,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       case EnabledModIndex.TARGET -> queries ? EnabledModIndex.apply(input) : null;
       case IdentityRemoval.REPO -> queries ? IdentityRemoval.apply(input) : null;
       case WeaponListeners.UTIL -> queries ? WeaponListeners.utility(input) : null;
-      case StartupDevice.RESOURCES -> {
-        var out = StartupDevice.apply(name, input);
-        yield frPluginOrder ? PluginOrder.apply(out) : out;
-      }
+      case StartupDevice.RESOURCES -> PluginOrder.apply(StartupDevice.apply(name, input), indexedAssets, frPluginOrder);
       default -> {
         byte[] ordered = CombatOrder.apply(name, input);
         yield ordered != null ? ordered : StartupDevice.apply(name, input);
