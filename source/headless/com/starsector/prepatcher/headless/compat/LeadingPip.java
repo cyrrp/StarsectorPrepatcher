@@ -1,6 +1,6 @@
 package com.starsector.prepatcher.headless.compat;
 
-import com.starsector.prepatcher.headless.core.HudLines;
+import com.starsector.prepatcher.headless.core.HudCommands;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
@@ -17,7 +17,7 @@ final class LeadingPip {
       + "glViewport glMatrixMode glPushMatrix glLoadIdentity glOrtho glMatrixMode glPushMatrix glLoadIdentity "
       + "glDisable glEnable glHint glEnable glBlendFunc glTranslatef glLineWidth "
       + LOOP + LOOP + "glDisable glMatrixMode glPopMatrix glMatrixMode glPopMatrix glPopAttrib ";
-  private static final ClassDesc LINES = HudLines.class.describeConstable().orElseThrow();
+  private static final ClassDesc LINES = HudCommands.class.describeConstable().orElseThrow();
 
   private LeadingPip() {}
 
@@ -60,16 +60,7 @@ final class LeadingPip {
     String key = name + call.type().stringValue();
     if (call.opcode() != Opcode.INVOKESTATIC) throw new IllegalStateException(key);
     if (owner.equals("org/lwjgl/opengl/Display")) {
-      switch (key) {
-        case "getWidth()I", "getHeight()I" -> {
-          var settings = ClassDesc.of("com.fs.starfarer.api.SettingsAPI");
-          b.invokestatic(ClassDesc.of("com.fs.starfarer.api.Global"), "getSettings", MethodTypeDesc.of(settings))
-              .invokeinterface(settings, name.equals("getWidth") ? "getScreenWidthPixels" : "getScreenHeightPixels",
-                  MethodTypeDesc.ofDescriptor("()F")).f2i();
-        }
-        case "getPixelScaleFactor()F" -> b.fconst_1(); // Settings dimensions already in pixels.
-        default -> throw new IllegalStateException(key);
-      }
+      Presentation.display(b, key);
       return;
     }
     if (!owner.equals("org/lwjgl/opengl/GL11")) throw new IllegalStateException(owner);

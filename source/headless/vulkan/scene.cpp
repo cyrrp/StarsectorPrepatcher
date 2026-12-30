@@ -451,6 +451,7 @@ struct Scene {
     }
 
     uint32_t overlayLimit{}, overlayCount{};
+    std::vector<Run> foreground;
     FlightBackground sky;
     bool liveAtlas{};
     void resources(uint32_t extra = 0) {
@@ -529,18 +530,30 @@ struct Scene {
     }
 
     // The cockpit has its own screen-space camera, even at maximum scene capacity.
-    void overlay(std::span<const Instance> hud, float x, float y, float span, const Views* views=nullptr) {
-        if (!overlayLimit || hud.size() > overlayLimit) throw std::runtime_error("Oversized HUD");
+    void overlay(std::span<const Instance> hud, float x, float y, float span, const Views* views=nullptr,
+                 std::span<const Views::OverlaySprite> sprites={}) {
+        if (!overlayLimit || hud.size()+sprites.size()>overlayLimit || (!sprites.empty() && (!views || !atlas)))
+            throw std::runtime_error("Invalid HUD batch");
         overlayCount = hud.size();
+        foreground.clear();
         auto* dst = static_cast<std::byte*>(vertices) + stride * capacity;
         for (auto& item : hud) {
             std::memcpy(dst, &item, sizeof(item));
             std::memset(dst + sizeof(item), 0, stride - sizeof(item));
             dst += stride;
         }
+        uint32_t start=capacity+overlayCount;
+        for (auto& s : sprites) {
+            auto sprite=views->overlay(s);
+            std::memcpy(dst,&sprite,sizeof(sprite));
+            dst+=stride;
+            if (foreground.empty() || foreground.back().additive!=bool(s.additive))
+                foreground.push_back({start,0,bool(s.additive)});
+            ++foreground.back().count;
+            ++start;
+        }
         if (!views || !sky.id) return;
         auto n=sky.draw(dst,*views,atlasSize.width,atlasSize.height,x,y,span);
-        auto start=capacity+overlayCount;
         runs.insert(runs.begin(), {start,1,false});
         if (n>1) runs.insert(runs.begin()+1, {start+1,n-1,true});
     }
@@ -686,6 +699,25 @@ struct Scene {
         // A ready display can precede the first FLC1 packet or be hidden by the tactical map.
         bool composite = layer->pending() && layer->running();
         if (composite) layer->draw(queue, pool, cmd, image, rendering);
+        // RC10's screen-projected mod sprites can cover the stock HUD. Load its finished colors.
+        if (!foreground.empty()) {
+            auto load=barrier;
+            load.oldLayout=load.newLayout;
+            load.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            load.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,0,nullptr,0,nullptr,1,&load);
+            color.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+            vkCmdBeginRendering(cmd,&rendering);
+            vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
+            vkCmdBindVertexBuffers(cmd,0,1,&instances,&offset);
+            vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
+            for (auto run : foreground) {
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,run.additive ? additive : pipeline);
+                vkCmdDraw(cmd,6,run.count,0,run.first);
+            }
+            vkCmdEndRendering(cmd);
+        }
         barrier.oldLayout = barrier.newLayout;
         barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

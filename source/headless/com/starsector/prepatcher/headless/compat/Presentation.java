@@ -1,5 +1,8 @@
 package com.starsector.prepatcher.headless.compat;
 
+import com.starsector.prepatcher.headless.core.HudCommands;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeBuilder;
@@ -16,6 +19,9 @@ public final class Presentation {
   private static final String MARKER = "data/scripts/plugins/PTilt_shipDirection";
   private static final String ICONS = "data/scripts/plugins/RS_VarIconRenderPlugin";
   private static final String CHATTER = "org/histidine/chatter/combat/ChatterCombatDrawer";
+  private static final String ECM = "levianeer/draconis/data/scripts/shipsystems/XLII_ECM_SuiteStats";
+  private static final String SYSTEM_APPLY = "(Lcom/fs/starfarer/api/combat/MutableShipStatsAPI;Ljava/lang/String;"
+      + "Lcom/fs/starfarer/api/plugins/ShipSystemStatsScript$State;F)V";
   private static final String SPRITE = "com/fs/starfarer/api/graphics/SpriteAPI";
   private static final String GL = "org/lwjgl/opengl/GL11";
 
@@ -25,12 +31,12 @@ public final class Presentation {
       case CockpitDrawing.SYSTEM, CockpitDrawing.ARMOR, CockpitDrawing.RADAR, CockpitDrawing.ENGINE_REPAIR,
           CockpitDrawing.WEAPON_REPAIR, CockpitDrawing.TORPEDO -> CockpitDrawing.apply(name, input);
       case LeadingPip.TARGET -> LeadingPip.apply(input);
-      case QOL, MARKER, ICONS, CHATTER -> omitDrawing(name, input);
+      case QOL, MARKER, ICONS, CHATTER, ECM -> adapt(name, input);
       default -> null;
     };
   }
 
-  private static byte[] omitDrawing(String name, byte[] input) {
+  private static byte[] adapt(String name, byte[] input) {
     var cf = ClassFile.of(ClassFile.DeadLabelsOption.DROP_DEAD_LABELS);
     var model = cf.parse(input);
     if (!name.equals(model.thisClass().asInternalName())) throw new IllegalArgumentException(name);
@@ -38,10 +44,12 @@ public final class Presentation {
     int[] count = new int[1];
     byte[] output = cf.transformClass(model,
         ClassTransform.transformingMethods(
-            m -> chatter
-                ? (m.methodName().equalsString("drawMessages") && m.methodType().equalsString("()V"))
-                    || (m.methodName().equalsString("drawIntro") && m.methodType().equalsString("(F)V"))
-                : m.methodName().equalsString("advance") && m.methodType().equalsString("(FLjava/util/List;)V"),
+            m -> switch (name) {
+              case CHATTER -> (m.methodName().equalsString("drawMessages") && m.methodType().equalsString("()V"))
+                  || (m.methodName().equalsString("drawIntro") && m.methodType().equalsString("(F)V"));
+              case ECM -> m.methodName().equalsString("apply") && m.methodType().equalsString(SYSTEM_APPLY);
+              default -> m.methodName().equalsString("advance") && m.methodType().equalsString("(FLjava/util/List;)V");
+            },
             (builder, e) -> {
               if (!(e instanceof CodeModel body)) {
                 builder.with(e);
@@ -50,29 +58,48 @@ public final class Presentation {
               count[0]++;
               builder.withCode(b -> {
                 if (chatter) omitChatterDrawing(body, b);
-                else omitMarkerDrawing(name, body, b);
+                else markerDrawing(name, body, b);
               });
             }));
     if (count[0] != (chatter ? 2 : 1)) throw new IllegalStateException("Missing drawing method in " + name);
     return output;
   }
 
-  // Keep the entire original control flow and all argument evaluation. This includes both plugins'
-  // player/target caches, QoL's phase clock, and RogueSynth's keyboard edge and icon toggle.
-  private static void omitMarkerDrawing(String name, CodeModel body, CodeBuilder b) {
+  static void display(CodeBuilder b, String key) {
+    switch (key) {
+      case "getWidth()I", "getHeight()I" -> {
+        var settings = ClassDesc.of("com.fs.starfarer.api.SettingsAPI");
+        b.invokestatic(ClassDesc.of("com.fs.starfarer.api.Global"), "getSettings", MethodTypeDesc.of(settings))
+            .invokeinterface(settings, key.equals("getWidth()I") ? "getScreenWidthPixels" : "getScreenHeightPixels",
+                MethodTypeDesc.ofDescriptor("()F")).f2i();
+      }
+      case "getPixelScaleFactor()F" -> b.fconst_1(); // Settings dimensions already in pixels.
+      default -> throw new IllegalStateException(key);
+    }
+  }
+
+  // Keep all argument evaluation and the game logic on both sides of the draw, including
+  // the sprite angle and the missile scan that follows the Draconis ring.
+  private static void markerDrawing(String name, CodeModel body, CodeBuilder b) {
+    boolean screen = name.equals(ECM);
     int draws = 0;
     var state = new StringBuilder();
     for (var e : body) {
       if (e instanceof InvokeInstruction call) {
         String owner = call.owner().asInternalName();
+        if (screen && owner.equals("org/lwjgl/opengl/Display") && call.opcode() == Opcode.INVOKESTATIC) {
+          state.append(call.name().stringValue()).append(' ');
+          display(b, call.name().stringValue() + call.type().stringValue());
+          continue;
+        }
         if (owner.equals(GL) && call.opcode() == Opcode.INVOKESTATIC) {
           String operation = call.name().stringValue();
           state.append(operation).append(' ');
           switch (operation + call.type().stringValue()) {
             case "glPushMatrix()V", "glLoadIdentity()V", "glEnd()V", "glPopAttrib()V", "glPopMatrix()V" -> {
             }
-            case "glEnable(I)V", "glDisable(I)V" -> b.pop();
-            case "glColor4f(FFFF)V" -> b.pop2().pop2();
+            case "glEnable(I)V", "glDisable(I)V", "glPushAttrib(I)V", "glMatrixMode(I)V" -> b.pop();
+            case "glColor4f(FFFF)V", "glViewport(IIII)V" -> b.pop2().pop2();
             case "glOrtho(DDDDDD)V" -> b.pop2().pop2().pop2().pop2().pop2().pop2();
             default -> throw new IllegalStateException("Unexpected GL operation in " + name + ": " + operation);
           }
@@ -80,17 +107,24 @@ public final class Presentation {
         }
         if (owner.equals(SPRITE) && call.opcode() == Opcode.INVOKEINTERFACE
             && call.name().equalsString("renderAtCenter") && call.type().equalsString("(FF)V")) {
-          b.pop2().pop();
+          if (screen) {
+            state.append("renderAtCenter ");
+            b.invokestatic(HudCommands.class.describeConstable().orElseThrow(), "centered",
+                MethodTypeDesc.ofDescriptor("(L" + SPRITE + ";FF)V"));
+          } else b.pop2().pop();
           draws++;
           continue;
         }
       }
       b.with(e);
     }
-    String expected =
-        name.equals(QOL) ? "glPushMatrix glLoadIdentity glEnable glColor4f glOrtho glPopAttrib glPopMatrix "
-            : "glPushMatrix glLoadIdentity glOrtho glEnd glDisable glPopAttrib glColor4f glPopMatrix ";
-    if (draws != (name.equals(ICONS) ? 1 : 6) || !expected.contentEquals(state))
+    String expected = switch (name) {
+      case ECM -> "glPushAttrib glMatrixMode glPushMatrix getWidth getHeight glViewport getWidth getHeight "
+          + "glOrtho glEnable glEnable renderAtCenter glPopMatrix glPopAttrib ";
+      case QOL -> "glPushMatrix glLoadIdentity glEnable glColor4f glOrtho glPopAttrib glPopMatrix ";
+      default -> "glPushMatrix glLoadIdentity glOrtho glEnd glDisable glPopAttrib glColor4f glPopMatrix ";
+    };
+    if (draws != (screen || name.equals(ICONS) ? 1 : 6) || !expected.contentEquals(state))
       throw new IllegalStateException("Unexpected combat marker drawing in " + name);
   }
 

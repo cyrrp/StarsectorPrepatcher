@@ -113,12 +113,16 @@ public final class CombatSession {
 
   /** Opt-in material and pose snapshot at the current commit. No live sprites leave this thread. */
   public CombatView.Appearance appearance() {
+    return appearance(List.of());
+  }
+
+  public CombatView.Appearance appearance(List<CombatView.OverlaySprite> overlays) {
     var pose = view();
     var weapons = WeaponSprites.read(registry, pose);
     var jets = EngineJets.read(registry, pose);
     var shields = ShipShields.read(registry, pose);
     var shots = capture.shotSprites(engine, jets);
-    return new CombatView.Appearance(weapons, jets, shields, shots);
+    return new CombatView.Appearance(weapons, jets, shields, shots, overlays);
   }
 
   /** Claim the initial player ship so RC10 gives its selected group manual aim and fire. */

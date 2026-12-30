@@ -12,7 +12,7 @@ import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
-import com.starsector.prepatcher.headless.core.HudLines;
+import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.Instruments;
 import com.starsector.prepatcher.headless.core.PilotSounds;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
@@ -64,7 +64,7 @@ public final class Play {
     // Both instrument panels belong to the hulls selected at deployment.
     flagship = hud == null ? null : deployed(player);
     opponent = hud == null ? null : deployed(deployment.shipIds().get(1));
-    observe(0, List.of());
+    observe(0, HudCommands.Frame.EMPTY);
   }
 
   private static ShipAPI deployed(int id) {
@@ -120,7 +120,7 @@ public final class Play {
     return b.array();
   }
 
-  private static byte[] overlay(List<HudLines.Line> lines, byte[] panels) {
+  private static byte[] overlay(List<HudCommands.Line> lines, byte[] panels) {
     if (lines.isEmpty()) return panels;
     int bytes = Math.multiplyExact(32, lines.size());
     var b = ByteBuffer.allocate(8 + bytes + (panels == null ? 0 : panels.length)).order(ByteOrder.LITTLE_ENDIAN);
@@ -131,7 +131,7 @@ public final class Play {
     return b.array();
   }
 
-  private void observe(int sequence, List<HudLines.Line> lines) {
+  private void observe(int sequence, HudCommands.Frame commands) {
     deck = battle.instruments(player);
     view = battle.view();
     ship = null;
@@ -141,18 +141,18 @@ public final class Play {
     byte[] panels = null;
     if (hud != null && flagship != null) panels = hud.capture(view.elapsed(), flagship, contact(),
         deck.target() == null ? 0 : deck.target().id());
-    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.appearance(),
-        overlay(lines, panels));
+    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.appearance(commands.sprites()),
+        overlay(commands.lines(), panels));
   }
 
   void step(Control c) throws ReflectiveOperationException, IOException {
     int tick = battle.tick() + 1;
     byte[] edges = c.edges();
-    HudLines.Step advance = () -> battle.fly(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
+    HudCommands.Step advance = () -> battle.fly(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
     if (link == null) {
       advance.run();
-      observe(c.sequence(), List.of());
-    } else observe(c.sequence(), HudLines.capture(c.zoom(), advance));
+      observe(c.sequence(), HudCommands.Frame.EMPTY);
+    } else observe(c.sequence(), HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
     if (log != null) {
       var t = deck.target();
       log.write(tick + "\t" + c.sequence() + "\t" + c.held() + "\t" + c.pressed() + "\t" + "P" + java.util.HexFormat.of().formatHex(edges) + "\t" + c.x()

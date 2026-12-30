@@ -87,6 +87,7 @@ public final class ShipMaterials {
     }
     for (var weapon : art.weapons()) supply(entries, weapon.surface().id());
     for (var shot : art.shots()) supply(entries, shot.surface().id());
+    for (var sprite : art.overlays()) supply(entries, sprite.surface().id());
     for (var jet : art.jets()) {
       supply(entries, jet.strip());
       supply(entries, jet.flame());

@@ -47,9 +47,14 @@ class Views {
     struct Binding { uint32_t id; float u, v, du, dv; };
 public:
     struct Rect { uint32_t id, x, y, w, h; };
-private:
     using UV = std::array<float, 4>;
     struct Textured { Instance item; UV uv; };
+    struct OverlaySprite {
+        uint32_t id, argb, additive;
+        float x, y, angle, width, height, u, v, du, dv;
+        bool full() const { return u==0 && v==0 && du==1 && dv==1; }
+    };
+private:
     struct Shot { uint64_t id; int32_t owner; uint32_t missile; float x, y, facing; uint32_t pad; };
     struct Beam { uint64_t id; float x, y, toX, toY, width, brightness; };
     static_assert(sizeof(Header) == 40 && sizeof(Ship) == 60 && sizeof(Mount) == 16 &&
@@ -62,7 +67,7 @@ private:
     std::vector<Textured> sampled;
     std::vector<Rect> textures;
 
-    // The host can publish 256 distinct images. A local shield mip chain
+    // The host can publish 256 distinct images. A local mip chain
     // can accompany each one, within the same GPU atlas area budget.
     static void checkTextureCount(std::span<const Rect> regions, uint32_t next=0) {
         size_t count = regions.size() + (next != 0);
@@ -147,11 +152,11 @@ private:
     static constexpr double radians = std::numbers::pi / 180;
 
     // A negative width tells the shader that a packed mip chain follows this square.
-    UV shieldRegion(uint32_t id) const {
+    UV mipRegion(uint32_t id) const {
         if (auto r = material(id | Shields::mip))
             return {float(r->x),float(r->y),-float(r->h),float(r->h)};
         auto r = material(id);
-        if (!r) throw std::runtime_error("Missing SHD1 texture");
+        if (!r) throw std::runtime_error("Missing mip texture");
         return {float(r->x),float(r->y),float(r->w),float(r->h)};
     }
 
@@ -610,6 +615,21 @@ public:
         if (mixed) out << " debris=" << received[hit] << " bursts=" << received[burst] << " otherSignals=";
         else out << " nonArcSignals=";
         out << other << '\n';
+    }
+
+    // Resolve the original ID at presentation time. Atlas growth may have moved it.
+    Textured overlay(const OverlaySprite& s) const {
+        UV uv;
+        float glyph=5;
+        if (s.full() && material(s.id | Shields::mip)) {
+            glyph=23;
+            uv=mipRegion(s.id);
+        } else if (!region({s.id,s.u,s.v,s.du,s.dv},uv))
+            throw std::runtime_error("Missing SPR1 texture");
+        auto color=rgb(s.argb);
+        double a=s.angle*radians;
+        return {{{s.x,s.y,s.width,s.height}, {float(std::cos(a)),float(std::sin(a)),glyph,0},
+                 {color.r,color.g,color.b,(s.argb>>24)/255.f}},uv};
     }
 
     void materials(std::istream& source, uint32_t width, uint32_t height) {
@@ -1075,7 +1095,7 @@ public:
             if (pilot && shield < shields.samples.size() && shields.samples[shield].ship == s.id) {
                 const auto& atlas = target ? *target : *this;
                 const auto& sample = shields.samples[shield];
-                auto inner = atlas.shieldRegion(sample.inner), line = atlas.shieldRegion(sample.line);
+                auto inner = atlas.mipRegion(sample.inner), line = atlas.mipRegion(sample.line);
                 if (sampled.size()+3*(sample.points-1) > capacity)
                     throw std::runtime_error("Live shield instance limit exceeded");
                 shields.draw(shield++,goal ? &target->shields : nullptr,goal ? goal->firstShield : 0,t,

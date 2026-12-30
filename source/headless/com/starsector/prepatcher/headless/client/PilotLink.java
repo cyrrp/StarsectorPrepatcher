@@ -315,6 +315,23 @@ public final class PilotLink implements AutoCloseable {
     return b.putInt(4, count).flip();
   }
 
+  private static final ByteBuffer EMPTY = ByteBuffer.allocate(0).asReadOnlyBuffer();
+
+  /** Optional, length-delimited overlay. Skip sprites whose texture could not be exported. */
+  private ByteBuffer sprites(List<CombatView.OverlaySprite> sprites) {
+    if (sprites.isEmpty()) return EMPTY;
+    if (sprites.size() > 65536) throw new IllegalArgumentException("Too many overlay sprites");
+    var b = buffer(8 + sprites.size() * 48).putInt(0x31525053).putInt(0);
+    for (var sprite : sprites) {
+      var s = sprite.surface();
+      if (!available(s.id())) continue;
+      b.putInt(s.id()).putInt(sprite.argb()).putInt(sprite.additive() ? 1 : 0)
+          .putFloat(sprite.x()).putFloat(sprite.y()).putFloat(sprite.angle()).putFloat(s.width()).putFloat(s.height())
+          .putFloat(s.u()).putFloat(s.v()).putFloat(s.du()).putFloat(s.dv());
+    }
+    return b.position() == 8 ? EMPTY : b.putInt(4, b.position() - 8).flip();
+  }
+
   private ByteBuffer engines(List<EngineJet> jets) {
     if (jets.size() > 65536) throw new IllegalArgumentException("Too many engine jets");
     var b = buffer(8 + jets.size() * 88).putInt(0x3254454a).putInt(jets.size());
@@ -482,6 +499,7 @@ public final class PilotLink implements AutoCloseable {
     }
     for (var part : sample.art.weapons()) fresh |= supplied.add(part.surface().id());
     for (var shot : sample.art.shots()) fresh |= supplied.add(shot.surface().id());
+    for (var sprite : sample.art.overlays()) fresh |= supplied.add(sprite.surface().id());
     for (var jet : sample.art.jets()) {
       fresh |= supplied.add(jet.strip());
       fresh |= supplied.add(jet.flame());
@@ -531,11 +549,13 @@ public final class PilotLink implements AutoCloseable {
         var parts = weapons(last.art.weapons());
         var jets = engines(last.art.jets());
         var ordnance = shots(last.art.shots());
+        var foreground = sprites(last.art.overlays());
         var shields = shields(last.art.shields());
         var packet = codec.packet(batch, first.before, sent);
         var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining()
-            + jets.remaining() + shields.remaining() + ordnance.remaining() + last.panels.length + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance,
+            + jets.remaining() + shields.remaining() + ordnance.remaining() + foreground.remaining()
+            + last.panels.length + packet.remaining());
+        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, foreground,
             ByteBuffer.wrap(last.panels), packet);
         for (var sample : frames) for (var effect : sample.sounds) play(effect, sample.frame.view().elapsed());
       }

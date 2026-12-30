@@ -42,6 +42,7 @@ struct Pilot {
     std::vector<char> payload;
     std::vector<std::byte> hudData, layerBytes;
     std::vector<PilotHUD::Line> lines;
+    std::vector<Views::OverlaySprite> sprites;
     float mapInput[4]{};
     struct LayerFrame {
         uint32_t type=0x31434c46, tick{};
@@ -124,7 +125,7 @@ struct Pilot {
         scene.append(views,id,w,h,pitch,data.data());
     }
 
-    void shieldImage(uint32_t id) {
+    void mipImage(uint32_t id) {
         if (views.material(id | Shields::mip)) return;
         auto r = views.material(id);
         if (!r || r->w != r->h || !std::has_single_bit(r->w) || r->w > 1024) return;
@@ -186,7 +187,23 @@ struct Pilot {
         if (before>=0) previous.retain(views);
         hudData.clear();
         lines.clear();
+        sprites.clear();
         views.readPilot(in,[&](Bytes& src) {
+            if (src.startsWith("SPR1")) {
+                src.get<uint32_t>();
+                auto size=src.get<uint32_t>();
+                if (!size || size%48 || size>src.remaining || size/48>capacity)
+                    throw std::runtime_error("Invalid SPR1 length");
+                sprites.resize(size/48);
+                for (auto& s : sprites) {
+                    s={src.get<uint32_t>(),src.get<uint32_t>(),src.get<uint32_t>(),
+                       src.number(),src.number(),src.number(),src.number(),src.number(),
+                       src.number(),src.number(),src.number(),src.number()};
+                    if (!s.id || (s.id & Shields::mip) || !views.material(s.id) || s.additive>1 ||
+                        !(s.argb>>24) || s.width<=0 || s.height<=0 || !s.du || !s.dv)
+                        throw std::runtime_error("Invalid SPR1 sprite");
+                }
+            }
             if (src.startsWith("LIN1")) {
                 src.get<uint32_t>();
                 auto size=src.get<uint32_t>();
@@ -211,7 +228,8 @@ struct Pilot {
             src.remaining-=size;
         });
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
-        views.shieldImages([this](uint32_t id) { shieldImage(id); });
+        views.shieldImages([this](uint32_t id) { mipImage(id); });
+        for (auto& s : sprites) if (s.full()) mipImage(s.id);
         views.instances(true);
         gap=before<0 ? 0 : views.tick()-before;
         state.tick=views.tick();
@@ -460,7 +478,9 @@ struct Pilot {
                 bool stock=input.stock && !state.help;
                 if (!state.tactical && !state.help) hud.lines(state,overlay,lines);
                 if (!stock) hud.draw(state,overlay,interpolate ? 1-t : 0);
-                scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views);
+                auto foreground=std::span(sprites);
+                if (state.tactical || state.help) foreground={};
+                scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground);
                 if (stock || input.route)
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);

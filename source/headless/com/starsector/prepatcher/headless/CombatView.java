@@ -16,14 +16,22 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
 
   /** Optional per-frame artwork. A headless host without a pilot never builds these lists. */
   public record Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields,
-      List<ShotSprite> shots) {
+      List<ShotSprite> shots, List<OverlaySprite> overlays) {
+    public Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots) {
+      this(weapons, jets, shields, shots, List.of());
+    }
+
     public Appearance {
       weapons = List.copyOf(weapons);
       jets = List.copyOf(jets);
       shields = List.copyOf(shields);
       shots = List.copyOf(shots);
+      overlays = List.copyOf(overlays);
     }
   }
+
+  /** One centered SpriteAPI call projected back to world units for the local camera. */
+  public record OverlaySprite(int argb, boolean additive, float x, float y, float angle, Surface surface) {}
 
   /** Pilot-only shield. World center, angles in degrees, texture and wave phases in radians. */
   public record Shield(int ship, int inner, int line, int innerArgb, int ringArgb, boolean additive, float x,

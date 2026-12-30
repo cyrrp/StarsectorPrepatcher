@@ -35,9 +35,8 @@ bool weaponPixel() {
 }
 #endif
 // GL_REPEAT and linear filtering within one level, independent of atlas neighbors.
-vec4 shieldLevel(vec2 st, ivec2 size, int level) {
+vec4 atlasLevel(vec2 st, ivec2 origin, ivec2 size, int level) {
     ivec2 extent = size >> level;
-    ivec2 origin = ivec2(tint.xy);
     if (level > 0) origin += ivec2(size.x,size.y-2*extent.y);
     vec2 p = st*extent - 0.5;
     ivec2 a = (ivec2(floor(p)) + extent) % extent;
@@ -103,16 +102,20 @@ void main() {
     }
 #endif
 #ifdef SAMPLED
-    if (kind == 21 || kind == 22) {
-        vec2 st = vec2(uv.x,1.0-uv.y);
-        vec2 size = abs(tint.zw);
+    if (kind == 21 || kind == 22 || kind == 23) {
+        // Full SPR1 sprites use the same local mip layout as the shield sheets.
+        bool sprite = kind == 23;
+        vec4 sheet = sprite ? bounds : tint;
+        ivec2 origin = ivec2(sheet.xy);
+        vec2 st = sprite ? vec2(0.5) + local * vec2(0.5,-0.5) : vec2(uv.x,1.0-uv.y);
+        vec2 size = abs(sheet.zw);
         vec2 dx = dFdx(st*size), dy = dFdy(st*size);
-        float lod = tint.z < 0.0 ? clamp(0.5*log2(max(dot(dx,dx),dot(dy,dy))),0.0,log2(size.x)) : 0.0;
-        vec4 texel = shieldLevel(st,ivec2(size),int(floor(lod)));
+        float lod = sheet.z < 0.0 ? clamp(0.5*log2(max(dot(dx,dx),dot(dy,dy))),0.0,log2(size.x)) : 0.0;
+        vec4 texel = atlasLevel(st,origin,ivec2(size),int(floor(lod)));
         if (fract(lod) > 0.0)
-            texel = mix(texel,shieldLevel(st,ivec2(size),int(ceil(lod))),fract(lod));
+            texel = mix(texel,atlasLevel(st,origin,ivec2(size),int(ceil(lod))),fract(lod));
         vec3 rgb = unpackUnorm4x8(uint(style.y)).bgr;
-        pixel = texel*vec4(rgb,local.x);
+        pixel = texel*(sprite ? tint : vec4(rgb,local.x));
         return;
     }
     if (kind == 5) {
