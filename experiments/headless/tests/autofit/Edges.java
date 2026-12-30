@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.combat.WeaponAPI;

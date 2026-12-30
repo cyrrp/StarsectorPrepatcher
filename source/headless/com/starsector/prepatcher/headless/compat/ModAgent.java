@@ -33,6 +33,7 @@ public final class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected void installLookup(Instrumentation inst) {
     ScopedLookup.register(inst, true);
+    if (campaign()) inst.addTransformer(new AutofitIndex());
   }
 
   @Override
@@ -43,7 +44,10 @@ public final class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected void check(boolean indexedAssets) {
     if (campaign()) CampaignTrade.check();
-    if (indexedAssets) ScopedLookup.check();
+    if (indexedAssets) {
+      ScopedLookup.check();
+      if (campaign()) AutofitIndex.check();
+    }
     if (projectiles) ProjectileScan.check();
     DamageTrackers.check();
     InputClockHooks.report();

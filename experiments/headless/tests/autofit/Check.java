@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.campaign.*;
 import com.fs.starfarer.api.loading.VariantSource;

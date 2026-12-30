@@ -9,16 +9,16 @@ cd "$temp"
 jdk="$game/jdk-28+13-linux/bin"
 core="$game/starsector-core"
 cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/*:$game/mods/Starship Legends-2.7.1/jars/StarshipLegends.jar"
-"$jdk/javac" -proc:none -d classes -cp "$cp" "$tests"/../../src/AutofitIndex.java "$tests"/*.java \
+"$jdk/javac" -proc:none -d classes -cp "$cp" "$tests"/../../../../source/headless/com/starsector/prepatcher/headless/compat/AutofitIndex.java "$tests"/*.java \
     "$tests"/../random/RepairFixture.java \
     "$tests"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
-echo 'Premain-Class: AutofitAgent' > manifest
+echo 'Premain-Class: com.starsector.prepatcher.headless.compat.AutofitAgent' > manifest
 "$jdk/jar" cfm index.jar manifest -C classes .
 for mode in original indexed; do
     opts=()
     if [[ "$mode" == indexed ]]; then opts=(-Dindexed=true); fi
     "$jdk/java" -Xmx256m -XX:ActiveProcessorCount=2 -Dlog4j.defaultInitOverride=true -Xverify:all \
-        -javaagent:index.jar -cp "classes:$cp" "${opts[@]}" Edges | tee "$mode"
+        -javaagent:index.jar -cp "classes:$cp" "${opts[@]}" com.starsector.prepatcher.headless.compat.Edges | tee "$mode"
     grep '^hulls=' "$mode" > "$mode.digest"
 done
 cmp original.digest indexed.digest

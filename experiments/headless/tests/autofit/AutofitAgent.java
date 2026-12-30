@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.instrument.Instrumentation;
 
 public final class AutofitAgent {

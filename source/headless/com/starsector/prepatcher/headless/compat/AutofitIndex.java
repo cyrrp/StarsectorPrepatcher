@@ -1,10 +1,11 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.fs.starfarer.coreui.refit.auto.SavedVariantData;
 import com.fs.starfarer.loading.B;
 import com.fs.starfarer.loading.specs.HullVariantSpec;
 import com.fs.starfarer.loading.specs.O00o;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
-import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
@@ -22,9 +23,14 @@ public final class AutofitIndex implements ClassFileTransformer {
   private static volatile Throwable failure;
   private static volatile boolean saved, plugin;
 
-  static void report() {
-    if (failure != null || (plugin && !saved))
+  static void check() {
+    if (failure != null || (Scope.runs > 0 && !saved))
       throw new IllegalStateException("Incomplete campaign autofit adapter", failure);
+  }
+
+  public static void report() {
+    check();
+    if (plugin && !saved) throw new IllegalStateException("Missing campaign autofit adapter");
     if (plugin) System.out.printf("[Campaign] autofit runs=%d indexed=%d declined=%d%n", Scope.runs, Scope.indexed,
         Scope.declined);
   }
@@ -45,7 +51,7 @@ public final class AutofitIndex implements ClassFileTransformer {
   }
 
   private static byte[] adapt(boolean wrap, byte[] input) {
-    var scope = ClassDesc.of("AutofitIndex$Scope");
+    var scope = Scope.class.describeConstable().orElseThrow();
     var done = MethodTypeDesc.ofDescriptor("()V");
     var cf = ClassFile.of();
     int[] count = {0};
