@@ -27,6 +27,8 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None, pr
         sources = ["StateTrace", "SectorWriter", "TestContact", "CampaignOrders"] if campaign else ["StateTrace"]
         work, mounts, mods = launch.prepare(game, Path(folder), profile, campaign=campaign, extra=extra)
         files = [ROOT / f"src/{name}.java" for name in sources]
+        if campaign:
+            files.append(launch.HERE / "example/Sector.java")
         if (campaign and len(mods) > 1) or materials:
             files.append(ROOT / f"tests/{host}.java")
             host = "EmbeddedModCampaign" if campaign else "EmbeddedLive"

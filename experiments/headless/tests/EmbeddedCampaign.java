@@ -1,6 +1,3 @@
-import com.fs.starfarer.api.characters.CharacterCreationData;
-import com.fs.starfarer.api.fleet.FleetMemberType;
-import com.fs.starfarer.api.impl.campaign.procgen.StarAge;
 import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.core.CampaignRandom;
 import com.starsector.prepatcher.headless.core.CampaignCheckpoint;
@@ -10,25 +7,12 @@ import com.starsector.prepatcher.headless.core.CampaignSession.Command;
 import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.StandaloneEncounter;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** Host a new RC10 sector with only the library agent and the private Prepatcher build. */
 public final class EmbeddedCampaign {
-  private static void character(CharacterCreationData cc, boolean nex) {
-    cc.getPerson().getName().setFirst("Test");
-    cc.setSectorSize(nex ? "normal" : "small");
-    cc.setSectorAge(nex ? StarAge.OLD : StarAge.AVERAGE);
-    cc.setWithTimePass(false);
-    cc.setCampaignHelpEnabled(false);
-    cc.addStartingFleetMember("lasher_Standard", FleetMemberType.SHIP);
-    cc.getStartingCargo().addCrew(100);
-    cc.getStartingCargo().addFuel(100);
-    cc.getStartingCargo().addSupplies(100);
-  }
-
   private static void fight(CampaignSession session, String opponent) throws Exception {
     try (var trace = new StateTrace(Path.of("../state.tsv"))) {
       var runner = new StandaloneEncounter() {
@@ -47,9 +31,7 @@ public final class EmbeddedCampaign {
     String opponent = System.getProperty("encounterEnemy");
     int ticks = Integer.getInteger("campaignSteps", opponent == null ? 600 : 60);
     var orders = new CampaignOrders(ticks, parse);
-    var order = Files.readAllLines(Path.of("../order.txt"));
-    var session = HeadlessAgent.loadCampaign(order, 123456L, cc -> character(cc, order.contains("nexerelin")),
-        Path.of("/lab/set"));
+    var session = Sector.start(123456L);
     try (var writer = new SectorWriter(Path.of("../sector.tsv"))) {
       start.accept(session);
       int beforeTick = Integer.getInteger("encounterTick", 12);

@@ -346,8 +346,16 @@ Tania с таймером. Измерять суммарную стоимост�
 при `--no-stubs` и с заглушками. Совпадение боя без фактической реакции на команды само по себе
 не подтверждает работу ввода.
 
-Автономный запуск новой кампании проверять через
-`python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --campaign --out "$OUT/new-sector"`.
+Для автономного запуска новой кампании сравнить пример без наблюдения и контрольный хост.
+
+```bash
+python3 -B source/headless/launch.py "$GAME" source/headless/example/Sector.java \
+  --options campaign,indexed-assets,workers=3,fr-plugin-order -- 123456 600
+python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --campaign --indexed-assets \
+  --image-workers 3 --fr-plugin-order --out "$OUT/new-sector"
+```
+
+Сверить итоговую строку `Sector`, включая причину остановки, время, доставки и расход RNG.
 Повторить с `--profile mini` для сборки с модами. Для стандартного старта сверить все 601
 снимок `sector.tsv` с запуском стенда на том же профиле с `--scenario campaign --steps 600
 --seed 123456 --world-streams --scene`. Сверить число входов и доставок рынков. Временный
