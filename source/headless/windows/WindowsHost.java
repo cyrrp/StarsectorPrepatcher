@@ -28,6 +28,7 @@ public final class WindowsHost {
   private final Path game, bin;
   private final List<Path> junctions = new ArrayList<>();
   private final Set<String> extra = new LinkedHashSet<>();
+  private final Set<String> bridges = new LinkedHashSet<>();
   private String profile = "core", player = "hammerhead_Balanced", enemy = "lasher_Standard";
   private long seed = 42;
   private float distance = 880;
@@ -50,6 +51,7 @@ public final class WindowsHost {
         case "--distance" -> distance = Float.parseFloat(value);
         case "--seed" -> seed = Long.parseLong(value);
         case "--with-mod" -> extra.add(value);
+        case "--mod-agent" -> bridges.add(value);
         case "--out" -> out = Path.of(value).toAbsolutePath().normalize();
         default -> throw new IllegalArgumentException("Unknown option " + key);
       }
@@ -210,6 +212,39 @@ public final class WindowsHost {
     return jars;
   }
 
+  // Some enabled plugins need a bridge installed by their own premain. Only accept
+  // literal, argument-free agent JARs inside a selected mod. Keep the installation's
+  // order relative to Prepatcher. Other launcher arguments never enter the VM.
+  private List<String> agents(Map<String, Path> mods) throws IOException {
+    var dirs = new HashSet<String>();
+    for (String id : bridges) {
+      if (id.equals(PP) || !mods.containsKey(id)) throw new IOException("Expected an enabled agent owner: " + id);
+      dirs.add(mods.get(id).getFileName().toString());
+    }
+    String pp = "-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar";
+    var line = Pattern.compile("-javaagent:\\.\\./mods/([^/:\"]+)/agent/([^/:\"]+\\.jar)");
+    var result = new LinkedHashSet<String>();
+    for (String raw : text(game.resolve("Miko_Simple.txt")).lines().toList()) {
+      String arg = raw.strip().replace('\\', '/');
+      if (arg.startsWith("\"") && arg.endsWith("\"") && arg.length() > 1)
+        arg = arg.substring(1, arg.length() - 1);
+      var m = line.matcher(arg);
+      if (arg.equals(pp)) result.add(pp);
+      else if (m.matches() && dirs.contains(m.group(1))) {
+        var path = game.resolve("mods").resolve(m.group(1)).resolve("agent").resolve(m.group(2));
+        try (var jar = new JarFile(path.toFile())) {
+          if (jar.getManifest() == null || jar.getManifest().getMainAttributes().getValue("Premain-Class") == null)
+            throw new IOException("Missing Premain-Class in " + path);
+        }
+        result.add(arg);
+        dirs.remove(m.group(1));
+      }
+    }
+    if (!dirs.isEmpty()) throw new IOException("Missing mod agents in Miko_Simple.txt for " + dirs);
+    result.add(pp);
+    return List.copyOf(result);
+  }
+
   ProcessBuilder prepare(Path work) throws Exception {
     var mods = mods();
     boolean coreOnly = profile.equals("core") && extra.isEmpty();
@@ -258,8 +293,9 @@ public final class WindowsHost {
     for (String name : List.of("mods", "logs", "saves", "screenshots"))
       cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=../" + name);
     if (fullSet()) cmd.addAll(List.of("-Djava.util.Arrays.useLegacyMergeSort=true", "-Djdk.xml.maxElementDepth=0"));
-    cmd.addAll(List.of("-javaagent:" + LIBRARY + "=" + OPTIONS,
-        "-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar", "-cp", String.join(";", cp)));
+    cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS);
+    cmd.addAll(agents(mods));
+    cmd.addAll(List.of("-cp", String.join(";", cp)));
     var child = new ProcessBuilder(cmd).directory(core.toFile()).inheritIO();
     var env = child.environment();
     for (String key : List.of("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH")) env.remove(key);
