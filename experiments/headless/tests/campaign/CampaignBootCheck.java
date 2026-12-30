@@ -96,7 +96,8 @@ public final class CampaignBootCheck {
     return calls;
   }
 
-  private static void checkVsync(CodeAttribute original, CodeAttribute actual, List<Integer> expectedSites) {
+  private static void checkVsync(CodeAttribute original, CodeAttribute actual, List<Integer> expectedSites,
+      boolean standalone) {
     int pc = 0;
     var sites = new ArrayList<Integer>();
     byte[] expected = original.codeArray();
@@ -109,11 +110,12 @@ public final class CampaignBootCheck {
       }
       pc += op.sizeInBytes();
     }
-    if ((ACTIVE || Boolean.getBoolean("traceCallers") || Boolean.getBoolean("observeReload"))
+    if ((standalone || ACTIVE || Boolean.getBoolean("traceCallers") || Boolean.getBoolean("observeReload"))
         && expectedSites.equals(List.of(652, 853))) {
       checkLoadObserver(original, 1865, Opcode.INVOKEINTERFACE, "com/fs/starfarer/api/ModPlugin.onGameLoad(Z)V");
       checkLoadObserver(actual, 1865, Opcode.INVOKESTATIC,
-          "CampaignGenerators.onGameLoad(Lcom/fs/starfarer/api/ModPlugin;Z)V");
+          (standalone ? "com/starsector/prepatcher/headless/core/CampaignCheckpoint" : "CampaignGenerators")
+              + ".onGameLoad(Lcom/fs/starfarer/api/ModPlugin;Z)V");
       expected[1865] = (byte) Opcode.INVOKESTATIC.bytecode();
       expected[1866] = actual.codeArray()[1866];
       expected[1867] = actual.codeArray()[1867];
@@ -145,7 +147,8 @@ public final class CampaignBootCheck {
       var cf = ClassFile.of();
       var before = cf.parse(raw).methods();
       var after = cf.parse(out).methods();
-      byte[] created = new CampaignCreation().transform(loader, MANAGER, null, null, raw);
+      boolean checkpoint = ACTIVE && RELOAD;
+      byte[] created = new CampaignCreation(checkpoint).transform(loader, MANAGER, null, null, raw);
       var core = cf.parse(created).methods();
       try {
         CampaignCreation.require(CampaignBootCheck.class);
@@ -168,11 +171,13 @@ public final class CampaignBootCheck {
         } else if ((WRITE || ACTIVE) && method.methodName().equalsString("o00000")
             && method.methodType().equalsString("(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;")) {
               writes++;
-              checkVsync(a, b, List.of(894, 1060));
+              checkVsync(a, b, List.of(894, 1060), false);
+              if (checkpoint) checkVsync(a, (CodeAttribute) core.get(i).code().orElseThrow(), List.of(894, 1060), true);
             } else
           if (RELOAD && method.methodName().equalsString("o00000") && method.methodType().equalsString(LOAD)) {
             loads++;
-            checkVsync(a, b, List.of(652, 853));
+            checkVsync(a, b, List.of(652, 853), false);
+            if (checkpoint) checkVsync(a, (CodeAttribute) core.get(i).code().orElseThrow(), List.of(652, 853), true);
           } else if (!Arrays.equals(a.codeArray(), b.codeArray())) {
             throw new AssertionError("Changed sibling " + method.methodName() + method.methodType());
           }
@@ -180,42 +185,46 @@ public final class CampaignBootCheck {
       if (creates != 1 || writes != (WRITE || ACTIVE ? 1 : 0) || loads != (RELOAD ? 1 : 0))
         throw new AssertionError("Missing sector creation, save or load");
       if (config != null) {
-        var patched =
-            com.starsector.prepatcher.agent.CampaignPipelineCheck.verify(MANAGER, out, java.nio.file.Path.of(config));
-        var body = cf.parse(patched).methods().stream()
-            .filter(m -> m.methodName().equalsString("o00000")
-                && m.methodType().equalsString("(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;"))
-            .findFirst().orElseThrow().code().orElseThrow();
-        var hooks = body.elementStream().filter(InvokeInstruction.class::isInstance).map(InvokeInstruction.class::cast)
-            .filter(i -> switch (i.owner().asInternalName()) {
-              case "com/fs/starfarer/api/StarsectorPrepatcherHooks",
-                  "com/fs/starfarer/api/StarsectorPrepatcherSaveStreams", "com/fs/starfarer/api/ModPlugin",
-                  "java/io/BufferedOutputStream" ->
-                true;
-              default -> i.name().equalsString("setVSyncEnabled");
-            }).map(i -> i.name().stringValue()).toList();
-        if (!hooks.equals(List.of("runCacheMaintenance", "flushMarketSchedulerBeforeSave", "beforeGameSave", "write",
-            "onGameSaveFailed", "onGameSaveFailed", "afterGameSave")))
-          throw new AssertionError("Unexpected save hooks " + hooks);
-        var routed = CampaignRandomCalls.apply(loader, MANAGER, patched);
-        if (routed == null) throw new AssertionError("Missing world stream routing");
-        var errors = cf.verify(routed);
-        if (!errors.isEmpty()) throw errors.getFirst();
-        if (RELOAD) {
-          var load = cf.parse(routed).methods().stream()
-              .filter(m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(LOAD)).findFirst()
-              .orElseThrow().code().orElseThrow();
-          var expected = List.of("read", "verify", "setListener", "setCampaignUI", "setEngine", "econPostSaveRestore",
-              "tripleStep", "updateAllPrices", "onGameLoad", "econPostSaveRestore", "tripleStep", "updateAllPrices",
-              "advance", "advanceEvenIfPaused", "doubleStep");
-          var events = load.elementStream().filter(InvokeInstruction.class::isInstance)
-              .map(InvokeInstruction.class::cast).map(i -> i.name().stringValue())
-              .filter(n -> n.equals("setVSyncEnabled") || expected.contains(n)).toList();
-          if (!events.equals(expected)) throw new AssertionError("Unexpected load sequence " + events);
-        }
-        System.out.println("PASS campaign save through Prepatcher active=" + ACTIVE + " reload=" + RELOAD);
+        if (checkpoint) verifyPipeline(loader, created, config);
+        verifyPipeline(loader, out, config);
       }
     }
+  }
+
+  private static void verifyPipeline(ClassLoader loader, byte[] out, String config) throws Exception {
+    var cf = ClassFile.of();
+    var patched =
+        com.starsector.prepatcher.agent.CampaignPipelineCheck.verify(MANAGER, out, java.nio.file.Path.of(config));
+    var body = cf.parse(patched).methods().stream()
+        .filter(m -> m.methodName().equalsString("o00000")
+            && m.methodType().equalsString("(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;"))
+        .findFirst().orElseThrow().code().orElseThrow();
+    var hooks = body.elementStream().filter(InvokeInstruction.class::isInstance).map(InvokeInstruction.class::cast)
+        .filter(i -> switch (i.owner().asInternalName()) {
+          case "com/fs/starfarer/api/StarsectorPrepatcherHooks", "com/fs/starfarer/api/StarsectorPrepatcherSaveStreams",
+              "com/fs/starfarer/api/ModPlugin", "java/io/BufferedOutputStream" ->
+            true;
+          default -> i.name().equalsString("setVSyncEnabled");
+        }).map(i -> i.name().stringValue()).toList();
+    if (!hooks.equals(List.of("runCacheMaintenance", "flushMarketSchedulerBeforeSave", "beforeGameSave", "write",
+        "onGameSaveFailed", "onGameSaveFailed", "afterGameSave")))
+      throw new AssertionError("Unexpected save hooks " + hooks);
+    var routed = CampaignRandomCalls.apply(loader, MANAGER, patched);
+    if (routed == null) throw new AssertionError("Missing world stream routing");
+    var errors = cf.verify(routed);
+    if (!errors.isEmpty()) throw errors.getFirst();
+    if (RELOAD) {
+      var load = cf.parse(routed).methods().stream()
+          .filter(m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(LOAD)).findFirst()
+          .orElseThrow().code().orElseThrow();
+      var expected = List.of("read", "verify", "setListener", "setCampaignUI", "setEngine", "econPostSaveRestore",
+          "tripleStep", "updateAllPrices", "onGameLoad", "econPostSaveRestore", "tripleStep", "updateAllPrices",
+          "advance", "advanceEvenIfPaused", "doubleStep");
+      var events = load.elementStream().filter(InvokeInstruction.class::isInstance).map(InvokeInstruction.class::cast)
+          .map(i -> i.name().stringValue()).filter(n -> n.equals("setVSyncEnabled") || expected.contains(n)).toList();
+      if (!events.equals(expected)) throw new AssertionError("Unexpected load sequence " + events);
+    }
+    System.out.println("PASS campaign save through Prepatcher active=" + ACTIVE + " reload=" + RELOAD);
   }
 
   private static void seed() {

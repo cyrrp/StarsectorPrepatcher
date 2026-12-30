@@ -9,10 +9,12 @@ import shutil
 import subprocess
 import tempfile
 
-from stage import HERE, digest, prepare, sandbox, verify_original
+from stage import HERE, check_empty_saves, digest, prepare, sandbox, verify_original
 
 
 def campaign_inputs(parser):
+    parser.add_argument("--move", action="append", nargs=3, default=[], metavar=("TICK", "X", "Y"),
+                        help="campaign direct movement destination in the current location, at a one-based tick")
     parser.add_argument("--campaign-command", action="append",
                         choices=["confirm-faction", "cancel-faction", "apply-trucking", "confirm-roguelite-start",
                                  "confirm-message", "cancel-message", "resume"],
@@ -22,6 +24,19 @@ def campaign_inputs(parser):
     parser.add_argument("--market-tasks", type=int, default=0, metavar="N",
                         help="optional regular AoTD batches per campaign step, 0 retains its elapsed-time budget")
     parser.add_argument("--trace-market-tasks", action="store_true", help="trace AoTD economy scheduling")
+
+
+def check_moves(parser, moves, steps):
+    last = 0
+    for index, (tick, x, y) in enumerate(moves):
+        try:
+            tick, x, y = int(tick), float(x), float(y)
+        except ValueError:
+            parser.error("--move requires an integer tick and two coordinates")
+        if not (last < tick <= steps and all(abs(v) <= float.fromhex("0x1.fffffep+127") for v in (x, y))):
+            parser.error("Use increasing --move ticks in [1, steps] and finite float coordinates")
+        moves[index] = f"{tick},{x},{y}"
+        last = tick
 
 
 def arguments(argv=None):
@@ -75,8 +90,6 @@ def arguments(argv=None):
                                   "to system and market counts and credits")
     parser.add_argument("--ef-station-key", action="store_true",
                         help="check the real Europa Federation station market ID on pack campaign load")
-    parser.add_argument("--move", action="append", nargs=3, default=[], metavar=("TICK", "X", "Y"),
-                        help="campaign direct movement destination in the current location, at a one-based tick")
     parser.add_argument("--encounter", nargs=3, metavar=("TICK", "VARIANT", "BATTLE_LIMIT"),
                         help="exercise a campaign battle with one test attacker before TICK (combat limit in ticks)")
     parser.add_argument("--world-streams", action="store_true",
@@ -191,16 +204,7 @@ def arguments(argv=None):
             parser.error("--encounter needs a valid campaign tick, enemy variant ID and a positive battle limit")
     if opt.move and opt.scenario != "campaign":
         parser.error("--move requires --scenario campaign")
-    last = 0
-    for index, (tick, x, y) in enumerate(opt.move):
-        try:
-            tick, x, y = int(tick), float(x), float(y)
-        except ValueError:
-            parser.error("--move requires an integer tick and two coordinates")
-        if not (last < tick <= opt.steps and all(abs(v) <= float.fromhex("0x1.fffffep+127") for v in (x, y))):
-            parser.error("Use increasing --move ticks in [1, steps] and finite float coordinates")
-        opt.move[index] = f"{tick},{x},{y}"
-        last = tick
+    check_moves(parser, opt.move, opt.steps)
     if not 0 <= opt.trace_rng <= opt.steps:
         parser.error("--trace-rng must be in [0, steps]")
     if opt.scenario == "campaign" and (opt.trace_state or opt.trace_streams or opt.final_state or opt.trace_rng_sites) and not opt.encounter:
@@ -304,9 +308,7 @@ def run(opt, out, *, builds=None):
         if opt.next_seed:
             props["nextSeeds"] = ",".join(map(str, opt.next_seed))
         if opt.campaign_save or opt.save_at is not None:
-            saves = work / "saves"
-            if saves.resolve(strict=True) != Path(tmp).resolve() / "set/saves" or any(saves.iterdir()):
-                raise ValueError("Expected an empty private saves directory before launch")
+            check_empty_saves(work, tmp)
             if opt.save_at is not None:
                 props["saveAt"] = opt.save_at
             else:

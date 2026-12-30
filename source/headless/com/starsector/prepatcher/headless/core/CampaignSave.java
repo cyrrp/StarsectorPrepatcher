@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,10 +22,6 @@ final class CampaignSave {
     this.initial = initial;
   }
 
-  private String prefix() {
-    return initial ? "[Campaign] " : "[Checkpoint] ";
-  }
-
   void before(Path saves, String name, boolean generating) {
     if (++before != 1 || after != 0 || failed != 0 || generating != initial || name == null
         || !name.matches("save_[A-Za-z0-9|^]*_-?[0-9]+"))
@@ -31,18 +29,15 @@ final class CampaignSave {
     slot = saves.resolve(name);
     if (!Files.notExists(slot, LinkOption.NOFOLLOW_LINKS))
       throw new AssertionError("Initial campaign slot is not fresh");
-    System.out.println(prefix() + "beforeGameSave isGeneratingNewGame=" + generating);
   }
 
   void after(boolean generating) {
     if (++after != 1 || before != 1 || failed != 0 || generating != initial)
       throw new AssertionError("Unexpected afterGameSave");
-    System.out.println(prefix() + "afterGameSave isGeneratingNewGame=" + generating);
   }
 
   void failed() {
     failed++;
-    System.out.println(prefix() + "onGameSaveFailed count=" + failed);
   }
 
   private static long size(Path file) throws IOException {
@@ -51,7 +46,10 @@ final class CampaignSave {
     return bytes;
   }
 
-  void verify(Path saves, String name) throws IOException {
+  record Contents(String format, long bytes, long descriptor) {
+  }
+
+  Contents verify(Path saves, String name) throws IOException {
     verified = false;
     if (before != 1 || after != 1 || failed != 0 || slot == null || !slot.equals(saves.resolve(name))
         || !Files.isDirectory(slot, LinkOption.NOFOLLOW_LINKS))
@@ -85,9 +83,8 @@ final class CampaignSave {
         else throw new IOException("Unexpected campaign payload header");
       }
     }
-    System.out.printf("%s%s verified before=%d after=%d failed=%d format=%s bytes=%d descriptor=%d%n", prefix(),
-        initial ? "initial save" : "save", before, after, failed, format, bytes, descriptor);
     verified = true;
+    return new Contents(format, bytes, descriptor);
   }
 
   Path takeSlot(Path saves) throws IOException {

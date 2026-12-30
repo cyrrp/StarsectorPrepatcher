@@ -8,8 +8,6 @@ import java.util.List;
 
 /** The desktop title screen initializes Codex categories and Nexerelin quest choices. */
 public class NexCampaign extends NewCampaign {
-  protected TitleScreenState title;
-
   @Override
   protected void initialize(List<ModPlugin> plugins) throws Exception {
     for (var plugin : plugins) {

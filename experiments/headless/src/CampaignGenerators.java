@@ -18,9 +18,6 @@ import org.lwjgl.util.vector.Vector2f;
 
 /** Observe RC10 creation and optionally keep its first save in the disposable campaign. */
 public final class CampaignGenerators extends CampaignCreation {
-  private static final String SAVE = "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;";
-  private static final String LOAD = "(Ljava/lang/String;Lcom/fs/starfarer/campaign/G;"
-      + "Lcom/fs/starfarer/campaign/CampaignEngine$o;ZZ)Ljava/lang/String;";
   static final boolean INITIAL_SAVE = Boolean.getBoolean("campaignSave");
   static final int SAVE_AT = Integer.getInteger("saveAt", 0);
   static final boolean RELOAD = Boolean.getBoolean("campaignReload");
@@ -62,7 +59,7 @@ public final class CampaignGenerators extends CampaignCreation {
   }
 
   CampaignGenerators() {
-    super(INITIAL_SAVE);
+    super(INITIAL_SAVE, false);
   }
 
   @Override
@@ -78,8 +75,7 @@ public final class CampaignGenerators extends CampaignCreation {
       }
       default -> throw new IllegalStateException(stage);
     }
-    b.ldc(stage).invokestatic(HERE, "record",
-        MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/lang/String;)V"));
+    b.ldc(stage).invokestatic(HERE, "record", MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/lang/String;)V"));
   }
 
   @Override
@@ -87,48 +83,12 @@ public final class CampaignGenerators extends CampaignCreation {
     if (RELOAD && !INITIAL_SAVE && SAVE_AT == 0) throw new IllegalStateException("Reload requires a save");
     if (OBSERVE_RELOAD && !RELOAD) throw new IllegalStateException("Observation requires reload");
     if (SAVE_AT < 0 || SAVE_AT > 0 && INITIAL_SAVE) throw new IllegalStateException("Expected one fresh slot");
-    if (INITIAL_SAVE || SAVE_AT > 0) result = detachVsync(result, SAVE);
-    if (RELOAD) result = detachVsync(result, LOAD);
-    return result;
-  }
-
-  private static byte[] detachVsync(byte[] current, String descriptor) {
-    // Keep RC10's OutputStream frame for local 21. Inferring BufferedOutputStream
-    // here would invalidate the later PP saveOutputBufferDedup transformation.
-    var cf = ClassFile.of(ClassFile.StackMapsOption.DROP_STACK_MAPS);
-    var model = cf.parse(current);
-    var method = model.methods().stream()
-        .filter(m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(descriptor)).findFirst()
-        .orElseThrow();
-    var frames = method.code().orElseThrow().findAttribute(Attributes.stackMapTable()).orElseThrow();
-    int[] calls = {0, 0};
-    boolean traceReload = (DETAIL || OBSERVE_RELOAD || SAVE_AT > 0) && descriptor.equals(LOAD);
-    CodeTransform vsync = (b, e) -> {
-      if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
-          && i.owner().asInternalName().equals("org/lwjgl/opengl/Display") && i.name().equalsString("setVSyncEnabled")
-          && i.type().equalsString("(Z)V")) {
-        calls[0]++;
-        b.pop().nop().nop(); // Same input, output and length as the original call.
-      } else if (traceReload && e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE
-          && "onGameLoad".equals(stage(i))) {
-            calls[1]++;
-            b.invokestatic(HERE, "onGameLoad", MethodTypeDesc.ofDescriptor("(Lcom/fs/starfarer/api/ModPlugin;Z)V"))
-                .nop().nop();
-          } else
-        b.with(e);
-    };
-    byte[] result = cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m == method,
-        vsync.andThen(CodeTransform.endHandler(b -> b.with(frames)))));
-    if (calls[0] != 2) throw new IllegalStateException("Unexpected RC10 VSync calls " + calls[0] + " in " + descriptor);
-    if (calls[1] != (traceReload ? 1 : 0)) throw new IllegalStateException("Unexpected RC10 reload hooks " + calls[1]);
-    return result;
+    return saveHooks(result, INITIAL_SAVE || SAVE_AT > 0, RELOAD,
+        DETAIL || OBSERVE_RELOAD || SAVE_AT > 0 ? HERE : null);
   }
 
   public static void onGameLoad(com.fs.starfarer.api.ModPlugin plugin, boolean newGame) {
-    if (OBSERVE_RELOAD || SAVE_AT > 0) CampaignReload.beforePlugin(newGame);
-    CampaignReload.trace("beforePlugin");
-    plugin.onGameLoad(newGame);
-    CampaignReload.trace(plugin.getClass().getName());
+    CampaignReload.onGameLoad(plugin, newGame);
   }
 
   private static long add(long value, int bits) {

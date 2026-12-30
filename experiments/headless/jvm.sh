@@ -23,7 +23,7 @@ elif [[ "$run" == embedded || "$run" == embedded-campaign ]]; then
     sources=(/lab/StateTrace.java)
     if [[ "$run" == embedded-campaign ]]; then
         host=EmbeddedCampaign
-        sources+=(/lab/SectorWriter.java /lab/TestContact.java)
+        sources+=(/lab/SectorWriter.java /lab/TestContact.java /lab/CampaignOrders.java)
         run=embedded
     fi
     agents=("-javaagent:StarsectorPrepatcherHeadless.jar${1:+=${1}}")

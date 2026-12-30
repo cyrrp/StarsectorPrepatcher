@@ -3,6 +3,7 @@ import com.fs.starfarer.api.fleet.FleetMemberType;
 import com.fs.starfarer.api.impl.campaign.procgen.StarAge;
 import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.core.CampaignRandom;
+import com.starsector.prepatcher.headless.core.CampaignCheckpoint;
 import com.starsector.prepatcher.headless.core.CampaignSession;
 import com.starsector.prepatcher.headless.core.CampaignSession.Action;
 import com.starsector.prepatcher.headless.core.CampaignSession.Command;
@@ -11,7 +12,6 @@ import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.StandaloneEncounter;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -44,28 +44,35 @@ public final class EmbeddedCampaign {
 
   private static void simulate(Function<String, Command> parse, Consumer<CampaignSession> start, Runnable report)
       throws Exception {
-    var commands = new ArrayDeque<Command>();
-    String plan = System.getProperty("campaignCommands");
-    if (plan != null) for (String id : plan.split(",", -1)) commands.add(parse.apply(id));
-    boolean notices = Boolean.getBoolean("acknowledgeNotices");
+    String opponent = System.getProperty("encounterEnemy");
+    int ticks = Integer.getInteger("campaignSteps", opponent == null ? 600 : 60);
+    var orders = new CampaignOrders(ticks, parse);
     var order = Files.readAllLines(Path.of("../order.txt"));
-    var session = HeadlessAgent.loadCampaign(order, 123456L, cc -> character(cc, order.contains("nexerelin")));
+    var session = HeadlessAgent.loadCampaign(order, 123456L, cc -> character(cc, order.contains("nexerelin")),
+        Path.of("/lab/set"));
     try (var writer = new SectorWriter(Path.of("../sector.tsv"))) {
       start.accept(session);
-      String opponent = System.getProperty("encounterEnemy");
       int beforeTick = Integer.getInteger("encounterTick", 12);
-      int ticks = Integer.getInteger("campaignSteps", opponent == null ? 600 : 60);
+      int saveAt = Integer.getInteger("saveAt", 0);
+      CampaignCheckpoint reload = null;
       String action = "initial";
       var now = session.snapshot();
       while (true) {
         long before = CampaignRandom.draws();
         writer.commit(session.view(), action);
         if (CampaignRandom.draws() != before) throw new AssertionError("Sector view changed a stream");
+        if (reload != null) {
+          report.run();
+          session = reload.resume(session);
+          reload = null;
+          start.accept(session);
+          now = session.snapshot();
+          action = "reload";
+          continue;
+        }
         if (now.stop() != CampaignSession.Stop.READY) {
-          boolean notice = notices && commands.peek() != Action.CONFIRM_MESSAGE
-              && commands.peek() != Action.CANCEL_MESSAGE
-              && Action.CONFIRM_MESSAGE.accepts(now.stop(), now.dialog(), now.plugin()) && session.message().notice();
-          var reply = notice ? Action.CONFIRM_MESSAGE : commands.poll();
+          var reply = orders.reply(Action.CONFIRM_MESSAGE.accepts(now.stop(), now.dialog(), now.plugin())
+              && orders.acknowledge(session.message()));
           if (reply == null) break;
           action = reply.id();
           now = session.respond(reply);
@@ -80,10 +87,17 @@ public final class EmbeddedCampaign {
           continue;
         }
         action = "advance";
-        now = session.step();
+        now = session.step(orders.move(now.tick() + 1));
+        if (saveAt == now.tick()) {
+          var point = HeadlessAgent.checkpoint();
+          now = point.save(session);
+          saveAt = 0;
+          if (Boolean.getBoolean("campaignReload")) reload = point;
+        }
       }
+      if (saveAt != 0) throw new AssertionError("Campaign stopped before the checkpoint");
       if (opponent != null) throw new AssertionError("Campaign stopped before the encounter");
-      if (!commands.isEmpty()) throw new AssertionError("Unused commands " + commands);
+      orders.finish();
       report.run();
       HeadlessAgent.check();
       if (now.elapsedMs() != now.tick() * 144000L) throw new AssertionError("Sector clock");

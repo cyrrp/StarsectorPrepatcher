@@ -72,7 +72,7 @@ done
     -Xverify:all -cp "$cp" CampaignBootCheck "$lab/../../prepatcher.properties"
 "$j/java" -Djava.awt.headless=true -DcampaignSave=true -DcampaignReload=true -DobserveReload=true \
     -Xverify:all -cp "$cp" CampaignBootCheck "$lab/../../prepatcher.properties"
-"$j/java" -Xverify:all --enable-native-access=ALL-UNNAMED -Djava.io.tmpdir="$work/tmp" -cp "$cp" CampaignSaveCheck
+"$j/java" -Xverify:all --enable-native-access=ALL-UNNAMED -Djava.io.tmpdir="$work/tmp" -cp "$cp" com.starsector.prepatcher.headless.core.CampaignSaveCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" CampaignReloadCheck
 printf 'Premain-Class: CampaignObservationCheck$Agent\nCan-Retransform-Classes: true\n' > observation-manifest
 "$j/jar" --create --file observation.jar --manifest observation-manifest -C classes .

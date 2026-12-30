@@ -9,7 +9,7 @@ import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.title.TitleScreenState;
-import com.fs.state.AppDriver;
+import java.nio.file.Path;
 import com.starsector.prepatcher.headless.compat.NexCampaign;
 import com.starsector.prepatcher.headless.core.CampaignRoster;
 import com.starsector.prepatcher.headless.core.CampaignSession;
@@ -18,10 +18,10 @@ import java.util.List;
 /** A fresh RC10 campaign. Consume explicit decisions between ticks and keep saves private. */
 final class CampaignSetup extends NexCampaign {
   private boolean efStation, nex;
-  private CampaignSave save;
+  private CampaignReload save;
 
   CampaignSession generate() throws Exception {
-    return create(Long.getLong("seed", 123456L), this::configure);
+    return create(Long.getLong("seed", 123456L), this::configure, Path.of("/lab/set"));
   }
 
   @Override
@@ -59,7 +59,7 @@ final class CampaignSetup extends NexCampaign {
   @Override
   protected void generate(List<ModPlugin> plugins, CharacterCreationData cc, CampaignState state) throws Exception {
     var seed = new CampaignSeed(cc.getSeed());
-    save = CampaignGenerators.INITIAL_SAVE ? new CampaignSave() : null;
+    save = CampaignGenerators.INITIAL_SAVE ? new CampaignReload(this, true) : null;
     var observer = new BaseModPlugin() {
       boolean loaded;
       @Override
@@ -82,25 +82,17 @@ final class CampaignSetup extends NexCampaign {
       public void beforeGameSave() {
         if (save == null || !loaded || !CampaignEngine.hasInstance())
           throw new AssertionError("Unexpected attempt to save");
-        try {
-          // RC10 creates the slot only after all beforeGameSave callbacks return.
-          save.before(checkStage(), CampaignEngine.getInstance().getSaveDirName(),
-              Global.getSettings().isGeneratingNewGame());
-          CampaignReload.trace("beforeGameSave");
-        } catch (Exception e) {
-          throw new AssertionError("Invalid private campaign save directory", e);
-        }
+        save.beforeGameSave();
       }
       @Override
       public void afterGameSave() {
         if (save == null) throw new AssertionError("Unexpected afterGameSave");
-        save.after(Global.getSettings().isGeneratingNewGame());
-        CampaignReload.trace("afterGameSave");
+        save.afterGameSave();
       }
       @Override
       public void onGameSaveFailed() {
         if (save == null) throw new AssertionError("Unexpected onGameSaveFailed");
-        save.failed();
+        save.onGameSaveFailed();
       }
     };
     plugins.add(observer);
@@ -112,7 +104,7 @@ final class CampaignSetup extends NexCampaign {
       if (!observer.loaded) throw new IllegalStateException("Missing campaign load callback");
       if (save != null) {
         if (!CampaignEngine.hasInstance()) throw new IllegalStateException("Campaign disappeared during save");
-        save.verify(checkStage(), CampaignEngine.getInstance().getSaveDirName());
+        save.verifyInitial();
       }
       System.out.println("[Campaign] generation complete, isGeneratingNewGame=false");
     } finally {
@@ -124,7 +116,7 @@ final class CampaignSetup extends NexCampaign {
   protected void attach(CampaignState state) throws Exception {
     if (efStation) CampaignEuropa.verify(Global.getSector(), "created");
     if (CampaignGenerators.RELOAD && save != null) {
-      CampaignReload.load(save, state, title);
+      save.loadInitial(state);
       checkStage();
       if (efStation) CampaignEuropa.verify(Global.getSector(), "reloaded");
     } else super.attach(state);
@@ -136,21 +128,9 @@ final class CampaignSetup extends NexCampaign {
     Audit.report(engine);
   }
 
-  CampaignState reload(CampaignCheckpoint checkpoint) throws Exception {
-    if (title == null || !CampaignGenerators.RELOAD || CampaignGenerators.SAVE_AT <= 0)
-      throw new IllegalStateException("Checkpoint reload not configured");
-    var driver = AppDriver.getInstance();
-    @SuppressWarnings("unchecked")
-    java.util.Map<Object, Object> session = driver.getSession();
-    var state = new CampaignState();
-    state.init(session);
-    if (session.put("campaign state in session", state) != driver.getCurrentState())
-      throw new IllegalStateException("Unexpected campaign state before reload");
-    CampaignReload.load(checkpoint.slot(), state, title);
-    checkStage();
-    if (Boolean.getBoolean("efStationKey")) CampaignEuropa.verify(Global.getSector(), "reloaded");
+  void prepareReload(CampaignState state) throws Exception {
+    if (efStation) CampaignEuropa.verify(Global.getSector(), "reloaded");
     prepareObserved(state, CampaignEngine.getInstance());
-    return state;
   }
 
   private void prepareObserved(CampaignState state, CampaignEngine engine) throws Exception {

@@ -14,8 +14,8 @@ from sector import validate as validate_sector
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from run import campaign_inputs, main as simulate
-from stage import prepare, sandbox, verify_devices
+from run import campaign_inputs, check_moves, main as simulate
+from stage import check_empty_saves, prepare, sandbox, verify_devices
 
 
 def embedded(game, out, extra=(), profile="core", options=(), encounter=None, props=(), steps=None):
@@ -24,8 +24,10 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None, pr
     with tempfile.TemporaryDirectory(dir=out) as folder:
         campaign = "campaign" in options
         host = "EmbeddedCampaign" if campaign else "Embedded"
-        sources = ["StateTrace", "SectorWriter", "TestContact"] if campaign else ["StateTrace"]
+        sources = ["StateTrace", "SectorWriter", "TestContact", "CampaignOrders"] if campaign else ["StateTrace"]
         work, mounts, _, mods = prepare(game, Path(folder), profile, campaign=campaign, extra=extra, no_stubs=True)
+        if "checkpoints" in options:
+            check_empty_saves(work, folder)
         mounts = [(source, dest) for source, dest in mounts if dest != "/lab/src"]
         mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
         if campaign and len(mods) > 1:
@@ -53,17 +55,24 @@ def embedded(game, out, extra=(), profile="core", options=(), encounter=None, pr
             shutil.copyfile(work / "sector.tsv", out / "sector.tsv")
             # Mods write preferences and achievement data to saves/common even on startup.
             saves = work / "saves"
+            slots = [entry for entry in saves.iterdir() if entry.name != "common"]
+            require(len(slots) == int("checkpoints" in options), f"Unexpected campaign slots {slots}")
             for entry in saves.iterdir():
-                require(entry.name == "common" and entry.is_dir() and not entry.is_symlink(),
-                        f"Unexpected campaign slot {entry.name}")
-            require(not any(p.name in {"campaign.xml", "campaign.zip", "descriptor.xml"}
-                            or p.name.endswith(".inprogress") for p in saves.rglob("*")), "Unexpected sector save")
+                require(entry.is_dir() and not entry.is_symlink(), f"Unexpected save entry {entry.name}")
+            for slot in slots:
+                require(slot.name.startswith("save_") and (slot / "descriptor.xml").is_file()
+                        and sum((slot / name).is_file() for name in ("campaign.xml", "campaign.zip")) == 1,
+                        "Expected one complete private sector")
+            for item in saves.rglob("*"):
+                require(not item.name.endswith(".inprogress"), "Unfinished save")
+                if item.name in {"campaign.xml", "campaign.zip", "descriptor.xml"}:
+                    require(item.parent in slots, f"Unexpected sector file {item}")
             end = (out / "embedded.log").read_text().splitlines()
             summary = [line for line in end if line.startswith("Sector tick=")]
             require(len(summary) == 1, "Missing final sector step")
             if encounter:
                 shutil.copyfile(work / "state.tsv", out / "state.tsv")
-            elif profile != "pack" and not extra:
+            elif profile != "pack" and not extra and "checkpoints" not in options:
                 expected = steps if steps is not None else 600
                 require(f"tick={expected} stop=READY elapsedMs={expected * 144000} " in summary[0],
                         f"Expected {expected} uninterrupted sector steps")
@@ -176,6 +185,12 @@ def smoke(game, out):
         return track
     require(len(movement(resumed)) == 600 and movement(resumed) == movement(saved),
             "The resumed campaign must follow the same course on every regular tick")
+    standalone = out / "embedded-resumed"
+    embedded(game, standalone, options=("campaign", "checkpoints"),
+             props=("-DsaveAt=120", "-DcampaignReload=true", "-DcampaignCommands=resume",
+                    "-DcampaignMoves=1,8000,0;301,-8000,-4000"))
+    require(filecmp.cmp(resumed / "sector.tsv", standalone / "sector.tsv", shallow=False),
+            "The standalone campaign must restore the moving fleet and its orders")
     reloaded = run("reloaded", "--profile", "core", "--scenario", "campaign", "--steps", "600",
                    "--strict-tick", "--seed", "123456", "--world-streams", "--scene",
                    "--campaign-save", "--campaign-reload", "--campaign-command", "resume")
@@ -217,6 +232,8 @@ if __name__ == "__main__":
     cli.add_argument("--embedded-only", action="store_true", help="only run the standalone agent")
     campaign_inputs(cli)
     cli.add_argument("--steps", type=int, help="sector ticks, default 600 or 60 with an encounter")
+    cli.add_argument("--save-at", type=int, metavar="TICK", help="save a private slot after this sector step")
+    cli.add_argument("--campaign-reload", action="store_true", help="reopen the checkpoint before stepping again")
     cli.add_argument("--encounter", metavar="VARIANT", help="engage this opponent before a sector step")
     cli.add_argument("--encounter-tick", type=int, metavar="TICK", help="sector step before which to fight, default 12")
     cli.add_argument("--profile", choices=["core", "mini", "pack"], help="base mod set for the embedded agent")
@@ -236,16 +253,21 @@ if __name__ == "__main__":
             ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
         cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()
-    if (args.steps is not None or args.encounter is not None or args.encounter_tick is not None or
-            args.campaign_command or args.acknowledge_notices or args.market_tasks or args.trace_market_tasks):
+    if (args.steps is not None or args.save_at is not None or args.encounter is not None or args.encounter_tick is not None or
+            args.move or args.campaign_command or args.acknowledge_notices or args.market_tasks or args.trace_market_tasks):
         if "campaign" not in (args.options or []):
             cli.error("Campaign inputs require --campaign")
     if args.encounter == "" or (args.encounter_tick is not None and not args.encounter):
         cli.error("Expected --encounter VARIANT")
     steps = args.steps if args.steps is not None else (60 if args.encounter else 600)
+    check_moves(cli, args.move, steps)
     before = args.encounter_tick if args.encounter_tick is not None else 12
     if not 1 <= steps <= 2**31 - 1 or (args.encounter and not 1 <= before <= steps):
         cli.error("Expected positive sector steps and an encounter within the requested interval")
+    if args.campaign_reload and args.save_at is None:
+        cli.error("--campaign-reload requires --save-at")
+    if args.save_at is not None and not 1 <= args.save_at <= steps:
+        cli.error("--save-at must identify an active step of the campaign")
     if (args.market_tasks or args.trace_market_tasks) and (args.profile != "pack" or not 0 <= args.market_tasks <= 2**31 - 1):
         cli.error("A market task quota requires --profile pack and a non-negative Java int")
     if (args.profile or args.with_mod or args.image_workers or args.options) and not args.embedded_only:
@@ -264,8 +286,15 @@ if __name__ == "__main__":
         if args.image_workers:
             options.append(f"workers={args.image_workers}")
         props = []
+        if args.save_at is not None:
+            options.append("checkpoints")
+            props.append(f"-DsaveAt={args.save_at}")
+        if args.campaign_reload:
+            props.append("-DcampaignReload=true")
         if args.encounter_tick is not None:
             props.append(f"-DencounterTick={args.encounter_tick}")
+        if args.move:
+            props.append("-DcampaignMoves=" + ";".join(args.move))
         if args.campaign_command:
             props.append("-DcampaignCommands=" + ",".join(args.campaign_command))
         if args.acknowledge_notices:

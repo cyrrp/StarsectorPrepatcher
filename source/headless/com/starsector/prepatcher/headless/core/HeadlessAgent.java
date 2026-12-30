@@ -6,6 +6,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -16,7 +17,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Rc10RandomCalls calls;
   private static CampaignRandomCalls worldCalls;
   private static boolean campaignMode, encounters;
-  private static boolean codexLinks, relationKeys, hostility;
+  private static boolean codexLinks, relationKeys, hostility, checkpoints;
+  private static NewCampaign campaign;
   private static int imageWorkers;
   private static boolean frPluginOrder;
   private static boolean queries;
@@ -97,6 +99,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
         case "fr-plugin-order" -> frPluginOrder = true;
         case "campaign" -> campaignMode = true;
+        case "checkpoints" -> checkpoints = true;
         case "encounters" -> encounters = true;
         case "codex-links" -> codexLinks = true;
         case "relation-keys" -> relationKeys = true;
@@ -111,10 +114,10 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
       }
     }
-    if (!campaignMode && (encounters || codexLinks || relationKeys || hostility))
+    if (!campaignMode && (encounters || codexLinks || relationKeys || hostility || checkpoints))
       throw new IllegalArgumentException("Campaign options require campaign");
     instrumentation = inst;
-    if (campaignMode) inst.addTransformer(new CampaignCreation());
+    if (campaignMode) inst.addTransformer(new CampaignCreation(checkpoints));
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
     if (indexedAssets) {
       InitPaths.register(inst, profile.lookupOwner(), false, true, false);
@@ -157,18 +160,21 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   /** One fresh sector per private process. The host owns the campaign streams until process exit. */
   public static CampaignSession loadCampaign(List<String> expectedOrder, long seed,
-      Consumer<CharacterCreationData> configure) throws Exception {
+      Consumer<CharacterCreationData> configure, Path privateRoot) throws Exception {
     Objects.requireNonNull(configure);
+    Objects.requireNonNull(privateRoot);
     var world = profile.worldRandom(seed);
     load(expectedOrder, world);
     CampaignRandom.activate(world);
     try {
       if (hostility) HostilitySums.start();
-      var session = profile.newCampaign().create(seed, configure);
+      var factory = profile.newCampaign();
+      var session = factory.create(seed, configure, privateRoot);
       CampaignRandom.enterSimulation();
       check();
       if (codexLinks && !CodexLinks.installed()) throw new IllegalStateException("Missing Codex links hook");
       if (relationKeys && !RelationKeys.installed()) throw new IllegalStateException("Missing faction lookup hook");
+      if (checkpoints) campaign = factory;
       return session;
     } catch (Exception | Error failure) {
       if (hostility) HostilitySums.release();
@@ -177,9 +183,15 @@ public final class HeadlessAgent implements ClassFileTransformer {
     }
   }
 
+  public static CampaignCheckpoint checkpoint() {
+    if (campaign == null) throw new IllegalStateException("Campaign checkpoints not enabled");
+    return campaign.checkpoint();
+  }
+
   /** End the sector owner's streams and release any retained economy snapshot. */
   public static void finishCampaign() {
     CampaignRandom.finish();
+    campaign = null;
     if (hostility) HostilitySums.finish();
   }
 

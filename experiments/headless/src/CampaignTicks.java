@@ -3,12 +3,9 @@ import com.starsector.prepatcher.headless.compat.CampaignBudget;
 import com.starsector.prepatcher.headless.compat.CampaignDialogs;
 import com.starsector.prepatcher.headless.compat.CampaignTrade;
 import com.starsector.prepatcher.headless.core.CampaignSession.Action;
-import com.starsector.prepatcher.headless.core.CampaignSession.Command;
 import com.starsector.prepatcher.headless.core.CampaignSession.Encounter;
-import com.starsector.prepatcher.headless.core.CampaignSession.Move;
 import com.starsector.prepatcher.headless.core.CampaignSession.Stop;
 import java.lang.instrument.Instrumentation;
-import java.util.ArrayDeque;
 import java.util.Locale;
 import probe.RunPhase;
 
@@ -20,9 +17,8 @@ public final class CampaignTicks {
     instrumentation.addTransformer(new CampaignGuards());
     CampaignGenerators.register(instrumentation);
     CampaignChanges.register(instrumentation);
-    if (Boolean.getBoolean("worldStreams"))
-      instrumentation.addTransformer(
-          Boolean.getBoolean("traceCallers") ? new CampaignTradeInputs() : new CampaignTrade(), true);
+    if (Boolean.getBoolean("worldStreams")) instrumentation
+        .addTransformer(Boolean.getBoolean("traceCallers") ? new CampaignTradeInputs() : new CampaignTrade(), true);
     CampaignBudget.register(instrumentation);
   }
 
@@ -51,19 +47,7 @@ public final class CampaignTicks {
   private static int runCampaign(int steps, boolean streams, Encounter encounter) throws Exception {
     int battleTicks = 0;
     int beforeTick = Integer.getInteger("encounterTick", 0);
-    var commands = new ArrayDeque<Command>();
-    var moves = new ArrayDeque<Move>();
-    String movement = System.getProperty("campaignMoves");
-    if (movement != null) for (var entry : movement.split(";", -1)) {
-      var args = entry.split(",", -1);
-      if (args.length != 3) throw new IllegalArgumentException("Invalid movement order");
-      var move = new Move(Integer.parseInt(args[0]), Float.parseFloat(args[1]), Float.parseFloat(args[2]));
-      if (move.tick() > steps || !moves.isEmpty() && moves.getLast().tick() >= move.tick())
-        throw new IllegalArgumentException("Invalid movement tick " + move.tick());
-      moves.add(move);
-    }
-    var plan = System.getProperty("campaignCommands");
-    if (plan != null) for (String id : plan.split(",", -1)) commands.addLast(CampaignDialogs.parse(id));
+    var orders = new CampaignOrders(steps, CampaignDialogs::parse);
     RunPhase.current = "setup";
     var clock = java.lang.management.ManagementFactory.getThreadMXBean();
     boolean timeCpu = clock.isCurrentThreadCpuTimeSupported() && clock.isThreadCpuTimeEnabled();
@@ -78,7 +62,6 @@ public final class CampaignTicks {
     System.out.println("[Campaign] claimed " + session.marketCounters());
     RunPhase.current = "advance";
     var snapshot = session.snapshot();
-    boolean notices = Boolean.getBoolean("acknowledgeNotices");
     int saveAt = CampaignGenerators.SAVE_AT;
     try (var view = Boolean.getBoolean("scene") ? new SectorWriter(java.nio.file.Path.of("../sector.tsv")) : null) {
       publish(session, view, "initial");
@@ -91,11 +74,10 @@ public final class CampaignTicks {
             var text = String.valueOf(prompt.text()).replaceAll("[\\p{Cntrl}]+", " ");
             System.out.printf("[Campaign] message step=%d notice=%s text=%s%n", snapshot.tick(), prompt.notice(),
                 text.substring(0, Math.min(256, text.length())));
-            acknowledge = notices && prompt.notice() && commands.peekFirst() != Action.CONFIRM_MESSAGE
-                && commands.peekFirst() != Action.CANCEL_MESSAGE;
+            acknowledge = orders.acknowledge(prompt);
           }
-          if (!acknowledge && commands.isEmpty()) break;
-          var decision = acknowledge ? Action.CONFIRM_MESSAGE : commands.removeFirst();
+          var decision = orders.reply(acknowledge);
+          if (decision == null) break;
           var previous = snapshot;
           snapshot = session.respond(decision);
           System.out.printf("[Campaign] command=%s step=%d dialogBefore=%s dialogAfter=%s paused=%s notice=%s%n",
@@ -114,20 +96,20 @@ public final class CampaignTicks {
           publish(session, view, "encounter");
           continue;
         }
-        var move = moves.peekFirst();
+        var move = orders.move(snapshot.tick() + 1);
         CampaignWorldIds.step(snapshot.tick() + 1);
-        if (move != null && move.tick() == snapshot.tick() + 1) {
-          snapshot = session.step(moves.removeFirst());
+        if (move != null) {
+          snapshot = session.step(move);
           System.out.printf("[Campaign] move=%d x=%08x y=%08x%n", snapshot.tick(), Float.floatToRawIntBits(move.x()),
               Float.floatToRawIntBits(move.y()));
         } else snapshot = session.step();
         CampaignWorldIds.stop();
         if (snapshot.tick() == 3) CampaignChanges.stop();
         boolean reload = saveAt == snapshot.tick() && CampaignGenerators.RELOAD;
-        var checkpoint = saveAt == snapshot.tick() ? new CampaignCheckpoint() : null;
+        var checkpoint = saveAt == snapshot.tick() ? new CampaignReload(setup, false) : null;
         if (checkpoint != null) {
           var before = snapshot;
-          snapshot = session.save(checkpoint);
+          snapshot = checkpoint.save(session);
           System.out.printf("[Checkpoint] tick=%d elapsedMs=%d inputs=%d fullBefore=%d fullAfter=%d%n", snapshot.tick(),
               snapshot.elapsedMs(), snapshot.marketInputs(), before.marketDeliveries(), snapshot.marketDeliveries());
           saveAt = 0;
@@ -140,8 +122,7 @@ public final class CampaignTicks {
           System.out.println("[Resume] leaving " + session.marketCounters());
           CampaignBudget.report();
           RunPhase.current = "setup";
-          session = session.reload(() -> setup.reload(checkpoint));
-          if (streams) CampaignRandom.enterSimulation();
+          session = checkpoint.resume(session);
           CampaignBudget.start(session);
           RunPhase.current = "advance";
           snapshot = session.snapshot();
@@ -151,10 +132,7 @@ public final class CampaignTicks {
       }
     }
     if (saveAt != 0) throw new IllegalStateException("Campaign ended before save tick " + saveAt);
-    if (!commands.isEmpty())
-      throw new IllegalStateException("Campaign limit reached with pending commands " + commands);
-    if (!moves.isEmpty())
-      throw new IllegalStateException("Campaign stopped before an ordered move " + moves.getFirst());
+    orders.finish();
     if (encounter != null && battleTicks == 0) throw new IllegalStateException("Campaign stopped before encounter");
     RunPhase.current = "after";
     System.out.printf(Locale.ROOT,

@@ -2,6 +2,8 @@ package com.starsector.prepatcher.headless.core;
 
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
@@ -9,6 +11,9 @@ import java.util.List;
 
 /** RC10 sector creation. Without a save request, finish all callbacks and skip only the initial write. */
 public class CampaignCreation implements ClassFileTransformer {
+  private static final String SAVE = "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;";
+  private static final String LOAD = "(Ljava/lang/String;Lcom/fs/starfarer/campaign/G;"
+      + "Lcom/fs/starfarer/campaign/CampaignEngine$o;ZZ)Ljava/lang/String;";
   private static final String MANAGER = "com/fs/starfarer/campaign/save/CampaignGameManager";
   private static final String CREATE =
       "(Lcom/fs/starfarer/campaign/save/OOoO;" + "Lcom/fs/starfarer/campaign/CampaignState;)Ljava/lang/String;";
@@ -18,14 +23,25 @@ public class CampaignCreation implements ClassFileTransformer {
   private static volatile ClassLoader installed;
   private static volatile Throwable failure;
 
+  private static volatile boolean checkpoints;
   private final boolean initialSave;
+  private final boolean checkpoint;
 
   public CampaignCreation() {
     this(false);
   }
 
-  protected CampaignCreation(boolean initialSave) {
+  public CampaignCreation(boolean checkpoint) {
+    this(false, checkpoint);
+  }
+
+  protected CampaignCreation(boolean initialSave, boolean checkpoint) {
     this.initialSave = initialSave;
+    this.checkpoint = checkpoint;
+  }
+
+  static boolean checkpoints() {
+    return checkpoints;
   }
 
   protected void invoke(CodeBuilder b, InvokeInstruction site, String stage) {
@@ -33,7 +49,46 @@ public class CampaignCreation implements ClassFileTransformer {
   }
 
   protected byte[] saveHooks(byte[] current) {
+    if (!checkpoint) return current;
+    return saveHooks(current, true, true, ClassDesc.of(CampaignCreation.class.getPackageName(), "CampaignCheckpoint"));
+  }
+
+  protected static byte[] saveHooks(byte[] current, boolean save, boolean load, ClassDesc observer) {
+    if (save) current = detachVsync(current, SAVE, null);
+    if (load) current = detachVsync(current, LOAD, observer);
     return current;
+  }
+
+  private static byte[] detachVsync(byte[] current, String descriptor, ClassDesc observer) {
+    // Keep RC10's OutputStream frame for local 21. Inferring BufferedOutputStream
+    // here would invalidate the later PP saveOutputBufferDedup transformation.
+    var cf = ClassFile.of(ClassFile.StackMapsOption.DROP_STACK_MAPS);
+    var model = cf.parse(current);
+    var method = model.methods().stream()
+        .filter(m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(descriptor)).findFirst()
+        .orElseThrow();
+    var frames = method.code().orElseThrow().findAttribute(Attributes.stackMapTable()).orElseThrow();
+    int[] calls = {0, 0};
+    CodeTransform vsync = (b, e) -> {
+      if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+          && i.owner().asInternalName().equals("org/lwjgl/opengl/Display") && i.name().equalsString("setVSyncEnabled")
+          && i.type().equalsString("(Z)V")) {
+        calls[0]++;
+        b.pop().nop().nop(); // Same input, output and length as the original call.
+      } else if (observer != null && e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE
+          && "onGameLoad".equals(stage(i))) {
+            calls[1]++;
+            b.invokestatic(observer, "onGameLoad", MethodTypeDesc.ofDescriptor("(Lcom/fs/starfarer/api/ModPlugin;Z)V"))
+                .nop().nop();
+          } else
+        b.with(e);
+    };
+    byte[] result = cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m == method,
+        vsync.andThen(CodeTransform.endHandler(b -> b.with(frames)))));
+    if (calls[0] != 2) throw new IllegalStateException("Unexpected RC10 VSync calls " + calls[0] + " in " + descriptor);
+    if (calls[1] != (observer != null ? 1 : 0))
+      throw new IllegalStateException("Unexpected RC10 reload hooks " + calls[1]);
+    return result;
   }
 
   public static void require(Class<?> manager) {
@@ -97,6 +152,7 @@ public class CampaignCreation implements ClassFileTransformer {
           "onNewGameAfterEconomyLoad", "onNewGameAfterTimePass", "onGameLoad", "initialSave")))
         throw new IllegalStateException("Unexpected RC10 generator callbacks " + found);
       result = saveHooks(result);
+      checkpoints = checkpoint;
       installed = loader;
       return result;
     } catch (RuntimeException | LinkageError error) {

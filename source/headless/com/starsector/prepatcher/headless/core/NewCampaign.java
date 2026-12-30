@@ -10,6 +10,7 @@ import com.fs.starfarer.campaign.save.CampaignGameManager;
 import com.fs.starfarer.campaign.save.OOoO;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.settings.StarfarerSettings;
+import com.fs.starfarer.title.TitleScreenState;
 import com.fs.state.AppDriver;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -21,14 +22,19 @@ import java.util.function.Consumer;
 /** Create one fresh sector after loading campaign resources in a private RC10 process. */
 public class NewCampaign {
   private static boolean started;
+  private Path root;
+  protected TitleScreenState title;
 
   private static synchronized void claim() {
     if (started) throw new IllegalStateException("Campaign generation already started");
     started = true;
   }
 
-  public static Path checkStage() throws Exception {
-    Path root = Path.of("/lab/set");
+  protected final Path checkStage() throws Exception {
+    return checkStage(root);
+  }
+
+  private static Path checkStage(Path root) throws Exception {
     Path saves = root.resolve("saves");
     Path actual = Path.of((String) StarfarerSettings.class.getMethod("oÓ0000").invoke(null)).toRealPath();
     if (!Files.isSameFile(Path.of(""), root.resolve("starsector-core")) || !actual.equals(saves)
@@ -59,16 +65,20 @@ public class NewCampaign {
   }
 
   /** Apply character choices, then assign the authoritative seed before sector generation. */
-  public final CampaignSession create(long seed, Consumer<CharacterCreationData> configure) throws Exception {
+  public final CampaignSession create(long seed, Consumer<CharacterCreationData> configure, Path privateRoot)
+      throws Exception {
     Objects.requireNonNull(configure);
     var world = new Seed(seed);
-    checkStage();
+    Path stage = Objects.requireNonNull(privateRoot).toAbsolutePath().normalize();
+    checkStage(stage);
     CampaignCreation.require(CampaignGameManager.class);
     requireDevice(CampaignState.class);
     claim();
+    root = stage;
     var driver = AppDriver.getInstance();
     var plugins = ModManager.getInstance().getEnabledModPlugins();
     initialize(plugins);
+    if (CampaignCreation.checkpoints() && title == null) title = new TitleScreenState();
     var state = new CampaignState();
     state.init(driver.getSession());
     @SuppressWarnings("unchecked") // RC10 declares a raw map even for the built-in string session keys.
@@ -80,6 +90,13 @@ public class NewCampaign {
     var engine = CampaignEngine.getInstance();
     prepare(state, engine);
     return new CampaignSession(state, engine);
+  }
+
+  /** The caller explicitly chooses whether and when to save, then whether to resume the slot. */
+  public final CampaignCheckpoint checkpoint() {
+    if (!CampaignCreation.checkpoints() || title == null)
+      throw new IllegalStateException("Campaign checkpoints not enabled");
+    return new CampaignCheckpoint(this, false, true, false);
   }
 
   protected void requireDevice(Class<?> state) {

@@ -107,6 +107,12 @@ def stage_sources(root, no_stubs):
     shutil.copytree(HERE / "src", root / "src", ignore=ignore)
 
 
+def check_empty_saves(work, root):
+    saves = work / "saves"
+    if saves.resolve(strict=True) != Path(root).resolve() / "set/saves" or any(saves.iterdir()):
+        raise ValueError("Expected an empty private saves directory before launch")
+
+
 def prepare(game, root, profile, campaign=False, extra=(), *, no_stubs=False):
     """Only this temporary directory is writable by the game process."""
     work = root / "set"
