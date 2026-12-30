@@ -19,6 +19,7 @@ for mode in absent mismatch; do
     "${java[@]}" -DnextSeeds=99 -cp "test.jar:$cp" SeriesCheck "$mode"
 done
 mods="$game/mods"
+cp+=":$mods/(TESTING)(NEW) Jadeite_design_1.185/jars/Jadeite.jar"
 for jar in "$mods"/{FarsightDrive*,ARC\ 0.3.0*,zz\ GraphicsLib*}/jars/{FarsightDrive,arc-mod,Graphics}.jar; do
     if [[ -f "$jar" ]]; then cp+=":$jar"; fi
 done

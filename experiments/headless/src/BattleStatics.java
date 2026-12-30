@@ -21,6 +21,7 @@ public final class BattleStatics implements ClassFileTransformer {
   static final String FDS = "data/scripts/weapons/ai/FDS_PDMissileAI";
   static final String VAYRA = "data/scripts/weapons/VayraElectrostaticBeamOnHitEffect";
   static final String JKF = "data/scripts/combat/JKF_CombatMusicPlugin";
+  static final String CHARGE = "data/hullmods/Jadeite_self_charge";
   static final String ETC = "data/scripts/plugins/ETC_CombatEveryFrame";
   static final String UAF = "data/scripts/plugins/uaf_weissFlakExplosionPlugin";
   static final String NIGHTCROSS = "data/scripts/combat/plugins/NA_CombatPlugin";
@@ -32,7 +33,8 @@ public final class BattleStatics implements ClassFileTransformer {
           List.of("uiRefreshTimer", "dataRefreshTimer", "autoAssignTimer"));
   private static final Map<String, List<Timer>> clocks = new LinkedHashMap<>();
   private static final Map<String, String> FIELDS =
-      Map.of(FSD, "engine", ARC, "projToLastPositions", FDS, "ANTIMISSILES", VAYRA, "FIRE_INTERVALS", JKF, "ALL_MUSIC");
+      Map.of(FSD, "engine", ARC, "projToLastPositions", FDS, "ANTIMISSILES", VAYRA, "FIRE_INTERVALS", JKF, "ALL_MUSIC",
+          CHARGE, "ac");
   private static final Map<String, Field> loaded = new LinkedHashMap<>();
   private static ArrayList<?> playlist;
   private static Field autoAssignedRoles;
@@ -66,6 +68,21 @@ public final class BattleStatics implements ClassFileTransformer {
   }
 
   private static void validateField(String name, ClassModel model, List<Instruction> ops) {
+    if (name.equals(CHARGE)) {
+      // The interval is shared by all owners of this hullmod within one battle.
+      // It must start from the same value again after the engine is destroyed.
+      int assignments = 0;
+      for (int j = 0; j < ops.size(); j++) {
+        if (ops.get(j) instanceof FieldInstruction f && f.opcode() == Opcode.PUTSTATIC
+            && f.owner().asInternalName().equals(name) && f.name().equalsString(FIELDS.get(name))) {
+          if (j == 0 || !f.type().equalsString("F") || ops.get(j - 1).opcode() != Opcode.FCONST_0)
+            throw new IllegalStateException("Changed initial charge timer");
+          assignments++;
+        }
+      }
+      if (assignments != 1) throw new IllegalStateException("Missing or repeated charge timer assignment");
+      return;
+    }
     boolean fsd = name.equals(FSD);
     boolean jkf = name.equals(JKF);
     String desc = fsd ? "Lcom/fs/starfarer/api/combat/CombatEngineAPI;" : jkf ? "Ljava/util/List;" : "Ljava/util/Map;";
@@ -156,6 +173,9 @@ public final class BattleStatics implements ClassFileTransformer {
       }
       Field field = owner.getDeclaredField(FIELDS.get(name));
       field.setAccessible(true);
+      if (name.equals(CHARGE) && (java.lang.reflect.Modifier.isFinal(field.getModifiers())
+          || Float.floatToRawIntBits(field.getFloat(null)) != 0))
+        throw new IllegalStateException("Expected zero initial charge time");
       if (loaded.putIfAbsent(name, field) != null)
         throw new IllegalStateException("Multiple loaded copies of " + owner);
       if (name.equals(JKF)) {
@@ -186,6 +206,7 @@ public final class BattleStatics implements ClassFileTransformer {
       for (var entry : loaded.entrySet()) {
         var field = entry.getValue();
         if (entry.getKey().equals(FSD)) field.set(null, null);
+        else if (entry.getKey().equals(CHARGE)) field.setFloat(null, 0f);
         else if (entry.getKey().equals(JKF)) {
           // init appends rows once per instance, then shuffles even on a repeated init.
           if (field.get(null) != playlist) throw new IllegalStateException("JKF playlist was replaced");

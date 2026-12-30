@@ -296,6 +296,9 @@ public final class SeriesCheck {
     boolean series = args[0].equals("series");
     clocks(series);
     tactical(series);
+    var charge = Class.forName(BattleStatics.CHARGE.replace('/', '.'));
+    var timer = field(charge, "ac");
+    var advance = charge.getMethod("advanceInCombat", ShipAPI.class, float.class);
     int retained = 0;
     for (String id : List.of("A", "B")) {
       var current = id.equals("A") ? first : engine();
@@ -307,11 +310,17 @@ public final class SeriesCheck {
       var targets = intercept(sourceShip, retained);
       var timers = fireBeam(sourceShip, retained);
       var rows = playlist(retained * 11);
+      // Exercise the real accumulator on two owners. The null ship short-circuits the damage branch.
+      check(timer.getFloat(null) == retained * .5f);
+      advance.invoke(charge.getConstructor().newInstance(), null, .25f);
+      advance.invoke(charge.getConstructor().newInstance(), null, .25f);
+      check(timer.getFloat(null) == (retained + 1) * .5f);
       check(positions.size() == (retained + 1) * 8 && targets.size() == retained + 1);
       BattleStatics.exit();
       Global.setCombatEngine(null);
       check(field(Class.forName(BattleStatics.FSD.replace('/', '.')), "engine").get(null) == (series ? null : first));
       retained = series ? 0 : retained + 1;
+      check(timer.getFloat(null) == retained * .5f);
       check(positions.size() == retained * 8 && targets.size() == retained && timers.size() == retained);
       check(rows.size() == retained * 11);
       System.out.printf("%s battle %s FSD target %s retained ARC=%d FDS=%d Vayra=%d%n", args[0], id,
