@@ -135,7 +135,8 @@ public final class NativeTest {
     ce.getViewport().setScale(1f);
     if (center) ce.getViewport().setExternalControl(true);
     setup = CombatSetup.deploy(mission);
-    require(setup.engine() == ce && setup.deployed().size() == 2, "Wrong mission");
+    require(setup.engine() == ce && setup.deployed().size() == Integer.getInteger("deploymentSize", 2),
+        "Wrong mission");
     ids.register(ce.getShips());
     ce.getProjectiles();
     ce.getMissiles();

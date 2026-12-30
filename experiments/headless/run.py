@@ -9,7 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
-from stage import HERE, check_empty_saves, digest, prepare, sandbox, verify_original
+from stage import (HERE, check_deployment, check_empty_saves, deployment_args, digest, prepare, sandbox,
+                   stage_deployment, verify_original)
 
 
 def campaign_inputs(parser):
@@ -53,7 +54,7 @@ def arguments(argv=None):
     parser.add_argument("--a", default="lasher_Standard", help="first variant ID")
     parser.add_argument("--b", default="hammerhead_Balanced", help="second variant ID")
     parser.add_argument("--distance", type=int, default=800)
-    parser.add_argument("--map-size", type=int, default=8000)
+    deployment_args(parser)
     parser.add_argument("--contours", choices=["off", "verify", "compare", "fast"], default="off")
     parser.add_argument("--trace-callers", action="store_true", help="trace device callers and changes to generated star systems")
     parser.add_argument("--trace-uid", type=int, action="append", default=[], metavar="CALLBACK",
@@ -73,8 +74,6 @@ def arguments(argv=None):
     parser.add_argument("--image-workers", type=int, default=0, choices=range(4),
                         help="CPU prefetch workers, 0 selects synchronous decoding")
     parser.add_argument("--scenario", choices=["combat", "damage", "mixed", "splinter", "campaign"], default="combat")
-    parser.add_argument("--add-ship", action="append", nargs=5, default=[],
-                        metavar=("SIDE", "VARIANT", "X", "Y", "FACING"), help="repeat to deploy a larger battle")
     parser.add_argument("--orders", type=Path, help="TSV orders by deployment index. Only addressed ships lose their AI")
     parser.add_argument("--held-input", type=Path, help="TSV of logical keys, mouse buttons and pointer for legacy mod polling")
     campaign_inputs(parser)
@@ -235,17 +234,9 @@ def arguments(argv=None):
         if opt.profile == "core" or opt.steps < 180:
             parser.error("splinter requires --profile mini or pack and at least 180 steps")
         opt.distance = 2400
-    if not 0 < opt.steps <= 10_000_000 or not 0 < opt.distance < opt.map_size <= 100_000:
-        parser.error("Expected positive ticks and a spawn distance inside the map")
-    for side, variant, x, y, facing in opt.add_ship:
-        if side not in ("0", "1") or not variant.strip() or any(ch in variant for ch in "\t\r\n"):
-            parser.error("Expected side 0 or 1 and a nonempty variant ID")
-        try:
-            x, y, facing = map(float, (x, y, facing))
-        except ValueError:
-            parser.error("Expected numeric coordinates and heading")
-        if not (abs(x) < opt.map_size / 2 and abs(y) < opt.map_size / 2 and 0 <= facing < 360):
-            parser.error("Expected a center inside the map and heading in [0,360)")
+    if not 0 < opt.steps <= 10_000_000:
+        parser.error("Expected 1..10000000 steps")
+    check_deployment(parser, opt)
     return opt
 
 
@@ -323,10 +314,7 @@ def run(opt, out, *, builds=None):
                 props["campaignReload"] = True
             if opt.observe_reload:
                 props["observeReload"] = True
-        if opt.add_ship:
-            target = work / "deployment.tsv"
-            target.write_text("".join("\t".join(row) + "\n" for row in opt.add_ship), encoding="utf-8")
-            hashes["deployment"] = digest(target)
+        stage_deployment(opt, work, hashes)
         for key, path in (("orders", opt.orders), ("held-input", opt.held_input)):
             if path:
                 if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:

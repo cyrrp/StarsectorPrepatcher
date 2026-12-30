@@ -59,6 +59,7 @@ def check_sources(left, right):
     for key in ("starfarer_obf.jar", "starfarer.api.jar", "StarsectorPrepatcherAgent.jar", "prepatcher.properties",
                 "order.txt", "classpath", "jdk"):
         require(left[key] == right[key], key)
+    require(left.get("deployment") == right.get("deployment"), "Different initial fleets or placements")
     # The reference adds its harness and a separate JVM launcher. The actual
     # producers of the two state traces and all common adapters must be identical.
     common = {k for k in left["source"] if k.startswith(("headless/", "src/"))}

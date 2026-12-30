@@ -17,6 +17,33 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def deployment_args(parser):
+    parser.add_argument("--map-size", type=int, default=8000)
+    parser.add_argument("--add-ship", action="append", nargs=5, default=[],
+                        metavar=("SIDE", "VARIANT", "X", "Y", "FACING"), help="repeat to deploy a larger battle")
+
+
+def check_deployment(parser, opt):
+    if not 0 < opt.distance < opt.map_size <= 100_000:
+        parser.error("Expected a positive spawn distance inside the map")
+    for side, variant, x, y, facing in opt.add_ship:
+        if side not in ("0", "1") or not variant.strip() or any(ch in variant for ch in "\t\r\n"):
+            parser.error("Expected side 0 or 1 and a nonempty variant ID")
+        try:
+            x, y, facing = map(float, (x, y, facing))
+        except ValueError:
+            parser.error("Expected numeric coordinates and heading")
+        if not (abs(x) < opt.map_size / 2 and abs(y) < opt.map_size / 2 and 0 <= facing < 360):
+            parser.error("Expected a center inside the map and heading in [0,360)")
+
+
+def stage_deployment(opt, work, hashes):
+    if opt.add_ship:
+        target = work / "deployment.tsv"
+        target.write_text("".join("\t".join(row) + "\n" for row in opt.add_ship), encoding="utf-8")
+        hashes["deployment"] = digest(target)
+
+
 def stage_sources(root, no_stubs):
     ignore = shutil.ignore_patterns("stubs", "StubBackend.java", "StubSymbols.java", "Counts.java") if no_stubs else None
     shutil.copytree(HERE / "src", root / "src", ignore=ignore)

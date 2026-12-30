@@ -13,7 +13,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
-from stage import prepare, sandbox, digest
+from stage import check_deployment, deployment_args, digest, prepare, sandbox, stage_deployment
 
 
 def launcher(script, fr):
@@ -40,6 +40,7 @@ def run(opt):
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as folder:
         root = Path(folder)
         work, mounts, hashes, mods = prepare(game, root, opt.profile, extra=opt.with_mod)
+        stage_deployment(opt, work, hashes)
         for file in HERE.glob("*.java"):
             shutil.copyfile(file, root / "src" / file.name)
         launcher(root / "jvm.sh", opt.fr)
@@ -67,7 +68,8 @@ def run(opt):
             "xvfb-run", "-a", "-e", "/dev/stderr", "-s", "-screen 0 1280x1024x24 +extension GLX -nolisten tcp",
         ]
         props = dict(mode="combat", scenario=opt.scenario, steps=opt.steps, seed=opt.seed, distance=opt.distance,
-                     mapSize=8000, a=opt.a, b=opt.b, traceStreams=not opt.final_state, traceState=not opt.final_state,
+                     mapSize=opt.map_size, deploymentSize=2 + len(opt.add_ship), a=opt.a, b=opt.b,
+                     traceStreams=not opt.final_state, traceState=not opt.final_state,
                      finalState=opt.final_state, frTest=opt.fr, split=opt.split, center=opt.center,
                      traceRngSites=opt.trace_rng_sites, tracePluginOrder=opt.trace_rng_sites,
                      separateRender=opt.jitter, noHudChecks=True, deferArcs=False)
@@ -104,6 +106,7 @@ if __name__ == "__main__":
     cli.add_argument("--distance", type=int, default=600)
     cli.add_argument("--a", default="lasher_Standard")
     cli.add_argument("--b", default="hammerhead_Balanced")
+    deployment_args(cli)
     cli.add_argument("--fr", action=argparse.BooleanOptionalAction, default=True)
     cli.add_argument("--trace-rng", type=int, default=0, metavar="N", help="same RNG diagnostics as run.py")
     cli.add_argument("--trace-rng-sites", action="store_true")
@@ -126,4 +129,5 @@ if __name__ == "__main__":
         if args.profile != "mini" or args.steps < 180 or args.final_state or not args.trace_rng_sites:
             cli.error("splinter requires --profile mini, 180+ traced steps and --trace-rng-sites")
         args.distance = 2400
+    check_deployment(cli, args)
     run(args)
