@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.compat.CpuTextureHydro;
+import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
@@ -25,8 +27,7 @@ public final class DistantCheck extends ClassLoader {
       raw = in.readAllBytes();
     }
     if (!cpu) return load(name, raw);
-    var first = CpuTextureHydro.apply(name, raw);
-    var out = BootGraphics.apply(name, first == null ? raw : first);
+    var out = BootGraphics.apply(name, raw);
     int random = 0;
     for (var method : CF.parse(out).methods()) {
       if (!List.of("<clinit>", "getCompositedEntity").contains(method.methodName().stringValue())) continue;
@@ -56,7 +57,7 @@ public final class DistantCheck extends ClassLoader {
     settings.getField("textureIDsToUnload").set(null, ids);
     settings.getField("terrainMinEntityResolution").setInt(null, 3);
     settings.getField("terrainParallaxDistant").setFloat(null, .5f);
-    var rock = load(BootGraphics.ROCKS, cpu);
+    var rock = load(ModDevices.ROCKS, cpu);
     var type = load(CpuTextureHydro.DISTANT, cpu);
     var diagonal = rock.getDeclaredField("DISPLAY_DIAGONAL");
     diagonal.setAccessible(true);

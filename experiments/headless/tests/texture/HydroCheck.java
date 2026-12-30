@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.compat.CpuTextureHydro;
+import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -10,11 +12,12 @@ public final class HydroCheck {
   public static void main(String[] args) throws Exception {
     bindings();
     var store = CpuTextureStore.class.describeConstable().orElseThrow();
+    var hydro = CpuTextureHydro.class.describeConstable().orElseThrow();
     for (String name : List.of(CpuTextureHydro.LOGIC, CpuTextureHydro.SETTINGS, CpuTextureHydro.ATLAS,
         CpuTextureHydro.CORVUS)) {
       try (var in = HydroCheck.class.getResourceAsStream("/" + name + ".class")) {
         byte[] raw = in.readAllBytes();
-        byte[] out = CpuTextureHydro.apply(name, raw);
+        byte[] out = ModDevices.apply(name, raw, true);
         new ClassLoader(HydroCheck.class.getClassLoader()) {
           void check() {
             Class<?> type = defineClass(name.replace('/', '.'), out, 0, out.length);
@@ -39,7 +42,7 @@ public final class HydroCheck {
             if (owner.startsWith("org/lwjgl/opengl/") || owner.equals("java/nio/ByteBuffer")) {
               throw new AssertionError(method.methodName() + " calls " + owner + "." + call.name());
             }
-            if (owner.startsWith("CpuTexture") || call.owner().asSymbol().equals(store)) redirected = true;
+            if (call.owner().asSymbol().equals(hydro) || call.owner().asSymbol().equals(store)) redirected = true;
           }
           if (redirected) changed++;
         }
@@ -54,20 +57,20 @@ public final class HydroCheck {
 
   private static void bindings() {
     int initial = CpuTextureStore.allocate();
-    CpuTexture.bind(3553, initial);
+    CpuTextureStore.bind(3553, initial);
     CpuTextureStore.push(true);
     CpuTextureStore.select(2);
     int target = CpuTextureStore.allocate();
-    CpuTexture.bind(3553, target);
-    if (CpuTexture.dimension(3553, 0, 4096) != 0) throw new AssertionError();
+    CpuTextureStore.bind(3553, target);
+    if (CpuTextureStore.dimension(3553, 0, 4096) != 0) throw new AssertionError();
     CpuTextureStore.define(6407, 64, 32, false);
-    int width = CpuTexture.dimension(3553, 0, 4096);
-    int height = CpuTexture.dimension(3553, 0, 4097);
+    int width = CpuTextureStore.dimension(3553, 0, 4096);
+    int height = CpuTextureStore.dimension(3553, 0, 4097);
     if (width != 64 || height != 32) throw new AssertionError();
     CpuTextureHydro.checkSize(width, height);
     CpuTextureStore.define(6408, width, height, false);
-    CpuTexture.bind(3553, 0);
-    CpuTexture.bind(3553, target);
+    CpuTextureStore.bind(3553, 0);
+    CpuTextureStore.bind(3553, target);
     try {
       CpuTextureHydro.checkCapacity(width, height, new BufferedImage(65, 32, BufferedImage.TYPE_INT_ARGB));
       throw new AssertionError("Oversized replacement accepted");
@@ -77,7 +80,7 @@ public final class HydroCheck {
     var original = new BufferedImage(47, 21, BufferedImage.TYPE_INT_ARGB);
     CpuTextureHydro.checkCapacity(width, height, original);
     CpuTextureStore.define(6408, original.getWidth(), original.getHeight(), false);
-    CpuTexture.bind(3553, 0);
+    CpuTextureStore.bind(3553, 0);
     if (CpuTextureStore.bound() != 0 || !CpuTextureStore.pop() || CpuTextureStore.bound() != initial
         || !new CpuTextureStore.Image(47, 21, 6408, false).equals(CpuTextureStore.image(target))) {
       throw new AssertionError();

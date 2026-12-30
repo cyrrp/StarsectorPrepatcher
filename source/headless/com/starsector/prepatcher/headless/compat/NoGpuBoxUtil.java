@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 
@@ -6,8 +8,10 @@ import java.lang.classfile.instruction.*;
  * then depends on their programs. Keep initPre and CPU registration, decline late
  * GPU bootstrap on a no-context backend. Leave isGlobalInitialized/glValid false.
  */
-final class NoGpuBoxUtil {
-  static byte[] apply(byte[] input) {
+public final class NoGpuBoxUtil {
+  private NoGpuBoxUtil() {}
+
+  public static byte[] apply(byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     int[] changed = {0};
@@ -26,7 +30,6 @@ final class NoGpuBoxUtil {
           } else mb.with(e);
         }));
     if (changed[0] != 1) throw new IllegalStateException("Expected one late BoxUtil GPU initializer");
-    System.out.println("[Probe] BoxUtil 1.6.3 skip BoxConfigGUI.globalInitLater on no-GL backend");
     return out;
   }
 }

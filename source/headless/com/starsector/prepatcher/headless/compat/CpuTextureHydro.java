@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
@@ -16,11 +18,11 @@ import java.util.Map;
 public final class CpuTextureHydro {
   private CpuTextureHydro() {}
 
-  static final String LOGIC = "data/scripts/combat/hydrofoil/CombatLogicScript";
-  static final String SETTINGS = "data/scripts/combat/hydrofoil/SettingsLoader";
-  static final String ATLAS = "data/scripts/combat/hydrofoil/rendering/TextureAtlas";
-  static final String CORVUS = "data/scripts/combat/hydrofoil/compat/Corvus";
-  static final String DISTANT = "data/scripts/combat/hydrofoil/rendering/distant/RenderableDistantObject";
+  public static final String LOGIC = "data/scripts/combat/hydrofoil/CombatLogicScript";
+  public static final String SETTINGS = "data/scripts/combat/hydrofoil/SettingsLoader";
+  public static final String ATLAS = "data/scripts/combat/hydrofoil/rendering/TextureAtlas";
+  public static final String CORVUS = "data/scripts/combat/hydrofoil/compat/Corvus";
+  public static final String DISTANT = "data/scripts/combat/hydrofoil/rendering/distant/RenderableDistantObject";
   private static final String IMAGE = "Ljava/awt/image/BufferedImage;";
   private static final Map<String, String> HASH =
       Map.of(ATLAS, "d8c9badf481594fe6fe8372caff8962397721fbd577819d16eaa8c2ecef2952b", CORVUS,
@@ -29,7 +31,7 @@ public final class CpuTextureHydro {
           "efae522a09b9c6def22ece2cf8a7fbe8ef26a280e5b2551d73782d47e38d07e0", SETTINGS,
           "554f6fffd387a846e34ec6d482f6635338e5bda82f953bc85d782a562f4d9044");
   private static final ClassDesc STORE = CpuTextureStore.class.describeConstable().orElseThrow();
-  private static final ClassDesc HERE = ClassDesc.of("CpuTextureHydro");
+  private static final ClassDesc HERE = CpuTextureHydro.class.describeConstable().orElseThrow();
 
   public static void checkSize(int width, int height) {
     if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid image " + width + "x" + height);
@@ -161,10 +163,10 @@ public final class CpuTextureHydro {
 
   private static void redirect(CodeBuilder c, InvokeInstruction call) {
     switch (call.name().stringValue()) {
-      case "glBindTexture" -> c.invokestatic(ClassDesc.of("CpuTexture"), "bind", sig("(II)V"));
+      case "glBindTexture" -> c.invokestatic(STORE, "bind", sig("(II)V"));
       case "glGenTextures" -> c.invokestatic(STORE, "allocate", sig("()I"));
       case "glDeleteTextures" -> c.invokestatic(STORE, "delete", sig("(I)V"));
-      case "glGetTexLevelParameteri" -> c.invokestatic(ClassDesc.of("CpuTexture"), "dimension", sig("(III)I"));
+      case "glGetTexLevelParameteri" -> c.invokestatic(STORE, "dimension", sig("(III)I"));
       case "glGenerateMipmap" -> c.pop();
       case "glTexParameteri" -> c.pop2().pop();
       default -> throw new IllegalStateException("Unexpected Hydrofoil call " + call);

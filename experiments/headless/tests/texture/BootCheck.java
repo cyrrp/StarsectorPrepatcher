@@ -1,4 +1,6 @@
+import com.starsector.prepatcher.headless.compat.CpuTextureHydro;
 import com.starsector.prepatcher.headless.compat.LazyFontBuffers;
+import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
@@ -62,13 +64,12 @@ public final class BootCheck extends ClassLoader {
 
   // Compare the launcher's supplemented stub and the installed LWJGL in separate loaders.
   private static Map<String, Object> box(boolean original) throws Exception {
-    System.setProperty("noStubs", Boolean.toString(original));
     var loader = new BootCheck();
     String caps = "org/lwjgl/opengl/ContextCapabilities";
     if (!original) loader.load(caps, StubSymbols.supplement(caps, read(caps),
         java.nio.file.Files.readAllBytes(java.nio.file.Path.of("caps", caps + ".class"))));
-    String root = BootGraphics.WRAPPER;
-    var wrapper = loader.load(root, BootGraphics.apply(root, read(root)));
+    String root = ModDevices.WRAPPER;
+    var wrapper = loader.load(root, ModDevices.apply(root, read(root), original));
     var types = new ArrayList<Class<?>>();
     for (var m : ClassFile.of().parse(read(root)).methods()) {
       if (!m.methodName().equalsString("inline_init")) continue;
@@ -76,13 +77,13 @@ public final class BootCheck extends ClassLoader {
         if (!(e instanceof InvokeInstruction i) || !i.name().equalsString("init")) continue;
         String name = i.owner().asInternalName();
         byte[] raw = read(name);
-        types.add(loader.load(name, original ? BootGraphics.apply(name, raw) : raw));
+        types.add(loader.load(name, original ? ModDevices.apply(name, raw, true) : raw));
       }
     }
     if (types.size() != 25) throw new AssertionError("Unexpected BoxUtil initializers");
     wrapper.getMethod("init").invoke(null);
-    String db = BootGraphics.DATABASE;
-    var state = loader.load(db, BootGraphics.apply(db, read(db))).getConstructor().newInstance();
+    String db = ModDevices.DATABASE;
+    var state = loader.load(db, ModDevices.apply(db, read(db), original)).getConstructor().newInstance();
     types.add(state.getClass());
     var result = new TreeMap<String, Object>();
     for (var type : types) {
@@ -109,7 +110,7 @@ public final class BootCheck extends ClassLoader {
     String name = CpuTextureHydro.ATLAS;
     String region = name + "$Region";
     Class<?> r = loader.load(region, read(region));
-    Class<?> type = loader.load(name, CpuTextureHydro.apply(name, read(name)));
+    Class<?> type = loader.load(name, ModDevices.apply(name, read(name), true));
     var images = new LinkedHashMap<String, BufferedImage>();
     images.put("short", new BufferedImage(3, 5, BufferedImage.TYPE_INT_ARGB));
     images.put("tall", new BufferedImage(6, 8, BufferedImage.TYPE_INT_RGB));
@@ -222,23 +223,20 @@ public final class BootCheck extends ClassLoader {
   public static void main(String[] args) throws Exception {
     var expected = box(false);
     var actual = box(true);
-    System.clearProperty("noStubs");
     if (!expected.equals(actual)) throw new AssertionError("BoxUtil CPU feature mismatch");
     System.out.println("Matching BoxUtil fields " + actual.size());
     atlas();
     font();
     var ids = java.nio.IntBuffer.allocate(4).position(1).limit(3);
-    BootGraphics.generate(ids);
+    ModDevices.generate(ids);
     if (ids.get(1) <= 0 || ids.get(2) <= 0 || ids.get(1) == ids.get(2) || ids.position() != 1 || ids.limit() != 3
         || ids.array()[0] != 0 || ids.array()[3] != 0)
       throw new AssertionError("Texture allocation range");
-    for (String name : List.of(BootGraphics.RESOURCES, BootGraphics.BATCH, BootGraphics.BOX, BootGraphics.BORDER,
-        BootGraphics.SHADERS, BootGraphics.GRAPHICS_PLUGIN, BootGraphics.SCREEN, BootGraphics.CLOCK, BootGraphics.APPRO,
-        BootGraphics.RADAR, BootGraphics.TEXTURES, BootGraphics.DATABASE, BootGraphics.WRAPPER, BootGraphics.HSI,
-        BootGraphics.CAMERA, CpuTextureHydro.LOGIC, BootGraphics.TERRAIN)) {
+    for (String name : List.of(BootGraphics.RESOURCES, BootGraphics.BATCH, ModDevices.BOX, ModDevices.BORDER,
+        ModDevices.SHADERS, ModDevices.GRAPHICS_PLUGIN, ModDevices.SCREEN, ModDevices.CLOCK, ModDevices.APPRO,
+        ModDevices.RADAR, ModDevices.TEXTURES, ModDevices.DATABASE, ModDevices.WRAPPER, ModDevices.HSI,
+        ModDevices.CAMERA, CpuTextureHydro.LOGIC, ModDevices.TERRAIN)) {
       byte[] raw = read(name);
-      if (name.equals(BootGraphics.BOX)) raw = NoGpuBoxUtil.apply(raw);
-      if (name.equals(CpuTextureHydro.LOGIC)) raw = CpuTextureHydro.apply(name, raw);
       byte[] out = BootGraphics.apply(name, raw);
       var cf = ClassFile.of();
       var model = cf.parse(out);
@@ -247,17 +245,25 @@ public final class BootCheck extends ClassLoader {
         continue;
       }
       if (name.equals(BootGraphics.BATCH)) continue; // PP still has to normalize dotted names.
+      if (name.equals(ModDevices.BOX)) {
+        var code = model.methods().stream()
+            .filter(m -> m.methodName().equalsString("globalInitLater") && m.methodType().equalsString("()V"))
+            .findFirst().orElseThrow().code().orElseThrow();
+        if (!code.elementStream().filter(Instruction.class::isInstance).map(e -> ((Instruction) e).opcode()).toList()
+            .equals(List.of(Opcode.RETURN)))
+          throw new AssertionError("Late BoxUtil GPU initializer");
+      }
       Class<?> type = new BootCheck().load(name, out);
-      if (name.equals(BootGraphics.BORDER)) border(type);
-      if (name.equals(BootGraphics.SHADERS)
+      if (name.equals(ModDevices.BORDER)) border(type);
+      if (name.equals(ModDevices.SHADERS)
           && !Integer.valueOf(0).equals(type.getMethod("loadShader", String.class, String.class).invoke(null,
               "uncompiled vertex", "uncompiled fragment")))
         throw new AssertionError("Unexpected program on the CPU");
-      if (name.equals(BootGraphics.GRAPHICS_PLUGIN)) {
+      if (name.equals(ModDevices.GRAPHICS_PLUGIN)) {
         display(raw, out, "refresh", "processMessages()V", Opcode.NOP);
         type.getMethod("refresh").invoke(null);
       }
-      if (name.equals(BootGraphics.SCREEN))
+      if (name.equals(ModDevices.SCREEN))
         display(raw, out, "initScreenSize", "getPixelScaleFactor()F", Opcode.FCONST_1);
       System.out.println("Boot checked " + name);
     }

@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.compat.ModDevices;
+import com.starsector.prepatcher.headless.compat.NoGpuBoxUtil;
 import com.starsector.prepatcher.headless.core.StartupDevice;
 import java.lang.instrument.*;
 import java.security.ProtectionDomain;
@@ -142,7 +144,12 @@ public final class Backend implements ClassFileTransformer {
       if (boundary != null) return boundary;
       byte[] compatibility = PackCompat.apply(name, input);
       if (compatibility != null) return compatibility;
-      if ("org/boxutil/config/BoxConfigGUI".equals(name)) return NoGpuBoxUtil.apply(input);
+      // The control loader omits BootGraphics but also runs without an OpenGL context.
+      if (ModDevices.BOX.equals(name) && !Boolean.getBoolean("cpuTextures")) {
+        byte[] out = NoGpuBoxUtil.apply(input);
+        BootGraphics.boxInstalled();
+        return out;
+      }
       if ("cmu/shaders/BaseRenderPlugin".equals(name)) return NoGpuCmu.apply(input);
       if (NO_STUBS) return CoreTimer.apply(name, input);
       return diagnostics.apply(name, input);

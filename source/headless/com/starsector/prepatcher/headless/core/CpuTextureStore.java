@@ -53,6 +53,15 @@ public final class CpuTextureStore {
     if (id != 0) images.putIfAbsent(id, UNDEFINED);
   }
 
+  public static int dimension(int target, int level, int parameter) {
+    if (target != 3553 || level != 0 || (parameter != 4096 && parameter != 4097)) {
+      throw new UnsupportedOperationException("RC10 texture query " + target + "/" + level + "/" + parameter);
+    }
+    var image = image(bound());
+    if (image == null) return 0;
+    return parameter == 4096 ? image.width() : image.height();
+  }
+
   public static boolean exists(int id) {
     return id != 0 && images.containsKey(id);
   }
