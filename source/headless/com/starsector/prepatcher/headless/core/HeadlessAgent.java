@@ -236,6 +236,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     FacingGuard.check(true);
     DebrisEvents.requireInstalled();
     if (queries && !IdentityRemoval.installed()) throw new IllegalStateException("Missing ObjectRepository hook");
+    if (queries && !WeaponListeners.installed()) throw new IllegalStateException("Missing weapon range queries");
   }
 
   static boolean recording() {
@@ -271,6 +272,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       case ShipRegistration.TARGET -> ShipRegistration.apply(input);
       case EnabledModIndex.TARGET -> queries ? EnabledModIndex.apply(input) : null;
       case IdentityRemoval.REPO -> queries ? IdentityRemoval.apply(input) : null;
+      case WeaponListeners.UTIL -> queries ? WeaponListeners.utility(input) : null;
       case StartupDevice.RESOURCES -> {
         var out = StartupDevice.apply(name, input);
         yield frPluginOrder ? PluginOrder.apply(out) : out;

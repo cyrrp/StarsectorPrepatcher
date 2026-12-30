@@ -12,6 +12,7 @@ import com.starsector.prepatcher.headless.core.CollisionProbe;
 import com.starsector.prepatcher.headless.core.EnabledModIndex;
 import com.starsector.prepatcher.headless.core.SpecSource;
 import com.starsector.prepatcher.headless.core.IdentityRemoval;
+import com.starsector.prepatcher.headless.core.WeaponListeners;
 import com.starsector.prepatcher.headless.core.LazyRay;
 import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.compat.NoGpuBoxUtil;
@@ -36,6 +37,7 @@ public final class Backend implements ClassFileTransformer {
   private static final boolean GRID = COMBAT && Boolean.getBoolean("gridSnapshot");
   private static final boolean RAY_CELLS = COMBAT && Boolean.getBoolean("rayCells");
   private static final boolean IDENTITY_REMOVAL = COMBAT && Boolean.getBoolean("identityRemoval");
+  private static final boolean RANGE_SNAPSHOTS = COMBAT && Boolean.getBoolean("rangeSnapshots");
   private static final boolean RELATION_KEYS =
       "campaign".equals(System.getProperty("mode")) && Boolean.getBoolean("relationKeys");
   private static final boolean CODEX =
@@ -102,6 +104,8 @@ public final class Backend implements ClassFileTransformer {
     if (RAY_CELLS && "after".equals(RunPhase.current)) CollisionProbe.rays();
     if (IDENTITY_REMOVAL && "after".equals(RunPhase.current) && !IdentityRemoval.installed())
       throw new IllegalStateException("Missing identity removal hook");
+    if (RANGE_SNAPSHOTS && "after".equals(RunPhase.current) && !WeaponListeners.installed())
+      throw new IllegalStateException("Missing weapon range queries");
     if (RELATION_KEYS && "after".equals(RunPhase.current) && !RelationKeys.installed())
       throw new IllegalStateException("Missing faction relation lookup hook");
     if (CODEX && "after".equals(RunPhase.current) && !CodexLinks.installed())
@@ -140,6 +144,11 @@ public final class Backend implements ClassFileTransformer {
       if (IDENTITY_REMOVAL && IdentityRemoval.REPO.equals(name)) {
         var result = IdentityRemoval.apply(input);
         System.out.println("[Probe] ObjectRepository identity removal installed");
+        return result;
+      }
+      if (RANGE_SNAPSHOTS && WeaponListeners.UTIL.equals(name)) {
+        var result = WeaponListeners.utility(input);
+        System.out.println("[Probe] Weapon range listener snapshots installed");
         return result;
       }
       if (RELATION_KEYS && RelationKeys.TARGET.equals(name)) {

@@ -115,6 +115,7 @@ def arguments(argv=None):
     parser.add_argument("--ray-cells", choices=("off", "verify", "fast"), default="off",
                         help="collect ordered collision pairs and reuse beam candidates until the grid changes")
     parser.add_argument("--identity-removal", action="store_true", help="scan for stock entities by identity in ObjectRepository.remove")
+    parser.add_argument("--range-snapshots", action="store_true", help="avoid list copies for empty and single range modifier queries")
     parser.add_argument("--projectile-scan", action="store_true", help="skip proven no-match projectile loops in eleven handlers")
     parser.add_argument("--relation-keys", action="store_true", help="reuse faction lookup strings in campaign runs")
     parser.add_argument("--codex-links", nargs="?", const="index", choices=("engine", "index"), default="off",
@@ -174,6 +175,8 @@ def arguments(argv=None):
         parser.error("--ray-cells requires a combat scenario or an encounter")
     if opt.identity_removal and opt.scenario == "campaign":
         parser.error("--identity-removal requires a combat scenario")
+    if opt.range_snapshots and opt.scenario == "campaign" and not opt.encounter:
+        parser.error("--range-snapshots requires combat or an encounter")
     if opt.projectile_scan and (opt.profile != "pack" or opt.scenario == "campaign" and not opt.encounter):
         parser.error("--projectile-scan requires combat with the full mod pack")
     if opt.relation_keys and opt.scenario != "campaign":
@@ -284,6 +287,7 @@ def run(opt, out, *, builds=None):
                  "gridSnapshot": opt.grid_snapshot, "aiCells": opt.ai_cells,
                  "rayCells": opt.ray_cells != "off", "rayCellsVerify": opt.ray_cells == "verify",
                  "identityRemoval": opt.identity_removal,
+                 "rangeSnapshots": opt.range_snapshots,
                  "projectileScan": opt.projectile_scan,
                  "contrails": opt.contrails,
                  "resourceOrder": True, "noHudChecks": True, "captureTextures": bool(opt.texture), "deferArcs": opt.defer_arcs}
