@@ -155,6 +155,10 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
                   + TOKEN)),
       entry(CRATES, Set.of("generateCrates()V")),
       entry(FREEHOLD, Set.of("spawnFreeholdBase" + SECTOR, "despawnBase()V")),
+      // VariantsLib rolls elite skills with its own default RNG. The generator passed
+      // to the constructor is only used for the officer's level.
+      entry("variants_lib/data/OfficerFactoryParams",
+          Set.of("<init>(Ljava/lang/String;Ljava/lang/String;Ljava/util/Random;FLjava/lang/String;)V")),
       entry("data/scripts/DRAPE_FleetTransmogrifier", Set.of("reportFleetSpawned(" + FLEET + ")V")),
       entry(FOG, Set.of("<init>()V")),
       // Each Polaris industry rolls alpha first and beta only when alpha failed.
