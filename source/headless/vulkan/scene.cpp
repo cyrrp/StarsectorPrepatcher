@@ -124,7 +124,6 @@ struct Scene {
             vkDestroyDescriptorPool(device, descriptors, nullptr);
             vkDestroyDescriptorSetLayout(device, bindings, nullptr);
             vkDestroySampler(device, sampler, nullptr);
-            vkDestroySampler(device, linear, nullptr);
             vkDestroyImageView(device, atlasView, nullptr);
             vkDestroyImage(device, atlas, nullptr);
             vkDestroyBuffer(device, staging, nullptr);
@@ -309,21 +308,18 @@ struct Scene {
         vkUnmapMemory(device, staged);
         makeImage(atlasSize, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, atlas, atlasMemory, atlasView);
 
+        liveAtlas = flight;
+        auto filter = flight ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
         VkSamplerCreateInfo si{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-            .magFilter=VK_FILTER_NEAREST, .minFilter=VK_FILTER_NEAREST,
+            .magFilter=filter, .minFilter=filter,
             .addressModeU=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
             .addressModeV=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
             .addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
         check(vkCreateSampler(device, &si, nullptr, &sampler));
         constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        if (flight) {
-            si.magFilter=si.minFilter=VK_FILTER_LINEAR;
-            check(vkCreateSampler(device, &si, nullptr, &linear));
-        }
-        VkDescriptorSetLayoutBinding binding[]={{0,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
-                                                {1,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}};
+        VkDescriptorSetLayoutBinding binding{0,type,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
         VkDescriptorSetLayoutCreateInfo layoutInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount=flight ? 2u : 1u, .pBindings=binding};
+            .bindingCount=1, .pBindings=&binding};
         check(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bindings));
         VkDescriptorPoolSize size{type, layoutInfo.bindingCount};
         VkDescriptorPoolCreateInfo poolInfo{.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -338,10 +334,9 @@ struct Scene {
 
     void bindAtlas() {
         constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        VkDescriptorImageInfo info[]={{sampler, atlasView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                      {linear, atlasView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        VkDescriptorImageInfo info{sampler, atlasView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet write{.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet=set,
-            .descriptorCount=linear ? 2u : 1u, .descriptorType=type, .pImageInfo=info};
+            .descriptorCount=1, .descriptorType=type, .pImageInfo=&info};
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
     }
 
@@ -381,7 +376,7 @@ struct Scene {
         auto high = cursorY+h<=atlasSize.height ? atlasSize.height : std::bit_ceil(cursorY+h);
         // Leave one shelf below a large first flight image. Otherwise a 17 px star
         // immediately doubles both staging and device allocations for a 2K sky.
-        if (linear && views.emptyAtlas() && high>=1024 && high+256<=limit && uint64_t(wide)*(high+256)<=(32u<<20))
+        if (liveAtlas && views.emptyAtlas() && high>=1024 && high+256<=limit && uint64_t(wide)*(high+256)<=(32u<<20))
             high+=256;
         bool compact = wide > limit || high > limit || uint64_t(wide)*high > (32u<<20);
         std::vector<Views::Rect> oldRegions;
@@ -446,7 +441,7 @@ struct Scene {
 
     uint32_t overlayLimit{}, overlayCount{};
     FlightBackground sky;
-    VkSampler linear{};
+    bool liveAtlas{};
     void resources(uint32_t extra = 0) {
         overlayLimit = extra;
         if (atlas) stride += 4 * sizeof(float);

@@ -9,7 +9,7 @@ layout(location=2) flat out vec4 tint;
 #ifdef SAMPLED
 layout(location=3) in vec4 region;
 layout(location=3) out vec2 uv;
-layout(location=4) flat out vec2 horizontal;
+layout(location=4) flat out vec4 bounds;
 #endif
 
 const vec2 corners[6] = vec2[](vec2(-1,-1),vec2(1,-1),vec2(1,1),
@@ -60,7 +60,7 @@ void main() {
     tint = color;
 #ifdef SAMPLED
     // Local Y is upward, TXR1 rows run downward.
-    horizontal = region.xz;
+    bounds = region;
     uv = mix(region.xy, region.zw, vec2(0.5) + local * vec2(0.5, -0.5));
 #endif
 }
