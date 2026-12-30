@@ -66,7 +66,7 @@ final class WeaponSprites {
       VarHandle below, VarHandle first, VarHandle burst, MethodHandle charge, VarHandle light,
       VarHandle pulse, Glow glow) {}
   private record Glow(VarHandle level, VarHandle sprite, VarHandle tint, VarHandle width,
-      VarHandle height) {}
+      VarHandle height, VarHandle converge) {}
   private static final ClassValue<Fields> FIELDS = new ClassValue<>() {
     @Override protected Fields computeValue(Class<?> type) {
       try {
@@ -83,8 +83,10 @@ final class WeaponSprites {
             tracker, MethodHandles.publicLookup().findVirtual(tracker.varType(), beam ? "Õ00000" : "if_super",
                 MethodType.methodType(float.class)),
             field(type, beam ? "ØÔõo00" : "Öôôo00"), field(type, beam ? "OÔõo00" : "ÖØôo00"),
-            beam ? null : new Glow(field(type,"Øøôo00"),field(type,"float_class$interface"),field(type,"Øôôo00"),
-                field(type,"õöôo00"),field(type,"oØôo00")));
+            beam ? new Glow(field(type,"float_float$interface"),field(type,"ÔØõo00"),field(type,"while_int$interface"),
+                field(type,"ÖÖõo00"),field(type,"öÓõo00"),field(type,"õÕõo00"))
+                : new Glow(field(type,"Øøôo00"),field(type,"float_class$interface"),field(type,"Øôôo00"),
+                field(type,"õöôo00"),field(type,"oØôo00"),null));
       } catch (ReflectiveOperationException e) {
         throw new IllegalStateException(type.getName(), e);
       }
@@ -166,11 +168,9 @@ final class WeaponSprites {
         damage(out, ship.id(), index, ((com.fs.starfarer.combat.systems.Q)weapon).getDamageTracker(), m, alpha);
       var light = (Sprite) fields.light.get(weapon);
       var glow = fields.glow;
-      if (glow != null) {
-        float level = (float) glow.level.get(weapon);
-        if (level > 0) glow(out, ship.id(), index, weapon, spec, alpha, Math.min(1,level), glow,
-            light == null ? (Sprite)fields.base.get(weapon) : light);
-      }
+      float intensity = (float) glow.level.get(weapon);
+      if (intensity > 0) glow(out, ship.id(), index, weapon, spec, alpha, Math.min(1,intensity), glow,
+          light == null ? (Sprite)fields.base.get(weapon) : light);
       if (light != null) {
         // The API can report fully charged during a burst. RC10 renders the tracker's own level.
         float level;
@@ -241,7 +241,10 @@ final class WeaponSprites {
     if (n == 0) return;
     float width = spec.getSpecialWeaponGlowWidth()*(float)fields.width.get(weapon);
     float height = spec.getSpecialWeaponGlowHeight()*(float)fields.height.get(weapon);
-    float w = width < 0 ? base.getHeight()*.8f*level/n : width*level;
+    float baseHeight = base.getHeight();
+    // Converging beams halve the charge sprite height for this draw only.
+    if (fields.converge != null && (boolean)fields.converge.get(weapon)) baseHeight *= .5f;
+    float w = width < 0 ? baseHeight*.8f*level/n : width*level;
     float h = height < 0 ? w*n : height*level;
     if (width < 0) w *= -width;
     // Both negative scale factors affect width in RC10's B.super (stores at 158 and 176).
