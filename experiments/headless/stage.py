@@ -199,7 +199,7 @@ def verify_original(text, events):
     # leave neither an application exception nor a mapping at process exit.
     if (len(re.findall(r"^\[Probe\] Original LWJGL class bytes checked=[1-9][0-9]* stub counters unavailable$", text, re.M)) != 1
             or "[Probe] no native LWJGL/GL mappings at exit" not in text
-            or re.search(r"^\[Probe\] \w+ GL=", text, re.M)):
+            or re.search(r"^\[(?:Call|Origin)\] |^\[Probe\] \w+ GL=", text, re.M)):
         raise ValueError("Missing or conflicting LWJGL class audit")
     if ("Initializing 'Boot'" not in events or "Initializing 'org/lwjgl/util/vector/Vector2f'" not in events
             or "Loaded library /jdk/lib/libinstrument.so" not in events

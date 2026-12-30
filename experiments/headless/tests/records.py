@@ -81,6 +81,8 @@ class Records(unittest.TestCase):
         for bad_log, bad_events in [
                 (log.replace("checked=14", "checked=0"), events),
                 (log + "[Probe] setup GL=0 Display=0 Sys=0 input=0\n", events),
+                (log + "[Call] advance Keyboard.isKeyDown 1800\n", events),
+                (log + "[Origin] advance Mouse.getNativeCursor [test.Input.advance@3]\n", events),
                 (log, ""), (log, events.replace("libinstrument", "unknown")),
                 (log, events.split("Initializing 'OriginalClasses$Checked'")[0]),
                 (log, events + "Loaded library /tmp/liblwjgl64.so"),
