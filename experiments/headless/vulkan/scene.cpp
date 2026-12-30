@@ -29,7 +29,7 @@ constexpr unsigned width = 1024, height = 640;
 constexpr uint32_t txr1 = 0x31525854;
 using Clock = std::chrono::steady_clock;
 using Milliseconds = std::chrono::duration<double, std::milli>;
-constexpr VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+constexpr VkFormat rgbaFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
 static void check(VkResult r) {
     if (r != VK_SUCCESS) throw std::runtime_error("Vulkan error " + std::to_string(r));
@@ -40,6 +40,7 @@ static void check(VkResult r) {
 #endif
 
 struct Scene {
+    VkFormat outputFormat = rgbaFormat;
 #ifdef VK_USE_PLATFORM_XCB_KHR
     std::optional<Window> window;
 #endif
@@ -151,7 +152,7 @@ struct Scene {
             for (uint32_t i = 0; i < count; ++i) {
                 if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
 #ifdef VK_USE_PLATFORM_XCB_KHR
-                if (window && !window->supported(candidate, i)) continue;
+                if (window && !window->supported(candidate, i, outputFormat)) continue;
 #endif
                 gpu = candidate;
                 float priority = 1;
@@ -211,16 +212,17 @@ struct Scene {
         check(vkBindBufferMemory(device, buf, mem, 0));
     }
 
-    void makeImage(VkExtent3D size, VkImageUsageFlags usage, VkImage& img, VkDeviceMemory& memory, VkImageView& iview) {
+    void makeImage(VkExtent3D size, VkImageUsageFlags usage, VkImage& img, VkDeviceMemory& memory,
+                   VkImageView& iview, VkFormat imageFormat = rgbaFormat) {
         VkImageCreateInfo target{.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType=VK_IMAGE_TYPE_2D,
-            .format=format, .extent=size, .mipLevels=1, .arrayLayers=1, .samples=VK_SAMPLE_COUNT_1_BIT, .usage=usage};
+            .format=imageFormat, .extent=size, .mipLevels=1, .arrayLayers=1, .samples=VK_SAMPLE_COUNT_1_BIT, .usage=usage};
         check(vkCreateImage(device, &target, nullptr, &img));
         VkMemoryRequirements req;
         vkGetImageMemoryRequirements(device, img, &req);
         allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, memory);
         check(vkBindImageMemory(device, img, memory, 0));
         VkImageViewCreateInfo iv{.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image=img,
-            .viewType=VK_IMAGE_VIEW_TYPE_2D, .format=format, .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+            .viewType=VK_IMAGE_VIEW_TYPE_2D, .format=imageFormat, .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
         check(vkCreateImageView(device, &iv, nullptr, &iview));
     }
 
@@ -390,7 +392,7 @@ struct Scene {
             check(vkMapMemory(device, download, 0, VK_WHOLE_SIZE, 0, &rgba));
         }
         makeImage({width,height,1}, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                  image, texture, view);
+                  image, texture, view, outputFormat);
         VkCommandBufferAllocateInfo alloc{.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .commandPool=pool, .level=VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount=1};
         check(vkAllocateCommandBuffers(device, &alloc, &cmd));
@@ -477,7 +479,7 @@ struct Scene {
         VkPipelineColorBlendStateCreateInfo blending{.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
             .attachmentCount=1, .pAttachments=&blend};
         VkPipelineRenderingCreateInfo rendering{.sType=VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-            .colorAttachmentCount=1, .pColorAttachmentFormats=&format};
+            .colorAttachmentCount=1, .pColorAttachmentFormats=&outputFormat};
         VkGraphicsPipelineCreateInfo info{.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext=&rendering,
             .stageCount=2, .pStages=stages, .pVertexInputState=&vertices, .pInputAssemblyState=&assembly,
             .pViewportState=&viewport, .pRasterizationState=&raster, .pMultisampleState=&samples,

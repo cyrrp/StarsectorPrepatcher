@@ -2,6 +2,7 @@
 
 // Optional Linux WSI. The only source image is the renderer's existing transfer source.
 struct Window : std::streambuf {
+    static constexpr VkFormat surfaceFormat = VK_FORMAT_B8G8R8A8_UNORM;
     struct Closed {};
     xcb_connection_t* x{};
     xcb_window_t id{};
@@ -107,7 +108,7 @@ struct Window : std::streambuf {
         check(vkCreateXcbSurfaceKHR(api, &info, nullptr, &surface));
     }
 
-    bool supported(VkPhysicalDevice gpu, uint32_t family) {
+    bool supported(VkPhysicalDevice gpu, uint32_t family, VkFormat& output) {
         VkBool32 yes{};
         check(vkGetPhysicalDeviceSurfaceSupportKHR(gpu, family, surface, &yes));
         events();
@@ -123,12 +124,18 @@ struct Window : std::streambuf {
         std::vector<VkSurfaceFormatKHR> formats(n);
         check(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu, surface, &n, formats.data()));
         VkFormatProperties src{}, dst{};
-        vkGetPhysicalDeviceFormatProperties(gpu, format, &src);
-        vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_B8G8R8A8_UNORM, &dst);
+        vkGetPhysicalDeviceFormatProperties(gpu, rgbaFormat, &src);
+        vkGetPhysicalDeviceFormatProperties(gpu, surfaceFormat, &dst);
         for (auto f : formats)
-            if (f.format == VK_FORMAT_B8G8R8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
-                return (src.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) &&
-                       (dst.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT);
+            if (f.format == surfaceFormat && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                if (!(dst.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) return false;
+                // Matching the window format avoids a full-frame channel conversion on every blit.
+                constexpr VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+                    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+                    VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+                output = (dst.optimalTilingFeatures & needed) == needed ? surfaceFormat : rgbaFormat;
+                return output == surfaceFormat || (src.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT);
+            }
         events();
         return false;
     }
@@ -146,7 +153,7 @@ struct Window : std::streambuf {
             throw std::runtime_error("X11 surface does not support opaque transfers");
         extent = caps.currentExtent;
         VkSwapchainCreateInfoKHR info{.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
-            .surface=surface, .minImageCount=caps.minImageCount, .imageFormat=VK_FORMAT_B8G8R8A8_UNORM,
+            .surface=surface, .minImageCount=caps.minImageCount, .imageFormat=surfaceFormat,
             .imageColorSpace=VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageExtent=extent, .imageArrayLayers=1,
             .imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT, .preTransform=caps.currentTransform,
             .compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode=VK_PRESENT_MODE_FIFO_KHR,

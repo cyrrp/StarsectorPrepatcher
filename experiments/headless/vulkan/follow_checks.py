@@ -37,42 +37,52 @@ def output(pipe, record):
     require(pipe.stdout.read(4) == reference(record)[:4], "Wrong frame")
 
 
+def window_id():
+    ids = subprocess.check_output(["xdotool", "search", "--sync", "--name", "^scene-vk$"],
+                                  timeout=5).splitlines()
+    require(len(ids) == 1, "Use a private display")
+    return ids[0]
+
+
+def check_window(window, image, x=0, y=0):
+    w, h = 1024 + x * 2, 640 + y * 2
+    pixels = image.removeprefix(b"P6\n1024 640\n255\n")
+    require(len(pixels) == 1024 * 640 * 3 and any(pixels), "Empty comparison frame")
+    target = bytearray(w * h * 3)
+    for row in range(640):
+        start = ((y + row) * w + x) * 3
+        target[start:start+3072] = pixels[row*3072:(row+1)*3072]
+    # The presentation engine may display the submitted image after its fence signals.
+    for _ in range(50):
+        raw = subprocess.check_output(["xwd", "-silent", "-id", window], timeout=5)
+        hd = struct.unpack_from(">25I", raw)
+        require(hd[4:6] == (w, h) and hd[7] == 0 and hd[11] == 32, "Unexpected X11 surface")
+        bgra = raw[hd[0]+hd[19]*12:]
+        if all(bgra[2-i::4] == target[i::3] for i in range(3)):
+            break
+        time.sleep(.02)
+    else:
+        raise AssertionError("Presented image or padding differs")
+
+
 def window(renderer, frames):
     """Run on a private 24-bit Xvfb. Compare the rendered area and both axes of padding."""
     args = [renderer, "--views", "--window", "--no-readback", *map(str, CAMERA)]
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pipe:
         try:
-            ids = subprocess.check_output(["xdotool", "search", "--sync", "--name", "^scene-vk$"],
-                                          timeout=5).splitlines()
-            require(len(ids) == 1, "Use a private display")
+            handle = window_id()
             for frame, x, y in zip(frames, [0, 64, 0], [0, 0, 64]):
                 w, h = 1024 + x * 2, 640 + y * 2
                 if x or y:
-                    subprocess.run(["xdotool", "windowsize", "--sync", ids[0], str(w), str(h)], check=True, timeout=5)
+                    subprocess.run(["xdotool", "windowsize", "--sync", handle, str(w), str(h)], check=True, timeout=5)
                 pipe.stdin.write(frame)
                 pipe.stdin.flush()
                 output(pipe, frame)
                 image, _ = run(renderer, frame, CAMERA, readback=True)
-                pixels = image.removeprefix(b"P6\n1024 640\n255\n")
-                require(len(pixels) == 1024 * 640 * 3 and any(pixels), "Empty comparison frame")
-                target = bytearray(w * h * 3)
-                for row in range(640):
-                    start = ((y + row) * w + x) * 3
-                    target[start:start+3072] = pixels[row*3072:(row+1)*3072]
-                # The presentation engine may display the submitted image after its fence signals.
-                for _ in range(50):
-                    raw = subprocess.check_output(["xwd", "-silent", "-id", ids[0]], timeout=5)
-                    hd = struct.unpack_from(">25I", raw)
-                    require(hd[4:6] == (w, h) and hd[7] == 0 and hd[11] == 32, "Unexpected X11 surface")
-                    bgra = raw[hd[0]+hd[19]*12:]
-                    if all(bgra[2-i::4] == target[i::3] for i in range(3)):
-                        break
-                    time.sleep(.02)
-                else:
-                    raise AssertionError("Presented image or padding differs")
+                check_window(handle, image, x, y)
             pipe.stdin.write(frames[-1][:15])
             pipe.stdin.flush()
-            subprocess.run(["xdotool", "windowclose", ids[0]], check=True, timeout=5)
+            subprocess.run(["xdotool", "windowclose", handle], check=True, timeout=5)
             code = pipe.wait(timeout=3)
             require(code == 0 and not pipe.stdout.read() and b"Validation" not in pipe.stderr.read(),
                     "Window did not close cleanly with a partial input")
@@ -204,13 +214,15 @@ def check(renderer, data, *, closed=True, atlas=None, error=None, native=False):
             require(not result.stdout, "Malformed frame committed")
 
 
-def updates(renderer, native, interpolate=False):
+def updates(renderer, native, interpolate=False, present=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         stage = root / "stage-live/set"
         tex = stage / "textures"
         tex.mkdir(parents=True)
         args = [renderer, "--views", "--follow", root, "--materials" if native else "--atlas", "--timeout-ms", "5000", "0", "0", "250"]
+        if present:
+            args[2:2] = ["--window", "--no-readback"]
         if interpolate:
             args[2:2] = ["--interpolate", "3"]
         index = b""
@@ -220,6 +232,7 @@ def updates(renderer, native, interpolate=False):
             try:
                 pipe.stdin.write(initial)
                 pipe.stdin.close()
+                handle = window_id() if present else None
                 ships = previous = b""
                 if interpolate:
                     # An existing ship binds an ID whose pixels arrive one snapshot later.
@@ -242,6 +255,10 @@ def updates(renderer, native, interpolate=False):
                         (tex / "2.txr").unlink()
                         tex.rename(root / "textures")
                     commit(stage, "view.hlv", data)
+                    if present:
+                        output(pipe, data)
+                        check_window(handle, expected)
+                        continue
                     require(select.select([pipe.stdout], [], [], 10)[0], "No material update")
                     if interpolate and previous:
                         require(pipe.stdout.read(2*len(previous)) == previous*2, "Premature late material")
@@ -249,7 +266,8 @@ def updates(renderer, native, interpolate=False):
                     previous = expected
                 commit(stage, "frames.tsv", b"ok")
                 require(pipe.wait(10) == 0 and not pipe.stdout.read(), "Incomplete material stream")
-                require(b"views=3 skipped=4 last=6" in pipe.stderr.read(), "Interpolated output counted as input")
+                log = pipe.stderr.read()
+                require(b"views=3 skipped=4 last=6" in log and b"Validation" not in log, log)
             finally:
                 if pipe.poll() is None:
                     pipe.kill()
@@ -328,6 +346,9 @@ if __name__ == "__main__":
     for native in (False, True):
         updates(args.renderer, native)
     updates(args.renderer, True, interpolate=True)
+    if args.window:
+        updates(args.renderer, True, present=True)
+        print("PASS X11 pixels for --follow --materials with late textures")
     repack(args.renderer, [(1024,1024)]*4 + [(8192,64)], 1)
     repack(args.renderer, [(1,16384)], 0)
     check(args.renderer, b"", closed=False, error="No new view after tick -1")
