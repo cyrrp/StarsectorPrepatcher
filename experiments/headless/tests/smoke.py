@@ -18,19 +18,22 @@ from run import main as simulate
 from stage import prepare, sandbox, verify_devices
 
 
-def embedded(game, out, extra=(), profile="core", options=()):
+def embedded(game, out, extra=(), profile="core", options=(), encounter=None):
     """Boot the core without the diagnostic agent, its Java sources or replacements for LWJGL."""
     out.mkdir()
     with tempfile.TemporaryDirectory(dir=out) as folder:
         campaign = "campaign" in options
-        host, writer = ("EmbeddedCampaign", "SectorWriter") if campaign else ("Embedded", "StateTrace")
+        host = "EmbeddedCampaign" if campaign else "Embedded"
+        sources = ["StateTrace", "SectorWriter", "TestContact"] if campaign else ["StateTrace"]
         work, mounts, _, _ = prepare(game, Path(folder), profile, campaign=campaign, extra=extra, no_stubs=True)
         mounts = [(source, dest) for source, dest in mounts if dest != "/lab/src"]
-        mounts.extend([(ROOT / f"tests/{host}.java", f"/lab/{host}.java"),
-                       (ROOT / f"src/{writer}.java", f"/lab/{writer}.java")])
+        mounts.append((ROOT / f"tests/{host}.java", f"/lab/{host}.java"))
+        mounts.extend((ROOT / f"src/{name}.java", f"/lab/{name}.java") for name in sources)
         with (out / "build.log").open("w") as log:
             command = [*sandbox(work, mounts, profile), "embedded-campaign" if campaign else "embedded"]
-            if options:
+            if encounter:
+                command.extend([",".join([*options, "encounters"]), f"-DencounterEnemy={encounter}"])
+            elif options:
                 command.append(",".join(options))
             result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
         for name in ("embedded.log", "original.log", "order.txt"):
@@ -53,7 +56,9 @@ def embedded(game, out, extra=(), profile="core", options=()):
             end = (out / "embedded.log").read_text().splitlines()
             summary = [line for line in end if line.startswith("Sector tick=")]
             require(len(summary) == 1, "Missing final sector step")
-            if profile != "pack" and not extra:
+            if encounter:
+                shutil.copyfile(work / "state.tsv", out / "state.tsv")
+            elif profile != "pack" and not extra:
                 require("tick=600 stop=READY elapsedMs=86400000 " in summary[0], "Expected one complete day")
             print("Embedded campaign passed", summary[0], flush=True)
             return
@@ -189,6 +194,12 @@ def smoke(game, out):
     require("callbacks=1 player=0 enemy=1" in log and "dialog=SHUTTLE" in log
             and "elapsedMs=1584000 " in log and "groups=11 ticks=11 " in log,
             "The shuttle dialog must open at the battle boundary, before market tick 12")
+    for reference, enemy in ((with_view, "kite_Standard"), (defeat, "onslaught_Elite")):
+        target = out / f"embedded-{reference.name}"
+        embedded(game, target, options=("campaign",), encounter=enemy)
+        for name in ("sector.tsv", "state.tsv"):
+            require(filecmp.cmp(reference / name, target / name, shallow=False),
+                    f"Embedded encounter differs in {reference.name}/{name}")
     print("Headless smoke passed", flush=True)
 
 
@@ -197,6 +208,7 @@ if __name__ == "__main__":
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, help="new directory outside the game")
     cli.add_argument("--embedded-only", action="store_true", help="only run the standalone agent")
+    cli.add_argument("--encounter", metavar="VARIANT", help="engage this opponent before sector step 12")
     cli.add_argument("--profile", choices=["core", "mini", "pack"], help="base mod set for the embedded agent")
     cli.add_argument("--with-mod", action="append", default=[], metavar="ID", help="extra mod for the embedded agent")
     cli.add_argument("--image-workers", type=int, choices=range(4), default=0, help="decode ahead during embedded startup")
@@ -214,6 +226,8 @@ if __name__ == "__main__":
             ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
         cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()
+    if args.encounter is not None and (not args.encounter or "campaign" not in (args.options or [])):
+        cli.error("--encounter requires --campaign and a ship variant")
     if (args.profile or args.with_mod or args.image_workers or args.options) and not args.embedded_only:
         cli.error("The selected host options require --embedded-only")
     base = args.game.expanduser().resolve(strict=True)
@@ -229,6 +243,6 @@ if __name__ == "__main__":
         options = args.options or []
         if args.image_workers:
             options.append(f"workers={args.image_workers}")
-        embedded(base, dest / "embedded", args.with_mod, args.profile or "core", options)
+        embedded(base, dest / "embedded", args.with_mod, args.profile or "core", options, args.encounter)
     else:
         smoke(base, dest)

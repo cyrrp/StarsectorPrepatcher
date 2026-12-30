@@ -20,10 +20,10 @@ if [[ "$run" == prepared ]]; then
 elif [[ "$run" == embedded || "$run" == embedded-campaign ]]; then
     stubs=false
     host=Embedded
-    output=StateTrace
+    sources=(/lab/StateTrace.java)
     if [[ "$run" == embedded-campaign ]]; then
         host=EmbeddedCampaign
-        output=SectorWriter
+        sources+=(/lab/SectorWriter.java /lab/TestContact.java)
         run=embedded
     fi
     agents=("-javaagent:StarsectorPrepatcherHeadless.jar${1:+=${1}}")
@@ -32,7 +32,7 @@ elif [[ "$run" == embedded || "$run" == embedded-campaign ]]; then
     library=core
     if [[ $(wc -l < ../order.txt) -gt 1 ]]; then library=all; fi
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$library"
-    /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes "/lab/$host.java" "/lab/$output.java"
+    /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes "/lab/$host.java" "${sources[@]}"
 else
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
     /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/src/*.java

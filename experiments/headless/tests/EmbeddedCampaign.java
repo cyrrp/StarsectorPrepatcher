@@ -1,9 +1,12 @@
 import com.fs.starfarer.api.characters.CharacterCreationData;
 import com.fs.starfarer.api.fleet.FleetMemberType;
 import com.fs.starfarer.api.impl.campaign.procgen.StarAge;
+import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.core.CampaignRandom;
 import com.starsector.prepatcher.headless.core.CampaignSession;
+import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
+import com.starsector.prepatcher.headless.core.StandaloneEncounter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -21,18 +24,43 @@ public final class EmbeddedCampaign {
     cc.getStartingCargo().addSupplies(100);
   }
 
+  private static void fight(CampaignSession session, String opponent) throws Exception {
+    try (var trace = new StateTrace(Path.of("../state.tsv"))) {
+      var runner = new StandaloneEncounter() {
+        @Override
+        protected void commit(CombatSession battle, CombatEngine engine) throws Exception {
+          trace.commit(engine, battle.tick());
+        }
+      };
+      var result = session.engage(runner.attack(() -> TestContact.create(opponent, true), 24000));
+      System.out.println("Encounter " + result);
+    }
+  }
+
   private static void run() throws Exception {
     var order = Files.readAllLines(Path.of("../order.txt"));
     var session = HeadlessAgent.loadCampaign(order, 123456L, cc -> character(cc, order.contains("nexerelin")));
     try (var writer = new SectorWriter(Path.of("../sector.tsv"))) {
+      String opponent = System.getProperty("encounterEnemy");
+      int ticks = opponent == null ? 600 : 60;
+      String action = "initial";
       var now = session.snapshot();
       while (true) {
         long before = CampaignRandom.draws();
-        writer.commit(session.view(), now.tick() == 0 ? "initial" : "advance");
+        writer.commit(session.view(), action);
         if (CampaignRandom.draws() != before) throw new AssertionError("Sector view changed a stream");
-        if (now.stop() != CampaignSession.Stop.READY || now.tick() == 600) break;
+        if (now.stop() != CampaignSession.Stop.READY || now.tick() == ticks) break;
+        if (opponent != null && now.tick() == 11) {
+          fight(session, opponent);
+          opponent = null;
+          now = session.snapshot();
+          action = "encounter";
+          continue;
+        }
+        action = "advance";
         now = session.step();
       }
+      if (opponent != null) throw new AssertionError("Campaign stopped before the encounter");
       HeadlessAgent.check();
       if (now.elapsedMs() != now.tick() * 144000L) throw new AssertionError("Sector clock");
       System.out.printf("Sector tick=%d stop=%s elapsedMs=%d inputs=%d full=%d draws=%d%n", now.tick(), now.stop(),

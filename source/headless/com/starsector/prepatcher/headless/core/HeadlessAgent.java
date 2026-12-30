@@ -15,7 +15,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static Rc10RandomCalls calls;
   private static CampaignRandomCalls worldCalls;
-  private static boolean campaignMode;
+  private static boolean campaignMode, encounters;
   private static boolean codexLinks, relationKeys, hostility;
   private static int imageWorkers;
   private static boolean frPluginOrder;
@@ -97,6 +97,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
         case "fr-plugin-order" -> frPluginOrder = true;
         case "campaign" -> campaignMode = true;
+        case "encounters" -> encounters = true;
         case "codex-links" -> codexLinks = true;
         case "relation-keys" -> relationKeys = true;
         case "hostility" -> hostility = true;
@@ -110,7 +111,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         }
       }
     }
-    if (!campaignMode && (codexLinks || relationKeys || hostility))
+    if (!campaignMode && (encounters || codexLinks || relationKeys || hostility))
       throw new IllegalArgumentException("Campaign options require campaign");
     instrumentation = inst;
     if (campaignMode) inst.addTransformer(new CampaignCreation());
@@ -132,14 +133,17 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (instrumentation == null) throw new IllegalStateException("Missing headless -javaagent");
     if (calls != null || worldCalls != null) throw new IllegalStateException("Headless resources already started");
     if (campaignMode != (world != null)) throw new IllegalStateException("Wrong headless campaign option");
+    if (!campaignMode || encounters) DebrisEvents.register(instrumentation, events);
     if (campaignMode) {
       // Prepatcher selects seeded terrain paths first. Route only the remaining implicit choices.
       worldCalls = profile.worldCalls(world.getClass().describeConstable().orElseThrow());
       instrumentation.addTransformer(worldCalls, true);
-    } else {
-      DebrisEvents.register(instrumentation, events);
+    }
+    if (!campaignMode || encounters) {
       calls = profile.calls();
-      instrumentation.addTransformer(calls);
+      // The battle must see the campaign's replacements at sites shared by both modes.
+      if (encounters) calls.afterCampaign(world.getClass().describeConstable().orElseThrow());
+      instrumentation.addTransformer(calls, encounters);
     }
     // See the current class after Prepatcher. No class in LWJGL itself is replaced.
     instrumentation.addTransformer(
@@ -179,12 +183,17 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (hostility) HostilitySums.finish();
   }
 
+  static void requireEncounters() {
+    if (!encounters || calls == null || worldCalls == null)
+      throw new IllegalStateException("Load a campaign with the encounters option first");
+  }
+
   private static void load(List<String> expectedOrder, CampaignRandom world) throws Exception {
     start(world);
     try {
       if (campaignMode) CampaignMarkets.requireHooks();
       var resources = GameResources.configure(expectedOrder, (mods, jars) -> {
-        if (campaignMode) ScriptHierarchy.resources(jars);
+        if (calls == null) ScriptHierarchy.resources(jars);
         else calls.resources(jars);
       });
       check();
