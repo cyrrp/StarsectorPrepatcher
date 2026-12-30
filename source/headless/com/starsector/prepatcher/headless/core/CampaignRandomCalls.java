@@ -11,6 +11,7 @@ import java.security.ProtectionDomain;
 /** RC10 campaign sources. Explicit seeds and passed generators retain their original semantics. */
 public class CampaignRandomCalls implements ClassFileTransformer {
   protected static final String MISC = "com/fs/starfarer/api/util/Misc";
+  private static final String FLEET_SPEC = "com/fs/starfarer/loading/FleetCreationSpec";
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
   protected static final String PICKER = "com/fs/starfarer/api/util/WeightedRandomPicker";
   protected static final String RANDOM = "java/util/Random";
@@ -40,7 +41,8 @@ public class CampaignRandomCalls implements ClassFileTransformer {
 
   protected static boolean eligible(String name) {
     return name.startsWith("com/fs/starfarer/campaign/") || name.startsWith("com/fs/starfarer/api/impl/campaign/")
-        || name.startsWith("com/fs/starfarer/api/util/") || name.startsWith("com/fs/starfarer/util/");
+        || name.startsWith("com/fs/starfarer/api/util/") || name.startsWith("com/fs/starfarer/util/")
+        || name.equals(FLEET_SPEC);
   }
 
   protected static boolean hasCalls(ClassModel model) {
@@ -180,7 +182,9 @@ public class CampaignRandomCalls implements ClassFileTransformer {
       }
       var owner = body.parent().orElseThrow();
       String method = owner.methodName().stringValue();
-      if (method.equals("<clinit>") || routed(body)) {
+      // The stock shuttle fleet is built outside the campaign packages.
+      if (method.equals("<clinit>") || routed(body)
+          || name.equals(FLEET_SPEC) && !method.equals("createFleetFromSpec")) {
         mb.with(element);
         return;
       }
