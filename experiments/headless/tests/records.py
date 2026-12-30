@@ -35,6 +35,15 @@ def end(events=0):
 
 
 class Records(unittest.TestCase):
+    def test_plugin_order(self):
+        from replay import plugin_order
+        log = "[PluginOrder] size=2\n[Plugin] b.Second\n[Plugin] a.First\n"
+        self.assertEqual(plugin_order(log), ["b.Second", "a.First"])
+        self.assertEqual(plugin_order("[PluginOrder] size=0\n"), [])
+        for bad in ("", log + log, log.splitlines()[0], log + "[Plugin] unexpected\n"):
+            with self.assertRaises(ValueError):
+                plugin_order(bad)
+
     def test_graphics_reference_profile(self):
         from runpy import run_path
         root = Path(__file__).resolve().parents[1]

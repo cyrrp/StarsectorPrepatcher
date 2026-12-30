@@ -92,6 +92,7 @@ public class Boot {
         ImagePrefetch.stop();
       }
       System.out.println("[Probe] loaderDone");
+      if (Boolean.getBoolean("tracePluginOrder")) recordPlugins();
 
       if (hasContent) {
         var sector = CampaignEngine.getInstance();
@@ -101,6 +102,15 @@ public class Boot {
       System.out.printf("[Probe] hulls=%d plugins=%d variants=%d%n", Global.getSettings().getAllShipHullSpecs().size(),
           manager.getEnabledModPlugins().size(), Global.getSettings().getAllVariantIds().size());
     }
+  }
+
+  private static void recordPlugins() throws ReflectiveOperationException {
+    var registry = (com.fs.util.container.repo.ObjectRepository) Class
+        .forName("com.fs.starfarer.loading.scripts.ScriptStore").getMethod("super").invoke(null);
+    // Reading an absent list installs it. Avoid doing that for an empty registry.
+    var plugins = registry.getForFastContains().isEmpty() ? new Object[0] : registry.toArray();
+    System.out.println("[PluginOrder] size=" + plugins.length);
+    for (var plugin : plugins) System.out.println("[Plugin] " + plugin.getClass().getName());
   }
 
   // Enumerate the actual ScriptStore paths inside the isolated tree, including case aliases.

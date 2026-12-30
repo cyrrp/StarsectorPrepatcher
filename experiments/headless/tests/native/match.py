@@ -6,7 +6,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from replay import FIELDS, rows, states, stream_records, require, validate
+from replay import FIELDS, plugin_order, rows, states, stream_records, require, validate
 
 
 def summary(log, seed):
@@ -127,6 +127,8 @@ def compare(a, b, original=False):
                 "traceStreams", "traceRngSites", "noHudChecks", "deferArcs", "finalState"):
         require(options[key] == other[key], "Different option " + key)
     require(options.get("traceRng", 0) == other.get("traceRng", 0), "Different RNG diagnostics")
+    require(options.get("tracePluginOrder", False) == other.get("tracePluginOrder", False),
+            "Different plugin diagnostics")
     require(not options.get("nextSeeds"), "Expected one simulation")
     if original:
         # validate() also checked the byte audit, the VM library log and lack of stub counters.
@@ -141,6 +143,15 @@ def compare(a, b, original=False):
     print("Controls", {k: other[k] for k in ("split", "center", "frTest", "separateRender", "finalState")})
     reports = [summary(log, options["seed"]) for log in logs]
     require(reports[0][0] == reports[1][0], "Different RNG versions")
+    reordered = False
+    if options.get("tracePluginOrder"):
+        first, second = map(plugin_order, logs)
+        reordered = first != second
+        prefix = next((i for i, pair in enumerate(zip(first, second)) if pair[0] != pair[1]),
+                      min(len(first), len(second)))
+        print("Plugin order", len(first), len(second), "common prefix", prefix)
+        if reordered:
+            print("First different registration", first[prefix:prefix+1], second[prefix:prefix+1])
     changed = []
     if options["traceRngSites"]:
         left, right = [sites(log, report[2]) for log, report in zip(logs, reports)]
@@ -175,6 +186,7 @@ def compare(a, b, original=False):
     if changed:
         print("Compared", 1 if final else options["steps"] + 1, "state projections", flush=True)
         raise ValueError(f"Changed RNG sites {changed}")
+    require(not reordered, "Different plugin registration order")
     if fields or streams:
         return 1
     print("Final state identical" if final else f"{options['steps'] + 1} state and RNG projections identical")

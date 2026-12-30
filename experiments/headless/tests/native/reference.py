@@ -69,7 +69,8 @@ def run(opt):
         props = dict(mode="combat", scenario="combat", steps=opt.steps, seed=opt.seed, distance=opt.distance,
                      mapSize=8000, a=opt.a, b=opt.b, traceStreams=not opt.final_state, traceState=not opt.final_state,
                      finalState=opt.final_state, frTest=opt.fr, split=opt.split, center=opt.center,
-                     traceRngSites=opt.trace_rng_sites, separateRender=opt.jitter, noHudChecks=True, deferArcs=False)
+                     traceRngSites=opt.trace_rng_sites, tracePluginOrder=opt.trace_rng_sites,
+                     separateRender=opt.jitter, noHudChecks=True, deferArcs=False)
         if opt.trace_rng:
             props["traceRng"] = opt.trace_rng
         files = [p for tree in ("src", "headless") for p in (root / tree).rglob("*") if p.is_file()]

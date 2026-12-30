@@ -107,6 +107,7 @@ def arguments():
                         help="trace emits engine exhaust, defer also moves the point history out of the simulation")
     parser.add_argument("--trace-rng", type=int, default=0, metavar="N", help="show active streams for initial state and first N combat ticks")
     parser.add_argument("--trace-rng-sites", action="store_true", help="list transformed RNG calls when each combat class is loaded")
+    parser.add_argument("--fr-plugin-order", action="store_true", help="register RC10 plugins in Fast Rendering script order")
     parser.add_argument("--trace-streams", action="store_true", help="record counts and digests for every stream at every combat step")
     opt = parser.parse_args()
     if opt.no_stubs:
@@ -246,7 +247,8 @@ def run(opt, out):
                  "contourCompare": opt.contours == "compare",
                  "traceCallers": opt.trace_callers, "strictTick": opt.strict_tick, "cpuTextures": not opt.control_textures, "scene": opt.scene,
                  "traceState": opt.trace_state, "finalState": opt.final_state, "traceFacing": opt.trace_facing, "traceRng": opt.trace_rng,
-                 "traceRngSites": opt.trace_rng_sites,
+                 "traceRngSites": opt.trace_rng_sites, "frPluginOrder": opt.fr_plugin_order,
+                 "tracePluginOrder": opt.trace_rng_sites,
                  "traceStreams": opt.trace_streams, "marketTasks": opt.market_tasks, "traceMarketTasks": opt.trace_market_tasks,
                  "worldStreams": opt.world_streams,
                  "sampleFrames": opt.sample_frames, "liveView": opt.live_view, "liveEffects": opt.live_effects,

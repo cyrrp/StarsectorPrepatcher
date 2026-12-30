@@ -10,6 +10,43 @@ import probe.CpuTextureStore;
 
 /** Run the real atlas layout and BoxUtil width consumer without a GL context. */
 public final class BootCheck extends ClassLoader {
+  private static void pluginOrder(ClassModel model) {
+    var originals = new LinkedHashSet<>(List.of("x.Plugin", "a.Plugin", "b.Plugin", "Aa", "BB"));
+    var names = new ArrayList<>(Collections.nCopies(17000, "x.Plugin"));
+    for (int i = 0; i < 900; i++) names.add("ordinary.Script" + i);
+    var all = new HashSet<String>();
+    for (String name : names) all.add(name);
+    all.addAll(originals);
+    var expected = all.stream().filter(originals::contains).toList();
+    var result = ResourceOrder.frOrder(List.copyOf(names), Collections.unmodifiableSet(originals));
+    if (!expected.equals(result) || result.equals(new ArrayList<>(originals)))
+      throw new AssertionError("Wrong script order " + result);
+
+    for (boolean enabled : new boolean[]{true, false}) {
+      System.setProperty("frPluginOrder", Boolean.toString(enabled));
+      var out = ClassFile.of().parse(ResourceOrder.install(model));
+      int partition = 0, plugins = 0;
+      for (var method : out.methods()) {
+        if (method.code().isEmpty()) continue;
+        for (var element : method.code().get()) {
+          if (element instanceof InvokeInstruction i && i.owner().asInternalName().equals("ResourceOrder")) {
+            if (i.name().equalsString("partition")) partition++;
+            if (i.name().equalsString("plugins")) plugins++;
+          }
+        }
+      }
+      if (partition != 1 || plugins != (enabled ? 1 : 0)) throw new AssertionError("Wrong RC10 loader hooks");
+      try {
+        ResourceOrder.install(out);
+        throw new AssertionError("Repeated priority transform");
+      } catch (IllegalStateException expectedFailure) {
+        if (!expectedFailure.getMessage().contains("resource selection")) throw expectedFailure;
+      }
+    }
+    System.clearProperty("frPluginOrder");
+    System.out.println("RC10 and FR plugin registration hooks, duplicates and hash collisions OK");
+  }
+
   private static byte[] read(String name) throws Exception {
     try (var in = BootCheck.class.getResourceAsStream("/" + name + ".class")) {
       return in.readAllBytes();
@@ -196,7 +233,7 @@ public final class BootCheck extends ClassLoader {
       var cf = ClassFile.of();
       var model = cf.parse(out);
       if (name.equals(BootGraphics.RESOURCES)) {
-        ResourceOrder.install(model);
+        pluginOrder(model);
         continue;
       }
       if (name.equals(BootGraphics.BATCH)) continue; // PP still has to normalize dotted names.

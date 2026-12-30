@@ -107,6 +107,8 @@ public final class Backend implements ClassFileTransformer {
     Solace.check();
     Higgs.check();
     if (!DirectImages.installed || !ResourceOrder.invoked) throw new IllegalStateException("Incomplete CPU loader");
+    if (Boolean.getBoolean("frPluginOrder") != ResourceOrder.pluginsOrdered)
+      throw new IllegalStateException("Wrong plugin registration mode");
   }
 
   @Override

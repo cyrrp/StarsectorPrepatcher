@@ -275,6 +275,13 @@ def compare(first, second, what):
     return n
 
 
+def plugin_order(log):
+    sizes = re.findall(r"^\[PluginOrder\] size=(\d+)$", log, re.M)
+    plugins = re.findall(r"^\[Plugin\] (\S+)$", log, re.M)
+    require(sizes == [str(len(plugins))], "Incomplete plugin order")
+    return plugins
+
+
 def environment(folder, mode):
     run = json.loads((folder / "run.json").read_text())
     opt = run["options"]
@@ -293,6 +300,10 @@ def environment(folder, mode):
             f"Missing successful monitor result for {folder}")
     require("[Probe] FR loaded classes = 0" in log and "[Probe] no native LWJGL/GL mappings at exit" in log,
             "Missing native library check")
+    selection = re.findall(r"^\[Probe\] FR plugin order queued=\d+ plugins=\d+$", log, re.M)
+    require(len(selection) == int(opt.get("frPluginOrder", False)), "Wrong plugin registration mode")
+    if opt.get("tracePluginOrder"):
+        plugin_order(log)
     if opt.get("noStubs"):
         from runpy import run_path
         require(opt["cpuTextures"] and not opt["strictTick"] and not opt.get("traceCallers")
