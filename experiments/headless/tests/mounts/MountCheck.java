@@ -9,9 +9,7 @@ import java.util.*;
 
 final class MountAgent {
   public static void premain(String mode, Instrumentation inst) {
-    InitPaths.register(inst);
-    inst.addTransformer(new MountIndex());
-    ScopedLookup.register(inst);
+    InitPaths.register(inst, true);
   }
 }
 
@@ -113,6 +111,75 @@ final class MountCheck {
       throw new AssertionError("Failed normalization changed the previous key");
   }
 
+  private static void provenance(String name, C.Oo... expected) throws IOException {
+    var roots = vfs.Ô00000();
+    var before = List.copyOf(roots);
+    int i = 0;
+    for (var pair : vfs.Ò00000(name)) {
+      var text = contents(pair.two);
+      if (pair.one != expected[i++]) throw new AssertionError("Wrong root or order");
+      System.out.println("LIVE " + pair.one.Ò00000 + " " + text);
+    }
+    if (i != expected.length || !roots.equals(before)) throw new AssertionError("Changed roots");
+  }
+
+  private static void liveRoots() throws Exception {
+    var roots = vfs.Ô00000();
+    roots.clear();
+    String key = "graphics/unique.txt";
+    for (var base : List.of("provider", "unindexed")) {
+      Files.createDirectories(Path.of(base, "graphics"));
+      Files.writeString(Path.of(base, key), base);
+    }
+    MountIndex.install("provider", Map.of(key, key));
+    var first = new C.Oo(C.o.Ô00000, "first");
+    var second = new C.Oo(C.o.Ô00000, "second");
+    var provider = new C.Oo(C.o.Ô00000, "provider");
+    Collections.addAll(roots, first, second, provider);
+    one(key, "provider");
+    provenance(key, provider);
+    second.Object = "unindexed";
+    second.Ò00000 = "changed";
+    one(key, "unindexed");
+    provenance(key, second, provider);
+    second.Ô00000 = true;
+    C.o00000 = true;
+    one(key, "provider");
+    one(key, "unindexed");
+    Collections.swap(roots, 1, 2);
+    provenance(key, provider, second);
+    roots.set(1, new C.Oo(C.o.Ô00000, new String("provider")));
+    roots.add(provider);
+    roots.add(provider);
+    provenance(key, roots.get(1), second, provider, provider);
+    roots.remove(1);
+    second.Object = "second";
+    second.o00000 = C.o.o00000;
+    one("testdata/classpath-only.txt", "unique");
+    second.o00000 = C.o.Ô00000;
+    provenance(key, provider, provider);
+    Files.createDirectories(Path.of("second", "graphics"));
+    Files.writeString(Path.of("second", key), "late");
+    MountIndex.install(new String("second"), Map.of());
+    one(key, "late");
+    MountIndex.install("second", Map.of(key, key));
+    provenance(key, second, provider, provider);
+
+    // A mod-provided implementation can supply a file outside the directory index.
+    var custom = new C() {
+      @Override
+      public InputStream Ô00000(String path, C.Oo root) {
+        return new BufferedInputStream(new ByteArrayInputStream(new byte[]{42}));
+      }
+    };
+    custom.Ô00000().add(first);
+    String missing = "graphics/virtual.png";
+    if (MountIndex.find("first", missing) != null) throw new AssertionError();
+    try (var in = custom.Ô00000(missing)) {
+      if (in.read() != 42) throw new AssertionError("Bypassed override");
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length > 0) {
       common();
@@ -158,6 +225,7 @@ final class MountCheck {
     C.o00000 = true;
     one(SAME, "cwd");
     absent("testdata/absent.txt");
+    liveRoots();
     MountIndex.report();
     ScopedLookup.report();
     System.out.println("RC10 mount order, aliases, overlays, filters, classpath, cwd and errors OK");

@@ -24,12 +24,21 @@ cp+=":$(awk -F '\t' '$1=="ShipCatalogVariantEditor"{print $2}' mods.tsv)/jars/SC
 "$jdk/javac" -proc:none -cp "$cp" -d classes "$lab"/src/{InitPaths,MountIndex,ScopedLookup}.java "$lab"/tests/scoped/LookupCheck.java
 echo 'Premain-Class: LookupAgent' > premain.mf
 "$jdk/jar" cfm probe.jar premain.mf -C classes .
-for mode in original indexed; do
+for mode in original indexed owners suffix both; do
+    agent=$mode
+    owners=false
+    suffix=false
+    if [[ $mode == owners || $mode == both ]]; then agent=indexed; owners=true; fi
+    if [[ $mode == suffix || $mode == both ]]; then agent=indexed; suffix=true; fi
     "$jdk/java" -Djava.awt.headless=true -Xverify:all -XX:ActiveProcessorCount=2 -Xmx512m \
-        -Dlog4j.configuration="file:$lab/src/quiet.properties" -javaagent:probe.jar="$mode" -cp "$cp" LookupCheck "$mode" > "$mode.log"
+        -Dlog4j.configuration="file:$lab/src/quiet.properties" -DmountOwners="$owners" -DsuffixMisses="$suffix" \
+        -javaagent:probe.jar="$agent" -cp "$cp" LookupCheck "$agent" > "$mode.log" 2> "$mode.err" || { cat "$mode.err" >&2; exit 1; }
+    cat "$mode.err" >&2
     grep '^RESULT' "$mode.log" > "$mode.results"
 done
 grep '^\[Probe\] scoped' indexed.log
 grep -Eq 'misses=[1-9][0-9]+ candidates=[1-9]' indexed.log
 diff -u original.results indexed.results
+for mode in owners suffix both; do diff -u indexed.results "$mode.results"; done
+for mode in suffix both; do grep -Eq '^\[Probe\] reused suffix misses=[1-9]' "$mode.err"; done
 tail -1 indexed.results

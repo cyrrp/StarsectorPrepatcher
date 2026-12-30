@@ -88,6 +88,7 @@ public class Boot {
         new ResourceLoaderState().init(AppDriver.getInstance().getSession());
       } finally {
         // Failed startup may not reach L's normal end-of-queue call.
+        ScopedLookup.finishLoading();
         ImagePrefetch.stop();
       }
       System.out.println("[Probe] loaderDone");

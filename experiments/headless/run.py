@@ -40,6 +40,8 @@ def arguments():
     parser.add_argument("--control-scratch", action="store_true", help="allocate a fresh RC10 text buffer on every read")
     parser.add_argument("--literal-cr", action="store_true", help="remove carriage returns without compiling a regex per text file")
     parser.add_argument("--control-mounts", action="store_true", help="search each VFS mount and eagerly build loader diagnostics")
+    parser.add_argument("--mount-owners", action="store_true", help="skip directory opens for indexed non-owners of a path")
+    parser.add_argument("--suffix-misses", action="store_true", help="remember nonmatching immutable mount suffixes during loading")
     parser.add_argument("--image-workers", type=int, default=0, choices=range(4),
                         help="CPU prefetch workers, 0 selects synchronous decoding")
     parser.add_argument("--scenario", choices=["combat", "damage", "mixed", "splinter", "campaign"], default="combat")
@@ -105,6 +107,10 @@ def arguments():
     parser.add_argument("--trace-rng-sites", action="store_true", help="list transformed RNG calls when each combat class is loaded")
     parser.add_argument("--trace-streams", action="store_true", help="record counts and digests for every stream at every combat step")
     opt = parser.parse_args()
+    if opt.mount_owners and opt.control_mounts:
+        parser.error("--mount-owners conflicts with --control-mounts")
+    if opt.suffix_misses and opt.control_lookup:
+        parser.error("--suffix-misses requires scoped lookup")
     opt.game = opt.game.expanduser().resolve(strict=True)
     if opt.control_textures and opt.pixel_scan != "rows":
         parser.error("--pixel-scan requires CPU textures")
@@ -228,6 +234,7 @@ def run(opt, out):
                  "imageWorkers": opt.image_workers, "scopedLookup": not opt.control_lookup,
                  "pixelScan": opt.pixel_scan,
                  "controlScratch": opt.control_scratch, "literalCR": opt.literal_cr, "controlMounts": opt.control_mounts,
+                 "mountOwners": opt.mount_owners, "suffixMisses": opt.suffix_misses,
                  "contours": opt.contours != "off", "contourVerify": opt.contours == "verify",
                  "contourCompare": opt.contours == "compare",
                  "traceCallers": opt.trace_callers, "strictTick": opt.strict_tick, "cpuTextures": not opt.control_textures, "scene": opt.scene,

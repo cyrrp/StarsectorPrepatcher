@@ -18,22 +18,36 @@ import org.json.JSONObject;
  * Avoid constructing a list of all mount paths on each proven miss.
  */
 public final class ScopedLookup implements ClassFileTransformer {
-  private static final String VFS = "com/fs/util/C";
   private static final String MAGIC = "org/magiclib/util/api/OtherUtils";
   private static final String SCVE = "data/scripts/SCVE_Utils";
   private static final String SETTINGS = "com/fs/starfarer/api/SettingsAPI";
   private static final ClassDesc HERE = ClassDesc.of("ScopedLookup");
   private static final ThreadLocal<String> request = new ThreadLocal<>();
   private static volatile Throwable failure;
-  private static volatile boolean installed;
   private static long rejected, passed;
+  // Only remember a failed String.endsWith for an unchanged base at this position.
+  // Retain only strings, and only until initial resource loading ends.
+  private static final boolean SUFFIX_MISSES = Boolean.getBoolean("suffixMisses");
+  private static volatile java.util.Map<String, String[]> suffixMiss = SUFFIX_MISSES ? new java.util.HashMap<>() : null;
+  private static long reused;
+  private static String[] negatives(String suffix, int size) {
+    var cache = suffixMiss;
+    if (cache == null || size > 1024 || size < 16 || suffix.length() > 1024) return null;
+    var seen = cache.get(suffix);
+    if (seen == null || seen.length != size) {
+      if (cache.size() == 1024) cache.clear();
+      cache.put(suffix, seen = new String[size]);
+    }
+    return seen;
+  }
 
-  public static void register(Instrumentation inst) {
-    inst.addTransformer(new ScopedLookup());
+  public static void finishLoading() {
+    suffixMiss = null;
   }
 
   public static void report() {
-    if (!installed || failure != null) throw new IllegalStateException("Scoped lookup failed", failure);
+    if (failure != null) throw new IllegalStateException("Scoped lookup failed", failure);
+    if (SUFFIX_MISSES) System.err.println("[Probe] reused suffix misses=" + reused);
     System.out.printf("[Probe] scoped lookup misses=%d candidates=%d%n", rejected, passed);
   }
 
@@ -68,10 +82,22 @@ public final class ScopedLookup implements ClassFileTransformer {
   public static void probe(List<C.Oo> roots, String path, String suffix, boolean includeMods) {
     if (suffix == null || path == null || request.get() != path) return;
     request.remove();
+    var skip = SUFFIX_MISSES ? negatives(suffix, roots.size()) : null;
+    int pos = -1;
     for (var root : roots) {
+      pos++;
+      String base = root.Object;
+      if (skip != null && pos < skip.length && base != null && skip[pos] == base) {
+        reused++;
+        continue;
+      }
       if (!includeMods && root.Ô00000) continue;
-      if (root.o00000 != C.o.Ô00000 || !root.Object.endsWith(suffix)) continue;
-      if (MountIndex.find(root.Object, path) != null) {
+      if (root.o00000 != C.o.Ô00000) continue;
+      if (!base.endsWith(suffix)) {
+        if (skip != null && pos < skip.length) skip[pos] = base;
+        continue;
+      }
+      if (MountIndex.find(base, path) != null) {
         passed++;
         return;
       }
@@ -82,45 +108,33 @@ public final class ScopedLookup implements ClassFileTransformer {
 
   @Override
   public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
-    if (!VFS.equals(name) && !MAGIC.equals(name) && !SCVE.equals(name)) return null;
+    if (!MAGIC.equals(name) && !SCVE.equals(name)) return null;
     try {
       var cf =
           ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.ofResourceParsing(loader)));
       var model = cf.parse(input);
-      boolean vfs = VFS.equals(name);
       boolean text = MAGIC.equals(name);
-      if (!vfs) {
-        // Both original catches discard the exception. Never generalize to a caller that reports it.
-        String expected = text ? "f814677d68573416aeff3427833dd58a9646574ef18d0739109c9f60974ed34f"
-            : "1646acff0ef7b0ded3f921d38c9b87d597f7cf5fc1dc2b2d19d0d8a123253c48";
-        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
-        if (!expected.equals(digest)) throw new IllegalArgumentException("Unrecognized " + name + " " + digest);
-      }
-      String method = vfs ? "Object(Ljava/lang/String;Z)Ljava/io/InputStream;"
-          : text ? "doesFileExist(Lcom/fs/starfarer/api/SettingsAPI;Ljava/lang/String;Ljava/lang/String;)Z"
-              : "getModToHullListMap(Ljava/util/Set;)Lcom/fs/starfarer/api/util/ListMap;";
+      // Both original catches discard the exception. Never generalize to a caller that reports it.
+      String expected = text ? "f814677d68573416aeff3427833dd58a9646574ef18d0739109c9f60974ed34f"
+          : "1646acff0ef7b0ded3f921d38c9b87d597f7cf5fc1dc2b2d19d0d8a123253c48";
+      String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
+      if (!expected.equals(digest)) throw new IllegalArgumentException("Unrecognized " + name + " " + digest);
+      String method = text ? "doesFileExist(Lcom/fs/starfarer/api/SettingsAPI;Ljava/lang/String;Ljava/lang/String;)Z"
+          : "getModToHullListMap(Ljava/util/Set;)Lcom/fs/starfarer/api/util/ListMap;";
       int[] sites = {0};
       byte[] updated = cf.transformClass(model,
           ClassTransform.transformingMethods(
               m -> (m.methodName().stringValue() + m.methodType().stringValue()).equals(method),
               MethodTransform.transformingCode((b, element) -> {
-                if (vfs && element instanceof FieldInstruction f && f.opcode() == Opcode.GETFIELD
-                    && f.owner().asInternalName().equals(VFS) && f.name().equalsString("Ò00000")
-                    && f.type().equalsString("Ljava/util/List;")) {
-                  b.with(f).dup().aload(1).aload(3).iload(2).invokestatic(HERE, "probe",
-                      MethodTypeDesc.ofDescriptor("(Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Z)V"));
-                  sites[0]++;
-                } else if (!vfs && element instanceof InvokeInstruction call && call.opcode() == Opcode.INVOKEINTERFACE
+                if (element instanceof InvokeInstruction call && call.opcode() == Opcode.INVOKEINTERFACE
                     && call.owner().asInternalName().equals(SETTINGS)
                     && call.name().equalsString(text ? "loadText" : "loadJSON")) {
-                      b.invokestatic(HERE, call.name().stringValue(),
-                          call.typeSymbol().insertParameterTypes(0, call.owner().asSymbol()));
-                      sites[0]++;
-                    } else
-                  b.with(element);
+                  b.invokestatic(HERE, call.name().stringValue(),
+                      call.typeSymbol().insertParameterTypes(0, call.owner().asSymbol()));
+                  sites[0]++;
+                } else b.with(element);
               })));
       if (sites[0] != 1) throw new IllegalStateException("Unexpected lookup sites in " + name + ": " + sites[0]);
-      if (vfs) installed = true;
       System.out.println("[Probe] scoped lookup " + name);
       return updated;
     } catch (Exception | LinkageError error) {

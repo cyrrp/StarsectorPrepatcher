@@ -57,10 +57,7 @@ public final class Backend implements ClassFileTransformer {
     VeritasTick.register(inst);
     Solace.register(inst);
     Higgs.register(inst);
-    // Diagnostics and immutable path lookup are disjoint methods of the same VFS.
-    InitPaths.register(inst);
-    inst.addTransformer(new MountIndex());
-    if (Boolean.getBoolean("scopedLookup")) ScopedLookup.register(inst);
+    InitPaths.register(inst, Boolean.getBoolean("scopedLookup"));
     Spreadsheet.register(inst);
     TextScratch.register(inst);
     inst.addTransformer(new Backend());
@@ -97,6 +94,7 @@ public final class Backend implements ClassFileTransformer {
       BootGraphics.requireInstalled();
     }
     if (Monitor.failure != null) throw new IllegalStateException("Render monitor failed", Monitor.failure);
+    InitPaths.requireInstalled();
     Spreadsheet.requireInstalled();
     TextScratch.report();
     if (Boolean.getBoolean("scopedLookup")) ScopedLookup.report();

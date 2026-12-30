@@ -1,25 +1,30 @@
+import com.fs.util.C;
 import java.io.*;
 import java.util.*;
-import java.lang.classfile.*;
-import java.lang.constant.*;
-import java.lang.instrument.*;
 import java.nio.file.*;
-import java.security.*;
 
 /**
  * Linux RC10 read-only mounts only. Keep the existing root order, classpath,
  * cwd, filtering, single/merged reads and returned stream types. Only a
  * single directory lookup is accelerated. Index names, never file contents.
  */
-public final class MountIndex implements ClassFileTransformer {
+public final class MountIndex {
   private static final Map<String, Map<String, String>> indexes = new HashMap<>();
   private static final boolean CONTROL = Boolean.getBoolean("controlMounts");
+  static final boolean PRUNE = !CONTROL && Boolean.getBoolean("mountOwners");
+  // Only immutable, nonempty indexes qualify. Colliding hashes or a different
+  // String instance always go through the ordinary per-directory lookup.
+  private static final String[] known = PRUNE ? new String[16384] : null;
+  private static long pruned;
+  private static int slot(String base) {
+    int hash = base.hashCode();
+    return (hash ^ (hash >>> 16)) & (known.length - 1);
+  }
   // A name present in several roots must always go through each root's own index.
   private static final Map<String, String> owners = new HashMap<>();
   private static final String AMBIGUOUS = "";
   private static long aliases, missing, conflict, entries;
   private static final Set<String> examples = new LinkedHashSet<>();
-  private static boolean ready;
   private static String lastInput, lastKey, lastOwner;
   static Map<String, String> index(String base) {
     Path dir = Path.of(base).toAbsolutePath().normalize();
@@ -53,9 +58,24 @@ public final class MountIndex implements ClassFileTransformer {
   static void install(String base, Map<String, String> index) {
     indexes.put(base, index);
     if (CONTROL) return;
+    if (PRUNE) known[slot(base)] = index.isEmpty() ? null : base;
     for (String key : index.keySet()) owners.merge(key, base, (old, added) -> AMBIGUOUS);
     // The next root may introduce a second spelling or provider for the current request.
     lastInput = null;
+  }
+  // Both callers hold the RC10 monitor. Keep the actual iterator, filters, diagnostics,
+  // provenance and calls into overrides. Never reuse a previous root or its fields.
+  public static InputStream open(C vfs, String name, C.Oo root) throws FileNotFoundException {
+    if (PRUNE && vfs.getClass() == C.class && name != null && name == lastInput && lastOwner != AMBIGUOUS
+        && root.o00000 == C.o.Ô00000) {
+      String base = root.Object;
+      if (base != null && known[slot(base)] == base && !base.equals(lastOwner)) {
+        pruned++;
+        missing++;
+        return null;
+      }
+    }
+    return vfs.Ô00000(name, root);
   }
   // Called only inside synchronized methods of the single RC10 VFS in this process.
   public static String lookup(String base, String name, Enum<?> mount) {
@@ -126,72 +146,10 @@ public final class MountIndex implements ClassFileTransformer {
     return path.endsWith(rel) ? path.substring(0, path.length() - rel.length()) + actual : base + "/" + actual;
   }
   static void report() {
-    System.err.printf("[Index] mounted=%d entries=%d duplicateNames=%d aliasLookups=%d miss=%d installed=%s%n",
-        indexes.size(), entries, conflict, aliases, missing, ready);
+    InitPaths.requireInstalled();
+    System.err.printf("[Index] mounted=%d entries=%d duplicateNames=%d aliasLookups=%d miss=%d installed=true%n",
+        indexes.size(), entries, conflict, aliases, missing);
+    if (PRUNE) System.err.println("[Index] skipped directory probes=" + pruned);
     for (String line : examples) System.err.println("[Index] " + line);
-    if (!ready) throw new IllegalStateException("File mount adapter did not install");
-  }
-  @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> changed, ProtectionDomain domain, byte[] input) {
-    if (!"com/fs/util/C".equals(name) || changed != null) return null;
-    try {
-      var cf =
-          ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.ofResourceParsing(loader)));
-      var model = cf.parse(input);
-      int[] count = {0, 0};
-      var out = cf.transformClass(model, (c, e) -> {
-        if (e instanceof MethodModel m) {
-          var sig = m.methodType().stringValue();
-          if (sig.endsWith(")Ljava/util/List;") && sig.startsWith("(Ljava/lang/String;")) {
-            c.transformMethod(m, MethodTransform.transformingCode((b, item) -> {
-              if (item instanceof java.lang.classfile.instruction.InvokeInstruction call
-                  && call.owner().asInternalName().equals("java/io/File") && call.name().equalsString("<init>")
-                  && call.type().equalsString("(Ljava/lang/String;)V")) {
-                b.invokestatic(ClassDesc.of("MountIndex"), "directory",
-                    MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Ljava/lang/String;"));
-                count[1]++;
-              }
-              b.with(item);
-            }));
-            return;
-          }
-          if (sig.equals("(Ljava/lang/String;Lcom/fs/util/C$Oo;)Ljava/io/InputStream;")
-              || sig.equals("(Ljava/lang/String;Lcom/fs/util/C$Oo;)Ljava/io/File;")
-              || sig.equals("(Ljava/lang/String;Lcom/fs/util/C$Oo;)J")) {
-            boolean time = sig.endsWith(")J");
-            c.transformMethod(m, MethodTransform.transformingCode(new CodeTransform() {
-              public void atStart(CodeBuilder b) {
-                var present = b.newLabel();
-                b.aload(2).getfield(ClassDesc.of("com.fs.util.C$Oo"), "Object", ConstantDescs.CD_String).aload(1)
-                    .aload(2).getfield(ClassDesc.of("com.fs.util.C$Oo"), "o00000", ClassDesc.of("com.fs.util.C$o"))
-                    .invokestatic(ClassDesc.of("MountIndex"), "lookup",
-                        MethodTypeDesc
-                            .ofDescriptor("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Enum;)Ljava/lang/String;"))
-                    .astore(1).aload(1).ifnonnull(present);
-                if (time) b.lconst_0().lreturn();
-                else b.aconst_null().areturn();
-                b.labelBinding(present);
-              }
-              public void accept(CodeBuilder b, CodeElement s) {
-                b.with(s);
-              }
-            }));
-            count[0]++;
-            return;
-          }
-        }
-        c.with(e);
-      });
-      if (count[1] != 7) throw new IllegalStateException("File listing sites=" + count[1]);
-      if (count[0] != 3) throw new IllegalStateException("File lookup methods=" + count[0]);
-      var issues = cf.verify(out);
-      if (!issues.isEmpty()) throw new IllegalStateException(issues.getFirst());
-      ready = true;
-      System.err.println("[Index] RC10 immutable mod directories fitted");
-      return out;
-    } catch (Throwable bad) {
-      bad.printStackTrace();
-      return null;
-    }
   }
 }

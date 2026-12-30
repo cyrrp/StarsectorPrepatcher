@@ -14,9 +14,7 @@ import org.magiclib.util.internal.AssignHullSkinSourceMod;
 
 final class LookupAgent {
   public static void premain(String mode, Instrumentation inst) {
-    InitPaths.register(inst);
-    inst.addTransformer(new MountIndex());
-    if (mode.equals("indexed")) ScopedLookup.register(inst);
+    InitPaths.register(inst, mode.equals("indexed"));
   }
 }
 
@@ -117,6 +115,41 @@ final class LookupCheck {
     return result == null ? "-" : result.getId();
   }
 
+  private static void suffix(boolean expected) {
+    var before = List.copyOf(vfs.Ô00000());
+    if (OtherUtils.doesFileExist(Global.getSettings(), SKINS + "suffix.skin", "id-tail") != expected
+        || !before.equals(vfs.Ô00000()) || C.o00000)
+      throw new AssertionError("Wrong live suffix selection");
+  }
+
+  private static void liveSuffixes() {
+    var roots = vfs.Ô00000();
+    var provider = roots.get(1);
+    for (int i = 0; i < 20; i++) roots.add(new C.Oo(C.o.Ô00000, "extra-" + i));
+    var changed = roots.getLast();
+    provider.Object = "gone";
+    suffix(false);
+    suffix(false);
+    changed.Object = "other-tail";
+    suffix(true);
+    changed.Ô00000 = true;
+    C.o00000 = true;
+    suffix(false);
+    suffix(true);
+    changed.o00000 = C.o.o00000;
+    suffix(false);
+    changed.o00000 = C.o.Ô00000;
+    Collections.swap(roots, 0, roots.size() - 1);
+    suffix(true);
+    roots.set(0, new C.Oo(C.o.Ô00000, "extra-0"));
+    suffix(false);
+    roots.add(changed);
+    roots.add(changed);
+    suffix(true);
+    roots.removeLast();
+    suffix(true);
+  }
+
   private static void fixture() throws Exception {
     for (String root : List.of("tail", "other-tail", "last")) {
       Path dir = Files.createDirectories(Path.of(root, SKINS));
@@ -146,6 +179,7 @@ final class LookupCheck {
     } catch (RuntimeException error) {
       if (!error.getMessage().contains("last,other-tail,tail")) throw error;
     }
+    liveSuffixes();
     System.out.println("RESULT fixture " + attempts + " " + valid + " " + digest);
     vfs.Ô00000().clear();
     mods.clear();
@@ -167,6 +201,9 @@ final class LookupCheck {
     for (var name : sample.subList(0, 20)) System.out.println("RESULT " + name + " " + source(name));
     System.out.printf("RESULT mods=%d names=%d lookups=%d reads=%d digest=%d%n", mods.size(), names.size(), attempts,
         valid, digest);
+    InitPaths.requireInstalled();
     if (args[0].equals("indexed")) ScopedLookup.report();
+    ScopedLookup.finishLoading();
+    for (var name : sample.subList(0, 3)) System.out.println("RESULT after load " + name + " " + source(name));
   }
 }

@@ -14,17 +14,24 @@ echo 'Premain-Class: MountAgent' > premain.mf
 mkdir -p classes/testdata
 printf 'classpath' > classes/testdata/same.txt
 printf 'unique' > classes/testdata/classpath-only.txt
-for mode in true false; do
+for mode in true false owners; do
+    control=false
+    owners=false
+    if [[ $mode == true ]]; then control=true; fi
+    if [[ $mode == owners ]]; then owners=true; fi
     mkdir -p "$mode"/{saves/common,home}
     cd "$out/$mode"
     jvm=("$jdk/java" -Djava.awt.headless=true -Dlog4j.defaultInitOverride=true -XX:ActiveProcessorCount=2
-        -Xmx224m -DcontrolMounts="$mode" -Dcom.fs.starfarer.settings.paths.saves=saves
+        -Xmx224m -DcontrolMounts="$control" -DmountOwners="$owners" -Dcom.fs.starfarer.settings.paths.saves=saves
         -Duser.home="$PWD/home" -javaagent:../probe.jar -cp "$cp")
-    "${jvm[@]}" -Xverify:all MountCheck > ../"$mode".log
+    "${jvm[@]}" -Xverify:all MountCheck > ../"$mode".log 2> ../"$mode".err || { cat ../"$mode".err >&2; exit 1; }
+    cat ../"$mode".err >&2
     # RC10 Settings contains field names such as "for.new" requiring its normal launch flags.
     "${jvm[@]}" -XX:+UnlockDiagnosticVMOptions -XX:-BytecodeVerificationLocal -XX:-BytecodeVerificationRemote \
         MountCheck common >> ../"$mode".log
     cd "$out"
 done
+grep -Eq '^\[Index\] skipped directory probes=[1-9]' owners.err
 diff -u true.log false.log
+diff -u false.log owners.log
 tail -1 false.log
