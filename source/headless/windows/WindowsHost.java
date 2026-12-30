@@ -12,15 +12,10 @@ import org.json.JSONObject;
 public final class WindowsHost {
   private static final String PP = "starsector_prepatcher";
   private static final Set<String> MINI = Set.of(PP, "lw_lazylib", "MagicLib", "lunalib", "shaderLib", "vayramerged");
-  // RC10 descriptors allow comments and single quotes. Only inspect the scalar header fields.
-  private static Pattern field(String key) {
-    return Pattern.compile("(?m)^\\s*[\"']?" + key + "[\"']?\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')");
-  }
-  private static final Pattern ID = field("id"), NAME = field("name"), SORT = field("sortString");
-
-  private static String value(String text, Pattern field) throws Exception {
-    var match = field.matcher(text);
-    return match.find() ? new JSONArray("[" + match.group(1) + "]").getString(0) : "";
+  // LoadingUtils drops CR and treats # outside double quotes as a comment through LF.
+  private static final Pattern COMMENTS = Pattern.compile("(\"[^\"\\n]*\"?)|#[^\\n]*");
+  private static JSONObject descriptor(Path path) throws Exception {
+    return new JSONObject(COMMENTS.matcher(text(path).replace("\r", "")).replaceAll("$1"));
   }
   private static final String OPTIONS = "indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs";
   private static final String LIBRARY = "StarsectorPrepatcherHeadless.jar";
@@ -97,7 +92,10 @@ public final class WindowsHost {
       for (Path dir : dirs) {
         var info = dir.resolve("mod_info.json");
         if (!Files.isRegularFile(info, LinkOption.NOFOLLOW_LINKS)) continue;
-        var id = value(text(info), ID);
+        JSONObject mod;
+        try { mod = descriptor(info); }
+        catch (org.json.JSONException invalid) { continue; }
+        if (!(mod.opt("id") instanceof String id)) continue;
         if (!id.equals(PP) && order.containsKey(id) && order.put(id, dir) != null)
           throw new IOException("Duplicate mod " + id);
       }
@@ -112,10 +110,10 @@ public final class WindowsHost {
   static List<String> loadOrder(Map<String, Path> mods) throws Exception {
     var keys = new HashMap<String, String>();
     for (var mod : mods.entrySet()) {
-      var text = text(mod.getValue().resolve("mod_info.json"));
-      String key = value(text, SORT);
-      if (key.isEmpty()) key = value(text, NAME);
-      if (key.isEmpty()) throw new IOException("Missing name for " + mod.getKey());
+      var info = descriptor(mod.getValue().resolve("mod_info.json"));
+      var value = info.opt("sortString");
+      if (!(value instanceof String s) || s.isEmpty()) value = info.opt("name");
+      if (!(value instanceof String key) || key.isEmpty()) throw new IOException("Missing name for " + mod.getKey());
       keys.put(mod.getKey(), key);
     }
     return mods.keySet().stream().sorted(Comparator.comparing(keys::get)).toList();
