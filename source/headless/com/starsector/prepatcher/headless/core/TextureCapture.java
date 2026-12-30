@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.core;
 
 import com.fs.graphics.Texture;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferByte;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
@@ -55,8 +56,15 @@ public final class TextureCapture {
 
     Snapshot(String name, BufferedImage source) {
       resource = name;
-      pixels = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_ARGB);
-      copyOrCompare(source, true);
+      // Streamed PNGs usually arrive as straight ABGR. Keep a tight, independent copy.
+      if (transfer != null && source.getType() == BufferedImage.TYPE_4BYTE_ABGR
+          && RasterStatistics.packed(source) != null && source.getColorModel().getColorSpace().isCS_sRGB()) {
+        pixels = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_4BYTE_ABGR);
+        pixels.getRaster().setDataElements(0, 0, source.getRaster());
+      } else {
+        pixels = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_ARGB);
+        copyOrCompare(source, true);
+      }
     }
 
     // Copy straight ARGB now. The loader's filter can return a mutable subimage.
@@ -231,7 +239,9 @@ public final class TextureCapture {
         var storage = item.storage();
         int w = pixels.getWidth(), h = pixels.getHeight();
         var tight = new CpuTextureStore.Image(w, h, storage.format(), false);
-        var rgba = TextureExport.rgba8(item.id(), pixels, tight);
+        var abgr = pixels.getType() == BufferedImage.TYPE_4BYTE_ABGR
+            ? ((DataBufferByte) pixels.getRaster().getDataBuffer()).getData() : null;
+        var rgba = TextureExport.rgba8(item.id(), pixels, tight, abgr);
         transfer.send(item.id(), w, h, storage.width(), storage.height(), rgba.position(16));
         item.snapshot().written = true;
         written++;

@@ -21,6 +21,10 @@ public final class TextureExport {
 
   /** Export with the recorded metadata even if the loader has since unloaded the texture. */
   public static ByteBuffer rgba8(int logicalId, BufferedImage decoded, CpuTextureStore.Image storage) {
+    return rgba8(logicalId, decoded, storage, null);
+  }
+
+  static ByteBuffer rgba8(int logicalId, BufferedImage decoded, CpuTextureStore.Image storage, byte[] abgr) {
     if (logicalId <= 0 || storage == null || storage.compressed())
       throw new IllegalArgumentException("Expected uncompressed CPU texture " + logicalId);
     int width = storage.width(), height = storage.height();
@@ -29,6 +33,11 @@ public final class TextureExport {
     int bytes = Math.addExact(16, Math.multiplyExact(Math.multiplyExact(width, height), 4));
     ByteBuffer data = ByteBuffer.allocateDirect(bytes).order(ByteOrder.LITTLE_ENDIAN);
     data.putInt(0x31525854).putInt(logicalId).putInt(width).putInt(height);
+    if (abgr != null && abgr.length == bytes - 16) {
+      // Opposite byte orders reverse each ABGR word to RGBA in a single bulk copy.
+      data.asIntBuffer().put(ByteBuffer.wrap(abgr).asIntBuffer());
+      return data.rewind().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+    }
     int[] row = new int[decoded.getWidth()];
     for (int y = 0; y < decoded.getHeight(); y++) {
       decoded.getRGB(0, y, row.length, 1, row, 0, row.length);
