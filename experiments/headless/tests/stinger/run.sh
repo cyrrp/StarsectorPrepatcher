@@ -12,7 +12,7 @@ mkdir classes
 cp="classes:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/log4j-1.2.9.jar:$core/json.jar"
 cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$game/mods/Blackrock Drive Yards (SOMEWHAT RARE, MODIFIED TO HAVE BETTER STATS)/jars/BR.jar"
 cp+=":$game/mods/ApproLight/jars/ApproLightCore.jar"
-"$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes "$session"/compat/MixedCallbacks.java \
+"$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes "$session"/compat/{Higgs,Solace,MixedCallbacks}.java \
     "$lab"/src/{CombatAdapters,StateTrace,SimulationRandom*}.java \
     "$session"/{core/ScriptHierarchy,core/ArcGeometry,core/*Random*,compat/ModRandom*,core/CombatRegistry,CombatEvent,CombatSeeds,SimulationRandomStream,compat/{CombatEffects,MagicMotion,TemplarCooldown,DivisionWaves,DelayedDamage}}.java "$lab"/tests/stinger/StingerCheck.java
 "$jdk/java" -Djava.awt.headless=true -DtraceStreams=true -Xverify:all -Xmx128m -cp "$cp" StingerCheck | tee log

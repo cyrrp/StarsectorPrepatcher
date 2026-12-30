@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.LabelTarget;
 import java.lang.constant.ClassDesc;
@@ -32,9 +34,9 @@ abstract class StakeWeave implements ClassFileTransformer {
     this.hash = hash;
   }
 
-  final void check() {
+  final boolean check() {
     if (failure != null) throw new IllegalStateException("Tracker transform failed " + target, failure);
-    if (applied) System.out.println("[Probe] Delayed damage on combat tick " + target);
+    return applied;
   }
 
   @Override
@@ -48,7 +50,6 @@ abstract class StakeWeave implements ClassFileTransformer {
       return result;
     } catch (RuntimeException | LinkageError problem) {
       failure = problem;
-      problem.printStackTrace();
       return null;
     }
   }

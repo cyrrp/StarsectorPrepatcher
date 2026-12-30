@@ -305,6 +305,13 @@ Hydrofoil создаёт текстуры из нескольких изобра
 | Blackrock и ApproLight | Бросок попадания, урон и тяга внутри смешанных обработчиков |
 | Mnemonic Sensors | Отслеживание контактов в кампании независимо от отрисовки компаса |
 
+В автономном `all` и на стенде [обработка отложенного урона](../../source/headless/com/starsector/prepatcher/headless/compat/DamageTrackers.java)
+устанавливается до Prepatcher и разделения RNG. Оба хоста также используют общие обработчики
+[Solace](../../source/headless/com/starsector/prepatcher/headless/compat/Solace.java),
+[Higgs](../../source/headless/com/starsector/prepatcher/headless/compat/Higgs.java) и
+[часов ввода](../../source/headless/com/starsector/prepatcher/headless/compat/InputClockHooks.java).
+Проверка активации и запись диагностических событий остаются на стенде.
+
 На границе тактов первым действует Veritas. Время жизни его обработчика следует регистрации
 и снятию сущности слоя движком. Пустой обработчик передаёт эти два события без вызова рисования.
 Затем Splinter и Stake получают время в порядке текущего списка плагинов мира. До первого

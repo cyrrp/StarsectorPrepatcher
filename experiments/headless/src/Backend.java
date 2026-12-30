@@ -10,6 +10,8 @@ import com.starsector.prepatcher.headless.compat.NoGpuBoxUtil;
 import com.starsector.prepatcher.headless.core.StartupDevice;
 import com.starsector.prepatcher.headless.core.PluginOrder;
 import com.starsector.prepatcher.headless.compat.BattleStatics;
+import com.starsector.prepatcher.headless.compat.InputClockHooks;
+import com.starsector.prepatcher.headless.compat.DamageTrackers;
 import com.starsector.prepatcher.headless.compat.MagicWeave;
 import java.lang.instrument.*;
 import java.security.ProtectionDomain;
@@ -66,11 +68,7 @@ public final class Backend implements ClassFileTransformer {
       ContrailProbe.register(inst);
     }
     inst.addTransformer(new CombatAdapters());
-    SplinterEvents.register(inst);
-    StakeTick.register(inst);
-    VeritasTick.register(inst);
-    Solace.register(inst);
-    Higgs.register(inst);
+    DamageTrackers.register(inst);
     boolean scoped = Boolean.getBoolean("scopedLookup");
     InitPaths.register(inst, scoped ? ScopedLookup.class.describeConstable().orElseThrow() : null,
         Boolean.getBoolean("controlMounts"), Boolean.getBoolean("mountOwners"), true);
@@ -114,8 +112,7 @@ public final class Backend implements ClassFileTransformer {
     Spreadsheet.requireInstalled();
     TextScratch.report();
     if (Boolean.getBoolean("scopedLookup")) ScopedLookup.report();
-    Solace.check();
-    Higgs.check();
+    CombatAdapters.report(false);
     if (!DirectImages.installed || !ResourceOrder.invoked) throw new IllegalStateException("Incomplete CPU loader");
     PluginOrder.check(Boolean.getBoolean("frPluginOrder"));
   }

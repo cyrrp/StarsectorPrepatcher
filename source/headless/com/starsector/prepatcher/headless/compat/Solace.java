@@ -1,22 +1,24 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LabelTarget;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.instrument.ClassFileTransformer;
-import java.lang.instrument.Instrumentation;
 import java.security.MessageDigest;
-import java.security.ProtectionDomain;
+import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Map;
 
 import static java.lang.constant.ConstantDescs.*;
 
 /** Project Solace 0.4.2a. RC10 wraps these plugins in CustomCombatEntity and advances each one. */
-final class Solace implements ClassFileTransformer {
+public final class Solace {
+  private Solace() {}
+
   private static final String WEAPONS = "pigeonpun/projectsolace/weapons/";
-  static final String DAEMELI = WEAPONS + "ps_daemelieffects$ps_daemeliProjectileCombatPlugin";
-  static final String PUNCTATUS = WEAPONS + "ps_punctatuseffects$ps_punctatusQuakeCraterPlugin";
+  private static final String DAEMELI = WEAPONS + "ps_daemelieffects$ps_daemeliProjectileCombatPlugin";
+  private static final String PUNCTATUS = WEAPONS + "ps_punctatuseffects$ps_punctatusQuakeCraterPlugin";
   // The effect slices below use bytecode offsets in these exact two inner classes.
   private static final Map<String, String> ORIGINAL =
       Map.of(DAEMELI, "f38f42289f4294ec259bc044f4c18490e4c4aa1d068712a0c00398b12f12f187", PUNCTATUS,
@@ -28,18 +30,8 @@ final class Solace implements ClassFileTransformer {
   private static final ClassDesc INTERVAL = ClassDesc.of(API + "util.IntervalUtil");
   private static final MethodTypeDesc TICK = MethodTypeDesc.of(CD_void, CD_float);
   private static final MethodTypeDesc TEST = MethodTypeDesc.of(CD_boolean);
-  private static volatile Throwable failure;
 
-  static void register(Instrumentation inst) {
-    inst.addTransformer(new Solace());
-  }
-
-  static void check() {
-    if (failure != null) throw new IllegalStateException("Solace combat adapter failed", failure);
-  }
-
-  @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> cls, ProtectionDomain domain, byte[] input) {
+  public static byte[] apply(String name, byte[] input) {
     if (name == null || !ORIGINAL.containsKey(name)) return null;
     try {
       if (!ORIGINAL.get(name).equals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input))))
@@ -47,7 +39,7 @@ final class Solace implements ClassFileTransformer {
       var cf = ClassFile.of();
       var model = cf.parse(input);
       boolean railgun = name.equals(DAEMELI);
-      byte[] result = cf.transformClass(model, (builder, e) -> {
+      return cf.transformClass(model, (builder, e) -> {
         if (e instanceof MethodModel m && m.methodName().equalsString("render")) {
           // Inherit BaseCombatLayeredRenderingPlugin's empty render. No viewport or frame clock.
           builder.withMethodBody("advance", TICK, ClassFile.ACC_PUBLIC, b -> {
@@ -64,12 +56,8 @@ final class Solace implements ClassFileTransformer {
             } else
           builder.with(e);
       });
-      System.out.println("[Probe] Solace advance installed " + name);
-      return result;
-    } catch (Exception | LinkageError error) {
-      failure = error;
-      error.printStackTrace();
-      return null;
+    } catch (NoSuchAlgorithmException error) {
+      throw new IllegalStateException(error);
     }
   }
 

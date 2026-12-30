@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.attribute.CodeAttribute;
@@ -9,7 +11,7 @@ import java.util.Arrays;
 public class SplinterBytecodeTest {
   public static void main(String[] args) throws Exception {
     var cf = ClassFile.of();
-    var transform = new SplinterEvents();
+    var transform = DamageTrackers.SPLINTER;
     String target = SplinterTick.TARGET;
     byte[] input;
     try (var stream = ClassLoader.getSystemResourceAsStream(target + ".class")) {
@@ -40,6 +42,7 @@ public class SplinterBytecodeTest {
       }
     }
     if (timers != 1) throw new AssertionError("missing delayed damage callback");
+    DamageTrackers.check();
     write(Path.of(args[0]), output);
     // Force success at exactly the same arc chance site in both fixtures, avoiding a flaky arc count.
     var force = ClassTransform.transformingMethodBodies(
@@ -52,12 +55,17 @@ public class SplinterBytecodeTest {
     write(Path.of(args[0], "forced"), cf.transformClass(model, force));
     write(Path.of(args[0], "reference"), cf.transformClass(original, force));
     try {
-      SplinterTick.apply(output);
+      transform.transform(null, target, null, null, output);
       throw new AssertionError("second rewrite accepted");
     } catch (IllegalStateException expected) {
       // The moved methods are absent.
     }
-    SplinterEvents.report();
+    try {
+      DamageTrackers.check();
+      throw new AssertionError("Failed transform not reported");
+    } catch (IllegalStateException expected) {
+      if (!(expected.getCause() instanceof IllegalStateException)) throw expected;
+    }
   }
 
   private static void write(Path dir, byte[] bytes) throws Exception {

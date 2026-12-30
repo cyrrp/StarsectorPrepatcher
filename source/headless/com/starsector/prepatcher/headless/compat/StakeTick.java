@@ -1,24 +1,18 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.instrument.Instrumentation;
 
 /** Sephira Conclave 2.1, NF-SD/02 TRUENO. */
-public final class StakeTick extends StakeWeave {
+final class StakeTick extends StakeWeave {
   static final String TARGET = "data/scripts/everyframe/bbplus_StakeDriverPlugin";
-  private static final StakeTick INSTANCE = new StakeTick();
+  static final StakeTick INSTANCE = new StakeTick();
   private static final MethodTypeDesc ARCS =
       MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void, ClassDesc.ofDescriptor(SHIP));
 
   private StakeTick() {
     super(TARGET, "71c68c6da15050d2dffebd899098d0daa51344c03502639aea72c9f95227c828", RULE);
-  }
-
-  static void register(Instrumentation inst) {
-    inst.addTransformer(INSTANCE);
-  }
-  static void report() {
-    INSTANCE.check();
   }
 
   @Override

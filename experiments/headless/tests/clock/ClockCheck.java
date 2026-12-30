@@ -1,5 +1,6 @@
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.combat.*;
+import com.starsector.prepatcher.headless.compat.InputClockHooks;
 import com.starsector.prepatcher.headless.core.InputClock;
 import data.hullmods.PolariphaseDrive;
 import data.hullmods.Tr.Tr_Cradle_Controlling;

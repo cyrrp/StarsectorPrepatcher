@@ -1,7 +1,9 @@
+import com.starsector.prepatcher.headless.compat.DamageProbe;
 import com.starsector.prepatcher.headless.compat.ScopedLookup;
 import com.starsector.prepatcher.headless.core.MountIndex;
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import probe.RunPhase;
+import com.starsector.prepatcher.headless.compat.InputClockHooks;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.PluginOrder;
 import com.fs.starfarer.launcher.ModManager;
@@ -140,11 +142,10 @@ public class Boot {
         InputClockHooks.report();
       }
       Backend.check();
-      SplinterEvents.report();
+      DamageProbe.splinter();
       if (!Backend.magicQueues.isEmpty())
         System.out.println("[Probe] MagicLib visual queues detached " + Backend.magicQueues);
-      StakeTick.report();
-      VeritasTick.report();
+      DamageProbe.trackers();
       CombatAdapters.report(scenario.equals("mixed"));
       CpuTexturePixels.report();
       if (Backend.NO_STUBS) {

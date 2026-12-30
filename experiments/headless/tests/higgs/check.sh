@@ -10,7 +10,9 @@ cd "$out"
 cp="classes:$core/starfarer.api.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/lwjgl_util.jar:$core/lwjgl.jar"
 cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$game/mods/MagicLib/jars/MagicLib.jar"
 cp+=":$game/mods/zz GraphicsLib-1.12.4/jars/Graphics.jar:$game/mods/ApproLight/jars/ApproLightCore.jar"
-"$jdk/javac" -proc:none -cp "$cp" -d classes "$lab/src/Higgs.java" "$lab/tests/higgs/HiggsCheck.java"
+session="$lab/../../source/headless/com/starsector/prepatcher/headless"
+"$jdk/javac" -proc:none -cp "$cp" -d classes "$session"/compat/{Higgs,Solace,MixedCallbacks}.java \
+    "$lab/src/CombatAdapters.java" "$lab/tests/higgs/HiggsCheck.java"
 echo 'Premain-Class: HiggsAgent' > agent.mf
 "$jdk/jar" cfm adapter.jar agent.mf -C classes .
 java=("$jdk/java" -Djava.awt.headless=true -Dlog4j.defaultInitOverride=true -Xverify:all -Xmx256m -cp "$cp")

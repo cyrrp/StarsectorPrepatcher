@@ -17,7 +17,7 @@ import originem.utils.al.MyMath;
 
 final class HiggsAgent {
   public static void premain(String unused, Instrumentation inst) {
-    Higgs.register(inst);
+    inst.addTransformer(new CombatAdapters());
   }
 }
 
@@ -118,7 +118,7 @@ public final class HiggsCheck {
     field(plugin, "engine").set(plugin, engine);
     float dt = 1f / 60f;
     plugin.advance(dt, List.of());
-    Higgs.check();
+    CombatAdapters.report(false);
     var manager = LocalData.getCurrent(engine).higgsMaps.get(source);
     check(manager != null && manager.getMirrors().isEmpty());
     // Add/remove mirrors explicitly. The automatic creation path initializes unrelated shader resources.
@@ -148,6 +148,6 @@ public final class HiggsCheck {
     check((draws > 0) == (renders > 0));
     if (renders > 0 || adapted) check(arcs > 0 && arcs % 2 == 0);
     System.out.println("RNG " + MathUtils.getRandom().nextLong() + " " + MyMath.RANDOM.nextLong());
-    Higgs.check();
+    CombatAdapters.report(false);
   }
 }

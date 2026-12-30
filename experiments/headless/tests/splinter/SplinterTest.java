@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.SplinterEvents;
 import com.starsector.prepatcher.headless.CombatEvent.Splinter;
 import com.starsector.prepatcher.headless.compat.DelayedDamage;
 import com.fs.starfarer.api.Global;

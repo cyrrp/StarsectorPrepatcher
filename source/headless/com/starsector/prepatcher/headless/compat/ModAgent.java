@@ -43,12 +43,16 @@ public final class ModAgent extends HeadlessAgent.Profile {
   protected void check(boolean indexedAssets) {
     if (indexedAssets) ScopedLookup.check();
     if (projectiles) ProjectileScan.check();
+    DamageTrackers.check();
+    InputClockHooks.report();
   }
 
   @Override
   protected void install(Instrumentation inst) {
     if (projectiles) ProjectileScan.register(inst);
     BattleStatics.register(inst);
+    InputClockHooks.register(inst);
+    DamageTrackers.register(inst);
   }
 
   @Override
@@ -74,6 +78,10 @@ public final class ModAgent extends HeadlessAgent.Profile {
     if (magic != null) return magic;
     var mixed = MixedCallbacks.apply(name, input);
     if (mixed != null) return mixed;
+    var solace = Solace.apply(name, input);
+    if (solace != null) return solace;
+    var higgs = Higgs.apply(name, input);
+    if (higgs != null) return higgs;
     try {
       return MagicHud.apply(name, input);
     } catch (NoSuchAlgorithmException error) {

@@ -20,7 +20,7 @@ import probe.Counts;
 /** Drive the installed onFire/onHit, RC10 entity wrapper, LazyLib range queries and interval timer. */
 public final class SolaceCheck {
   public static void premain(String unused, Instrumentation inst) {
-    Solace.register(inst);
+    inst.addTransformer(new CombatAdapters());
   }
 
   private static boolean reference, paused, expired, fading;
@@ -137,7 +137,7 @@ public final class SolaceCheck {
     paused = pause;
     entity.advance(dt);
     for (int i = 0; i < renders; i++) entity.getPlugin().render(CombatEngineLayers.BELOW_INDICATORS_LAYER, null);
-    Solace.check();
+    CombatAdapters.report(false);
   }
 
   private static void railgun() throws Exception {

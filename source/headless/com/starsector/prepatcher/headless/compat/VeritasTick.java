@@ -1,26 +1,18 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.fs.starfarer.api.combat.BaseCombatLayeredRenderingPlugin;
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.combat.CombatEntityAPI;
-import com.starsector.prepatcher.headless.compat.DelayedDamage;
 import java.lang.classfile.*;
-import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.instrument.Instrumentation;
 
 /** Sylphon R&D 1.0, Veritas. */
 public final class VeritasTick extends StakeWeave {
   static final String TARGET = "data/scripts/plugins/SRD_VeritasTrackerPlugin";
-  private static final VeritasTick INSTANCE = new VeritasTick();
+  static final VeritasTick INSTANCE = new VeritasTick();
 
   private VeritasTick() {
     super(TARGET, "0d2f5b5aa0575c57766670b2326179914096c38ad745c7cb8cabd67620825d0d", LAYER);
-  }
-
-  static void register(Instrumentation inst) {
-    inst.addTransformer(INSTANCE);
-  }
-  static void report() {
-    INSTANCE.check();
   }
 
   // The queued CustomCombatEntity becomes active at executeAdds and leaves at executeRemoves.
@@ -45,7 +37,7 @@ public final class VeritasTick extends StakeWeave {
       case "<init>()V" -> body(c, m, (b, code) -> copy(b, code, pc -> pc < 42 || pc == 106));
       case INIT -> body(c, m, (b, code) -> {
         copy(b, code, pc -> pc < 38);
-        b.aload(1).aload(0).invokestatic(ClassDesc.of("VeritasTick"), "enqueue",
+        b.aload(1).aload(0).invokestatic(VeritasTick.class.describeConstable().orElseThrow(), "enqueue",
             MethodTypeDesc.ofDescriptor("(" + COMBAT + "CombatEngineAPI;" + LAYER.descriptorString() + ")V"));
         reset(b, "toRemove");
       });

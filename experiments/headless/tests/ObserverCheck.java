@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.SplinterEvents;
 import com.starsector.prepatcher.headless.client.FrameArchive;
 import com.starsector.prepatcher.headless.client.SceneWriter;
 import com.fs.starfarer.api.combat.*;

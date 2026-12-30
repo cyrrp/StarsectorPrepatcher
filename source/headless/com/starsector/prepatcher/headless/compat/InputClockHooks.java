@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import com.starsector.prepatcher.headless.core.InputClock;
 import java.lang.classfile.*;
@@ -10,7 +12,9 @@ import java.security.ProtectionDomain;
 import java.util.Map;
 
 /** Replace one time read per known double-tap path. Preserve the mod's input, comparison and actions. */
-final class InputClockHooks implements ClassFileTransformer {
+public final class InputClockHooks implements ClassFileTransformer {
+  private InputClockHooks() {}
+
   private static final String SHIP = "Lcom/fs/starfarer/api/combat/ShipAPI;";
   private static final String CRADLE = "data/hullmods/Tr/Tr_Cradle_Controlling";
   private static final String STRAFE = "tecrys/svc/plugins/QuickStrafeWeaponEffect";
@@ -37,15 +41,15 @@ final class InputClockHooks implements ClassFileTransformer {
       new Site("isKeyDoubleTapped", "(" + SHIP + "Lcom/fs/starfarer/api/combat/CombatEngineAPI;)Z", PURGE, "startTime"),
       PURGE, new Site("<init>", "()V", PURGE, "startTime"));
 
-  static void register(Instrumentation instrumentation) {
+  public static void register(Instrumentation instrumentation) {
     instrumentation.addTransformer(new InputClockHooks());
   }
 
-  static void report() {
+  public static void report() {
     if (failure != null) throw new IllegalStateException("Failed to instrument double-tap input", failure);
   }
 
-  static byte[] apply(ClassLoader loader, String owner, byte[] input) {
+  public static byte[] apply(ClassLoader loader, String owner, byte[] input) {
     var site = SITES.get(owner);
     if (site == null) return null;
     var cf = ScriptHierarchy.reader(loader);

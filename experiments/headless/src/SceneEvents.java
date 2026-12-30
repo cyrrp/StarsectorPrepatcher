@@ -1,5 +1,6 @@
 import com.starsector.prepatcher.headless.core.ContrailEvents;
 import com.starsector.prepatcher.headless.core.ArcGeometry;
+import com.starsector.prepatcher.headless.compat.SplinterEvents;
 import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.compat.MagicEvents;
 import com.starsector.prepatcher.headless.CombatEvent;

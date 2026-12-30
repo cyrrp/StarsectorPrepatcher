@@ -1,18 +1,20 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.instrument.ClassFileTransformer;
-import java.lang.instrument.Instrumentation;
 import java.security.MessageDigest;
-import java.security.ProtectionDomain;
+import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 import static java.lang.constant.ConstantDescs.*;
 
 /** Appro-Light 1.3.3. Each mirror consumes the previous tick's anchor angle. */
-final class Higgs implements ClassFileTransformer {
-  static final String PLUGIN = "originem/al/scripts/plugins/AL_CombatPlugins";
-  static final String MANAGER = PLUGIN + "$HiggsManager";
+public final class Higgs {
+  private Higgs() {}
+
+  private static final String PLUGIN = "originem/al/scripts/plugins/AL_CombatPlugins";
+  private static final String MANAGER = PLUGIN + "$HiggsManager";
   private static final ClassDesc OWNER = ClassDesc.ofInternalName(MANAGER);
   private static final ClassDesc MIRROR = ClassDesc.ofInternalName(PLUGIN + "$HiggsMirror");
   private static final ClassDesc MAP = ClassDesc.of("java.util.Map");
@@ -20,18 +22,8 @@ final class Higgs implements ClassFileTransformer {
   private static final ClassDesc COLLECTION = ClassDesc.of("java.util.Collection");
   private static final ClassDesc ITERATOR = ClassDesc.of("java.util.Iterator");
   private static final MethodTypeDesc UPDATE = MethodTypeDesc.of(CD_void, MAP);
-  private static volatile Throwable failure;
 
-  static void register(Instrumentation inst) {
-    inst.addTransformer(new Higgs());
-  }
-
-  static void check() {
-    if (failure != null) throw new IllegalStateException("Appro-Light Higgs adapter failed", failure);
-  }
-
-  @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> cls, ProtectionDomain domain, byte[] input) {
+  public static byte[] apply(String name, byte[] input) {
     if (!PLUGIN.equals(name) && !MANAGER.equals(name)) return null;
     try {
       boolean plugin = PLUGIN.equals(name);
@@ -40,7 +32,7 @@ final class Higgs implements ClassFileTransformer {
       if (!expected.equals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input))))
         throw new IllegalStateException("Unexpected Appro-Light bytecode for " + name);
       var cf = ClassFile.of(ClassFile.DebugElementsOption.DROP_DEBUG);
-      byte[] updated = cf.transformClass(cf.parse(input), (builder, e) -> {
+      return cf.transformClass(cf.parse(input), (builder, e) -> {
         if (e instanceof MethodModel m
             && (plugin ? m.methodName().equalsString("advance") && m.methodType().equalsString("(FLjava/util/List;)V")
                 : m.methodName().equalsString("render") && m.methodType().equalsString("()V"))) {
@@ -67,12 +59,8 @@ final class Higgs implements ClassFileTransformer {
           }));
         } else builder.with(e);
       });
-      System.out.println("[Probe] Higgs anchor update installed " + name);
-      return updated;
-    } catch (Exception | LinkageError error) {
-      failure = error;
-      error.printStackTrace();
-      return null;
+    } catch (NoSuchAlgorithmException error) {
+      throw new IllegalStateException(error);
     }
   }
 

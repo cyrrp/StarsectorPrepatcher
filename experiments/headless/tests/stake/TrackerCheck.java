@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.DamageTrackers;
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.graphics.SpriteAPI;
@@ -14,6 +15,7 @@ import org.lwjgl.util.vector.Vector2f;
 /** Compare one original pre-step world pass with the same boundary plus any number of stale renders. */
 public class TrackerCheck extends ClassLoader {
   private static boolean stake;
+  private static String owner;
   private static final String LAYER = "data/scripts/plugins/SRD_VeritasRenderer";
   private final boolean original;
   private final int renders;
@@ -59,7 +61,6 @@ public class TrackerCheck extends ClassLoader {
     Global.setCombatEngine(engine);
     Global.setSettings(mock(SettingsAPI.class));
     Global.setSoundPlayer(mock(SoundPlayerAPI.class));
-    String owner = stake ? StakeTick.TARGET : VeritasTick.TARGET;
     byte[] raw = read(owner);
     if (!original) {
       raw = Objects.requireNonNull(adapter.transform(this, owner, null, null, raw));
@@ -301,6 +302,7 @@ public class TrackerCheck extends ClassLoader {
 
   public static void main(String[] args) throws Exception {
     stake = args[0].equals("stake");
+    owner = stake ? "data/scripts/everyframe/bbplus_StakeDriverPlugin" : "data/scripts/plugins/SRD_VeritasTrackerPlugin";
     List<ClassFileTransformer> transforms = new ArrayList<>();
     Instrumentation inst = (Instrumentation) Proxy.newProxyInstance(Instrumentation.class.getClassLoader(),
         new Class<?>[]{Instrumentation.class}, (o, m, a) -> {
@@ -308,17 +310,27 @@ public class TrackerCheck extends ClassLoader {
           transforms.add((ClassFileTransformer) a[0]);
           return null;
         });
-    if (stake) StakeTick.register(inst);
-    else VeritasTick.register(inst);
+    DamageTrackers.register(inst);
+    check(transforms.size() == 3);
+    var adapter = transforms.get(stake ? 1 : 2);
     var expected = new TrackerCheck(null, 1).run();
     for (int renders : List.of(0, 1, 5)) {
-      var actual = new TrackerCheck(transforms.getFirst(), renders).run();
+      var actual = new TrackerCheck(adapter, renders).run();
       check(actual.size() == expected.size());
       for (int i = 0; i < actual.size(); i++) if (!expected.get(i).equals(actual.get(i)))
         throw new AssertionError(i + " expected " + expected.get(i) + " got " + actual.get(i));
     }
-    if (stake) StakeTick.report();
-    else VeritasTick.report();
+    DamageTrackers.check();
+    // A changed tracker must fail the host check even when the VM keeps the original class.
+    var changed = read(owner);
+    changed[changed.length - 1] ^= 1;
+    check(adapter.transform(null, owner, null, null, changed) == null);
+    try {
+      DamageTrackers.check();
+      throw new AssertionError("Failed transform not reported");
+    } catch (IllegalStateException expectedFailure) {
+      check(expectedFailure.getCause() instanceof IllegalStateException && expectedFailure.getMessage().contains(owner));
+    }
     System.out.println(args[0] + " tracker OK, " + expected.size() + " trace entries per run");
   }
 }

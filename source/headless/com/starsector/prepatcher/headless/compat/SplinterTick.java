@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
@@ -12,12 +14,14 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.lang.instrument.ClassFileTransformer;
+import java.security.ProtectionDomain;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /** Move the two mixed render/simulation methods in VayraMerged 3.3.14 into the active combat tick. */
-final class SplinterTick {
+final class SplinterTick implements ClassFileTransformer {
   static final String TARGET = "data/scripts/plugins/VayraSplinterPlugin";
   private static final String API = "com/fs/starfarer/api/";
   private static final String ENGINE = API + "combat/CombatEngineAPI";
@@ -25,13 +29,34 @@ final class SplinterTick {
   private static final String SHIP = "L" + API + "combat/ShipAPI;";
   private static final String HIT = "(Ljava/util/Map;" + SHIP + ")V";
   private static final ClassDesc PLUGIN = ClassDesc.ofInternalName(TARGET);
-  private static final ClassDesc EVENTS = ClassDesc.of("SplinterEvents");
+  private static final ClassDesc EVENTS = SplinterEvents.class.describeConstable().orElseThrow();
   private static final ClassDesc LIST = ClassDesc.of("java.util.List");
   private static final MethodTypeDesc CLEAR = java.lang.constant.ConstantDescs.MTD_void;
   private static final MethodTypeDesc TICK = MethodTypeDesc.ofDescriptor("(F)V");
   private static final MethodTypeDesc ARCS = MethodTypeDesc.ofDescriptor("(" + SHIP + ")V");
 
-  static byte[] apply(byte[] input) {
+  private volatile Throwable failure;
+  private volatile boolean installed;
+
+  boolean check() {
+    if (failure != null) throw new IllegalStateException("Vayra splinter transform failed", failure);
+    return installed;
+  }
+
+  @Override
+  public byte[] transform(ClassLoader loader, String name, Class<?> cls, ProtectionDomain domain, byte[] input) {
+    if (!TARGET.equals(name)) return null;
+    try {
+      byte[] output = apply(input);
+      installed = true;
+      return output;
+    } catch (RuntimeException | LinkageError problem) {
+      failure = problem;
+      throw problem;
+    }
+  }
+
+  private static byte[] apply(byte[] input) {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     require(model.thisClass().asInternalName().equals(TARGET));
