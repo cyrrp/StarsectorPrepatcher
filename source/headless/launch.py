@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
@@ -194,7 +195,7 @@ def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=No
 
 
 def program(work, mounts, profile, entry, *, sources=(), options=(), client=False, vm_args=(), args=(),
-            output=None, timeout=None):
+            output=None, timeout=None, library=None):
     """Run a host in the unnamed package. Compile only the files supplied by the caller."""
     if not entry.stem.replace("$", "_").isidentifier():
         raise ValueError(f"Expected a Java main class name, got {entry.name}")
@@ -207,13 +208,23 @@ def program(work, mounts, profile, entry, *, sources=(), options=(), client=Fals
         shutil.copyfile(path, target)
     if "checkpoints" in options:
         check_empty_saves(work, work.parent)
+    mods = (work / "order.txt").read_text().splitlines()
+    edition = "core" if mods == [PP] else "all"
+    if library is not None:
+        # Check the exact file that will run. Never substitute a different build for an explicit input.
+        jar = work / "starsector-core/StarsectorPrepatcherHeadless.jar"
+        shutil.copyfile(library, jar)
+        agent = "core.HeadlessAgent" if edition == "core" else "compat.ModAgent"
+        with ZipFile(jar) as archive:
+            manifest = archive.read("META-INF/MANIFEST.MF").decode().replace("\r\n ", "")
+        if f"Premain-Class: com.starsector.prepatcher.headless.{agent}" not in manifest.splitlines():
+            raise ValueError(f"{library} must be a headless {edition} build for these mods")
     (work / "output").mkdir()
     if output is not None:
         output.mkdir(parents=True)
-    mods = (work / "order.txt").read_text().splitlines()
     flags = ["-DworldStreams=true"] if "campaign" in options else []
     cmd = sandbox(work, [*mounts, (host, "/lab/host")], profile, output=output, timeout=timeout)
-    return [*cmd, entry.stem, ",".join(options), "core" if mods == [PP] else "all",
+    return [*cmd, entry.stem, ",".join(options), edition,
             "client" if client else "none", *flags, *vm_args, "--", *args]
 
 
@@ -226,6 +237,7 @@ def main(argv):
     parser.add_argument("--profile", choices=["core", "mini", "pack"], default="core")
     parser.add_argument("--with-mod", action="append", default=[], help="Additional enabled mod ID")
     parser.add_argument("--options", default="", help="Comma-separated options for the headless agent")
+    parser.add_argument("--library", type=Path, help="Reuse a core or all JAR from source/headless/build.sh")
     parser.add_argument("--client", action="store_true", help="Include the client library on the core profile")
     parser.add_argument("--out", type=Path, help="New directory for files written by the host in ../output")
     end = argv.index("--") if "--" in argv else len(argv)
@@ -238,7 +250,7 @@ def main(argv):
     with tempfile.TemporaryDirectory(prefix="rc10-") as folder:
         work, mounts, _ = prepare(game, Path(folder), opt.profile, "campaign" in options, opt.with_mod)
         cmd = program(work, mounts, opt.profile, opt.entry, sources=opt.source, options=options,
-                      client=opt.client, args=argv[end + 1:], output=output)
+                      client=opt.client, args=argv[end + 1:], output=output, library=opt.library)
         return subprocess.run(cmd).returncode
 
 

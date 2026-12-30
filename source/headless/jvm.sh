@@ -36,7 +36,9 @@ lib=../nonexistent
 unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
 host=$1
 agents=("-javaagent:StarsectorPrepatcherHeadless.jar${2:+=${2}}")
-JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$3"
+if [[ ! -f StarsectorPrepatcherHeadless.jar ]]; then
+    JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$3"
+fi
 if [[ "$3" == core && "$4" == client ]]; then
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set client.jar client
     cp="$cp:client.jar"
