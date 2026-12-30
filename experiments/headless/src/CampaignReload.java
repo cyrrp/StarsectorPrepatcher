@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.CampaignRoster;
 import com.starsector.prepatcher.headless.core.CampaignView;
 import com.fs.starfarer.api.BaseModPlugin;
@@ -193,7 +194,7 @@ final class CampaignReload extends BaseModPlugin {
       var driver = AppDriver.getInstance();
       if (driver.getSession().get("campaign state in session") != state)
         throw new IllegalStateException("Missing campaign state in session");
-      CampaignSetup.activate(title, GameState.TITLE);
+      GameResources.activate(title, GameState.TITLE);
       OrbitPlacement.Tracker.beforeReload();
       CampaignEngine.resetInstance();
       if (CampaignEngine.hasInstance()) throw new IllegalStateException("Campaign reset failed");

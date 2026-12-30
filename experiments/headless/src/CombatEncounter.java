@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.core.GameResources;
+import com.starsector.prepatcher.headless.core.CombatMission;
 import com.starsector.prepatcher.headless.core.CampaignRoster;
 import com.fs.starfarer.BaseGameState;
 import com.fs.starfarer.api.GameState;
@@ -170,7 +172,7 @@ final class CombatEncounter {
           next.setAccessible(true);
           next.set(state, null);
           // BaseGameState.traverse consumes nextState and releases focus.
-          CombatSetup.releaseFocus();
+          CombatMission.releaseFocus();
           steps = fight(CombatEngine.getInstance(), seed, Integer.getInteger("encounterLimit"), contact);
         } finally {
           InputClock.end();
@@ -182,8 +184,8 @@ final class CombatEncounter {
       if (SimulationRandom.ENCOUNTER) CampaignRandom.leaveEncounter();
     }
     if (!driver.getSession().containsKey(RESULT)) throw new IllegalStateException("No engagement results");
-    CombatSetup.releaseFocus();
-    CampaignSetup.activate(state, GameState.CAMPAIGN);
+    CombatMission.releaseFocus();
+    GameResources.activate(state, GameState.CAMPAIGN);
     var prepare = CampaignState.class.getDeclaredMethod("prepare");
     prepare.setAccessible(true);
     prepare.invoke(state);
@@ -217,7 +219,8 @@ final class CombatEncounter {
       var effects = observers.effects();
       CombatState ui = CombatSetup.shell(ce);
       EncounterDeployment.begin(ce, contact.playerBefore, contact.enemyBefore);
-      CombatSetup.deployed(ce);
+      CombatMission.completeDeployment(ce);
+      SimulationRandom.deployed();
       EncounterDeployment.finish(ce, contact.playerBefore, contact.enemyBefore);
       DebrisEvents.requireInstalled();
       // Mirrors the player's explicit Deploy all and Autopilot choices.

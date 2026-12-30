@@ -12,7 +12,7 @@ import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.starfarer.title.TitleScreenState;
 import com.fs.state.AppDriver;
-import com.fs.state.AppState;
+import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.CampaignSession;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -21,16 +21,6 @@ import java.nio.file.Path;
 /** A fresh RC10 campaign. Consume explicit decisions between ticks and keep saves private. */
 final class CampaignSetup {
   private TitleScreenState title;
-
-  // AppDriver.begin installs currState immediately before traverse. This worker runs no UI loop.
-  static void activate(AppState state, GameState expected) throws ReflectiveOperationException {
-    var driver = AppDriver.getInstance();
-    var current = AppDriver.class.getDeclaredField("currState");
-    current.setAccessible(true);
-    current.set(driver, state);
-    if (driver.getCurrentState() != state || Global.getCurrentState() != expected)
-      throw new IllegalStateException("Could not activate " + expected);
-  }
 
   static Path checkStage() throws Exception {
     Path root = Path.of("/lab/set");
@@ -178,7 +168,7 @@ final class CampaignSetup {
   private static void prepare(CampaignState state, CampaignEngine engine) throws Exception {
     CampaignWorldIds.setup("prepare");
     CampaignChanges.watch(engine);
-    activate(state, GameState.CAMPAIGN);
+    GameResources.activate(state, GameState.CAMPAIGN);
     var prepare = CampaignState.class.getDeclaredMethod("prepare");
     prepare.setAccessible(true);
     prepare.invoke(state);

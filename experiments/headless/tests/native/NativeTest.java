@@ -1,3 +1,5 @@
+import com.starsector.prepatcher.headless.core.CombatMission;
+import com.starsector.prepatcher.headless.core.GameResources;
 import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.*;
@@ -41,7 +43,7 @@ public final class NativeTest {
     starsUsed++;
     return stars.nextDouble();
   }
-  static CombatSetup.Mission mission;
+  static CombatMission mission;
   static CombatSetup setup;
   static CombatEffects ids;
   static StateTrace trace;
@@ -131,7 +133,7 @@ public final class NativeTest {
     ce.getViewport().set(-512, -384, 1024, 768);
     ce.getViewport().setScale(1f);
     if (center) ce.getViewport().setExternalControl(true);
-    setup = mission.deploy();
+    setup = CombatSetup.deploy(mission);
     require(setup.engine() == ce && setup.deployed().size() == 2, "Wrong mission");
     ids.register(ce.getShips());
     ce.getProjectiles();
@@ -267,7 +269,7 @@ public final class NativeTest {
       var ui = new CombatState();
       require(NativeAgent.installed && NativeAgent.issue == null, "Missing native hooks");
       ui.init(AppDriver.getInstance().getSession());
-      CampaignSetup.activate(ui, GameState.COMBAT);
+      GameResources.activate(ui, GameState.COMBAT);
       CombatEngine.getInstance().setStateToReturnTo("Title Screen State");
       try {
         ui.traverse();

@@ -7,6 +7,7 @@ import com.fs.starfarer.api.ui.FocusManagerAPI;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.loading.ResourceLoaderState;
 import com.fs.state.AppDriver;
+import com.fs.state.AppState;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -71,6 +72,16 @@ public final class GameResources {
     sound.setAccessible(true);
     Global.setSoundPlayer((SoundPlayerAPI) sound.newInstance());
     return new GameResources(mods.size() > 1);
+  }
+
+  // AppDriver.begin installs currState immediately before traverse. This worker runs no UI loop.
+  public static void activate(AppState state, GameState expected) throws ReflectiveOperationException {
+    var driver = AppDriver.getInstance();
+    var current = AppDriver.class.getDeclaredField("currState");
+    current.setAccessible(true);
+    current.set(driver, state);
+    if (driver.getCurrentState() != state || Global.getCurrentState() != expected)
+      throw new IllegalStateException("Could not activate " + expected);
   }
 
   /** The reference harness can create its device between configure and load. */

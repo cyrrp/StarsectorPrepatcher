@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CombatMission;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipCommand;
@@ -65,7 +66,7 @@ final class CombatRun {
         DivisionWaves.finish(Global.getCombatEngine());
       } finally {
         try {
-          CombatSetup.releaseFocus();
+          CombatMission.releaseFocus();
         } finally {
           try {
             driver.getSession().remove("campaign battle result");
