@@ -44,7 +44,7 @@ if [[ "$3" == core && "$4" == client ]]; then
     cp="$cp:client.jar"
 fi
 shift 4
-/jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/host/*.java
+/jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/host/*.java
 props=()
 while [[ "$1" != -- ]]; do props+=("$1"); shift; done
 shift

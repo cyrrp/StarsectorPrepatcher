@@ -25,12 +25,12 @@ if [[ "$run" == prepared ]]; then
     run=simulation
 else
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
-    /jdk/bin/javac -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/src/*.java
+    /jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/src/*.java
     if [[ "$agent" == StubBackend ]]; then
-        /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d nullgl /lab/src/stubs/*/*.java
+        /jdk/bin/javac -J-XX:TieredStopAtLevel=1 --release 17 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d nullgl /lab/src/stubs/*/*.java
     fi
     printf 'Premain-Class: %s\nCan-Retransform-Classes: true\n' "$agent" > premain.mf
-    /jdk/bin/jar --create --file backend.jar --manifest premain.mf -C classes .
+    /jdk/bin/jar -J-XX:TieredStopAtLevel=1 --create --file backend.jar --manifest premain.mf -C classes .
     if [[ "$run" == compile ]]; then
         rm -- premain.mf
         exit 0

@@ -25,7 +25,8 @@ mkdir -p "$(dirname "$output")"
 tmp=$(mktemp -d "$(dirname "$output")/.headless.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 
-"$jdk/javac" --release 28 -encoding UTF-8 -proc:none -Xlint:all -Werror -sourcepath "$tmp" -cp "${cp:-$tmp}" \
+# The short-lived build tools finish before higher compilation tiers pay off.
+"$jdk/javac" -J-XX:TieredStopAtLevel=1 --release 28 -encoding UTF-8 -proc:none -Xlint:all -Werror -sourcepath "$tmp" -cp "${cp:-$tmp}" \
     -d "$tmp/classes" "${sources[@]}"
 manifest=()
 if [[ "${3:-all}" != client ]]; then
@@ -34,6 +35,6 @@ if [[ "${3:-all}" != client ]]; then
     printf 'Premain-Class: com.starsector.prepatcher.headless.%s\nCan-Retransform-Classes: true\n' "$agent" > "$tmp/agent.mf"
     manifest=(--manifest "$tmp/agent.mf")
 fi
-"$jdk/jar" --create --file "$tmp/session.jar" --date=2026-01-01T00:00:00Z "${manifest[@]}" -C "$tmp/classes" .
+"$jdk/jar" -J-XX:TieredStopAtLevel=1 --create --file "$tmp/session.jar" --date=2026-01-01T00:00:00Z "${manifest[@]}" -C "$tmp/classes" .
 # Publish only a complete artifact. An existing output belongs to the caller.
 ln -T "$tmp/session.jar" "$output"
