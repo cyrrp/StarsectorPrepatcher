@@ -257,6 +257,22 @@ class Records(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Different live view"):
                     verify(bad, scene=True)
 
+    def test_live_sprite_clock(self):
+        from view import HEADER as record, WINDOW, TAG, FIELDS as payloads, committed
+        clocks = {i: bits(i / 60) for i in range(4)}
+
+        def verify(start, times):
+            # The first two ticks in the window emitted nothing.
+            sprite = payloads[8].pack(0, 0, 150, 150, 0, 0, 0, 0, .05, start, 0xffffffff, 31)
+            body = WINDOW.pack(1, 1, 0, 1, 0, 1, 1) + TAG.pack(3, 3 / 60, 1, 0, 8, len(sprite)) + sprite
+            data = record.pack(b"HLV5", record.size + len(body), 3, 3 / 60, 0, 0, 0, 0, 0) + body
+            self.assertEqual(len(list(committed(BytesIO(data), times))), 1)
+
+        verify(2 / 60, clocks)
+        verify(2 / 60, {2: None, 3: clocks[3]})
+        with self.assertRaisesRegex(ValueError, "Invalid live sprite start time"):
+            verify(.01, clocks)
+
     def test_live_debris(self):
         from view import HEADER as record, WINDOW, check
         head = record.pack(b"HLV4", 224, 0, 0, 0, 0, 0, 0, 0) + WINDOW.pack(0, 0, 0, 2, 0, 2, 2)
@@ -638,6 +654,23 @@ class NativeReference(unittest.TestCase):
 
 
 class LiveReader(unittest.TestCase):
+    def test_effect_archive_roots(self):
+        from view import HEADER as record, WINDOW, check
+        head = record.pack(b"HLV5", record.size + WINDOW.size, 0, 0, 0, 0, 0, 0, 0)
+        frame = head + WINDOW.pack(1, 0, 0, 0, 0, 0, 0)
+        with TemporaryDirectory() as tmp:
+            for name in ("battle-test", "battle-42"):
+                root = Path(tmp) / name
+                textures = root / "textures"
+                textures.mkdir(parents=True)
+                (textures / "index.tsv").write_text("31\t1\t1\tfixture.png\n")
+                (textures / "31.txr").write_bytes(struct.pack("<4s4I", b"TXR1", 31, 1, 1, 0))
+                (root / "battle-2").mkdir()
+                for folder in (root, root / "battle-2"):
+                    archive = folder / "scene.tsv"
+                    archive.write_text(HEADER + end())
+                    self.assertEqual(check(archive, BytesIO(frame)), 1)
+
     def test_atlas_stream(self):
         from view import HEADER as record, check
         from live import upload

@@ -19,11 +19,11 @@ def arc(tick, ordinal=0):
                     0xffff0000, 0xffffffff, 7, 1, 0, 0, 1, ordinal)
 
 
-def view(tick, first, before, events, *, bound=False, version=b"HLV3"):
+def view(tick, first, before, events, *, bound=False, version=b"HLV3", step=.04):
     body = b"".join(events[-256:])
     total = len(events)
-    window = WINDOW.pack(bound, first, max(0, first - 1) * .04, min(total, 256), before, before + total, total)
-    record = HEADER.pack(version, 80 + len(body), tick, tick * .04, 0, 0, 0, 0, 0) + window + body
+    window = WINDOW.pack(bound, first, max(0, first - 1) * step, min(total, 256), before, before + total, total)
+    record = HEADER.pack(version, 80 + len(body), tick, tick * step, 0, 0, 0, 0, 0) + window + body
     require(unpack(record)[0] == tick, "Wrong Python cursor")
     return record
 
@@ -127,12 +127,33 @@ def sprites(renderer):
             (root / f"{key}.txr").write_bytes(struct.pack("<4sIII", b"TXR1", key, n, n) + b"\xff"*4*n*n)
         table = atlas_header(CapturedAtlas(root))
 
-    def pixels(data):
-        return run(renderer, table + data, textured=True, readback=True)
+    def pixels(data, steps=None):
+        return run(renderer, table + data, textured=True, readback=True, steps=steps)
 
     image = pixels(packet(growing()))[0]
     blank = pixels(packet())[0]
     require(image != blank, "Missing HLV5 sprite")
+    # A sprite born at tick 1 lives through tick 2 but expires before the next input at 4.
+    step = 1 / 32
+
+    def sprite(order=0, end=3, tick=1):
+        data = FIELDS[8].pack(0, 0, 800, 800, 5, 90, 0, 0, end * step, 0, 0xffffffff, 1)
+        return TAG.pack(tick, tick * step, 100, order, 8, len(data)) + data
+
+    def frame(tick, events, before=0):
+        return view(tick, min(1, tick), before, events, bound=True, version=b"HLV5", step=step)
+
+    short = [sprite()]
+    middle = pixels(frame(2, short))[0]
+    data, log = pixels(frame(0, []) + frame(4, short) + frame(6, short), steps=2)
+    require(middle != blank and data == blank + middle + blank * 3 and "sprites=1 " in log,
+            f"Missing or repeated short sprite: {log}")
+
+    # Only 255 of the 256 newcomers survive at tick 2. Keep the older sprite in the free slot.
+    many = [sprite(i, 2 if not i else 3) for i in range(256)]
+    data, log = run(renderer, table + frame(0, [sprite(end=8, tick=0)]) + frame(4, many, 1),
+                    textured=True, steps=4)
+    require(data == struct.pack("<5I", 0, 256, 256, 1, 1) and "droppedEffects=0" in log, log)
     for key in (2, 3, 4):
         require(pixels(packet(growing(key=key)))[0] == blank, "Unsupported or unknown sprite drawn")
     extra = event(65535, b"abc")

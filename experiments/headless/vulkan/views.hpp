@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <ostream>
 #include <random>
@@ -252,6 +253,9 @@ private:
     bool clipped{};
     uint64_t signals{}, received[10]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
     std::vector<Effect> active;
+    // With HLV5 interpolation, a sprite can start and expire between two inputs.
+    // Keep only fresh events before the endpoint, separate from the live replay cursor.
+    std::optional<std::vector<Effect>> interval;
 
     template<typename Source>
     void advance(Source& source, Window w, size_t length) {
@@ -284,6 +288,7 @@ private:
         int32_t tick = -1;
         float previous = w.previous, start = -1, lower = previous;
         std::array<uint64_t,10> next{};
+        if (interval) interval->clear();
         auto omitted = w.total - w.count;
         for (size_t i = 0; i < w.count; i++) {
             Effect a;
@@ -339,6 +344,7 @@ private:
                 if (lastTick >= 0 && a.time <= lastElapsed) throw std::runtime_error("Late live event");
                 if (known) ++received[a.kind];
                 else ++other;
+                if (known && interval && a.tick < header.tick) interval->push_back(a);
                 if (live) active.push_back(a);
             }
         }
@@ -564,6 +570,7 @@ public:
         shipStride = current.shipStride;
         body.swap(current.body);
         active = current.active;
+        if (current.version == '5' && !current.interval) current.interval.emplace();
         textures = current.textures;
         atlasW = current.atlasW;
         atlasH = current.atlasH;
@@ -694,19 +701,19 @@ public:
         // later ticks already reached, keeping the newest maxEffects in time order.
         std::span<const Effect> incoming;
         if (target) {
-            const auto& events = target->active;
+            const auto& events = target->interval ? *target->interval : target->active;
             auto first = std::partition_point(events.begin(), events.end(), [&](auto& a) { return a.tick <= header.tick; });
             auto end = std::partition_point(first, events.end(), [&](auto& a) { return a.time <= time; });
             incoming = {first, end};
         }
         auto first = active.begin();
         if (active.size() + incoming.size() > maxEffects) {
-            // Short arcs can expire before an earlier burst. Count only survivors at this pose.
-            auto room = maxEffects - incoming.size();
+            // Either span can contain expired effects. Count only survivors at this pose.
+            auto visible = [time](const Effect& e) { return time - e.time < e.lifetime(); };
+            auto room = maxEffects - std::count_if(incoming.begin(), incoming.end(), visible);
             first = active.end();
             while (first != active.begin() && room) {
-                const auto& e = *--first;
-                if (time - e.time < e.lifetime()) --room;
+                if (visible(*--first)) --room;
             }
         }
         // BELOW_INDICATORS_LAYER follows debris and beams in the archive client.

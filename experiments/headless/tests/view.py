@@ -4,6 +4,7 @@ from collections import deque
 import csv
 import math
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -57,7 +58,9 @@ def committed(stream, clocks=None):
                     lower = clock
                     start = clock if step <= 1 or step == at + 1 else None
                 if kind == 8:
-                    if (fields[9] != start if start is not None else fields[9] <= lower):
+                    prior = clocks.get(step - 1) if clocks else None
+                    if ((fields[9] != start if start is not None else fields[9] <= lower)
+                            or (prior is not None and struct.pack("<f", fields[9]) != struct.pack("<I", prior))):
                         raise ValueError("Invalid live sprite start time")
                     start = fields[9]
                 expected = clocks.get(step) if clocks else None
@@ -133,7 +136,10 @@ def check(archive, stream, textures=None):
         if textures is None:
             # Missions in a series share their root atlas. view.hlv itself has no TXR1 prefix.
             root = archive.parent
-            textures = (root.parent if root.name.startswith("battle-") else root) / "textures"
+            textures = root / "textures"
+            if (not textures.exists() and re.fullmatch(r"battle-[0-9]+", root.name)
+                    and not (root / "run.json").is_file()):
+                textures = root.parent / "textures"
         textures = CapturedAtlas(textures).resources
     sent = signals = 0
     elapsed = 0.
