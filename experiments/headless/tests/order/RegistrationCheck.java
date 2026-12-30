@@ -2,6 +2,7 @@ import com.fs.starfarer.api.combat.CombatEngineLayers;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.entities.Ship;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
+import com.starsector.prepatcher.headless.core.RayCells;
 import com.starsector.prepatcher.headless.core.ShipRegistration;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
@@ -54,6 +55,24 @@ final class RegistrationCheck {
     @Override public void applyEffectsAfterShipAddedToCombatEngine() { seen = CombatRegistry.registeredId(this); }
   }
 
+  // This process can create exact RC10 ships and mod subclasses without a graphics context.
+  private static void cellOrder() {
+    var actual = new RayCells.Cell();
+    var expected = new java.util.ArrayList<>();
+    var rng = new java.util.Random(1221);
+    Object[] keys = {new Ship(null, null, false, null, null, null), new Ship(null, null, false, null, null, null),
+        new Reinforcement(), null, new Object()};
+    Object key = keys[0];
+    for (int i = 0; i < 20000; i++) {
+      if (rng.nextInt(4) == 0) key = keys[rng.nextInt(keys.length)];
+      if (rng.nextBoolean()) {
+        actual.add(key);
+        expected.add(key);
+      } else if (actual.remove(key) != expected.remove(key)) throw new AssertionError("Removal at " + i);
+      if (!expected.equals(actual)) throw new AssertionError("Cell order at " + i);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     SimulationRandom.resources(List.of());
     var ctor = CombatEngine.class.getDeclaredConstructor();
@@ -86,6 +105,7 @@ final class RegistrationCheck {
       if (a.seen != 1 || b.seen != 2 || registry.id(a) != 1 || registry.id(b) != 2)
         throw new AssertionError("Missing or late registration");
     }
+    cellOrder();
     SimulationRandomCalls.check();
     System.out.println("PASS registration before hullmods, noHudChecks=" + hud);
   }

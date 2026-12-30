@@ -125,6 +125,42 @@ public final class CheckRay {
     check(CollisionQueries.owner() == null);
     CollisionQueries.mission(original);
   }
+  // Every rejected line must miss in RC10 itself, including tangencies and exceptional inputs.
+  static void circles() throws Throwable {
+    var v = Vector2f.class;
+    var circle = java.lang.invoke.MethodHandles.publicLookup().findStatic(Class.forName("com.fs.util.oOOO"), "super",
+        java.lang.invoke.MethodType.methodType(v, v, v, v, float.class));
+    var rng = new Random(951241L);
+    var a = new Vector2f();
+    var b = new Vector2f();
+    var p = new Vector2f();
+    int rejected = 0;
+    for (int i = 0; i < 250000; i++) {
+      a.set(rng.nextFloat(-6000, 6000), rng.nextFloat(-6000, 6000));
+      b.set(a.x + rng.nextFloat(-128, 128), a.y + rng.nextFloat(-128, 128));
+      p.set(a.x + rng.nextFloat(-300, 300), a.y + rng.nextFloat(-300, 300));
+      float r = rng.nextFloat(300);
+      switch (i % 10) {
+        case 0 -> b.set(a);
+        case 1 -> p.set(a);
+        case 2, 3, 4 -> {
+          b.y = a.y;
+          p.set((a.x + b.x) * .5f, a.y + r);
+          if (i % 10 == 3) p.y = Math.nextUp(p.y);
+          if (i % 10 == 4) p.y = Math.nextDown(p.y);
+        }
+        case 5 -> {
+          a.x = Float.intBitsToFloat(rng.nextInt());
+          b.y = Float.intBitsToFloat(rng.nextInt());
+          r = Float.intBitsToFloat(rng.nextInt());
+        }
+      }
+      if (!RayCells.missesLine(a, b, p, r)) continue;
+      if ((Vector2f) circle.invokeExact(a, b, p, r) != null) throw new AssertionError("Rejected RC10 hit " + i);
+      rejected++;
+    }
+    check(rejected > 0);
+  }
   static void fuzz() throws Throwable {
     var r = new Random(4096);
     var g = grid();
@@ -185,6 +221,7 @@ public final class CheckRay {
     mutations();
     dense();
     fuzz();
+    circles();
     CollisionQueries.check();
     if (Boolean.getBoolean("standalone")) {
       transfer();

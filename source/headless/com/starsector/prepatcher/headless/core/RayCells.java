@@ -1,6 +1,8 @@
 package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.combat.CollisionGridAPI;
+import com.fs.starfarer.combat.entities.MovingRay;
+import com.fs.starfarer.combat.entities.Ship;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
@@ -33,6 +35,49 @@ public final class RayCells {
 
   private RayCells() {}
 
+  // Only for the private lists created by G.super. RC10 uses append and remove(Object).
+  // After the first match at i (or a full miss), appends preserve the prefix without this ship.
+  public static final class Cell extends ArrayList<Object> {
+    private static final long serialVersionUID = 1L;
+    private static final ClassValue<Boolean> IDENTITY = new ClassValue<>() {
+      @Override
+      protected Boolean computeValue(Class<?> type) {
+        try {
+          // A treeified HashMap bucket may invoke a mod's compareTo even with identity equality.
+          return !Comparable.class.isAssignableFrom(type)
+              && type.getMethod("hashCode").getDeclaringClass() == Object.class
+              && type.getMethod("equals", Object.class).getDeclaringClass() == Object.class;
+        } catch (ReflectiveOperationException | LinkageError | SecurityException unknown) {
+          return false;
+        }
+      }
+    };
+
+    private transient Object last;
+    private transient int from;
+
+    @Override
+    public boolean remove(Object value) {
+      if (value == null || value != last) {
+        if (value == null || value.getClass() != Ship.class || !IDENTITY.get(value.getClass())) {
+          try {
+            return super.remove(value);
+          } finally {
+            last = null; // Custom equals can reenter before ArrayList removes the match.
+          }
+        }
+        last = value;
+        from = 0;
+      }
+      int i = from, n = size();
+      while (i < n && get(i) != value) i++;
+      from = i;
+      if (i == n) return false;
+      super.remove(i);
+      return true;
+    }
+  }
+
   private static byte[] initializer(ClassModel model) {
     return model.methods().stream().filter(m -> m.methodName().equalsString("<clinit>")).findFirst().orElseThrow()
         .findAttribute(Attributes.code()).orElseThrow().codeArray();
@@ -40,32 +85,44 @@ public final class RayCells {
 
   static byte[] apply(ClassLoader loader, String name, byte[] input, boolean afterContours) {
     boolean ai = DEFENSE.equals(name) || FIRE.equals(name);
-    var cf = ai
-        ? ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.ofResourceParsing(loader)))
-        : ClassFile.of();
+    var cf =
+        ai ? ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.ofResourceParsing(loader)))
+            : ClassFile.of();
     var model = cf.parse(input);
     if (GRID.equals(name)) {
       var grid = model.thisClass().asSymbol();
-      int[] edits = {0, 0};
+      var cell = Cell.class.describeConstable().orElseThrow();
+      int[] edits = {0, 0, 0, 0};
       var invalidate =
-          ClassTransform
-              .transformingMethodBodies(
-                  m -> m.methodType().equalsString("(IILjava/lang/Object;)V")
-                      && (m.methodName().equalsString("super") || m.methodName().equalsString("Ò00000")),
-                  (b, e) -> {
-                    b.with(e);
-                    if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE
-                        && i.owner().asInternalName().equals("java/util/List")
-                        && i.type().equalsString("(Ljava/lang/Object;)Z")
-                        && (i.name().equalsString("add") || i.name().equalsString("remove"))) {
-                      edits[i.name().equalsString("add") ? 0 : 1]++;
-                      // Always discard after the actual operation, including reentrant remove via custom equals.
-                      b.aload(0).aconst_null().putfield(grid, CACHE, HERE);
-                    }
-                  });
-      var out = cf.transformClass(model, invalidate.andThen(ClassTransform.endHandler(b -> b.withField(CACHE, HERE,
-          ClassFile.ACC_PRIVATE | ClassFile.ACC_TRANSIENT | ClassFile.ACC_SYNTHETIC))));
-      if (edits[0] != 1 || edits[1] != 1) throw new IllegalStateException("RC10 grid mutations");
+          ClassTransform.transformingMethodBodies(m -> m.methodType().equalsString("(IILjava/lang/Object;)V")
+              && (m.methodName().equalsString("super") || m.methodName().equalsString("Ò00000")), (b, e) -> {
+                if (e instanceof NewObjectInstruction n
+                    && n.className().asInternalName().equals("java/util/ArrayList")) {
+                  edits[2]++;
+                  b.new_(cell);
+                  return;
+                }
+                if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESPECIAL
+                    && i.owner().asInternalName().equals("java/util/ArrayList") && i.name().equalsString("<init>")
+                    && i.type().equalsString("()V")) {
+                  edits[3]++;
+                  b.invokespecial(cell, "<init>", i.typeSymbol());
+                  return;
+                }
+                b.with(e);
+                if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE
+                    && i.owner().asInternalName().equals("java/util/List")
+                    && i.type().equalsString("(Ljava/lang/Object;)Z")
+                    && (i.name().equalsString("add") || i.name().equalsString("remove"))) {
+                  edits[i.name().equalsString("add") ? 0 : 1]++;
+                  // Always discard after the actual operation, including reentrant remove via custom equals.
+                  b.aload(0).aconst_null().putfield(grid, CACHE, HERE);
+                }
+              });
+      var out = cf.transformClass(model, invalidate.andThen(ClassTransform.endHandler(
+          b -> b.withField(CACHE, HERE, ClassFile.ACC_PRIVATE | ClassFile.ACC_TRANSIENT | ClassFile.ACC_SYNTHETIC))));
+      if (edits[0] != 1 || edits[1] != 1 || edits[2] != 1 || edits[3] != 1)
+        throw new IllegalStateException("RC10 grid mutations");
       // A campaign or direct timer adapter may already have removed the Sys call.
       // Both passes share the constant pool. Preserve the entire current initializer.
       if (!java.util.Arrays.equals(initializer(model), initializer(cf.parse(out))))
@@ -79,7 +136,9 @@ public final class RayCells {
     String descriptor = DEFENSE.equals(name) ? "(FLcom/fs/starfarer/combat/ai/Object$o;FFFZ)F"
         : FIRE.equals(name) ? "()V" : "(Ljava/util/List;Ljava/util/List;F)V";
     String helper = DEFENSE.equals(name) ? "assess" : FIRE.equals(name) ? "target" : "query";
-    int[] edits = {0};
+    // Only the contour plan checks the exact RC10 collision loop and projection routine.
+    boolean filter = !ai && afterContours;
+    int[] edits = {0, 0};
     var out = cf.transformClass(model, ClassTransform.transformingMethodBodies(
         m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(descriptor), (b, e) -> {
           if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEVIRTUAL
@@ -87,9 +146,18 @@ public final class RayCells {
               && i.type().equalsString(QUERY)) {
             edits[0]++;
             b.invokestatic(HERE, helper, MethodTypeDesc.ofDescriptor(HELPER));
-          } else b.with(e);
+          } else {
+            b.with(e);
+            if (filter && e instanceof BranchInstruction jump && jump.opcode() == Opcode.IF_ACMPEQ) {
+              // After isGhost and the source test, take their existing continue edge on a proven miss.
+              edits[1]++;
+              b.aload(6).aload(17)
+                  .invokestatic(HERE, "miss", MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/lang/Object;)Z"))
+                  .ifne(jump.target());
+            }
+          }
         }));
-    if (edits[0] != 1) throw new IllegalStateException("RC10 grid site in " + name);
+    if (edits[0] != 1 || edits[1] != (filter ? 1 : 0)) throw new IllegalStateException("RC10 grid site in " + name);
     if (ai) return out;
     if (afterContours) ContourFilter.requirePreserved(cf.parse(out));
     raysInstalled = true;
@@ -118,20 +186,6 @@ public final class RayCells {
     }
   }
 
-  private static final ClassValue<Boolean> IDENTITY = new ClassValue<>() {
-    @Override
-    protected Boolean computeValue(Class<?> type) {
-      try {
-        // A treeified HashMap bucket may invoke a mod's compareTo even with identity equality.
-        return !Comparable.class.isAssignableFrom(type)
-            && type.getMethod("hashCode").getDeclaringClass() == Object.class
-            && type.getMethod("equals", Object.class).getDeclaringClass() == Object.class;
-      } catch (ReflectiveOperationException | LinkageError | SecurityException unknown) {
-        return false;
-      }
-    }
-  };
-
   private static final int SIZE = 256;
   private static final Object[] EMPTY = {};
   private final long[] keys = new long[SIZE];
@@ -143,6 +197,30 @@ public final class RayCells {
 
   // Only the owner thread enters select. Lend the buffer to one miss at a time.
   private static Scratch scratch;
+
+  // A prior hit can shorten the ray. Never reuse positions or bounds across candidates.
+  public static boolean miss(Object source, Object target) {
+    if (!ContourFilter.mathReady || source.getClass() != MovingRay.class || target.getClass() != Ship.class)
+      return false;
+    var ray = (MovingRay) source;
+    var ship = (Ship) target;
+    if (!missesLine(ray.getFrom(), ray.getTo(), ship.getLocation(), ship.getCollisionRadius())) return false;
+    var shield = ship.getShield();
+    if (shield != null && (shield.getClass() != com.fs.starfarer.combat.systems.G.class || shield.isOn())) return false;
+    // E.C.hashCode calls ordinal on both classes. Leave invalid keys to RC10, including expired ships.
+    return ray.getCollisionClass() != null && ship.getCollisionClass() != null;
+  }
+
+  // com.fs.util.oOOO.super's first null return. Use RC10 float order and the unclamped projection.
+  static boolean missesLine(Vector2f a, Vector2f b, Vector2f p, float radius) {
+    if (a == null || b == null || p == null) return false;
+    float dx = b.x - a.x, dy = b.y - a.y;
+    float length = dx * dx + dy * dy;
+    if (length == 0f) return false;
+    float t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / length;
+    float x = a.x + t * dx - p.x, y = a.y + t * dy - p.y;
+    return x * x + y * y > radius * radius;
+  }
 
   static void release() {
     scratch = null;
@@ -212,12 +290,12 @@ public final class RayCells {
     for (int i = a; i <= b; i++) for (int j = c; j <= d; j++) {
       var list = cells[i][j];
       if (list == null) continue;
-      if (list.getClass() != ArrayList.class) return null;
+      if (list.getClass() != Cell.class && list.getClass() != ArrayList.class) return null;
       for (int k = 0, n = list.size(); k < n; k++) {
         Object v = list.get(k);
         if (v == null) return null;
         if (last != v.getClass()) {
-          if (!IDENTITY.get(v.getClass())) return null;
+          if (!Cell.IDENTITY.get(v.getClass())) return null;
           last = v.getClass();
         }
         // Also assigns the first identity hash in the same visit order as LinkedHashSet.
