@@ -1,0 +1,175 @@
+import java.awt.image.BufferedImage;
+import java.lang.classfile.*;
+import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import com.fs.starfarer.api.graphics.SpriteAPI;
+import probe.CpuTextureStore;
+
+/** Run the real atlas layout and BoxUtil width consumer without a GL context. */
+public final class BootCheck extends ClassLoader {
+  private static byte[] read(String name) throws Exception {
+    try (var in = BootCheck.class.getResourceAsStream("/" + name + ".class")) {
+      return in.readAllBytes();
+    }
+  }
+
+  private Class<?> load(String name, byte[] bytes) {
+    Class<?> type = defineClass(name.replace('/', '.'), bytes, 0, bytes.length);
+    resolveClass(type);
+    return type;
+  }
+
+  private static void atlas() throws Exception {
+    var loader = new BootCheck();
+    // Keep the logger independent of Global and the mod's static engine fields.
+    var log = ClassFile.of().build(ClassDesc.ofInternalName(CpuTextureHydro.SETTINGS),
+        c -> c.withFlags(ClassFile.ACC_PUBLIC).withMethodBody("out",
+            MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)V"), ClassFile.ACC_STATIC | ClassFile.ACC_PUBLIC,
+            CodeBuilder::return_));
+    loader.load(CpuTextureHydro.SETTINGS, log);
+    String name = CpuTextureHydro.ATLAS;
+    String region = name + "$Region";
+    Class<?> r = loader.load(region, read(region));
+    Class<?> type = loader.load(name, CpuTextureHydro.apply(name, read(name)));
+    var images = new LinkedHashMap<String, BufferedImage>();
+    images.put("short", new BufferedImage(3, 5, BufferedImage.TYPE_INT_ARGB));
+    images.put("tall", new BufferedImage(6, 8, BufferedImage.TYPE_INT_RGB));
+    var atlas = type.getConstructor(Map.class, HashSet.class).newInstance(images, new HashSet<>(List.of("dir/")));
+    int id = type.getField("texId").getInt(atlas);
+    if (!new CpuTextureStore.Image(8, 17, 6408, false).equals(CpuTextureStore.image(id))
+        || CpuTextureStore.bound() != 0)
+      throw new AssertionError("Atlas metadata");
+    var get = type.getMethod("getRegion", String.class);
+    Object small = get.invoke(atlas, "short");
+    Object large = get.invoke(atlas, "tall");
+    var make = r.getConstructors()[0];
+    if (small != get.invoke(atlas, "dir/short")
+        || !small.equals(make.newInstance(1, 11, 3, 5, 1f / 8, 11f / 17, 4f / 8, 16f / 17))
+        || !large.equals(make.newInstance(1, 1, 6, 8, 1f / 8, 1f / 17, 7f / 8, 9f / 17))) {
+      throw new AssertionError(small + " " + large);
+    }
+  }
+
+  private static void border(Class<?> type) throws Exception {
+    int id = CpuTextureStore.allocate();
+    CpuTextureStore.bind(id);
+    CpuTextureStore.define(6408, 128, 64, false);
+    CpuTextureStore.bind(0);
+    SpriteAPI[] sprites = new SpriteAPI[9];
+    Arrays.fill(sprites, Proxy.newProxyInstance(BootCheck.class.getClassLoader(), new Class<?>[]{SpriteAPI.class},
+        (obj, method, args) -> {
+          if (method.getName().equals("getTextureId")) return id;
+          throw new AssertionError(method);
+        }));
+    var width = type.getDeclaredField("_sizeStyle");
+    width.setAccessible(true);
+    var instance = type.getConstructor(SpriteAPI[].class).newInstance((Object) sprites);
+    if (width.getInt(instance) != 128 || CpuTextureStore.bound() != 0) throw new AssertionError("Border metadata");
+  }
+
+  private static List<Opcode> operations(byte[] bytes, String method, Map<String, Opcode> expected) {
+    var code = ClassFile.of().parse(bytes).methods().stream()
+        .filter(m -> m.methodName().equalsString(method) && m.methodType().equalsString("()V")).findFirst()
+        .orElseThrow().code().orElseThrow();
+    var ops = new ArrayList<Opcode>();
+    for (var element : code) {
+      if (element instanceof InvokeInstruction i && i.owner().asInternalName().equals("org/lwjgl/opengl/Display")) {
+        var replacement = expected.get(i.name().stringValue() + i.type().stringValue());
+        if (replacement == null) throw new AssertionError(i);
+        ops.add(replacement);
+      } else if (element instanceof Instruction i) ops.add(i.opcode());
+    }
+    return ops;
+  }
+
+  private static void display(byte[] raw, byte[] out, String method, String call, Opcode replacement) {
+    if (!operations(raw, method, Map.of(call, replacement)).equals(operations(out, method, Map.of())))
+      throw new AssertionError("Unexpected changes to " + method);
+  }
+
+  private static List<String> glCalls(byte[] bytes) {
+    var calls = new ArrayList<String>();
+    for (var m : ClassFile.of().parse(bytes).methods()) {
+      if (m.code().isEmpty()) continue;
+      for (var element : m.code().get()) {
+        if (element instanceof InvokeInstruction i && i.owner().asInternalName().startsWith("org/lwjgl/opengl/"))
+          calls.add(m.methodName().stringValue() + " " + i.name().stringValue() + i.type().stringValue());
+      }
+    }
+    return calls;
+  }
+
+  private Class<?> fontClass(String name, String... removed) throws Exception {
+    byte[] raw = read(name);
+    byte[] out = BootGraphics.apply(name, raw);
+    var expected = glCalls(raw);
+    for (var call : removed) if (!expected.remove(call)) throw new AssertionError(call);
+    if (!expected.equals(glCalls(out))) throw new AssertionError("Unexpected font rendering changes");
+    return load(name, out);
+  }
+
+  private static void font() throws Exception {
+    var loader = new BootCheck();
+    var handler = loader.fontClass(BootGraphics.CLEANUP, "checkClean glDeleteBuffers(I)V");
+    var type = loader.fontClass(BootGraphics.TEXT, "<init> glGenBuffers()I", "dispose glDeleteBuffers(I)V");
+    var create = type.getConstructors()[0];
+    var id = type.getDeclaredField("bufferId");
+    var queue = handler.getDeclaredField("toClean");
+    var disposed = type.getDeclaredField("isDisposed");
+    id.setAccessible(true);
+    queue.setAccessible(true);
+    disposed.setAccessible(true);
+    var a = create.newInstance(null, "first", 12f, 64f, 20f, java.awt.Color.WHITE);
+    var pending = (List<?>) queue.get(null);
+    var release = type.getDeclaredMethod("finalize");
+    release.setAccessible(true);
+    release.invoke(a);
+    if (!pending.equals(List.of(id.getInt(a)))) throw new AssertionError("LazyFont enqueue");
+    var b = create.newInstance(null, "second", 12f, 64f, 20f, java.awt.Color.WHITE);
+    if (id.getInt(a) == id.getInt(b) || !pending.isEmpty()) throw new AssertionError("LazyFont cleanup");
+    type.getMethod("dispose").invoke(b);
+    if (!disposed.getBoolean(b)) throw new AssertionError("LazyFont disposal");
+  }
+
+  public static void main(String[] args) throws Exception {
+    atlas();
+    font();
+    var ids = java.nio.IntBuffer.allocate(4).position(1).limit(3);
+    BootGraphics.generate(ids);
+    if (ids.get(1) <= 0 || ids.get(2) <= 0 || ids.get(1) == ids.get(2) || ids.position() != 1 || ids.limit() != 3
+        || ids.array()[0] != 0 || ids.array()[3] != 0)
+      throw new AssertionError("Texture allocation range");
+    for (String name : List.of(BootGraphics.RESOURCES, BootGraphics.BATCH, BootGraphics.BOX, BootGraphics.BORDER,
+        BootGraphics.SHADERS, BootGraphics.GRAPHICS_PLUGIN, BootGraphics.SCREEN, BootGraphics.CLOCK, BootGraphics.APPRO,
+        BootGraphics.RADAR, BootGraphics.TEXTURES, BootGraphics.DATABASE, BootGraphics.WRAPPER, BootGraphics.HSI,
+        BootGraphics.CAMERA, CpuTextureHydro.LOGIC, BootGraphics.TERRAIN)) {
+      byte[] raw = read(name);
+      if (name.equals(BootGraphics.BOX)) raw = NoGpuBoxUtil.apply(raw);
+      if (name.equals(CpuTextureHydro.LOGIC)) raw = CpuTextureHydro.apply(name, raw);
+      byte[] out = BootGraphics.apply(name, raw);
+      var cf = ClassFile.of();
+      var model = cf.parse(out);
+      if (name.equals(BootGraphics.RESOURCES)) {
+        ResourceOrder.install(model);
+        continue;
+      }
+      if (name.equals(BootGraphics.BATCH)) continue; // PP still has to normalize dotted names.
+      Class<?> type = new BootCheck().load(name, out);
+      if (name.equals(BootGraphics.BORDER)) border(type);
+      if (name.equals(BootGraphics.SHADERS)
+          && !Integer.valueOf(0).equals(type.getMethod("loadShader", String.class, String.class).invoke(null,
+              "uncompiled vertex", "uncompiled fragment")))
+        throw new AssertionError("Unexpected program on the CPU");
+      if (name.equals(BootGraphics.GRAPHICS_PLUGIN)) {
+        display(raw, out, "refresh", "processMessages()V", Opcode.NOP);
+        type.getMethod("refresh").invoke(null);
+      }
+      if (name.equals(BootGraphics.SCREEN))
+        display(raw, out, "initScreenSize", "getPixelScaleFactor()F", Opcode.FCONST_1);
+      System.out.println("Boot checked " + name);
+    }
+  }
+}

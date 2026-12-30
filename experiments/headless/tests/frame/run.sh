@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+game=$(realpath "${1:?expected game directory}")
+cd "$(dirname "$0")"
+classes=$(mktemp -d)
+trap 'rm -rf -- "$classes"' EXIT
+j="$game/jdk-28+13-linux/bin"
+core="$game/starsector-core"
+cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar"
+# Compile against the game first. The fixtures model sector ownership, the clock and fleet loss
+# so the real UI and campaign singletons are never initialized.
+cp+=":$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar"
+cp+=":$game/mods/zz AoTD - Theory of Toolbox - Scheduler Fork-2.0.2-spp2/jars/AoTDToolboxTheory.jar"
+"$j/javac" -proc:none -d "$classes" -cp "$cp" ../../src/Campaign{Frame,Budget,Commands,Message,Session,Markets,View,Roster}.java
+"$j/javac" -proc:none -d "$classes" -cp "$classes:$cp" ./*.java
+"$j/java" -Xverify:all -cp "$classes" com.starsector.prepatcher.headless.FrameCheck "$core/starfarer_obf.jar"
+test_class=com.starsector.prepatcher.headless.BudgetCheck
+"$j/java" -Xverify:all -cp "$classes:$cp" "$test_class"
+"$j/java" -Xverify:all -cp "$classes:$cp" -DtraceMarketTasks=true "$test_class"
+"$j/java" -Xverify:all -cp "$classes:$cp" -DmarketTasks=4 "$test_class"

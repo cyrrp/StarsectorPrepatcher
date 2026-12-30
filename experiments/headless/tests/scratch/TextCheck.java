@@ -1,0 +1,117 @@
+import java.io.*;
+import java.lang.reflect.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+final class TextCheck extends ClassLoader {
+  private static Method original, pooled;
+  private static final String NAME = "com/fs/starfarer/loading/LoadingUtils";
+
+  private Method reader(byte[] bytes) throws Exception {
+    return defineClass(null, bytes, 0, bytes.length).getMethod("super", InputStream.class);
+  }
+
+  private static String read(Method target, InputStream input) throws Exception {
+    try {
+      return (String) target.invoke(null, input);
+    } catch (InvocationTargetException e) {
+      if (e.getCause() instanceof IOException io) throw io;
+      throw e;
+    }
+  }
+
+  static final class Source extends ByteArrayInputStream {
+    byte[] destination;
+    int closes;
+    boolean badRead, badClose;
+    Runnable nested;
+
+    Source(byte[] bytes) {
+      super(bytes);
+    }
+
+    @Override
+    public int read(byte[] b, int start, int count) {
+      destination = b;
+      if (count != 1 << 20) throw new AssertionError("Reader chunk size changed");
+      if (badRead) throw new IllegalStateException("read");
+      int n = super.read(b, start, count);
+      if (nested != null) {
+        nested.run();
+        nested = null;
+      }
+      return n;
+    }
+
+    @Override
+    public void close() throws IOException {
+      closes++;
+      super.close();
+      if (badClose) throw new IOException("close");
+    }
+  }
+
+  private static byte[] compare(String content) throws Exception {
+    byte[] data = content.getBytes(StandardCharsets.UTF_8);
+    var before = new Source(data);
+    var after = new Source(data);
+    var expected = read(original, new BufferedInputStream(before));
+    var result = read(pooled, new BufferedInputStream(after));
+    if (!expected.equals(result) || before.closes != 1 || after.closes != 1) throw new AssertionError();
+    return after.destination;
+  }
+
+  public static void main(String[] args) throws Exception {
+    boolean control = Boolean.getBoolean("controlScratch");
+    try (var in = TextCheck.class.getResourceAsStream("/" + NAME + ".class")) {
+      var bytes = in.readAllBytes();
+      original = new TextCheck().reader(bytes);
+      var merged = Spreadsheet.apply(bytes);
+      var transformed = new TextScratch().transform(TextCheck.class.getClassLoader(), NAME, null, null, merged);
+      TextScratch.report();
+      if ((transformed == null) != control) throw new AssertionError("Unexpected reader mode");
+      pooled = new TextCheck().reader(control ? merged : transformed);
+    }
+    byte[] cached = compare("\uFEFFПривет\r\n\uFEFF\r");
+    for (String value : List.of("", "x".repeat((1 << 20) - 1) + "ж", "中".repeat(900000), "short"))
+      if ((compare(value) == cached) == control) throw new AssertionError("Unexpected reuse");
+    var thread = new java.util.concurrent.FutureTask<>(() -> compare("another thread"));
+    Thread.ofPlatform().start(thread);
+    if (thread.get() == cached) throw new AssertionError("Shared buffer between threads");
+    var inner = new Source("inner".getBytes(StandardCharsets.UTF_8));
+    var outer = new Source("outer".getBytes(StandardCharsets.UTF_8));
+    outer.nested = () -> {
+      try {
+        if (!read(pooled, new BufferedInputStream(inner)).equals("inner")) throw new AssertionError();
+      } catch (Exception failure) {
+        throw new AssertionError(failure);
+      }
+    };
+    if (!read(pooled, new BufferedInputStream(outer)).equals("outer") || inner.destination == outer.destination)
+      throw new AssertionError("Reentrant read overwrote active bytes");
+    var custom = new Source(new byte[0]);
+    read(pooled, custom);
+    if (custom.destination == cached || (compare("another") == cached) == control)
+      throw new AssertionError("Custom stream pooled");
+    var broken = new Source(new byte[0]);
+    broken.badRead = true;
+    try {
+      read(pooled, new BufferedInputStream(broken));
+      throw new AssertionError("Read error ignored");
+    } catch (InvocationTargetException expected) {
+      if (broken.closes != 1 || !"read".equals(expected.getCause().getMessage())
+          || compare("next") == broken.destination)
+        throw new AssertionError();
+    }
+    var bad = new Source(new byte[0]);
+    bad.badClose = true;
+    try {
+      read(pooled, new BufferedInputStream(bad));
+      throw new AssertionError("Close error ignored");
+    } catch (IOException expected) {
+      if (bad.closes != 1 || !expected.getMessage().equals("close") || compare("next") == bad.destination)
+        throw new AssertionError();
+    }
+    System.out.println("Text scratch OK, original chunks, BOM, CR, nested, threads, custom, read and close failures");
+  }
+}

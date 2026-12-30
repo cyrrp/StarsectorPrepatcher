@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Real RC10 swarm and Voltaic Discharge effect, no game implementation or rendering.
+set -euo pipefail
+game="$(realpath "${1:?Pass the RC10 mod pack directory}")"
+core="$game/starsector-core"
+jdk="${JAVA_HOME:?Set JAVA_HOME to JDK 28}"
+cd "$(dirname "$0")"
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+cp="$work:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar:$core/lwjgl.jar"
+"$jdk/bin/javac" -proc:none -cp "$cp" -d "$work" ../../src/{SimulationRandom*,SwarmCompatibility,ScriptHierarchy}.java *.java
+echo "Premain-Class: SwarmAgent" > "$work/manifest"
+"$jdk/bin/jar" cfm "$work/agent.jar" "$work/manifest" -C "$work" SwarmAgent.class
+run() {
+    "$jdk/bin/java" -Djava.awt.headless=true -javaagent:"$work/agent.jar=$1" -cp "$cp" SwarmTest "$2"
+}
+run rc10 false
+run compat true

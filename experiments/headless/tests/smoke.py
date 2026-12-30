@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Fresh sandboxed JVMs to exercise the simulation with and without a scene subscriber."""
+import argparse
+import filecmp
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from replay import identical, require, validate, rows
+from sector import validate as validate_sector
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def smoke(game, out):
+    def run(name, *args):
+        path = out / name
+        print("Starting", path, flush=True)
+        with (out / (name + ".log")).open("w") as log:
+            subprocess.run([sys.executable, "-B", ROOT / "run.py", game, "--out", path, *args],
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+        return path
+
+    common = ("--profile", "core", "--scenario", "damage", "--strict-tick",
+              "--steps", "1800", "--trace-state")
+    silent = run("silent", *common)
+    scene = run("scene", *common, "--scene")
+    repeat = run("repeat", *common, "--scene", "--sample-frames", "250", "--live-view")
+    identical(silent, scene)
+    identical(scene, repeat)
+    live = run("reader", *common, "--sample-frames", "100", "--live-view")
+    identical(silent, live)
+    other = run("other-seed", *common, "--scene", "--seed", "99")
+    validate(other)
+    require(not filecmp.cmp(scene / "state.tsv", other / "state.tsv", shallow=False), "Seed ignored")
+
+    series = run("series", "--profile", "core", "--scenario", "combat", "--steps", "1200",
+                 "--strict-tick", "--trace-state", "--trace-streams", "--scene", "--seed", "42",
+                 "--next-seed", "99", "--next-seed", "42", "--next-seed", "42")
+    validate(series)
+    require(not filecmp.cmp(series / "state.tsv", series / "battle-2/state.tsv", shallow=False),
+            "The second engine ignored its new seed")
+
+    splinter = run("splinter", "--profile", "mini", "--scenario", "splinter", "--steps", "180",
+                   "--trace-state", "--scene", "--strict-tick")
+    validate(splinter)
+    events = [(r[1], r[5]) for r in rows(splinter / "scene.tsv") if r[0] == "EVENT" and r[5] in ("SPLINTER", "DROP")]
+    require(events == [("0", "SPLINTER"), ("121", "DROP")], f"Unexpected Vayra lifetime {events}")
+
+    commands = out / "manual.tsv"
+    commands.write_text("".join(f"{n}\t{index}\tACCELERATE\t0\t0\t0\n" for n in range(1, 121) for index in (0, 2)))
+    held = out / "buttons.tsv"
+    held.write_text("1\t310\t256\tLSHIFT\t1\n50\t500\t256\t-\t-\n")
+    trial = run("manual", "--profile", "core", "--steps", "120", "--strict-tick", "--scene", "--trace-state",
+                "--add-ship", "0", "lasher_Standard", "-1800", "-1400", "90",
+                "--add-ship", "1", "hammerhead_Balanced", "-1800", "1400", "270",
+                "--orders", commands, "--held-input", held)
+    validate(trial)
+    ships = [r for r in rows(trial / "scene.tsv") if r[0] == "SHIP" and r[2] == "0"]
+    require(len(ships) == 2 * 121 and len({r[1] for r in ships}) == 2, "Missing controlled ships")
+    for ship in {r[1] for r in ships}:
+        poses = [r for r in ships if r[1] == ship]
+        require(float(poses[-1][5]) - float(poses[0][5]) > 200, "No acceleration")
+        require(float(poses[-1][7]) > 0 and abs(float(poses[-1][8]) - 90) < 0.1, "Manual control lost")
+
+    campaign = run("campaign", "--profile", "core", "--scenario", "campaign", "--steps", "600",
+                   "--strict-tick", "--seed", "123456", "--world-streams", "--scene")
+    validate_sector(campaign)
+    log = (campaign / "simulation.log").read_text(errors="replace")
+    require("[Campaign] stop=limit" in log and "elapsedMs=86400000 " in log and "groups=600 ticks=600 " in log,
+            "The 600 campaign groups must complete one day")
+    moves = ("--profile", "core", "--scenario", "campaign", "--steps", "600",
+             "--strict-tick", "--seed", "123456", "--world-streams", "--scene",
+             "--move", "1", "8000", "0", "--move", "301", "-8000", "-4000")
+    travel = run("travel", *moves)
+    validate_sector(travel)
+    positions = [list(map(float, r[2:4])) for r in rows(travel / "sector.tsv") if r[0] == "PLAYER"]
+    require(len(positions) == 601 and positions[300][0] > positions[0][0]
+            and positions[-1][0] < positions[300][0] and positions[-1][1] < positions[300][1],
+            "The player fleet must follow both movement orders")
+    saved = run("checkpoint", *moves, "--save-at", "120")
+    validate_sector(saved)
+    require(positions == [list(map(float, r[2:4])) for r in rows(saved / "sector.tsv") if r[0] == "PLAYER"],
+            "The moving player fleet must retain its course through the save")
+    resumed = run("resumed", *moves, "--save-at", "120", "--campaign-reload", "--campaign-command", "resume")
+    validate_sector(resumed)
+    def movement(path):
+        track = []
+        action = None
+        for row in rows(path / "sector.tsv"):
+            if row[0] == "FRAME":
+                action = row[3]
+            elif row[0] == "PLAYER" and action == "advance":
+                track.append(row[2:6])
+        return track
+    require(len(movement(resumed)) == 600 and movement(resumed) == movement(saved),
+            "The resumed campaign must follow the same course on every regular tick")
+    reloaded = run("reloaded", "--profile", "core", "--scenario", "campaign", "--steps", "600",
+                   "--strict-tick", "--seed", "123456", "--world-streams", "--scene",
+                   "--campaign-save", "--campaign-reload", "--campaign-command", "resume")
+    validate_sector(reloaded)
+    log = (reloaded / "simulation.log").read_text(errors="replace")
+    require("[Campaign] stop=limit" in log and "elapsedMs=86400000 " in log and "groups=600 ticks=600 " in log,
+            "A native save and reload must preserve progression")
+    meeting = ("--profile", "core", "--scenario", "campaign", "--steps", "60", "--seed", "123456",
+               "--world-streams", "--encounter", "12", "kite_Standard", "24000", "--trace-streams", "--trace-state",
+               "--strict-tick")
+    from sector import compare as compare_sectors
+    with_view = run("meeting", *meeting, "--scene", "--live-view")
+    without = run("meeting-silent", *meeting)
+    compare_sectors(with_view, without)
+    log = (without / "simulation.log").read_text(errors="replace")
+    require("[Campaign] stop=limit" in log and "groups=60 ticks=60 " in log
+            and "callbacks=1 player=1 enemy=0" in log, "Expected one loss and campaign resumption")
+    defeat = run("defeat", *(arg if arg != "kite_Standard" else "onslaught_Elite" for arg in meeting), "--scene")
+    validate_sector(defeat)
+    log = (defeat / "simulation.log").read_text(errors="replace")
+    require("callbacks=1 player=0 enemy=1" in log and "dialog=SHUTTLE" in log
+            and "elapsedMs=1584000 " in log and "groups=11 ticks=11 " in log,
+            "The shuttle dialog must open at the battle boundary, before market tick 12")
+    print("Headless smoke passed", flush=True)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("game", type=Path)
+    cli.add_argument("--out", type=Path, help="new directory outside the game")
+    args = cli.parse_args()
+    base = args.game.expanduser().resolve(strict=True)
+    if args.out:
+        dest = args.out.expanduser().resolve()
+        require(not dest.is_relative_to(base), "Keep test output outside the installation")
+        dest.mkdir(parents=True)
+    else:
+        folder = ROOT / ".build"
+        folder.mkdir(exist_ok=True)
+        dest = Path(tempfile.mkdtemp(prefix="smoke-", dir=folder))
+    smoke(base, dest)
