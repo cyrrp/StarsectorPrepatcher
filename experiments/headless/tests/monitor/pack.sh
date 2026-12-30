@@ -18,7 +18,9 @@ print(":".join(str((game / "starsector-core" / jar).resolve(strict=True)) for ja
                if Path(jar).name not in {"fr-linux.jar", "fr.jar", "fr-resource-cache-agent.jar"}))
 PY
 )
-"$jdk/javac" -Xlint:all -Werror -proc:none -d classes "$tests"/../../src/{RunPhase,Monitor,ResourceOrder,ScriptHierarchy}.java \
+"$jdk/javac" -Xlint:all -Werror -proc:none -d classes \
+    "$tests"/../../../../source/headless/com/starsector/prepatcher/headless/core/StartupDevice.java \
+    "$tests"/../../src/{RunPhase,Monitor,ResourceOrder,ScriptHierarchy}.java \
     "$tests"/{PackCheck,MonitorCheck}.java
 "$jdk/java" -Djava.awt.headless=true -Xverify:all -XX:ActiveProcessorCount=2 -Xmx768m -cp "classes:$cp" \
     PackCheck "$game/mods" "$run" "$(realpath "$tests/../../../..")"

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.StartupDevice;
 import java.lang.instrument.*;
 import java.security.ProtectionDomain;
 import probe.RunPhase;
@@ -129,6 +130,8 @@ public final class Backend implements ClassFileTransformer {
         System.out.println("[Probe] LazyRay installed");
         return out;
       }
+      if (StartupDevice.RESOURCES.equals(name) && !Boolean.getBoolean("cpuTextures"))
+        return StartupDevice.omitLoadingScreen(input);
       if (DirectImages.TARGET.equals(name)) return DirectImages.apply(input);
       if (FacingGuard.SHIP.equals(name)) {
         var guarded = FacingGuard.apply(input);

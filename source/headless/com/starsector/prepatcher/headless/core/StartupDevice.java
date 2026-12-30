@@ -15,13 +15,24 @@ public final class StartupDevice {
   private static final String PROFILER = "com/fs/profiler/Profiler";
   public static final Set<String> TIMERS = Set.of(GRID, GRAPHICS, PROFILER);
 
+  private static final String INIT = "init(Ljava/util/Map;)V";
+
   private StartupDevice() {}
 
   /** Apply before defining an RC10 consumer. Unrelated classes return null. */
   public static byte[] apply(String name, byte[] input) {
+    return apply(name, input, false);
+  }
+
+  /** For an external device that handles the window itself. Keep both VSync calls and its close query. */
+  public static byte[] omitLoadingScreen(byte[] input) {
+    return apply(RESOURCES, input, true);
+  }
+
+  private static byte[] apply(String name, byte[] input, boolean keepWindow) {
     if (name == null) return null;
     String method = switch (name) {
-      case RESOURCES -> "init(Ljava/util/Map;)V";
+      case RESOURCES -> INIT;
       case BATCH -> "<init>(Lcom/fs/graphics/Texture;IZ)V";
       case GRID, GRAPHICS, PROFILER -> "<clinit>()V";
       default -> null;
@@ -32,8 +43,16 @@ public final class StartupDevice {
     require(model.thisClass().asInternalName().equals(name), name);
     var before = instructions(model, method);
     var sites = new ArrayList<Integer>();
+    int draws = 0;
     for (int i = 0; i < before.size(); i++) {
-      if (!(before.get(i) instanceof InvokeInstruction call) || !deviceCall(call)) continue;
+      if (!(before.get(i) instanceof InvokeInstruction call)) continue;
+      if (RESOURCES.equals(name) && drawing(call)) {
+        require(call.opcode() == Opcode.INVOKEVIRTUAL && (draws++ == 0
+            ? call.name().equalsString("renderBg") && call.type().equalsString("()V")
+            : call.name().equalsString("renderProgress") && call.type().equalsString("(F)V")), name);
+        continue;
+      }
+      if (!deviceCall(call)) continue;
       require(call.opcode() == Opcode.INVOKESTATIC, name);
       String target = call.owner().asInternalName() + "." + call.name() + call.type();
       switch (name) {
@@ -48,7 +67,11 @@ public final class StartupDevice {
     require(sites.size() == (RESOURCES.equals(name) ? 3 : 1), name);
     if (TIMERS.contains(name)) checkScale(name, before, sites.getFirst());
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> matches(m, method), (b, e) -> {
-      if (!(e instanceof InvokeInstruction call) || !deviceCall(call)) b.with(e);
+      if (RESOURCES.equals(name) && e instanceof InvokeInstruction draw && drawing(draw)) {
+        // Preserve the receiver and progress calculation, dropping their results only.
+        if (draw.name().equalsString("renderBg")) b.pop();
+        else b.pop2();
+      } else if (keepWindow || !(e instanceof InvokeInstruction call) || !deviceCall(call)) b.with(e);
       else if (RESOURCES.equals(name)) {
         // Preserve evaluation of both VSync arguments. No window can request shutdown.
         if (call.name().equalsString("isCloseRequested")) b.iconst_0();
@@ -59,10 +82,13 @@ public final class StartupDevice {
     var after = instructions(cf.parse(out), method);
     int first = sites.getFirst();
     require(after.size() == before.size() + (BATCH.equals(name) ? 1 : 0)
-        && after.stream().noneMatch(i -> i instanceof InvokeInstruction call && deviceCall(call)), name);
+        && (keepWindow || after.stream().noneMatch(i -> i instanceof InvokeInstruction call && deviceCall(call))), name);
     switch (name) {
-      case RESOURCES -> require(after.get(first).opcode() == Opcode.POP
-          && after.get(sites.get(1)).opcode() == Opcode.ICONST_0 && after.get(sites.get(2)).opcode() == Opcode.POP, name);
+      case RESOURCES -> {
+        require(draws == 5 && omittedLoadingCalls(after) == draws, name);
+        if (!keepWindow) require(after.get(first).opcode() == Opcode.POP
+            && after.get(sites.get(1)).opcode() == Opcode.ICONST_0 && after.get(sites.get(2)).opcode() == Opcode.POP, name);
+      }
       case BATCH -> require(after.get(first).opcode() == Opcode.POP && constant(after.get(first + 1), ""), name);
       default -> {
         require(constant(after.get(first), 1000L), name);
@@ -70,6 +96,27 @@ public final class StartupDevice {
       }
     }
     return out;
+  }
+
+  private static boolean drawing(InvokeInstruction call) {
+    return call.owner().asInternalName().equals(RESOURCES) && call.name().stringValue().startsWith("render");
+  }
+
+  /** Recheck the loading calls after later transformations, irrespective of changes to instruction offsets. */
+  public static int omittedLoadingCalls(ClassModel model) {
+    return omittedLoadingCalls(instructions(model, INIT));
+  }
+
+  private static int omittedLoadingCalls(List<Instruction> code) {
+    int backgrounds = 0, progress = 0;
+    Instruction last = null;
+    for (var op : code) {
+      if (op instanceof InvokeInstruction call && drawing(call)) return 0;
+      if (op.opcode() == Opcode.POP && last instanceof LoadInstruction load && load.slot() == 0) backgrounds++;
+      if (op.opcode() == Opcode.POP2 && last != null && last.opcode() == Opcode.FDIV) progress++;
+      last = op;
+    }
+    return backgrounds == 1 ? backgrounds + progress : 0;
   }
 
   private static boolean deviceCall(InvokeInstruction call) {

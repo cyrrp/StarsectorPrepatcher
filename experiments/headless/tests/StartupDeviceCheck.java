@@ -17,6 +17,20 @@ final class StartupDeviceCheck {
     } catch (IllegalStateException expected) {}
   }
 
+  // The standalone core jar has no Monitor, BootGraphics or ResourceOrder on its class path.
+  private static void loading(byte[] out, int windows) {
+    var model = CF.parse(out);
+    int display = 0;
+    for (var m : model.methods()) if (m.methodName().equalsString("init"))
+      for (var op : m.code().orElseThrow()) if (op instanceof InvokeInstruction i) {
+        if (i.owner().asInternalName().equals("org/lwjgl/opengl/Display")) display++;
+        if (i.name().equalsString("renderBg") || i.name().equalsString("renderProgress"))
+          throw new AssertionError("Loading screen still active");
+      }
+    if (display != windows || StartupDevice.omittedLoadingCalls(model) != 5)
+      throw new AssertionError("Unexpected window or drawing calls");
+  }
+
   private static void check(String name, String target) throws Exception {
     byte[] raw;
     try (var in = StartupDeviceCheck.class.getResourceAsStream("/" + name + ".class")) {
@@ -27,6 +41,15 @@ final class StartupDeviceCheck {
     if (!errors.isEmpty()) throw errors.getFirst();
     reject(name, out);
     var model = CF.parse(raw);
+    if (name.equals(StartupDevice.RESOURCES)) {
+      loading(out, 0);
+      loading(StartupDevice.omitLoadingScreen(raw), 3);
+      reject(name, CF.transformClass(model, ClassTransform.transformingMethodBodies(
+          m -> m.methodName().equalsString("init"), (b, e) -> {
+            if (e instanceof InvokeInstruction i && i.name().equalsString("renderBg")) b.pop();
+            else b.with(e);
+          })));
+    }
     var after = CF.parse(out).methods();
     int changed = 0;
     for (int i = 0; i < model.methods().size(); i++) {

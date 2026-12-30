@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.StartupDevice;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -15,7 +16,7 @@ public final class Monitor implements ClassFileTransformer {
   private static final String STATE = "com/fs/starfarer/combat/CombatState";
   private static final String CAMPAIGN = "com/fs/starfarer/campaign/CampaignEngine";
   private static final String SECTOR = "com/fs/starfarer/campaign/CampaignState";
-  private static final String LOADER = "com/fs/starfarer/loading/ResourceLoaderState";
+  private static final String LOADER = StartupDevice.RESOURCES;
   private static final String SPRITE = "com/fs/graphics/Sprite";
   private static final ClassDesc HERE = ClassDesc.of("Monitor");
   private static final String VIEWPORT = "Lcom/fs/starfarer/api/combat/ViewportAPI;";
@@ -61,28 +62,8 @@ public final class Monitor implements ClassFileTransformer {
   }
 
   private static byte[] loader(ClassModel input) {
-    var cf = ClassFile.of();
-    var ordered = cf.parse(ResourceOrder.install(input));
-    int[] sites = {0};
-    byte[] result = cf.transformClass(ordered, ClassTransform.transformingMethodBodies(
-        m -> m.methodName().equalsString("init") && m.methodType().equalsString("(Ljava/util/Map;)V"), (b, e) -> {
-          if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEVIRTUAL
-              && i.owner().asInternalName().equals(LOADER)) {
-            if (i.name().equalsString("renderBg") && i.type().equalsString("()V")) {
-              sites[0]++;
-              b.pop();
-              return;
-            }
-            if (i.name().equalsString("renderProgress") && i.type().equalsString("(F)V")) {
-              sites[0]++;
-              b.pop2();
-              return;
-            }
-          }
-          b.with(e);
-        }));
-    if (sites[0] != 5) throw new IllegalStateException("Unexpected RC10 loader calls: " + sites[0]);
-    counts.put(LOADER, sites[0]);
+    byte[] result = ResourceOrder.install(input);
+    counts.put(LOADER, StartupDevice.omittedLoadingCalls(ClassFile.of().parse(result)));
     return result;
   }
 

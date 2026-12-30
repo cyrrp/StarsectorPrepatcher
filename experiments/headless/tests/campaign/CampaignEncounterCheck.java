@@ -52,6 +52,17 @@ public final class CampaignEncounterCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    String resources = StartupDevice.RESOURCES;
+    byte[] original = read(resources);
+    var headless = StartupDevice.apply(resources, original);
+    var control = StartupDevice.omitLoadingScreen(original);
+    for (byte[] input : List.of(headless, control)) {
+      var patched = CampaignPipelineCheck.verify(resources, input, Path.of(args[0]));
+      var ordered = new Monitor().transform(LOADER, resources, null, null, patched);
+      if (ordered == null || StartupDevice.omittedLoadingCalls(CF.parse(ordered)) != 5)
+        throw new AssertionError("Lost loading screen suppression", Monitor.failure);
+      if (!CF.verify(ordered).isEmpty()) throw new AssertionError("Invalid loader");
+    }
     for (var name : List.of(CampaignGuards.STATE, StartupDevice.GRID)) {
       boolean grid = name.equals(StartupDevice.GRID);
       String method = grid ? "<clinit>" : "prepare";

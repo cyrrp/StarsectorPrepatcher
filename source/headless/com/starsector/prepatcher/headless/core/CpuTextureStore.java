@@ -42,6 +42,11 @@ public final class CpuTextureStore {
     return slots[1 + slots[0]];
   }
 
+  public static void bind(int target, int id) {
+    if (target != 3553) throw new UnsupportedOperationException("texture target " + target);
+    bind(id);
+  }
+
   public static void bind(int id) {
     int[] slots = bindings.get();
     slots[1 + slots[0]] = id;
