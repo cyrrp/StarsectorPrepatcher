@@ -56,10 +56,15 @@ public final class ProjectileScan implements ClassFileTransformer {
       Map.entry("data/scripts/plugins/VayraElectroChaffAndJunkjetPlugin",
           new Loop(CHAFF, "ea61619c053eb541b820f3df7c58bf4ce518d3e2a2574a9735f0c69ef6a4b0e0")));
   private static final ClassDesc HERE = ClassDesc.of("ProjectileScan");
-  private static final String ENGINE = "com/fs/starfarer/api/combat/CombatEngineAPI";
   private static volatile ProjectileScan current;
   private static volatile boolean registered;
   private static volatile Throwable failure;
+
+  static boolean projectiles(InvokeInstruction i) {
+    return i.opcode() == Opcode.INVOKEINTERFACE
+        && i.owner().name().equalsString("com/fs/starfarer/api/combat/CombatEngineAPI")
+        && i.name().equalsString("getProjectiles") && i.type().equalsString("()Ljava/util/List;");
+  }
 
   public static void register(Instrumentation inst) {
     inst.addTransformer(new ProjectileScan());
@@ -174,7 +179,7 @@ public final class ProjectileScan implements ClassFileTransformer {
     return filter(engine, rows, bit, null);
   }
 
-  // The five handlers expose mutable PROJ_IDS. Query each live map, including null keys.
+  // Query the live map, including null keys. A custom map may run callbacks.
   public static List<?> filtered(Object engine, List<?> rows, Map<?, ?> wanted) {
     if (wanted == null || wanted.getClass() != HashMap.class) return rows;
     return filter(engine, rows, MAPPED, wanted);
@@ -208,38 +213,41 @@ public final class ProjectileScan implements ClassFileTransformer {
   public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
     if (name == null || previous != null) return null;
     var loop = LOOPS.get(name);
-    if (loop == null) return null;
+    if (loop == null && (loader == null || !ProjectileScanLoop.candidate(input))) return null;
     try {
-      var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
-      if (!hash.equals(loop.digest)) {
+      var hash = loop == null ? null : HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input));
+      if (loop != null && !hash.equals(loop.digest)) {
         System.out.printf("[ProjectileScan] unchanged %s unknown bytes %s%n", name, hash);
         return null;
       }
       var cf = ScriptHierarchy.reader(loader);
+      var model = cf.parse(input);
+      String field = loop == null ? ProjectileScanLoop.field(model) : "PROJ_IDS";
+      if (field == null) return null;
+      int bit = loop == null ? MAPPED : loop.bit;
       int[] sites = {0};
-      var arg = loop.bit == MAPPED ? "Ljava/util/Map;" : "I";
+      var arg = bit == MAPPED ? "Ljava/util/Map;" : "I";
       var desc = MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/util/List;" + arg + ")Ljava/util/List;");
-      var out = cf.transformClass(cf.parse(input),
+      var out = cf.transformClass(model,
           ClassTransform.transformingMethodBodies(
               m -> m.methodName().equalsString("advance") && m.methodType().equalsString("(FLjava/util/List;)V"),
               (b, e) -> {
                 if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE) {
-                  if (loop.bit == FM && sites[0] == 0 && i.owner().asInternalName().equals("java/util/List")
+                  if (bit == FM && sites[0] == 0 && i.owner().asInternalName().equals("java/util/List")
                       && i.name().equalsString("iterator") && i.type().equalsString("()Ljava/util/Iterator;")) {
                     // FM exposes ProjectsThisFrame. Leave the live list in that static field.
-                    b.aconst_null().swap().loadConstant(loop.bit).invokestatic(HERE, "filtered", desc);
+                    b.aconst_null().swap().loadConstant(bit).invokestatic(HERE, "filtered", desc);
                     sites[0]++;
-                  } else if (loop.bit != FM && sites[0] == 0 && i.owner().asInternalName().equals(ENGINE)
-                      && i.name().equalsString("getProjectiles") && i.type().equalsString("()Ljava/util/List;")) {
-                        // Only the first call. The nested Tania loop ticks a timer for every row.
-                        b.dup().with(i);
-                        if (loop.bit == MAPPED)
-                          b.getstatic(ClassDesc.ofInternalName(name), "PROJ_IDS", ClassDesc.of("java.util.Map"));
-                        else b.loadConstant(loop.bit);
-                        b.invokestatic(HERE, "filtered", desc);
-                        sites[0]++;
-                        return;
-                      }
+                  } else if (bit != FM && sites[0] == 0 && projectiles(i)) {
+                    // Only the first call. The nested Tania loop ticks a timer for every row.
+                    b.dup().with(i);
+                    if (bit == MAPPED)
+                      b.getstatic(ClassDesc.ofInternalName(name), field, ClassDesc.of("java.util.Map"));
+                    else b.loadConstant(bit);
+                    b.invokestatic(HERE, "filtered", desc);
+                    sites[0]++;
+                    return;
+                  }
                 }
                 b.with(e);
               }));

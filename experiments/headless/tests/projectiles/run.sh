@@ -16,6 +16,8 @@ cp+=":$mods/zz GraphicsLib-1.12.4/jars/Graphics.jar:$mods/MagicLib/jars/MagicLib
 cp+=":$mods/VayraMerged/jars/VayraMerged.jar:$mods/Sephira Conclave-2.0d/jars/SConclave.jar"
 cp+=":$mods/Rumours of Neoteric Designs - 0.5.1.1/jars/neoteric.jar:$mods/Navarchy of Tania - 1.4.0/jars/tania.jar"
 cp+=":$mods/JP_RC/jars/JunkPirates.jar"
+tsc=("$mods"/*/jars/Starsector-TSC.jar)
+cp+=":${tsc[0]}"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \

@@ -78,6 +78,7 @@ public final class ProjectileCheck {
     require(ProjectileScan.filtered(engine, live, 2) == live);
     SimulationRandom.start(42L);
     ProjectileScan.start();
+    checkTrails();
     long before = SimulationRandom.fingerprint();
     for (var plugin : plugins) plugin.advance(.001f, List.of());
     require(plugins.getFirst().getClass().getField("ProjectsThisFrame").get(null) == live);
@@ -148,8 +149,40 @@ public final class ProjectileCheck {
     require(ProjectileScan.filtered(engine, live, 2) == live);
     SimulationRandom.report();
     System.out
-        .println("PASS projectile prefixes, missile hull change, timer rejection, cleanup and custom getter apply="
+        .println("PASS projectile prefixes, mutable trail maps, timer rejection, cleanup and custom getter apply="
             + ProjectileFixture.APPLY);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void checkTrails() throws Exception {
+    ProjectileFixture.checkTrailMatcher();
+    int hooks = ProjectileFixture.hooks;
+    for (String name : List.of("org.magiclib.plugins.MagicAutoTrails", "data.scripts.plugins.MagicAutoTrails",
+        "data.scripts.plugins.TSC_ProjectileTrailHandler")) {
+      var plugin = (EveryFrameCombatPlugin) Class.forName(name).getConstructor().newInstance();
+      String key = name.endsWith("MagicAutoTrails") ? "PROJ_TRAILS" : "TRAIL_SPRITES";
+      var trails = (Map<String, Object>) field(plugin, key).get(null);
+      require(!trails.containsKey("vulcan_shot"));
+      long before = SimulationRandom.fingerprint();
+      ProjectileFixture.probing = true;
+      ProjectileFixture.trailReads = 0;
+      plugin.advance(.001f, List.of());
+      require((ProjectileFixture.trailReads == 0) == ProjectileFixture.APPLY);
+      trails.put("vulcan_shot", null);
+      try {
+        plugin.advance(.001f, List.of());
+        throw new AssertionError("Skipped a matching trail");
+      } catch (RuntimeException match) {
+        if (match != ProjectileFixture.MATCH) throw match;
+      }
+      trails.remove("vulcan_shot");
+      ProjectileFixture.trailReads = 0;
+      plugin.advance(.001f, List.of());
+      require((ProjectileFixture.trailReads == 0) == ProjectileFixture.APPLY);
+      require(before == SimulationRandom.fingerprint());
+      ProjectileFixture.probing = false;
+    }
+    require(ProjectileFixture.hooks == hooks + (ProjectileFixture.APPLY ? 3 : 0));
   }
 
   private static void checkGuards(CombatEngine engine, List<DamagingProjectileAPI> live) throws Exception {
@@ -167,6 +200,7 @@ public final class ProjectileCheck {
       live.set(27, standard);
       index++;
     }
+    require(ProjectileScan.filtered(engine, live, new LinkedHashMap<>()) == live);
     var wanted = new HashMap<String, Object>();
     wanted.put("other", null);
     require(ProjectileScan.filtered(engine, live, wanted).isEmpty());

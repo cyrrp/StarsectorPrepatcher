@@ -9,7 +9,11 @@ import java.security.ProtectionDomain;
 /** Add constructors without graphics. Leave all fields observed by these loops on the real RC10 objects. */
 public final class ProjectileFixture implements ClassFileTransformer {
   static final boolean APPLY = Boolean.getBoolean("apply");
-  static int hooks;
+  static int hooks, trailReads;
+
+  public static void trailRead() {
+    trailReads++;
+  }
 
   // All six handlers read the source only after a match. Stop before spawning effects.
   static final RuntimeException MATCH = new RuntimeException();
@@ -61,6 +65,34 @@ public final class ProjectileFixture implements ClassFileTransformer {
       throw new AssertionError("Skipped an unconditional timer update");
   }
 
+  // Mutate the real no-match path, not the unrelated rendering body. The missing key
+  // must still execute arbitrary code, take the right branch and reach the original exit.
+  static void checkTrailMatcher() throws Exception {
+    var cf = ClassFile.of();
+    var trail = model("org/magiclib/plugins/MagicAutoTrails");
+    if (!"PROJ_TRAILS".equals(ProjectileScanLoop.field(trail))) throw new AssertionError();
+    for (String change : new String[]{"side effect", "inverted branch", "exit"}) {
+      boolean[] afterKey = {false};
+      byte[] bad = cf.transformClass(trail, ClassTransform.transformingMethodBodies(
+          m -> m.methodName().equalsString("advance"), (b, e) -> {
+            if (e instanceof Instruction i) {
+              if ((change.equals("side effect") && i instanceof InvokeInstruction call
+                  && call.name().equalsString("getProjectileSpecId"))
+                  || (change.equals("exit") && i.opcode() == Opcode.RETURN))
+                b.invokestatic(ClassDesc.of("ProjectileFixture"), "onSource", MethodTypeDesc.ofDescriptor("()V"));
+              if (change.equals("inverted branch") && afterKey[0] && i.opcode() == Opcode.IFNE) {
+                b.ifeq(((java.lang.classfile.instruction.BranchInstruction) i).target());
+                return;
+              }
+              afterKey[0] = i instanceof InvokeInstruction call && call.name().equalsString("containsKey");
+            }
+            b.with(e);
+          }));
+      if (!cf.verify(bad).isEmpty() || ProjectileScanLoop.field(cf.parse(bad)) != null)
+        throw new AssertionError(change);
+    }
+  }
+
   public static void premain(String args, Instrumentation inst) {
     if (APPLY) ProjectileScan.register(inst);
     inst.addTransformer(new ProjectileFixture());
@@ -68,7 +100,7 @@ public final class ProjectileFixture implements ClassFileTransformer {
     inst.addTransformer(new ClassFileTransformer() {
       @Override
       public byte[] transform(ClassLoader loader, String name, Class<?> type, ProtectionDomain domain, byte[] input) {
-        if (name != null && name.startsWith("data/"))
+        if (name != null && (name.startsWith("data/") || name.equals("org/magiclib/plugins/MagicAutoTrails")))
           for (var m : ClassFile.of().parse(input).methods()) if (m.methodName().equalsString("advance"))
             for (var op : m.code().orElseThrow()) if (op instanceof InvokeInstruction i
                 && i.owner().asInternalName().equals("ProjectileScan") && i.name().equalsString("filtered"))
@@ -80,6 +112,20 @@ public final class ProjectileFixture implements ClassFileTransformer {
 
   @Override
   public byte[] transform(ClassLoader loader, String name, Class<?> type, ProtectionDomain domain, byte[] input) {
+    boolean tsc = "data/scripts/plugins/TSC_ProjectileTrailHandler".equals(name);
+    if (tsc || "org/magiclib/plugins/MagicAutoTrails".equals(name)
+        || "data/scripts/plugins/MagicAutoTrails".equals(name)) {
+      var cf = ClassFile.of();
+      return cf.transformClass(cf.parse(input), ClassTransform.transformingMethodBodies(
+          m -> m.methodName().equalsString("advance"), (b, e) -> {
+            if (e instanceof InvokeInstruction i && i.name().equalsString("getProjectileSpecId"))
+              b.invokestatic(ClassDesc.of("ProjectileFixture"), "trailRead", MethodTypeDesc.ofDescriptor("()V"));
+            // Stop at the first successful lookup before any trail objects are needed.
+            if (e instanceof InvokeInstruction i && i.name().equalsString(tsc ? "getSettings" : "getVelocity"))
+              b.invokestatic(ClassDesc.of("ProjectileFixture"), "onSource", MethodTypeDesc.ofDescriptor("()V"));
+            b.with(e);
+          }));
+    }
     if (name == null || !name.startsWith("com/fs/")) return null;
     input = LazyRay.apply(name, input);
     if (IdentityRemoval.REPO.equals(name)) input = IdentityRemoval.apply(input);
