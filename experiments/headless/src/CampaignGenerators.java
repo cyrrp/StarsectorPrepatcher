@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CampaignCreation;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.campaign.PlanetAPI;
 import com.fs.starfarer.api.impl.campaign.procgen.themes.BaseThemeGenerator.EntityLocation;
@@ -9,19 +10,14 @@ import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
-import java.security.ProtectionDomain;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.lwjgl.util.vector.Vector2f;
 
 /** Observe RC10 creation and optionally keep its first save in the disposable campaign. */
-public final class CampaignGenerators implements ClassFileTransformer {
-  private static final String MANAGER = "com/fs/starfarer/campaign/save/CampaignGameManager";
-  private static final String CREATE =
-      "(Lcom/fs/starfarer/campaign/save/OOoO;" + "Lcom/fs/starfarer/campaign/CampaignState;)Ljava/lang/String;";
+public final class CampaignGenerators extends CampaignCreation {
   private static final String SAVE = "(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;";
   private static final String LOAD = "(Ljava/lang/String;Lcom/fs/starfarer/campaign/G;"
       + "Lcom/fs/starfarer/campaign/CampaignEngine$o;ZZ)Ljava/lang/String;";
@@ -29,12 +25,7 @@ public final class CampaignGenerators implements ClassFileTransformer {
   static final int SAVE_AT = Integer.getInteger("saveAt", 0);
   static final boolean RELOAD = Boolean.getBoolean("campaignReload");
   static final boolean OBSERVE_RELOAD = Boolean.getBoolean("observeReload");
-  private static final String API = "com/fs/starfarer/api/";
-  private static final String PROC = API + "campaign/SectorProcGenPlugin";
-  private static final String CC = "L" + API + "characters/CharacterCreationData;";
   private static final ClassDesc HERE = ClassDesc.of("CampaignGenerators");
-  private static volatile ClassLoader installed;
-  private static volatile Throwable failure;
   private static int sequence;
   private static final boolean DETAIL = Boolean.getBoolean("traceCallers");
   private static final Set<Integer> UID_CALLBACKS = uidCallbacks();
@@ -70,88 +61,35 @@ public final class CampaignGenerators implements ClassFileTransformer {
     inst.addTransformer(new CampaignGenerators());
   }
 
-  static void require(Class<?> manager) {
-    if (failure != null || installed == null || installed != manager.getClassLoader())
-      throw new IllegalStateException("Campaign generator trace is unavailable", failure);
-  }
-
-  private static String stage(InvokeInstruction i) {
-    String owner = i.owner().asInternalName();
-    String method = i.name().stringValue();
-    String desc = i.type().stringValue();
-    if (owner.equals(PROC)) {
-      if (method.equals("prepare") && desc.equals("(" + CC + ")V")) return "prepare";
-      if (method.equals("generate") && desc.equals("(" + CC + "L" + API + "campaign/SectorGenProgress;)V"))
-        return "procgen";
-    }
-    if (owner.equals(API + "campaign/SectorGeneratorPlugin") && method.equals("generate")
-        && desc.equals("(L" + API + "campaign/SectorAPI;)V"))
-      return "generate";
-    if (owner.equals(API + "ModPlugin")) {
-      if (method.equals("onGameLoad") && desc.equals("(Z)V")) return method;
-      if (desc.equals("()V") && (method.equals("onNewGame") || method.equals("onNewGameAfterProcGen")
-          || method.equals("onNewGameAfterEconomyLoad") || method.equals("onNewGameAfterTimePass")))
-        return method;
-    }
-    return null;
+  CampaignGenerators() {
+    super(INITIAL_SAVE);
   }
 
   @Override
-  public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain pd, byte[] input) {
-    if (!MANAGER.equals(name) || previous != null) return null;
-    try {
-      var cf =
-          ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.ofResourceParsing(loader)));
-      var found = new ArrayList<String>();
-      var plan = ClassTransform.transformingMethodBodies(
-          m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(CREATE), (b, e) -> {
-            if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
-                && i.owner().asInternalName().equals(MANAGER) && i.name().equalsString("o00000")
-                && i.type().equalsString("(Lcom/fs/starfarer/campaign/CampaignEngine$o;)Ljava/lang/String;")) {
-              // Finish the original post-load work and reset isGeneratingNewGame. Exiting
-              // by exception from a ModPlugin.onGameLoad would bypass both.
-              found.add("initialSave");
-              if (INITIAL_SAVE) b.with(i);
-              else b.pop().aconst_null();
-              return;
-            }
-            if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE) {
-              String stage = stage(i);
-              if (stage != null) {
-                found.add(stage);
-                if (!UID_CALLBACKS.isEmpty()) b.invokestatic(HERE, "beginUidTrace", MethodTypeDesc.ofDescriptor("()V"));
-                // Keep the receiver of the original invocation for logging only after success.
-                switch (i.typeSymbol().parameterCount()) {
-                  case 0 -> b.dup().with(i);
-                  case 1 -> b.dup2().with(i).pop();
-                  case 2 -> {
-                    int progress = b.allocateLocal(TypeKind.REFERENCE);
-                    b.astore(progress).dup2().aload(progress).with(i).pop();
-                  }
-                  default -> throw new IllegalStateException(stage);
-                }
-                b.ldc(stage).invokestatic(HERE, "record",
-                    MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/lang/String;)V"));
-                return;
-              }
-            }
-            b.with(e);
-          });
-      byte[] result = cf.transformClass(cf.parse(input), plan);
-      if (!found.equals(List.of("prepare", "generate", "generate", "onNewGame", "procgen", "onNewGameAfterProcGen",
-          "onNewGameAfterEconomyLoad", "onNewGameAfterTimePass", "onGameLoad", "initialSave")))
-        throw new IllegalStateException("Unexpected RC10 generator callbacks " + found);
-      if (RELOAD && !INITIAL_SAVE && SAVE_AT == 0) throw new IllegalStateException("Reload requires a save");
-      if (OBSERVE_RELOAD && !RELOAD) throw new IllegalStateException("Observation requires reload");
-      if (SAVE_AT < 0 || SAVE_AT > 0 && INITIAL_SAVE) throw new IllegalStateException("Expected one fresh slot");
-      if (INITIAL_SAVE || SAVE_AT > 0) result = detachVsync(result, SAVE);
-      if (RELOAD) result = detachVsync(result, LOAD);
-      installed = loader;
-      return result;
-    } catch (RuntimeException | LinkageError error) {
-      failure = error;
-      return null;
+  protected void invoke(CodeBuilder b, InvokeInstruction i, String stage) {
+    if (!UID_CALLBACKS.isEmpty()) b.invokestatic(HERE, "beginUidTrace", MethodTypeDesc.ofDescriptor("()V"));
+    // Keep the receiver of the original invocation for logging only after success.
+    switch (i.typeSymbol().parameterCount()) {
+      case 0 -> b.dup().with(i);
+      case 1 -> b.dup2().with(i).pop();
+      case 2 -> {
+        int progress = b.allocateLocal(TypeKind.REFERENCE);
+        b.astore(progress).dup2().aload(progress).with(i).pop();
+      }
+      default -> throw new IllegalStateException(stage);
     }
+    b.ldc(stage).invokestatic(HERE, "record",
+        MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/lang/String;)V"));
+  }
+
+  @Override
+  protected byte[] saveHooks(byte[] result) {
+    if (RELOAD && !INITIAL_SAVE && SAVE_AT == 0) throw new IllegalStateException("Reload requires a save");
+    if (OBSERVE_RELOAD && !RELOAD) throw new IllegalStateException("Observation requires reload");
+    if (SAVE_AT < 0 || SAVE_AT > 0 && INITIAL_SAVE) throw new IllegalStateException("Expected one fresh slot");
+    if (INITIAL_SAVE || SAVE_AT > 0) result = detachVsync(result, SAVE);
+    if (RELOAD) result = detachVsync(result, LOAD);
+    return result;
   }
 
   private static byte[] detachVsync(byte[] current, String descriptor) {

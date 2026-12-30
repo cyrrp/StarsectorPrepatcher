@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.CampaignCreation;
 import com.fs.starfarer.api.characters.CharacterCreationData;
 import java.lang.classfile.*;
 import java.lang.classfile.attribute.CodeAttribute;
@@ -39,7 +40,7 @@ public final class CampaignBootCheck {
     return i.owner().asInternalName() + "." + i.name() + i.type();
   }
 
-  private static List<String> creation(CodeAttribute code, boolean original) {
+  private static List<String> creation(CodeAttribute code, boolean original, boolean observe) {
     var calls = new ArrayList<String>();
     var flags = new ArrayList<Opcode>();
     var ops = code.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
@@ -69,7 +70,7 @@ public final class CampaignBootCheck {
       pc += op.sizeInBytes();
     }
     if (saves != (original || WRITE ? 1 : 0)
-        || !records.equals(original ? List.of()
+        || !records.equals(!observe ? List.of()
             : List.of("prepare", "generate", "generate", "onNewGame", "procgen", "onNewGameAfterProcGen",
                 "onNewGameAfterEconomyLoad", "onNewGameAfterTimePass", "onGameLoad"))
         || !flags.equals(List.of(Opcode.ICONST_1, Opcode.ICONST_0)))
@@ -137,6 +138,9 @@ public final class CampaignBootCheck {
       var cf = ClassFile.of();
       var before = cf.parse(raw).methods();
       var after = cf.parse(out).methods();
+      var core = cf.parse(new CampaignCreation().transform(loader, MANAGER, null, null, raw)).methods();
+      CampaignCreation.require(CampaignBootCheck.class);
+      if (before.size() != core.size()) throw new AssertionError("Unexpected core manager methods");
       if (before.size() != after.size()) throw new AssertionError("Manager methods changed");
       int creates = 0, writes = 0, loads = 0;
       for (int i = 0; i < before.size(); i++) {
@@ -145,7 +149,10 @@ public final class CampaignBootCheck {
         var b = (CodeAttribute) after.get(i).code().orElseThrow();
         if (method.methodName().equalsString("o00000") && method.methodType().equalsString(CREATE)) {
           creates++;
-          if (!creation(a, true).equals(creation(b, false))) throw new AssertionError("Creation calls changed");
+          var expected = creation(a, true, false);
+          if (!expected.equals(creation(b, false, true))) throw new AssertionError("Creation calls changed");
+          if (!WRITE && !expected.equals(creation((CodeAttribute) core.get(i).code().orElseThrow(), false, false)))
+            throw new AssertionError("Headless generation changed callbacks");
         } else if ((WRITE || ACTIVE) && method.methodName().equalsString("o00000")
             && method.methodType().equalsString("(Lcom/fs/starfarer/campaign/CampaignEngine$o;JZ)Ljava/lang/String;")) {
               writes++;
