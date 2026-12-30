@@ -20,7 +20,31 @@ public final class TextureCapture {
   private static long decodedBytes, encodedBytes;
   private static Exception failure;
 
+  private static Transfer transfer;
+
   private TextureCapture() {}
+
+  /** One live sampler. Source dimensions describe the tight RGBA8 rows, pitch and rows are CPU metadata. */
+  @FunctionalInterface
+  public interface Transfer {
+    void send(int id, int width, int height, int pitch, int rows, java.nio.ByteBuffer rgba) throws IOException;
+  }
+
+  public static synchronized void stream(Transfer target) throws IOException {
+    if (published != null || transfer != null || !images.isEmpty() || release == null)
+      throw new IllegalStateException("Select on-demand materials before streaming");
+    transfer = Objects.requireNonNull(target);
+    write(null, true);
+  }
+
+  public static synchronized void finishStream() throws IOException {
+    if (transfer == null) throw new IllegalStateException("Not streaming");
+    try {
+      export(null);
+    } finally {
+      transfer = null;
+    }
+  }
 
   private static final class Snapshot {
     final String resource;
@@ -172,7 +196,9 @@ public final class TextureCapture {
   }
 
   private static void write(Path directory, boolean live) throws IOException {
-    boolean update = live && published != null;
+    boolean direct = transfer != null;
+    if (direct && directory != null) throw new IllegalStateException("Already streaming");
+    boolean update = live && (published != null || direct);
     var uploads = new ArrayList<Upload>();
     var index = new ArrayList<String>();
     Set<String> missing = null;
@@ -193,11 +219,25 @@ public final class TextureCapture {
             throw new IOException("Incomplete or replaced texture " + id + " for " + s.resource);
         }
         if (missing != null) missing.remove(s.resource);
-        index.add(id + "\t" + s.pixels.getWidth() + "\t" + s.pixels.getHeight() + "\t" + s.resource);
+        if (!direct) index.add(id + "\t" + s.pixels.getWidth() + "\t" + s.pixels.getHeight() + "\t" + s.resource);
         if (!s.written) uploads.add(new Upload(id, s, s.storage));
       }
     }
     // The pixel copies are immutable. Never hold the capture lock for encoding or file I/O on the sampler.
+    if (direct) {
+      if (!live) return; // Validate even after socket shutdown. Only the live sampler sends.
+      for (var item : uploads) {
+        var pixels = item.snapshot().pixels;
+        var storage = item.storage();
+        int w = pixels.getWidth(), h = pixels.getHeight();
+        var tight = new CpuTextureStore.Image(w, h, storage.format(), false);
+        var rgba = TextureExport.rgba8(item.id(), pixels, tight);
+        transfer.send(item.id(), w, h, storage.width(), storage.height(), rgba.position(16));
+        item.snapshot().written = true;
+        written++;
+      }
+      return;
+    }
     if (published == null) Files.createDirectory(directory);
     else if (!published.equals(directory)) throw new IllegalStateException("Unexpected material directory");
     for (var item : uploads) {

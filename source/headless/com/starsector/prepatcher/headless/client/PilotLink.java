@@ -16,10 +16,12 @@ import java.util.HashSet;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.zip.Deflater;
 
 /** One local or forwarded full-duplex stream. Only immutable frames pass to the sender. */
 public final class PilotLink implements AutoCloseable {
   private static final int INPUT = 0x314e4950, FRAME = 0x31534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
+  private static final int COMPRESSED = 0x315a4554; // TEZ1
   private static final int PAUSE = 1, QUIT = 2;
 
   public record Control(int sequence, int held, int pressed, int group, float x, float y, boolean paused,
@@ -162,9 +164,32 @@ public final class PilotLink implements AutoCloseable {
     }
   }
 
+  /** Called on the sampler during visible material publication. Only the active rectangle goes on the wire. */
+  public void image(int id, int width, int height, int pitch, int rows, ByteBuffer rgba) throws IOException {
+    if (Thread.currentThread() != sender || directory != null || id <= 0 || !supplied.add(id))
+      throw new IOException("Unexpected pilot texture " + id);
+    int n = rgba.remaining();
+    if (width <= 0 || height <= 0 || width > pitch || height > rows || pitch > 16384 || rows > 16384
+        || Integer.bitCount(pitch) != 1 || Integer.bitCount(rows) != 1 || 4L * pitch * rows + 16 > (64L << 20)
+        || 4L * width * height != n) throw new IOException("Invalid pilot image " + id);
+    var packet = buffer(32 + n + n / 16 + 64);
+    packet.putInt(COMPRESSED).putInt(0).putInt(width).putInt(height).putInt(0x31525854).putInt(id)
+        .putInt(pitch).putInt(rows);
+    try (var zip = new Deflater(Deflater.BEST_SPEED)) {
+      zip.setInput(rgba);
+      zip.finish();
+      while (!zip.finished()) {
+        if (zip.deflate(packet) == 0) throw new IOException("Cannot compress pilot texture " + id);
+      }
+    }
+    packet.putInt(4, packet.position() - 8);
+    write(packet.flip());
+  }
+
   private void textures(CombatFrame frame) throws IOException {
     var view = frame.view();
     materials.publish(view);
+    if (directory == null) return;
     boolean fresh = false;
     for (var ship : view.ships()) {
       var surface = ship.surface();

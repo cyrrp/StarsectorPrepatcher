@@ -159,20 +159,22 @@ public final class Play {
       long seed = Long.parseLong(args[0]);
       float distance = Float.parseFloat(args[3]);
       var out = Path.of("../output");
-      var textures = out.resolve("textures");
+      var textures = args.length > 5 && args[5].equals("compact") ? null : out.resolve("textures");
       ShipMaterials.select();
       HeadlessAgent.loadCombat(Files.readAllLines(Path.of("../order.txt")));
-      TextureCapture.publishLive(textures);
+      if (textures != null) TextureCapture.publishLive(textures);
       try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
         var deployment = deploy(scope, seed, args[1], args[2], distance, true);
         System.out.printf("Pilot ready seed=%d player=%s opponent=%s%n", seed, args[1], args[2]);
         try (var link = PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish);
             var events = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
+          if (textures == null) TextureCapture.stream(link::image);
           new Play(deployment, signals, link, events).run();
         }
       }
       HeadlessAgent.check();
-      TextureCapture.export(textures);
+      if (textures == null) TextureCapture.finishStream();
+      else TextureCapture.export(textures);
     } catch (Throwable failure) {
       failure.printStackTrace();
       System.exit(1);

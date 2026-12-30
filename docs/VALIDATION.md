@@ -583,7 +583,7 @@ python3 -B "$H/vulkan/live.py" "$RUN" --atlas-only | \
   "$OUT/vk/scene-vk" --views --follow "$RUN" --atlas --no-readback 0 0 2400 > "$OUT/native-textures"
 ```
 
-Для оконного клиента нужны также заголовки XCB, X11 и поверхность Vulkan с поддержкой
+Для оконного клиента нужны также заголовки XCB, X11, libz со входом `uncompress2` и поверхность Vulkan с поддержкой
 копирования в `B8G8R8A8_UNORM`. Окно доступно в режимах `--views`, `--stream` и `--play`.
 По умолчанию оно не пишет в stdout. Явный `--no-readback` сохраняет четырёхбайтовые
 подтверждения кадров.

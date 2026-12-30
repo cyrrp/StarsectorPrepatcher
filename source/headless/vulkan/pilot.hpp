@@ -6,6 +6,9 @@
 #include <thread>
 #include <unordered_set>
 
+// Linux zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
+extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*, unsigned long*);
+
 // POS1 carries a cockpit and a complete HLV5. The same stream works over a forwarded Unix socket.
 // Neither side needs a shared filesystem. X events and short socket reads never wait for the other.
 struct Pilot {
@@ -96,15 +99,22 @@ struct Pilot {
         }
     };
 
-    void image(Bytes& in) {
+    void image(Bytes& in, bool compressed) {
         auto w=in.get<uint32_t>(), h=in.get<uint32_t>(), magic=in.get<uint32_t>(), id=in.get<uint32_t>();
         auto pitch=in.get<uint32_t>(), rows=in.get<uint32_t>();
         if (magic!=txr1 || !id || !w || !h || w>pitch || h>rows || pitch>16384 || rows>16384 ||
             !std::has_single_bit(pitch) || !std::has_single_bit(rows) ||
-            uint64_t(pitch)*rows*4!=in.remaining || views.material(id))
-            throw std::runtime_error("Invalid pilot image");
-        std::vector<uint32_t> data(in.remaining/4);
-        in.read(reinterpret_cast<char*>(data.data()),in.remaining);
+            (compressed ? 16+uint64_t(pitch)*rows*4 > (64u<<20) : uint64_t(pitch)*rows*4!=in.remaining) ||
+            views.material(id)) throw std::runtime_error("Invalid pilot image");
+        std::vector<uint32_t> data(compressed ? size_t(w)*h : in.remaining/4);
+        if (compressed) {
+            unsigned long bytes=data.size()*4, n=in.remaining;
+            if (uncompress2(reinterpret_cast<unsigned char*>(data.data()), &bytes,
+                            reinterpret_cast<const unsigned char*>(in.data), &n) != 0 ||
+                bytes!=data.size()*4 || n!=in.remaining) throw std::runtime_error("Invalid compressed pilot image");
+            in.remaining=0;
+            pitch=w;
+        } else in.read(reinterpret_cast<char*>(data.data()),in.remaining);
         scene.append(views,id,w,h,pitch,data.data());
     }
 
@@ -168,7 +178,8 @@ struct Pilot {
     void message() {
         Bytes in{payload.data(),payload.size()};
         switch (prefix.type) {
-        case 0x31584554: image(in); break;  // TEX1
+        case 0x31584554: image(in,false); break; // TEX1
+        case 0x315a4554: image(in,true); break;  // TEZ1
         case 0x31534f50: frame(in); break;  // POS1
         case 0x314b4341:                   // ACK1
             acknowledged=in.get<int32_t>();

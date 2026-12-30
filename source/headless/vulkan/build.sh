@@ -7,7 +7,7 @@ extra=()
 legacy=false
 for option in "$@"; do
     case "$option" in
-        --window) extra=(-DVK_USE_PLATFORM_XCB_KHR -l:libxcb.so.1) ;;
+        --window) extra=(-DVK_USE_PLATFORM_XCB_KHR -l:libxcb.so.1 -l:libz.so.1) ;;
         --legacy) legacy=true ;;
         *) echo "Usage: $0 OUT [--window] [--legacy]" >&2; exit 2 ;;
     esac

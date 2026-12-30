@@ -82,7 +82,7 @@ def host(opt, folder, exe):
     work, mounts, _ = launch.prepare(game, folder, opt.profile, extra=opt.with_mod)
     options = ["indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs"]
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
-                         args=[str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower()],
+                         args=[str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower(), "compact"],
                          output=out, client=True, library=opt.library)
     try:
         with log.open("wb") as stream, process(cmd, stdout=stream, stderr=subprocess.STDOUT) as sim:
