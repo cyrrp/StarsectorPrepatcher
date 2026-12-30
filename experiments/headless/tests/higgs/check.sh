@@ -11,7 +11,7 @@ cp="classes:$core/starfarer.api.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/l
 cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$game/mods/MagicLib/jars/MagicLib.jar"
 cp+=":$game/mods/zz GraphicsLib-1.12.4/jars/Graphics.jar:$game/mods/ApproLight/jars/ApproLightCore.jar"
 session="$lab/../../source/headless/com/starsector/prepatcher/headless"
-"$jdk/javac" -proc:none -cp "$cp" -d classes "$session"/compat/{ModCallbacks,MixedCallbacks,Solace,Higgs,PackCompat,Presentation,CockpitDrawing}.java \
+"$jdk/javac" -proc:none -sourcepath "$lab/../../source/headless" -cp "$cp" -d classes "$session"/compat/ModCallbacks.java \
     "$lab/src/CombatAdapters.java" "$lab/tests/higgs/HiggsCheck.java"
 echo 'Premain-Class: HiggsAgent' > agent.mf
 "$jdk/jar" cfm adapter.jar agent.mf -C classes .

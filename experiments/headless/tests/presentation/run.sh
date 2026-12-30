@@ -12,8 +12,8 @@ cp+=":$mods/LazyLib/jars/LazyLib.jar:$mods/Combat Chatter-1.15.2/jars/CombatChat
 cp+=":$mods/QoL Pack-1.5.2/jars/QoLPack.jar:$mods/ShipDirectionMarker/jars/ShipDirectionMarker.jar"
 cp+=":$mods/(TESTING EXXEC) RogueSynth/jars/RogueSynth.jar"
 cp+=":$mods/Knights of Ludd/jars/KnightsOfSelkie.jar:$mods/System Marker-0.1.10/jars/System_Marker.jar:$mods/Combat Radar/jars/lw_Radar.jar"
-"$jdk/bin/javac" -proc:none -cp "$cp" -d "$classes" \
-    ../../../../source/headless/com/starsector/prepatcher/headless/compat/{ModCallbacks,MixedCallbacks,Solace,Higgs,PackCompat,Presentation,CockpitDrawing}.java \
+"$jdk/bin/javac" -proc:none -sourcepath ../../../../source/headless -cp "$cp" -d "$classes" \
+    ../../../../source/headless/com/starsector/prepatcher/headless/compat/ModCallbacks.java \
     ../../src/CombatAdapters.java PresentationTest.java ChatterTest.java RepairTest.java
 "$jdk/bin/java" -Djava.awt.headless=true -cp "$cp" PresentationTest "$classes"
 "$jdk/bin/java" -Djava.awt.headless=true -cp "$cp" ChatterTest
