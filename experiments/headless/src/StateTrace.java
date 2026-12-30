@@ -1,4 +1,5 @@
 import com.fs.starfarer.api.combat.*;
+import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -96,7 +97,7 @@ final class StateTrace implements AutoCloseable {
   }
 
   void commit(CombatEngineAPI engine, CombatRegistry ids, int tick) throws IOException {
-    long rng = SimulationRandom.fingerprint();
+    long rng = CombatRandom.fingerprint();
     out.write(tick + "\t" + Integer.toHexString(Float.floatToRawIntBits(engine.getTotalElapsedTime(false))) + "\t"
         + Long.toHexString(rng));
     hash = INITIAL;
@@ -169,7 +170,7 @@ final class StateTrace implements AutoCloseable {
     }
     column();
     out.write('\n');
-    if (rng != SimulationRandom.fingerprint()) throw new IllegalStateException("Trace consumed simulation RNG");
+    if (rng != CombatRandom.fingerprint()) throw new IllegalStateException("Trace consumed simulation RNG");
   }
 
   @Override

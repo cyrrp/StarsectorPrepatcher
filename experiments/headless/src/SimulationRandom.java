@@ -1,26 +1,19 @@
+import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.util.IntervalUtil;
 import java.lang.instrument.Instrumentation;
-import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 
 /** One headless battle on its owning thread. No effect during loading or on background threads. */
-public final class SimulationRandom {
+public final class SimulationRandom extends CombatRandom {
   enum Domain {
     ENGINE, AI, WEAPON, TIMER, PICKER, RENDER, MOD, MOD_AI, MOD_WEAPON, MOD_FX, CHATTER, ARC, SMOKE, DESTRUCTION, LAZY, TRACKER, VENT, STEERING, ID, TRAIL, OVERLOAD, SPLINTER_ARC, SPLINTER_MUZZLE, MINE, SHARD, SIGN, SHIP_EXPLOSION, STAKE_ARC, SHARD_FX, RIFT_OFFSET, HULL_SPLIT, ARC_ENDPOINT, ARC_GEOMETRY, EXCELSIOR_TARGET, JADEITE_SLIP, JADEITE_STONE, JADEITE_CHARGE, JADEITE_PLATING, JADEITE_ARMOR, JADEITE_FIRE, FDS_QUANTUM, BOMB_DRIFT, ENGINE_GLOW
   }
 
   private static final Domain[] DOMAINS = Domain.values();
-  private static volatile SimulationRandom current;
-  private final Thread owner = Thread.currentThread();
-  private static final String[] KINDS = {"", ".seed", ".shuffle"};
-  private final SimulationRandomStream[] streams = new SimulationRandomStream[DOMAINS.length * KINDS.length];
-  private final long seed;
-  private int suspended;
-  private boolean deployed;
   private int traceTick;
   private String intervalCaller;
   private IntervalUtil queueClock;
@@ -39,14 +32,7 @@ public final class SimulationRandom {
   private long[] weaponCounter;
 
   private SimulationRandom(long seed) {
-    this.seed = seed;
-    if (TRACE_LIMIT > 0) setup = new SetupTrace(++setupIndex, seed);
-    // The name is the persistent key. Ordinals are just offsets injected in this process.
-    for (int i = 0; i < streams.length; i++) streams[i] = SimulationRandomStream.named(seed, name(i));
-  }
-
-  private static String name(int index) {
-    return DOMAINS[index % DOMAINS.length].name() + KINDS[index / DOMAINS.length];
+    super(seed, Domain.class);
   }
 
   public static void register(Instrumentation inst) {
@@ -61,25 +47,14 @@ public final class SimulationRandom {
   }
 
   public static synchronized void start(long seed) {
-    if (current != null) throw new IllegalStateException("A simulation is already active");
     SimulationRandomCalls.check();
-    current = new SimulationRandom(seed);
+    var battle = new SimulationRandom(seed);
+    begin(battle);
+    if (TRACE_LIMIT > 0) battle.setup = new SetupTrace(++setupIndex, seed);
   }
 
   private static SimulationRandom requireOwner() {
-    var battle = current;
-    if (battle == null || battle.owner != Thread.currentThread())
-      throw new IllegalStateException("No simulation on this thread");
-    return battle;
-  }
-
-  public static void pause() {
-    requireOwner().suspended++;
-  }
-  public static void resume() {
-    var battle = requireOwner();
-    if (battle.suspended == 0) throw new IllegalStateException("Unbalanced simulation resume");
-    battle.suspended--;
+    return (SimulationRandom) owner();
   }
 
   // Stinger owns separate per-mount generators. Keep their history here across CombatEffects.close(),
@@ -92,14 +67,11 @@ public final class SimulationRandom {
     battle.stingerDraws++;
   }
 
-  public static long fingerprint() {
-    var battle = requireOwner();
-    long result = SimulationRandomStream.mix(battle.seed);
-    for (SimulationRandomStream s : battle.streams)
-      if (s.calls() != 0) result ^= SimulationRandomStream.mix(s.digest() + s.calls());
-    if (battle.surroundWarheads != 0)
-      result ^= SimulationRandomStream.mix(battle.surroundDigest + battle.surroundWarheads);
-    if (battle.stingerDraws != 0) result ^= SimulationRandomStream.mix(battle.stingerDigest + battle.stingerDraws);
+  @Override
+  protected long digest() {
+    long result = super.digest();
+    if (surroundWarheads != 0) result ^= SimulationRandomStream.mix(surroundDigest + surroundWarheads);
+    if (stingerDraws != 0) result ^= SimulationRandomStream.mix(stingerDigest + stingerDraws);
     return result;
   }
 
@@ -118,7 +90,7 @@ public final class SimulationRandom {
       line.append(" STINGER=").append(battle.stingerDraws).append('/').append(Long.toHexString(battle.stingerDigest));
     for (int i = 0; i < battle.streams.length; i++) {
       SimulationRandomStream stream = battle.streams[i];
-      if (stream.calls() != 0) line.append(' ').append(name(i)).append('=').append(stream.calls()).append('/')
+      if (stream.calls() != 0) line.append(' ').append(battle.name(i)).append('=').append(stream.calls()).append('/')
           .append(Long.toHexString(stream.digest()));
     }
     System.out.println(line);
@@ -165,10 +137,9 @@ public final class SimulationRandom {
   }
 
   public static void weaponDraw(String site) {
-    var battle = current;
-    if (battle == null || battle.owner != Thread.currentThread() || battle.traceTick > TRACE_LIMIT
-        || battle.suspended != 0)
-      return;
+    if (!active()) return;
+    var battle = requireOwner();
+    if (battle.traceTick > TRACE_LIMIT) return;
     if (!site.equals(battle.previousWeapon)) {
       battle.previousWeapon = site;
       battle.weaponCounter = battle.weaponCalls.computeIfAbsent(site, k -> new long[1]);
@@ -183,8 +154,8 @@ public final class SimulationRandom {
 
   // No object identity, call stack or extra RNG reads.
   public static void intervalCaller(String caller) {
-    var battle = current;
-    if (battle != null && battle.owner == Thread.currentThread() && battle.traceTimers())
+    var battle = (SimulationRandom) local();
+    if (battle != null && battle.traceTimers())
       battle.intervalCaller = caller;
   }
 
@@ -200,28 +171,19 @@ public final class SimulationRandom {
   public static synchronized void report() {
     var battle = requireOwner();
     try {
-      if (battle.suspended != 0) throw new IllegalStateException("Simulation left paused");
+      if (!active()) return; // finish() rejects an unbalanced pause and releases the session.
       SimulationRandomCalls.check();
       var usage = new StringBuilder();
       for (int i = 0; i < battle.streams.length; i++) {
         SimulationRandomStream s = battle.streams[i];
-        if (s.calls() != 0) usage.append(' ').append(name(i)).append('=').append(s.calls());
+        if (s.calls() != 0) usage.append(' ').append(battle.name(i)).append('=').append(s.calls());
       }
       if (battle.stingerDraws != 0) usage.append(" STINGER=").append(battle.stingerDraws);
       System.out.printf("[Probe] RNG v16 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
           SimulationRandomCalls.classes.get(), usage);
     } finally {
-      current = null;
+      finish();
     }
-  }
-
-  public static boolean active() {
-    var battle = current;
-    return battle != null && battle.owner == Thread.currentThread() && battle.suspended == 0;
-  }
-
-  public static Random stream(int slot) {
-    return requireOwner().streams[slot];
   }
 
   // RC10 missiles have no ship id. Number only Farsight Proliferation AI creations.
@@ -263,50 +225,41 @@ public final class SimulationRandom {
     return battle.queueClock;
   }
 
-  static void deployed() {
-    requireOwner().deployed = true;
-  }
-
-  // RC10 initializes the missile engine glow on its first render or advance. Both paths
-  // consume the same draw, but in different order relative to weapon timers.
-  // A shared render stream also shifts the EMP decal timer. Keep this lazy
-  // initialization separate after deployment and retain the original setup sequence.
   public static double engineGlowPhase() {
-    if (!active()) return Math.random();
-    return draw(requireOwner().deployed ? Domain.ENGINE_GLOW.ordinal() : Domain.ENGINE.ordinal());
+    if (TRACE_LIMIT > 0 && active()) return draw(glowSlot());
+    return CombatRandom.engineGlowPhase();
   }
 
   public static double draw(int slot) {
-    if (!active()) return Math.random();
-    var battle = requireOwner();
-    if (TRACE_LIMIT > 0 && battle.setup != null && (slot == Domain.TIMER.ordinal() || slot == Domain.ENGINE.ordinal()))
-      battle.setup.record(name(slot), 2);
-    return battle.streams[slot].nextDouble();
+    if (TRACE_LIMIT > 0 && (slot == Domain.TIMER.ordinal() || slot == Domain.ENGINE.ordinal()) && active()) {
+      var battle = requireOwner();
+      if (battle.setup != null) battle.setup.record(battle.name(slot), 2);
+    }
+    return CombatRandom.draw(slot);
   }
 
   public static void shuffle(List<?> list, int slot) {
-    if (!active()) {
-      Collections.shuffle(list);
-      return;
-    }
-    var battle = requireOwner();
-    var source = battle.streams[2 * DOMAINS.length + slot];
-    long start = source.calls();
-    Collections.shuffle(list, source);
-    if (TRACE_LIMIT > 0 && battle.setup != null && slot == Domain.MOD.ordinal())
-      battle.setup.record("MOD.shuffle", source.calls() - start);
+    if (TRACE_LIMIT > 0 && slot == Domain.MOD.ordinal() && active()) {
+      var battle = requireOwner();
+      var source = battle.streams[2 * DOMAINS.length + slot];
+      long start = source.calls();
+      CombatRandom.shuffle(list, slot);
+      if (battle.setup != null) battle.setup.record("MOD.shuffle", source.calls() - start);
+    } else CombatRandom.shuffle(list, slot);
   }
 
   public static long nextSeed(int slot) {
-    var battle = requireOwner();
-    if (TRACE_LIMIT > 0 && battle.setup != null && slot == Domain.MOD.ordinal()) battle.setup.record("MOD.seed", 2);
-    var source = battle.streams[DOMAINS.length + slot];
-    if (TRACE_LIMIT > 0 && slot == Domain.RENDER.ordinal() && battle.traceTick <= TRACE_LIMIT) {
-      var origin = StackWalker.getInstance().walk(s -> s.skip(1).limit(10)
-          .map(f -> f.getClassName() + "." + f.getMethodName() + "@" + f.getByteCodeIndex()).toList());
-      System.out.printf("[VisualSeed] tick=%d draw=%d caller=%s%n", battle.traceTick, source.calls() / 2 + 1, origin);
+    if (TRACE_LIMIT > 0) {
+      var battle = requireOwner();
+      if (battle.setup != null && slot == Domain.MOD.ordinal()) battle.setup.record("MOD.seed", 2);
+      if (slot == Domain.RENDER.ordinal() && battle.traceTick <= TRACE_LIMIT) {
+        var source = battle.streams[DOMAINS.length + slot];
+        var origin = StackWalker.getInstance().walk(s -> s.skip(1).limit(10)
+            .map(f -> f.getClassName() + "." + f.getMethodName() + "@" + f.getByteCodeIndex()).toList());
+        System.out.printf("[VisualSeed] tick=%d draw=%d caller=%s%n", battle.traceTick, source.calls() / 2 + 1, origin);
+      }
     }
-    return source.nextLong();
+    return CombatRandom.nextSeed(slot);
   }
 
   // Hydrofoil initializes its static coordinate tables on first use. All ten have
@@ -320,17 +273,17 @@ public final class SimulationRandom {
     return SimulationRandomStream.mix(key + Float.floatToRawIntBits(delayMult));
   }
 
-  // Preserve Misc's seedUniquifier update. During battle the result depends only on this battle.
   public static long gameSeed(long original, int slot) {
-    return active() ? nextSeed(slot) : original;
+    if (TRACE_LIMIT > 0 && active()) return nextSeed(slot);
+    return CombatRandom.gameSeed(original, slot);
   }
 
-  // Only Misc.genUID's combat fallback. No change to JDK methods or general UUID users.
   public static UUID gameId() {
-    if (!active()) return UUID.randomUUID();
-    var battle = requireOwner();
-    if (TRACE_LIMIT > 0 && battle.setup != null) battle.setup.record("ID", 4);
-    return battle.streams[Domain.ID.ordinal()].entityId();
+    if (TRACE_LIMIT > 0 && active()) {
+      var battle = requireOwner();
+      if (battle.setup != null) battle.setup.record("ID", 4);
+    }
+    return CombatRandom.gameId();
   }
 
   public static Random lazy(Random original, int slot) {
@@ -339,9 +292,5 @@ public final class SimulationRandom {
 
   public static int excelsiorTarget(Random original, int bound) {
     return lazy(original, Domain.EXCELSIOR_TARGET.ordinal()).nextInt(bound);
-  }
-
-  public static Random splitSource(Random original) {
-    return active() ? stream(Domain.HULL_SPLIT.ordinal()) : original;
   }
 }
