@@ -72,6 +72,14 @@ public final class CombatSession {
     }
   }
 
+  /** World-space cursor for a controlled ship, including ticks without a fire order. */
+  public record Aim(int tick, int ship, float x, float y) {
+    public Aim {
+      if (tick < 1 || ship < 1 || !Float.isFinite(x) || !Float.isFinite(y))
+        throw new IllegalArgumentException("Invalid cursor");
+    }
+  }
+
   private void checkBoundary() {
     registry.requireActive();
     if (stepping) throw new IllegalStateException("Combat tick already started");
@@ -97,6 +105,18 @@ public final class CombatSession {
     return capture.read(engine, tick);
   }
 
+  /** Claim the initial player ship so RC10 gives its selected group manual aim and fire. */
+  public void pilot(int id) {
+    checkBoundary();
+    if (tick != 0 || !controlled.isEmpty()) throw new IllegalStateException("Select the pilot before taking control");
+    var ship = registry.ship(id);
+    if (ship.getOwner() != 0 || !ship.isAlive() || ship.isShuttlePod() || ship.controlsLocked())
+      throw new IllegalArgumentException("Invalid player ship " + id);
+    engine.setPlayerShipExternal(ship);
+    if (engine.getPlayerShip() != ship) throw new IllegalStateException("RC10 did not assign the player ship");
+    control(id);
+  }
+
   /** Take control once, between steps. Ships that have not been claimed keep their existing AI. */
   public void control(int id) {
     checkBoundary();
@@ -107,11 +127,24 @@ public final class CombatSession {
     }
   }
 
+  /** Only the controlling host reads these values, on the owner thread. */
+  public Instruments instruments(int id) {
+    checkBoundary();
+    if (id <= 0 || !controlled.get(id)) throw new IllegalArgumentException("Uncontrolled ship " + id);
+    return Instruments.read(registry.ship(id));
+  }
+
   /** Reject a malformed batch before handing any command to the engine. Preserve input order. */
   public void step(List<Order> orders) throws ReflectiveOperationException {
+    step(orders, null);
+  }
+
+  public void step(List<Order> orders, Aim aim) throws ReflectiveOperationException {
     checkBoundary();
     var commands = List.copyOf(orders);
     int next = Math.incrementExact(tick);
+    if (aim != null && (aim.tick != next || !controlled.get(aim.ship)))
+      throw new IllegalArgumentException("Cursor for another tick or uncontrolled ship");
     for (Order order : commands) {
       if (order.tick != next) throw new IllegalArgumentException("Wrong tick " + order.tick);
       if (!controlled.get(order.ship)) throw new IllegalArgumentException("Uncontrolled ship " + order.ship);
@@ -120,6 +153,10 @@ public final class CombatSession {
     stepping = true;
     registry.beforeStep(engine);
     InputClock.advance(next);
+    if (aim != null) {
+      var ship = registry.ship(aim.ship);
+      if (ship.isAlive() && engine.isEntityInPlay(ship)) ship.getMouseTarget().set(aim.x, aim.y);
+    }
     for (Order order : commands) {
       var ship = registry.ship(order.ship);
       if (!ship.isAlive() || !engine.isEntityInPlay(ship)) continue;

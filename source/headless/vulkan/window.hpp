@@ -1,4 +1,5 @@
 #pragma once
+#include "pilot_input.hpp"
 
 // Optional Linux WSI. The only source image is the renderer's existing transfer source.
 struct Window : std::streambuf {
@@ -16,6 +17,7 @@ struct Window : std::streambuf {
     std::vector<VkImage> images;
     uint32_t index{};
     bool dirty = true;
+    PilotInput* controls{};
 
     ~Window() {
         if (input) {
@@ -25,14 +27,15 @@ struct Window : std::streambuf {
         if (x) xcb_disconnect(x);
     }
 
-    void open() {
+    void open(PilotInput* controller = nullptr) {
+        controls = controller;
         int screen;
         x = xcb_connect(nullptr, &screen);
         if (!x || xcb_connection_has_error(x)) throw std::runtime_error("Cannot connect to X11");
         auto it = xcb_setup_roots_iterator(xcb_get_setup(x));
         while (screen-- > 0) xcb_screen_next(&it);
         id = xcb_generate_id(x);
-        uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+        uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | (controls ? PilotInput::mask : 0u);
         xcb_create_window(x, XCB_COPY_FROM_PARENT, id, it.data->root, 0, 0, width, height, 0,
             XCB_WINDOW_CLASS_INPUT_OUTPUT, it.data->root_visual, XCB_CW_EVENT_MASK, &mask);
         auto atom = [&](const char* name) {
@@ -45,7 +48,9 @@ struct Window : std::streambuf {
         protocols = atom("WM_PROTOCOLS");
         close = atom("WM_DELETE_WINDOW");
         xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, protocols, XCB_ATOM_ATOM, 32, 1, &close);
-        xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, 8, "scene-vk");
+        const char* title = controls ? "Prepatcher | Flight" : "scene-vk";
+        xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, std::strlen(title), title);
+        if (controls) controls->init(x,id);
         xcb_map_window(x, id);
         xcb_flush(x);
         input = std::cin.rdbuf(this);
@@ -55,6 +60,7 @@ struct Window : std::streambuf {
     void events() {
         while (auto* e = xcb_poll_for_event(x)) {
             auto kind = e->response_type & 127;
+            if (controls) controls->event(*e);
             if (kind == XCB_CONFIGURE_NOTIFY) {
                 auto* size = reinterpret_cast<xcb_configure_notify_event_t*>(e);
                 if (size->width != extent.width || size->height != extent.height) dirty = true;
@@ -194,9 +200,8 @@ struct Window : std::streambuf {
                              0, 0, nullptr, 0, nullptr, 1, &dst);
         // Fit the camera image without changing world proportions on window resize.
         int w = int(extent.width), h = int(extent.height);
-        int fittedWidth = std::clamp(h * int(width) / int(height), 1, w);
-        int fittedHeight = std::clamp(w * int(height) / int(width), 1, h);
-        int x0 = (w - fittedWidth) / 2, y0 = (h - fittedHeight) / 2;
+        static_assert(width == 1024 && height == 640);
+        auto [x0, y0, fittedWidth, fittedHeight] = PilotInput::fit(w,h);
         if (w != fittedWidth || h != fittedHeight) {
             VkClearColorValue black{{0,0,0,1}};
             vkCmdClearColorImage(cmd, dst.image, dst.newLayout, &black, 1, &dst.subresourceRange);

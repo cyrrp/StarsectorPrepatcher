@@ -647,6 +647,16 @@ public:
 
     int32_t tick() const { return lastTick; }
     uint32_t size() const { return header.size; }
+    template<typename Visitor>
+    void contacts(Visitor visit) const {
+        for (size_t i = 0; i < header.ships; ++i) visit(at<Ship>(i * shipStride));
+    }
+
+    template<typename Visitor>
+    void projectiles(Visitor visit) const {
+        size_t start = header.ships * shipStride + header.mounts * sizeof(Mount);
+        for (size_t i = 0; i < header.shots; ++i) visit(at<Shot>(start + i * sizeof(Shot)));
+    }
 
     template<typename Source>
     void read(Source& source) {

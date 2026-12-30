@@ -1,0 +1,286 @@
+#pragma once
+#include "pilot_audio.hpp"
+#include "pilot_hud.hpp"
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
+#include <unordered_set>
+
+// POS1 carries a cockpit and a complete HLV5. The same stream works over a forwarded Unix socket.
+// Neither side needs a shared filesystem. X events and short socket reads never wait for the other.
+struct Pilot {
+    PilotInput input;
+    PilotAudio sound;
+    PilotHUD hud;
+    PilotHUD::State state{};
+    Scene scene;
+    Views views, previous;
+    std::vector<Instance> overlay;
+    std::unordered_set<uint64_t> shots, nextShots;
+    int fd = -1;
+    int32_t sequence{}, acknowledged{}, gap{};
+    bool following = true, frozen = true;
+    float offsetX{}, offsetY{}, zoom=1400;
+    Clock::time_point arrival{}, lastSend{};
+    uint64_t frames{}, received{};
+    struct Controls {
+        uint32_t type;
+        int32_t sequence;
+        uint32_t held, pressed;
+        int32_t group;
+        float x, y;
+        uint32_t flags;
+    } command{};
+    static_assert(sizeof(Controls)==32);
+    size_t sent = sizeof(Controls);
+    struct Prefix { uint32_t type, bytes; } prefix{};
+    size_t have{};
+    std::vector<char> payload;
+
+    ~Pilot() { if (fd >= 0) ::close(fd); }
+
+    void connect(const char* path) {
+        sockaddr_un address{.sun_family=AF_UNIX};
+        if (std::strlen(path) >= sizeof(address.sun_path)) throw std::runtime_error("Pilot socket path too long");
+        std::strcpy(address.sun_path, path);
+        fd = ::socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0);
+        if (fd < 0 || ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0)
+            throw std::system_error(errno, std::generic_category(), "Pilot connection");
+    }
+
+    struct Bytes {
+        const char* data;
+        size_t remaining;
+        bool read(char* target,size_t n) {
+            if (remaining<n) throw std::runtime_error("Short pilot packet");
+            std::memcpy(target,data,n);
+            data+=n;
+            remaining-=n;
+            return true;
+        }
+        template<typename T> T get() {
+            T v;
+            read(reinterpret_cast<char*>(&v),sizeof(T));
+            return v;
+        }
+        float number() {
+            auto f=get<float>();
+            if (!std::isfinite(f)) throw std::runtime_error("Invalid cockpit value");
+            return f;
+        }
+        std::string label() {
+            char s[33]{};
+            read(s,32);
+            return s;
+        }
+    };
+
+    void image(Bytes& in) {
+        auto w=in.get<uint32_t>(), h=in.get<uint32_t>(), magic=in.get<uint32_t>(), id=in.get<uint32_t>();
+        auto pitch=in.get<uint32_t>(), rows=in.get<uint32_t>();
+        if (magic!=txr1 || !id || !w || !h || w>pitch || h>rows || pitch>16384 || rows>16384 ||
+            !std::has_single_bit(pitch) || !std::has_single_bit(rows) ||
+            uint64_t(pitch)*rows*4!=in.remaining || views.material(id))
+            throw std::runtime_error("Invalid pilot image");
+        std::vector<uint32_t> data(in.remaining/4);
+        in.read(reinterpret_cast<char*>(data.data()),in.remaining);
+        scene.append(views,id,w,h,pitch,data.data());
+    }
+
+    void frame(Bytes& in) {
+        acknowledged=in.get<int32_t>();
+        state.player=in.get<uint32_t>();
+        state.maxHP=in.number();
+        state.maxFlux=in.number();
+        state.hardFlux=in.number();
+        state.speed=in.number();
+        state.arena=in.number();
+        state.selected=in.get<int32_t>();
+        uint32_t count=in.get<uint32_t>();
+        state.shipName=in.label();
+        if (!state.player || !(state.arena>0 && state.arena<1000000) || count>10)
+            throw std::runtime_error("Invalid pilot instruments");
+        state.groups.clear();
+        for (size_t i=0; i<count; ++i) {
+            int ammo=in.get<int32_t>();
+            float ready=in.number();
+            auto flags=in.get<uint32_t>();
+            state.groups.push_back({in.label(),ammo,ready,flags});
+        }
+        auto before=views.tick();
+        if (before>=0) previous.retain(views);
+        views.read(in);
+        if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
+        views.instances(true);
+        gap=before<0 ? 0 : views.tick()-before;
+        state.tick=views.tick();
+        arrival=Clock::now();
+        ++received;
+
+        // Only a new simulation tick produces sounds, never a repeated presentation.
+        std::vector<PilotHUD::Ship> now;
+        now.reserve(state.ships.size());
+        views.contacts([&](auto s) {
+            now.push_back({s.id,s.owner,s.x,s.y,s.facing,s.hp,s.flux,s.flags});
+            auto prior=std::find_if(state.ships.begin(),state.ships.end(),[&](const auto& p){return p.id==s.id;});
+            if (prior==state.ships.end()) return;
+            float x=s.x-state.cameraX, y=s.y-state.cameraY;
+            if (s.hp<=0 && prior->hp>0) sound.at(PilotAudio::Explosion,x,y);
+            else if (s.hp<prior->hp) sound.at(PilotAudio::Impact,x,y,.6f);
+            if ((s.flags^prior->flags)&1) sound.at(PilotAudio::Phase,x,y);
+            if ((s.flags^prior->flags)&2) sound.at(PilotAudio::Shield,x,y,.7f);
+        });
+        state.ships.swap(now);
+        if (before<0 && state.ships.size()>1) {
+            auto a=state.ships[0], b=state.ships[1];
+            zoom=std::clamp(std::hypot(a.x-b.x,a.y-b.y)*1.62f,700.f,state.arena*1.1f);
+        }
+        nextShots.clear();
+        views.projectiles([&](auto p) {
+            nextShots.insert(p.id);
+            if (!shots.contains(p.id) && before>=0)
+                sound.at(PilotAudio::Fire,p.x-state.cameraX,p.y-state.cameraY,p.missile ? .85f : .45f);
+        });
+        shots.swap(nextShots);
+    }
+
+    void message() {
+        Bytes in{payload.data(),payload.size()};
+        switch (prefix.type) {
+        case 0x31584554: image(in); break;  // TEX1
+        case 0x31534f50: frame(in); break;  // POS1
+        case 0x314b4341:                   // ACK1
+            acknowledged=in.get<int32_t>();
+            in.get<int32_t>(); // Last committed tick, even when the paused scene is unchanged.
+            frozen=in.get<uint32_t>()!=0;
+            break;
+        default: throw std::runtime_error("Unknown pilot packet");
+        }
+        if (in.remaining) throw std::runtime_error("Trailing pilot data");
+    }
+
+    bool receive() {
+        // Bound each pass even when a session catches up from a long stall.
+        for (unsigned packets=0; packets<16;) {
+            bool header=have<sizeof(prefix);
+            char* p=header ? reinterpret_cast<char*>(&prefix)+have : payload.data()+(have-sizeof(prefix));
+            auto n=(header ? sizeof(prefix) : sizeof(prefix)+payload.size())-have;
+            auto got=::recv(fd,p,n,MSG_DONTWAIT);
+            if (got<0 && errno==EINTR) continue;
+            if (got<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
+            if (got<=0) {
+                if (got<0 || have) throw std::runtime_error("Interrupted pilot stream");
+                return false;
+            }
+            have+=got;
+            if (have==sizeof(prefix)) {
+                if (!prefix.bytes || prefix.bytes>64*1024*1024+24) throw std::runtime_error("Invalid pilot packet");
+                payload.resize(prefix.bytes);
+            } else if (have==sizeof(prefix)+payload.size()) {
+                message();
+                have=0;
+                packets++;
+            }
+        }
+        return true;
+    }
+
+    void camera() {
+        if (input.center) {
+            following=true;
+            input.center=false;
+            offsetX=offsetY=0;
+        }
+        if (input.scroll) {
+            zoom=std::clamp(zoom*std::pow(1.16f,-input.scroll),230.f,state.arena*1.1f);
+            input.scroll=0;
+        }
+        if (input.dragX || input.dragY) {
+            offsetX=(following ? state.cameraX : offsetX)-input.dragX*zoom/height;
+            offsetY=(following ? state.cameraY : offsetY)+input.dragY*zoom/height;
+            input.dragX=input.dragY=0;
+            following=false;
+        }
+        if (following) {
+            for (auto& s : state.ships) if (s.id==state.player) {
+                // Bias a little toward the bow so a ship approaching head-on is visible.
+                float angle=s.facing*std::numbers::pi_v<float>/180;
+                offsetX=s.x+std::cos(angle)*zoom*.21f;
+                offsetY=s.y+std::sin(angle)*zoom*.21f;
+            }
+        }
+        float edge=state.arena*.5f;
+        state.cameraX=std::clamp(offsetX,-edge,edge);
+        state.cameraY=std::clamp(offsetY,-edge,edge);
+        state.span=zoom;
+        state.help=input.help;
+        state.tactical=input.tactical;
+        state.paused=input.paused || frozen;
+        state.mouseX=input.mouseX;
+        state.mouseY=input.mouseY;
+    }
+
+    void transmit(bool quit) {
+        if (sent==sizeof(command)) {
+            auto now=Clock::now();
+            if (!quit && !input.pressed && input.group<0 && input.held==command.held &&
+                input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(8)) return;
+            float x=state.cameraX+(input.mouseX-width*.5f)*zoom/height;
+            float y=state.cameraY-(input.mouseY-height*.5f)*zoom/height;
+            if (input.group>=0) sound.cue(PilotAudio::Click,0,.7f);
+            command={0x314e4950,++sequence,input.held,input.pressed,input.group,x,y,
+                     (input.paused?1u:0u)|(quit?2u:0u)};
+            input.sent();
+            sent=0;
+            lastSend=now;
+        }
+        auto n=::send(fd,reinterpret_cast<char*>(&command)+sent,sizeof(command)-sent,MSG_DONTWAIT|MSG_NOSIGNAL);
+        if (n>0) sent+=n;
+        else if (n<0 && errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR && !quit)
+            throw std::system_error(errno,std::generic_category(),"Pilot controls");
+    }
+
+    int run(const char* path,const std::filesystem::path& shaders) {
+        connect(path);
+        scene.readback=false;
+        scene.window.emplace().open(&input);
+        scene.open();
+        scene.dynamicAtlas=true;
+        scene.readAtlas(views,nullptr,true);
+        scene.resources(capacity);
+        scene.graphics(shaders);
+        std::cerr<<"Flight audio="<<sound.available()<<"\n";
+        try {
+            while (!input.quit) {
+                auto start=Clock::now();
+                scene.window->events();
+                sound.mute(input.muted);
+                sound.pause(input.paused);
+                if (!receive()) break;
+                if (views.tick()<0) {
+                    pollfd ready{fd,POLLIN,0};
+                    scene.window->wait(ready,16);
+                    continue;
+                }
+                camera();
+                transmit(false);
+                sound.engine(std::clamp(state.speed/220.f+((input.held&15) ? .35f : .04f),0.f,1.f));
+                auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
+                bool interpolate=!state.paused && t<1 && previous.continuous(views);
+                auto packet=interpolate ? previous.instances(false,&views,t) : views.instances();
+                scene.snapshot(packet);
+                overlay.clear();
+                hud.draw(state,overlay);
+                scene.overlay(overlay);
+                scene.draw(state.cameraX,state.cameraY,state.span);
+                ++frames;
+                // Present independently of simulation and X11's own continuous WSI events.
+                std::this_thread::sleep_until(start+std::chrono::microseconds(state.paused ? 25000 : 8333));
+            }
+        } catch (const Window::Closed&) {}
+        transmit(true);
+        std::cerr<<"Flight tick="<<state.tick<<" snapshots="<<received<<" presents="<<frames
+                 <<" inputs="<<sequence<<" ack="<<acknowledged<<"\n";
+        return 0;
+    }
+};

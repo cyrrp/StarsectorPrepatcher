@@ -1,0 +1,182 @@
+import static com.fs.starfarer.api.combat.ShipCommand.*;
+import com.fs.starfarer.api.combat.ShipCommand;
+import com.starsector.prepatcher.headless.CombatSeeds;
+import com.starsector.prepatcher.headless.CombatView;
+import com.starsector.prepatcher.headless.client.CombatSignals;
+import com.starsector.prepatcher.headless.client.PilotLink;
+import com.starsector.prepatcher.headless.client.PilotLink.Control;
+import com.starsector.prepatcher.headless.core.CombatMission.Placement;
+import com.starsector.prepatcher.headless.core.CombatRandom;
+import com.starsector.prepatcher.headless.core.CombatSession;
+import com.starsector.prepatcher.headless.core.CombatSession.Aim;
+import com.starsector.prepatcher.headless.core.CombatSession.Order;
+import com.starsector.prepatcher.headless.core.HeadlessAgent;
+import com.starsector.prepatcher.headless.core.Instruments;
+import com.starsector.prepatcher.headless.core.ShipMaterials;
+import com.starsector.prepatcher.headless.core.StandaloneBattle;
+import com.starsector.prepatcher.headless.core.TextureCapture;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.locks.LockSupport;
+
+/** Real-time host. Timing and transport are deliberately outside CombatSession. */
+public final class Play {
+  private static final long PERIOD = 1_000_000_000L / CombatSession.TICKS_PER_SECOND;
+  private static final int ARENA = 8000;
+  private static final ShipCommand[] BUTTONS = {ACCELERATE, ACCELERATE_BACKWARDS, STRAFE_LEFT, STRAFE_RIGHT, TURN_LEFT,
+      TURN_RIGHT, null, DECELERATE, FIRE, TOGGLE_SHIELD_OR_PHASE_CLOAK, USE_SYSTEM, VENT_FLUX, TOGGLE_AUTOFIRE};
+  private final CombatSession battle;
+  private final int player;
+  private final CombatSignals signals;
+  private final PilotLink link;
+  private final BufferedWriter log;
+  private CombatView view;
+  private CombatView.Ship ship;
+  private Instruments deck;
+
+  Play(StandaloneBattle.Deployment deployment, CombatSignals signals, PilotLink link, BufferedWriter log) {
+    battle = deployment.session();
+    player = deployment.shipIds().getFirst();
+    this.signals = signals;
+    this.link = link;
+    this.log = log;
+    battle.pilot(player);
+    observe(0);
+  }
+
+  static StandaloneBattle.Deployment deploy(StandaloneBattle scope, long seed, String player, String enemy,
+      float distance, boolean textures) throws ReflectiveOperationException {
+    var ships = List.of(new Placement(0, player, "A", 0, -distance * .5f, 90),
+        new Placement(1, enemy, "B", 0, distance * .5f, 270));
+    return scope.start(seed, ARENA, ships, textures);
+  }
+
+  private static void label(ByteBuffer b, String text) {
+    int pos = b.position();
+    byte[] name = text.getBytes(StandardCharsets.UTF_8);
+    b.put(name, 0, Math.min(31, name.length)).position(pos + 32);
+  }
+
+  private byte[] console(int sequence) {
+    int n = Math.min(10, deck.groups().size());
+    var b = ByteBuffer.allocate(68 + 44 * n).order(ByteOrder.LITTLE_ENDIAN);
+    b.putInt(sequence).putInt(player).putFloat(deck.maxHP()).putFloat(deck.maxFlux()).putFloat(deck.hardFlux())
+        .putFloat(deck.speed()).putFloat(ARENA).putInt(deck.selected()).putInt(n);
+    label(b, deck.hull());
+    for (var g : deck.groups().subList(0, n)) {
+      b.putInt(g.ammo()).putFloat(g.ready()).putInt((g.auto() ? 1 : 0) | (g.disabled() ? 2 : 0));
+      label(b, g.weapon());
+    }
+    return b.array();
+  }
+
+  private void observe(int sequence) {
+    deck = battle.instruments(player);
+    view = battle.view();
+    ship = null;
+    for (var s : view.ships()) if (s.id() == player) ship = s;
+    if (link == null) return;
+    battle.events().forEach(signals::add);
+    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence));
+  }
+
+  private int follow(Control control) {
+    if (ship == null) return 0;
+    double angle = Math.toDegrees(Math.atan2(control.y() - ship.y(), control.x() - ship.x()));
+    double diff = Math.IEEEremainder(angle - ship.facing(), 360);
+    double spin = deck.angularVelocity();
+    double brake = spin * spin / (2 * Math.max(1, deck.turnDeceleration()));
+    if (Math.abs(diff) <= 1 || (spin * diff > 0 && Math.abs(diff) <= brake)) return 0;
+    return diff > 0 ? 16 : 32;
+  }
+
+  void step(Control c) throws ReflectiveOperationException, IOException {
+    int tick = battle.tick() + 1;
+    var orders = new ArrayList<Order>();
+    int group = Math.max(0, deck.selected());
+    if (c.group() >= 0 && c.group() < deck.groups().size()) {
+      group = c.group();
+      orders.add(new Order(tick, player, SELECT_GROUP, c.x(), c.y(), group));
+    }
+    int buttons = c.held() | c.pressed();
+    if ((buttons & 64) != 0 && (buttons & 48) == 0) buttons |= follow(c);
+    for (int i = 0; i < BUTTONS.length; i++) {
+      if ((buttons & (1 << i)) == 0 || BUTTONS[i] == null) continue;
+      if ((BUTTONS[i] == FIRE || BUTTONS[i] == TOGGLE_AUTOFIRE) && group >= deck.groups().size()) continue;
+      orders.add(new Order(tick, player, BUTTONS[i], c.x(), c.y(), group));
+    }
+    battle.step(orders, new Aim(tick, player, c.x(), c.y()));
+    observe(c.sequence());
+    if (log != null) {
+      log.write(tick + "\t" + c.sequence() + "\t" + c.held() + "\t" + c.pressed() + "\t" + c.group() + "\t" + c.x()
+          + "\t" + c.y() + "\t" + deck.selected() + "\t" + view.shots().size() + "\t" + view.beams().size() + "\t"
+          + (ship == null ? "-"
+              : ship.x() + "," + ship.y() + "," + ship.facing() + "," + ship.hp() + "," + ship.flux() + ","
+                  + ship.shieldOn() + "," + ship.phased())
+          + "\t" + Long.toHexString(CombatRandom.fingerprint()) + "\n");
+    }
+  }
+
+  private void run() throws ReflectiveOperationException, IOException {
+    boolean paused = true;
+    long next = System.nanoTime();
+    link.acknowledge(0, 0, true);
+    for (;;) {
+      long wait = next - System.nanoTime();
+      if (!paused && wait > 0) {
+        LockSupport.parkNanos(wait);
+        continue;
+      }
+      var c = link.poll();
+      if (c == null) break;
+      long now = System.nanoTime();
+      boolean stop = c.paused() || now - c.received() > 1_000_000_000L;
+      if (stop != paused) {
+        paused = stop;
+        link.acknowledge(c.sequence(), battle.tick(), paused);
+        next = now;
+      }
+      if (paused) {
+        LockSupport.parkNanos(100_000_000);
+        continue;
+      }
+      step(c);
+      // A stalled machine may catch up by at most two steps. The engine step is always 1/60.
+      next = Math.max(next + PERIOD, now - PERIOD);
+    }
+    System.out.printf("Pilot tick=%d player=%d rng=%016x%n", battle.tick(), player, CombatRandom.fingerprint());
+  }
+
+  public static void main(String[] args) {
+    try {
+      long seed = Long.parseLong(args[0]);
+      float distance = Float.parseFloat(args[3]);
+      var out = Path.of("../output");
+      var textures = out.resolve("textures");
+      ShipMaterials.select();
+      HeadlessAgent.loadCombat(Files.readAllLines(Path.of("../order.txt")));
+      TextureCapture.publishLive(textures);
+      try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
+        var deployment = deploy(scope, seed, args[1], args[2], distance, true);
+        System.out.printf("Pilot ready seed=%d player=%s opponent=%s%n", seed, args[1], args[2]);
+        try (var link = PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish);
+            var events = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
+          new Play(deployment, signals, link, events).run();
+        }
+      }
+      HeadlessAgent.check();
+      TextureCapture.export(textures);
+    } catch (Throwable failure) {
+      failure.printStackTrace();
+      System.exit(1);
+    }
+    System.exit(0);
+  }
+}

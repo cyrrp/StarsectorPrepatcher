@@ -1,0 +1,142 @@
+#pragma once
+
+#include <xcb/xcb.h>
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+
+struct PilotInput {
+    static constexpr uint32_t mask = XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
+        XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION |
+        XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_KEYMAP_STATE | XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+
+    uint32_t held{}, pressed{};
+    int group = -1;
+    bool paused = true, tactical{}, help{}, muted{}, quit{}, center{};
+    float mouseX = 512, mouseY = 320, scroll{}, dragX{}, dragY{};
+
+    struct Fit { int x,y,w,h; };
+    static Fit fit(int w, int h) {
+        int fittedWidth=std::clamp(h*1024/640,1,w), fittedHeight=std::clamp(w*640/1024,1,h);
+        return {(w-fittedWidth)/2,(h-fittedHeight)/2,fittedWidth,fittedHeight};
+    }
+
+    void init(xcb_connection_t* x, xcb_window_t window) {
+        id = window;
+        if (auto* size = xcb_get_geometry_reply(x, xcb_get_geometry(x, id), nullptr)) {
+            resize(size->width, size->height);
+            std::free(size);
+        }
+    }
+
+    void sent() { pressed = 0; group = -1; }
+
+    void event(const xcb_generic_event_t& e) {
+        unsigned kind = e.response_type & 127;
+        if (kind == XCB_CONFIGURE_NOTIFY) {
+            auto& size = reinterpret_cast<const xcb_configure_notify_event_t&>(e);
+            if (size.window == id) resize(size.width, size.height);
+        } else if (kind == XCB_FOCUS_IN) {
+            syncKeys = reinterpret_cast<const xcb_focus_in_event_t&>(e).event == id;
+        } else if (kind == XCB_KEYMAP_NOTIFY && syncKeys) {
+            // Held on focus return, including Space, must be released before use.
+            syncKeys = false;
+            auto& m = reinterpret_cast<const xcb_keymap_notify_event_t&>(e);
+            for (int k = 8; k < 256; ++k) down[k] = (m.keys[k/8-1] >> (k%8)) & 1;
+        } else if (kind == XCB_FOCUS_OUT) {
+            if (reinterpret_cast<const xcb_focus_out_event_t&>(e).event != id) return;
+            paused = true;
+            dragging = false;
+            held = 0;
+            sent();
+            for (auto& k : down) k = 0;
+            released = 0;
+        } else if (kind == XCB_KEY_PRESS || kind == XCB_KEY_RELEASE) {
+            auto& k = reinterpret_cast<const xcb_key_press_event_t&>(e);
+            if (k.event == id) key(k, kind == XCB_KEY_PRESS);
+        } else if (kind == XCB_MOTION_NOTIFY) {
+            auto& m = reinterpret_cast<const xcb_motion_notify_event_t&>(e);
+            if (m.event == id) pointer(m.event_x, m.event_y);
+        } else if (kind == XCB_BUTTON_PRESS || kind == XCB_BUTTON_RELEASE) {
+            auto& b = reinterpret_cast<const xcb_button_press_event_t&>(e);
+            if (b.event != id) return;
+            pointer(b.event_x, b.event_y);
+            bool press = kind == XCB_BUTTON_PRESS;
+            if (b.detail == 2) dragging = press && inside;
+            if (!press && b.detail == 1) held &= ~(1u << 8);
+            if (!press || !inside) return;
+            if (b.detail == 4) ++scroll;
+            if (b.detail == 5) --scroll;
+            if (paused || tactical) return;
+            if (b.detail == 1) { held |= 1u << 8; pressed |= 1u << 8; }
+            if (b.detail == 3) pressed |= 1u << 9;
+        }
+    }
+
+private:
+    xcb_window_t id{};
+    Fit viewport{0,0,1024,640};
+    int lastX{},lastY{};
+    bool dragging{}, inside{}, positioned{}, syncKeys{};
+    uint8_t down[256]{}, released{}, previous{};
+    xcb_timestamp_t when{};
+
+    void resize(unsigned w, unsigned h) {
+        if (!w || !h) return;
+        viewport=fit(w,h);
+        dragging=false;
+        if (positioned) pointer(lastX,lastY);
+    }
+    void pointer(int x, int y) {
+        lastX=x;
+        lastY=y;
+        x-=viewport.x;
+        y-=viewport.y;
+        inside=x>=0 && y>=0 && x<viewport.w && y<viewport.h;
+        float nx=std::clamp(x*1024.f/viewport.w,0.f,1024.f), ny=std::clamp(y*640.f/viewport.h,0.f,640.f);
+        if (dragging) { dragX += nx-mouseX; dragY += ny-mouseY; }
+        mouseX = nx; mouseY = ny; positioned = true;
+    }
+
+    // Xorg/Xwayland evdev positions. The same physical keys work in both US and RU.
+    void key(const xcb_key_press_event_t& e, bool press) {
+        auto k = e.detail;
+        if (k < 8) return;
+        constexpr uint8_t codes[]{25,39,38,40,24,26,50,53,0,0,41,55,52}; // WSAD QE Shift X .. FVZ
+        uint32_t action = 0;
+        for (unsigned i = 0; i < sizeof codes; ++i)
+            if (codes[i] == (k == 62 ? 50 : k)) action = 1u << i;
+        if (!press) {
+            released = k; when = e.time; previous = down[k];
+            down[k] = 0;
+            if (action != 64 || (down[50] != 2 && down[62] != 2)) held &= ~action;
+            return;
+        }
+        if (down[k]) return;
+        // Core X11 auto-repeat is a release/press pair stamped with the same time.
+        if (k == released && when == e.time && previous) {
+            down[k] = previous;
+            if (previous == 2) held |= action;
+            return;
+        }
+        down[k] = 1;
+        switch (k) {
+            case 9: quit = true; return;
+            case 67: help = !help; return;
+            case 58: muted = !muted; return;
+            case 54: center = true; return;
+            case 65: case 23:
+                if (k == 65) paused = !paused;
+                else tactical = !tactical;
+                held = 0;
+                sent();
+                released = 0;
+                for (auto& state : down) if (state) state = 1;
+                return;
+        }
+        if (paused || tactical) return;
+        if (k >= 10 && k <= 19) group = k - 10;
+        if (action && action < 256) { down[k] = 2; held |= action; }
+        pressed |= action;
+    }
+};

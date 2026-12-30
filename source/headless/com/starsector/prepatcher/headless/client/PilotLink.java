@@ -1,0 +1,219 @@
+package com.starsector.prepatcher.headless.client;
+
+import com.starsector.prepatcher.headless.CombatFrame;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
+
+/** One local or forwarded full-duplex stream. Only immutable frames pass to the sender. */
+public final class PilotLink implements AutoCloseable {
+  private static final int INPUT = 0x314e4950, FRAME = 0x31534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
+  private static final int PAUSE = 1, QUIT = 2;
+
+  public record Control(int sequence, int held, int pressed, int group, float x, float y, boolean paused,
+      long received) {
+    private Control clear() {
+      if (pressed == 0 && group < 0) return this;
+      return new Control(sequence, held, 0, -1, x, y, paused, received);
+    }
+    private Control merge(Control old) {
+      if (paused || old.paused) return this;
+      return new Control(sequence, held, old.pressed | pressed, group < 0 ? old.group : group, x, y, false, received);
+    }
+  }
+
+  private record Sample(CombatFrame frame, long before, float previous, byte[] console) {
+  }
+  private record Ack(int sequence, int tick, boolean paused) {
+  }
+
+  private final SocketChannel socket;
+  private final Thread owner = Thread.currentThread(), reader, sender;
+  private final FrameSampler.VisibleMaterials materials;
+  private final Path directory;
+  private final AtomicReference<Control> input = new AtomicReference<>(new Control(0, 0, 0, -1, 0, 0, true, 0));
+  private final AtomicReference<Ack> ack = new AtomicReference<>();
+  private final AtomicReference<Throwable> fault = new AtomicReference<>();
+  private final ArrayBlockingQueue<Sample> pending = new ArrayBlockingQueue<>(8);
+  private final HashSet<Integer> supplied = new HashSet<>();
+  private volatile boolean done;
+  private float elapsed;
+  private long signals;
+  private int nextTick;
+
+  public static PilotLink accept(Path endpoint, Path directory, FrameSampler.VisibleMaterials materials)
+      throws IOException {
+    try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+      listener.bind(UnixDomainSocketAddress.of(endpoint));
+      try {
+        return new PilotLink(listener.accept(), directory, materials);
+      } finally {
+        Files.deleteIfExists(endpoint);
+      }
+    }
+  }
+
+  private PilotLink(SocketChannel socket, Path directory, FrameSampler.VisibleMaterials materials) {
+    this.socket = socket;
+    this.materials = materials;
+    this.directory = directory;
+    reader = Thread.ofPlatform().name("Pilot commands").inheritInheritableThreadLocals(false).start(() -> {
+      try {
+        receive();
+      } catch (Throwable failure) {
+        if (!done) fault.compareAndSet(null, failure);
+      } finally {
+        done = true;
+        LockSupport.unpark(owner);
+      }
+    });
+    sender = Thread.ofPlatform().name("Pilot frames").inheritInheritableThreadLocals(false).start(() -> {
+      try {
+        send();
+      } catch (Throwable failure) {
+        if (!done) fault.compareAndSet(null, failure);
+        done = true;
+        LockSupport.unpark(owner);
+      }
+    });
+  }
+
+  public Control poll() throws IOException {
+    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
+    if (done) {
+      if (fault.get() != null) throw new IOException("Pilot stream", fault.get());
+      return null;
+    }
+    return input.getAndUpdate(Control::clear);
+  }
+
+  public void acknowledge(int sequence, int tick, boolean paused) {
+    ack.set(new Ack(sequence, tick, paused));
+    LockSupport.unpark(sender);
+  }
+
+  public void publish(CombatFrame frame, byte[] console) {
+    if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
+      throw new IllegalStateException("Pilot frames must be committed in order");
+    var sample = new Sample(frame, signals, elapsed, console.clone());
+    signals += frame.events().size();
+    elapsed = frame.view().elapsed();
+    nextTick++;
+    while (!pending.offer(sample)) pending.poll();
+    LockSupport.unpark(sender);
+  }
+
+  private static ByteBuffer buffer(int bytes) {
+    return ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
+  }
+
+  private void receive() throws IOException {
+    var b = buffer(32);
+    int last = 0;
+    while (!done) {
+      b.clear();
+      while (b.hasRemaining()) {
+        if (socket.read(b) >= 0) continue;
+        if (b.position() != 0) throw new EOFException("Incomplete control");
+        return;
+      }
+      b.flip();
+      int magic = b.getInt(), seq = b.getInt(), held = b.getInt(), pressed = b.getInt(), group = b.getInt();
+      float x = b.getFloat(), y = b.getFloat();
+      int flags = b.getInt();
+      if (magic != INPUT || seq <= last || (held & ~511) != 0 || (pressed & ~8191) != 0 || group < -1 || group > 9
+          || !(Math.abs(x) <= 1_000_000 && Math.abs(y) <= 1_000_000) || (flags & ~(PAUSE | QUIT)) != 0)
+        throw new IOException("Invalid pilot control");
+      if ((flags & QUIT) != 0) return;
+      last = seq;
+      var cmd = new Control(seq, held, pressed, group, x, y, (flags & PAUSE) != 0, System.nanoTime());
+      input.updateAndGet(cmd::merge);
+      LockSupport.unpark(owner);
+    }
+  }
+
+  private void write(ByteBuffer... parts) throws IOException {
+    while (parts[parts.length - 1].hasRemaining()) socket.write(parts);
+  }
+
+  private void textures(CombatFrame frame) throws IOException {
+    var view = frame.view();
+    materials.publish(view);
+    boolean fresh = false;
+    for (var ship : view.ships()) {
+      var surface = ship.surface();
+      if (surface != null && surface.id() > 0 && surface.width() != 0 && surface.height() != 0)
+        fresh |= supplied.add(surface.id());
+    }
+    if (!fresh) return;
+    for (var name : new String[]{"live-index.tsv", "late-index.tsv"}) {
+      var index = directory.resolve(name);
+      if (!Files.exists(index)) continue;
+      for (String line : Files.readAllLines(index)) {
+        var row = line.split("\t", 4);
+        int id = Integer.parseInt(row[0]);
+        if (!supplied.contains(id) || !supplied.add(-id)) continue;
+        byte[] image = Files.readAllBytes(directory.resolve(id + ".txr"));
+        var info = buffer(16).putInt(TEXTURE).putInt(8 + image.length).putInt(Integer.parseInt(row[1]))
+            .putInt(Integer.parseInt(row[2]));
+        write(info.flip(), ByteBuffer.wrap(image));
+      }
+    }
+  }
+
+  private void send() throws IOException {
+    var codec = new ViewPublisher(null, true, java.util.Set.of(), true);
+    var frames = new ArrayList<Sample>(8);
+    int tick = -1;
+    long sent = 0;
+    while (!done) {
+      frames.clear();
+      pending.drainTo(frames);
+      if (!frames.isEmpty()) {
+        var first = frames.getFirst();
+        var last = frames.getLast();
+        var batch = new LatestFrames.Batch(frames.stream().map(Sample::frame).toList(),
+            first.frame.view().tick() - tick - 1L, first.before - sent, first.previous);
+        tick = last.frame.view().tick();
+        sent = last.before + last.frame.events().size();
+        textures(last.frame);
+        var packet = codec.packet(batch, first.before, sent);
+        var header = buffer(8).putInt(FRAME).putInt(last.console.length + packet.remaining());
+        write(header.flip(), ByteBuffer.wrap(last.console), packet);
+      }
+      var status = ack.getAndSet(null);
+      if (status != null) {
+        write(buffer(20).putInt(STATE).putInt(12).putInt(status.sequence).putInt(status.tick)
+            .putInt(status.paused ? 1 : 0).flip());
+      }
+      if (frames.isEmpty() && status == null) LockSupport.park();
+    }
+  }
+
+  @Override
+  public void close() throws IOException {
+    done = true;
+    LockSupport.unpark(sender);
+    socket.close();
+    try {
+      reader.join();
+      sender.join();
+    } catch (InterruptedException stopped) {
+      Thread.currentThread().interrupt();
+      throw new IOException(stopped);
+    }
+    if (fault.get() != null) throw new IOException("Pilot stream", fault.get());
+  }
+}

@@ -109,7 +109,7 @@ final class ViewPublisher {
     this.sprites = Set.copyOf(sprites);
     dest = out;
     this.bindings = bindings;
-    next = out.resolveSibling(out.getFileName() + ".part");
+    next = out == null ? null : out.resolveSibling(out.getFileName() + ".part");
   }
 
   private boolean visible(CombatEvent event) {
@@ -312,6 +312,11 @@ final class ViewPublisher {
 
   void publish(LatestFrames.Batch batch, long before, long through) throws IOException {
     write(encode(batch.latest(), batch, before, through));
+  }
+
+  /** The caller consumes this buffer before encoding the next frame. */
+  ByteBuffer packet(LatestFrames.Batch batch, long before, long through) throws IOException {
+    return encode(batch.latest(), batch, before, through);
   }
 
   private void write(ByteBuffer encoded) throws IOException {

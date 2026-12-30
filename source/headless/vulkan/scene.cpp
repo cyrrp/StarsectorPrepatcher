@@ -233,11 +233,14 @@ struct Scene {
         return v;
     }
 
-    void readAtlas(Views& views, Latest* source) {
+    void readAtlas(Views& views, Latest* source, bool empty = false) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(gpu, &props);
         auto limit = props.limits.maxImageDimension2D;
-        if (source) {
+        if (empty) {
+            atlasSize.depth = 1;
+            views.repack({}, limit, atlasSize.width, atlasSize.height);
+        } else if (source) {
             atlasSize.depth = 1;
             // On-demand publication starts with an empty index. The first visible IDs
             // are already committed together before the first snapshot we open.
@@ -254,7 +257,8 @@ struct Scene {
         buffer(staging, staged, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         void* dst;
         check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
-        if (!source) std::cin.read(static_cast<char*>(dst), bytes);
+        if (empty) std::memset(dst, 0, bytes);
+        else if (!source) std::cin.read(static_cast<char*>(dst), bytes);
         else {
             std::memset(dst, 0, bytes);
             for (auto r : views.regions()) {
@@ -263,7 +267,7 @@ struct Scene {
             }
         }
         vkUnmapMemory(device, staged);
-        if (!source && !std::cin) throw std::runtime_error("Truncated packet");
+        if (!empty && !source && !std::cin) throw std::runtime_error("Truncated packet");
         makeImage(atlasSize, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, atlas, atlasMemory, atlasView);
 
         VkSamplerCreateInfo si{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -389,9 +393,11 @@ struct Scene {
         rowHeight = std::max(rowHeight, h);
     }
 
-    void resources() {
+    uint32_t overlayLimit{}, overlayCount{};
+    void resources(uint32_t extra = 0) {
+        overlayLimit = extra;
         if (atlas) stride += 4 * sizeof(float);
-        buffer(instances, upload, stride * capacity, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        buffer(instances, upload, stride * (capacity + extra), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         check(vkMapMemory(device, upload, 0, VK_WHOLE_SIZE, 0, &vertices));
         if (readback) {
             rgb.resize(width * height * 3);
@@ -448,6 +454,18 @@ struct Scene {
         }
         if (!first) uploadTime += Clock::now() - upload;
         return count;
+    }
+
+    // The cockpit has its own screen-space camera, even at maximum scene capacity.
+    void overlay(std::span<const Instance> hud) {
+        if (hud.size() > overlayLimit) throw std::runtime_error("Oversized HUD");
+        overlayCount = hud.size();
+        auto* dst = static_cast<std::byte*>(vertices) + stride * capacity;
+        for (auto& item : hud) {
+            std::memcpy(dst, &item, sizeof(item));
+            std::memset(dst + sizeof(item), 0, stride - sizeof(item));
+            dst += stride;
+        }
     }
 
     void shader(std::filesystem::path path, VkShaderModule& out) {
@@ -575,6 +593,12 @@ struct Scene {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, run.additive ? additive : pipeline);
             vkCmdDraw(cmd, 6, run.count, 0, run.first);
         }
+        if (overlayCount) {
+            Camera screen{width*.5f, height*.5f, 2.f/width, 2.f/height, 1};
+            vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(screen), &screen);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            vkCmdDraw(cmd, 6, overlayCount, 0, capacity);
+        }
         vkCmdEndRendering(cmd);
         barrier.oldLayout = barrier.newLayout;
         barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -647,9 +671,17 @@ struct Scene {
     }
 };
 
+#ifdef VK_USE_PLATFORM_XCB_KHR
+#include "pilot.hpp"
+#endif
+
 int main(int argc, char** argv) try {
     std::ios::sync_with_stdio(false);
     std::cin.tie(nullptr);
+#ifdef VK_USE_PLATFORM_XCB_KHR
+    if (argc == 3 && std::string_view(argv[1]) == "--play")
+        return Pilot{}.run(argv[2], std::filesystem::canonical(argv[0]).parent_path());
+#endif
     bool views = argc >= 2 && std::string_view(argv[1]) == "--views";
     bool atlas = false, materials = false;
     std::filesystem::path run;
