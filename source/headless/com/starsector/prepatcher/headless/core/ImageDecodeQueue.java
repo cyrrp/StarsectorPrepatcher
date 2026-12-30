@@ -41,6 +41,11 @@ public final class ImageDecodeQueue implements AutoCloseable {
   }
   private record Job(Future<Decoded> result, byte[] source, int bytes, int created) {
   }
+  // At most one deferred preview. If even the compressed bytes do not fit, retry the
+  // name once there is room. Each retry still opens only the private preview stream.
+  private record Pending(String name, byte[] data, int bytes) {
+  }
+  private Pending pending;
   private final LinkedHashSet<String> names = new LinkedHashSet<>();
   private final LinkedHashMap<String, Job> jobs = new LinkedHashMap<>();
   private final CopyOnWriteArrayList<Thread> workers = new CopyOnWriteArrayList<>();
@@ -88,11 +93,12 @@ public final class ImageDecodeQueue implements AutoCloseable {
     }
   }
 
-  // Restrict speculation to ordinary 8-bit PNGs. Bound input, decoded raster, scanlines,
+  // Bound speculation to ordinary 8-bit images. Account for input, decoded raster, scanlines,
   // and ImageIO's in-memory stream. Large and unusual files stay on the original path.
   public static int reservation(byte[] data, boolean prepare) {
     if (data.length < 45 || data.length > MAX_FILE) return 0;
     var png = ByteBuffer.wrap(data);
+    if (png.getChar(0) == 0xffd8) return jpeg(png, prepare);
     if (png.getLong() != 0x89504e470d0a1a0aL || png.getInt() != 13 || png.getInt() != 0x49484452) return 0;
     int width = png.getInt(), height = png.getInt();
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || png.get() != 8) return 0;
@@ -111,12 +117,48 @@ public final class ImageDecodeQueue implements AutoCloseable {
     return 0;
   }
 
+  // Inspect segment lengths through the first scan only. Accept one baseline, 8-bit,
+  // three-component interleaved frame. Progressive, ICC (APP2) and unknown markers
+  // use the ordinary synchronous path. ImageIO still owns the entire decode.
+  private static int jpeg(ByteBuffer file, boolean prepare) {
+    int pixels = 0;
+    for (int at = 2; at <= file.limit() - 4;) {
+      int marker = file.getChar(at), size = file.getChar(at + 2);
+      if (size < 2 || size > file.limit() - at - 2) return 0;
+      switch (marker) {
+        case 0xffc0 -> {
+          if (pixels != 0 || size != 17 || file.get(at + 4) != 8 || file.get(at + 9) != 3) return 0;
+          int h = file.getChar(at + 5), w = file.getChar(at + 7);
+          if (w == 0 || h == 0 || w > 4096 || h > 4096) return 0;
+          pixels = w * h;
+        }
+        case 0xffda -> {
+          if (pixels == 0 || size != 12 || file.get(at + 4) != 3) return 0;
+          // Two BGR rasters plus row buffers and the encoded input with its stream cache.
+          return (512 << 10) + pixels * 6 + file.limit() * 3 + (prepare ? 4096 : 0);
+        }
+        case 0xffdb, 0xffc4, 0xffdd, 0xffe0, 0xffe1, 0xffec, 0xffed, 0xffee, 0xfffe -> {}
+        default -> { return 0; }
+      }
+      at += 2 + size;
+    }
+    return 0;
+  }
+
   private static Decoded decode(byte[] data, boolean prepare) throws IOException {
     // ImageIO.read(ImageInputStream) closes the stream when a reader was selected.
     var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(data));
     var image = ImageIO.read(stream);
     if (image == null) stream.close();
     return new Decoded(image, prepare ? RasterStatistics.prepare(image) : null);
+  }
+
+  private void submit(String name, byte[] data, int bytes) {
+    boolean prepare = offer != null;
+    jobs.put(name, new Job(pool.submit(() -> decode(data, prepare)), data, bytes, reads));
+    submitted++;
+    reserved += bytes;
+    peak = Math.max(peak, reserved);
   }
 
   private void fill() {
@@ -132,9 +174,15 @@ public final class ImageDecodeQueue implements AutoCloseable {
         it.remove();
       }
     }
+    if (pending != null) {
+      if (pending.bytes > BUDGET - reserved) return;
+      if (pending.data == null) names.addFirst(pending.name);
+      else submit(pending.name, pending.data, pending.bytes);
+      pending = null;
+    }
     for (int i = 0; i < slots && jobs.size() < slots && !names.isEmpty(); i++) {
       String name = names.removeFirst();
-      if (!name.endsWith(".png")) continue;
+      if (!name.endsWith(".png") && !name.endsWith(".jpg") && !name.endsWith(".jpeg")) continue;
       byte[] data;
       try (var in = preview.open(name)) {
         if (in == null) continue;
@@ -145,11 +193,13 @@ public final class ImageDecodeQueue implements AutoCloseable {
       }
       int bytes = reservation(data, prepare);
       if (bytes == 0 || bytes > BUDGET) continue;
-      if (bytes > BUDGET - reserved) break;
-      jobs.put(name, new Job(pool.submit(() -> decode(data, prepare)), data, bytes, reads));
-      submitted++;
-      reserved += bytes;
-      peak = Math.max(peak, reserved);
+      if (bytes > BUDGET - reserved) {
+        boolean retain = data.length <= BUDGET - reserved;
+        pending = new Pending(name, retain ? data : null, bytes);
+        if (retain) peak = Math.max(peak, reserved + data.length);
+        break;
+      }
+      submit(name, data, bytes);
     }
   }
 
@@ -189,6 +239,7 @@ public final class ImageDecodeQueue implements AutoCloseable {
   private BufferedImage issue(InputStream in, String name) throws IOException {
     var job = jobs.get(name);
     if (job == null || job.source == null) {
+      if (pending != null && pending.name.equals(name)) pending = null;
       names.remove(name);
       fill();
       return ImageIO.read(in);
@@ -262,6 +313,7 @@ public final class ImageDecodeQueue implements AutoCloseable {
       }
       if (interrupted) Thread.currentThread().interrupt();
     }
+    pending = null;
     names.clear();
     jobs.clear();
   }
