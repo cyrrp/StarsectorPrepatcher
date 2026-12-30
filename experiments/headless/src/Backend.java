@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.InputQueries;
 import com.starsector.prepatcher.headless.compat.AutofitIndex;
 import com.starsector.prepatcher.headless.compat.CampaignEuropa;
 import com.starsector.prepatcher.headless.core.CodexLinks;
@@ -112,6 +113,7 @@ public final class Backend implements ClassFileTransformer {
     if (CODEX && "after".equals(RunPhase.current) && !CodexLinks.installed())
       throw new IllegalStateException("Missing Codex links hook");
     if (DEMAND_SOURCES && "after".equals(RunPhase.current)) DemandSources.report();
+    if (NO_STUBS) InputQueries.check();
     FacingGuard.check(!"campaign".equals(System.getProperty("mode")));
     if (TickBoundary.failure != null) throw new IllegalStateException("Tick boundary failed", TickBoundary.failure);
     if (Boolean.getBoolean("cpuTextures")) {

@@ -3,7 +3,10 @@ package com.starsector.prepatcher.headless.core;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
+import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
 import java.nio.charset.StandardCharsets;
+import java.security.ProtectionDomain;
 import java.util.Arrays;
 
 /** Direct polling only. Keep the original Keyboard name table and all device classes intact. */
@@ -11,7 +14,28 @@ public final class InputQueries {
   private static final byte[] PREFIX = "org/lwjgl/input/".getBytes(StandardCharsets.US_ASCII);
   private static final int CENTER_X = 512, CENTER_Y = 384, BUTTON_COUNT = 3;
 
+  private static volatile IllegalStateException failure;
+
   private InputQueries() {}
+
+  /** Register after Prepatcher and the RNG transformers, before loading game resources. */
+  public static void register(Instrumentation inst, ClassDesc provider) {
+    inst.addTransformer(new ClassFileTransformer() {
+      @Override
+      public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
+        try {
+          return apply(loader, name, input, provider);
+        } catch (RuntimeException | LinkageError error) {
+          if (failure == null) failure = new IllegalStateException("Logical input unavailable in " + name, error);
+          return null;
+        }
+      }
+    }, true);
+  }
+
+  public static void check() {
+    if (failure != null) throw failure;
+  }
 
   private static boolean candidate(byte[] bytes) {
     int n = PREFIX.length;

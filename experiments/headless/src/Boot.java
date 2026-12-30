@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.InputQueries;
 import com.starsector.prepatcher.headless.compat.AutofitIndex;
 import com.starsector.prepatcher.headless.core.DebrisEvents;
 import com.starsector.prepatcher.headless.core.TextureCapture;
@@ -98,7 +99,8 @@ public class Boot {
       var owner = campaign ? CampaignRandom.register(Backend.inst) : null;
       if (!campaign || Boolean.getBoolean("encounter")) SimulationRandom.register(Backend.inst, owner);
       // The JVM invokes the retransform-capable group after all ordinary transformers.
-      if (Backend.NO_STUBS) Backend.inst.addTransformer(new InputPolling(Boolean.getBoolean("heldInput")), true);
+      if (Backend.NO_STUBS)
+        InputQueries.register(Backend.inst, Boolean.getBoolean("heldInput") ? java.lang.constant.ClassDesc.of("probe.HeldInput") : null);
       // Guard the final callback bodies, including wrappers introduced by Prepatcher.
       // The monitor never requests a retransformation.
       Backend.inst.addTransformer(new Monitor(), true);
@@ -149,7 +151,6 @@ public class Boot {
       CpuTexturePixels.report();
       if (Backend.NO_STUBS) {
         CoreTimer.check();
-        InputPolling.check();
         OriginalClasses.check();
       } else Backend.diagnostics.verify();
       if (Arrays.stream(Backend.inst.getAllLoadedClasses())

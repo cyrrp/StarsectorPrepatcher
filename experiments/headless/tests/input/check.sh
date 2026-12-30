@@ -8,7 +8,7 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cd "$out"
 "$jdk/javac" --release 17 -proc:none -d stubs "$lab"/src/{RunPhase,Counts,HeldInput,stubs/input/*}.java
-"$jdk/javac" -proc:none -cp "$lwjgl" -d classes "$lab"/src/{RunPhase,Counts,HeldInput,StubSymbols,InputPolling}.java \
+"$jdk/javac" -proc:none -cp "$lwjgl" -d classes "$lab"/src/{RunPhase,Counts,HeldInput,StubSymbols}.java \
     "$lab"/../../source/headless/com/starsector/prepatcher/headless/core/{InputQueries,ScriptHierarchy}.java "$lab"/tests/input/InputCheck.java
 "$jdk/java" -Xmx128m -cp classes PrepareInput "$lwjgl"
 "$jdk/java" -Xmx128m -Xverify:all -cp classes:stubs InputCheck "$lwjgl" | tee check.log

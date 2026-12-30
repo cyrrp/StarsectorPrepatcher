@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.InputQueries;
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.combat.*;
 import com.starsector.prepatcher.headless.compat.InputClockHooks;
@@ -23,7 +24,7 @@ import tecrys.svc.plugins.QuickStrafeWeaponEffect;
 final class ClockProbe {
   public static void premain(String args, Instrumentation inst) {
     InputClockHooks.register(inst);
-    if (Boolean.getBoolean("noStubs")) inst.addTransformer(new InputPolling(true), true);
+    if (Boolean.getBoolean("noStubs")) InputQueries.register(inst, java.lang.constant.ClassDesc.of("probe.HeldInput"));
   }
 }
 
@@ -207,7 +208,7 @@ public final class ClockCheck {
     }
     if (compareX)
       System.out.printf("RedStripe (%s) W,X -> %s -> W,X at tick 18, max speed %s%n",
-          Boolean.getBoolean("noStubs") ? "InputPolling" : "stubs", between, speed.getModifiedValue());
+          Boolean.getBoolean("noStubs") ? "InputQueries" : "stubs", between, speed.getModifiedValue());
   }
 
   private static void purge(int first, int gap) throws Exception {
@@ -308,7 +309,7 @@ public final class ClockCheck {
       }
     }
     InputClockHooks.report();
-    InputPolling.check();
+    InputQueries.check();
     System.out.println("PASS input clock: RC10 seven sites, setup, thread isolation, tap thresholds and commands");
   }
 }

@@ -16,7 +16,7 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 cd "$out"
 "$jdk/javac" --release 17 -proc:none -d stubs "$lab"/src/{RunPhase,Counts,HeldInput,stubs/input/*}.java
-"$jdk/javac" -Xlint:all -Werror -proc:none -cp "$lwjgl:$cp" -d classes "$lab"/src/{RunPhase,Counts,HeldInput,StubSymbols,InputPolling}.java \
+"$jdk/javac" -Xlint:all -Werror -proc:none -cp "$lwjgl:$cp" -d classes "$lab"/src/{RunPhase,Counts,HeldInput,StubSymbols}.java \
     "$session"/compat/InputClockHooks.java "$session"/core/{InputClock,InputQueries,ScriptHierarchy}.java \
     "$lab"/tests/input/InputCheck.java "$lab"/tests/clock/ClockCheck.java
 "$jdk/java" -Xmx128m -cp classes PrepareInput "$core/lwjgl.jar"

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.InputQueries;
 import java.lang.reflect.Modifier;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
@@ -16,9 +17,8 @@ final class PrepareInput {
     var loader = PrepareInput.class.getClassLoader();
     byte[] calls = Files.readAllBytes(Path.of("classes/InputCheck.class"));
     for (String mode : List.of("neutral", "scripted")) {
-      var polling = new InputPolling(mode.equals("scripted"));
-      byte[] out = polling.transform(loader, "InputCheck", null, null, calls);
-      InputPolling.check();
+      var provider = mode.equals("scripted") ? java.lang.constant.ClassDesc.of("probe.HeldInput") : null;
+      byte[] out = InputQueries.apply(loader, "InputCheck", calls, provider);
       Files.write(Files.createDirectory(Path.of(mode)).resolve("InputCheck.class"), out);
     }
     try (var jar = new JarFile(args[0])) {

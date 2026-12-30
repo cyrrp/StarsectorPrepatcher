@@ -146,9 +146,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       calls = profile.calls();
       calls.register(instrumentation, owner);
     }
-    // See the current class after Prepatcher. No class in LWJGL itself is replaced.
-    instrumentation.addTransformer(
-        new HeadlessAgent((loader, name, input) -> InputQueries.apply(loader, name, input, null)), true);
+    InputQueries.register(instrumentation, null);
   }
 
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */
@@ -224,6 +222,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   public static void check() {
     var problem = failure;
     if (problem != null) throw problem;
+    InputQueries.check();
     FacingGuard.check(false);
     profile.check(indexedAssets);
     if (queries) CollisionQueries.check();
