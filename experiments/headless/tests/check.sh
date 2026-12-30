@@ -11,13 +11,7 @@ cd "$scratch"
 python3 -B "$tests/records.py"
 bash "$tests/../../../source/headless/build.sh" "$game" "$scratch/session.jar"
 bash "$tests/../../../source/headless/build.sh" "$game" "$scratch/core.jar" core
-bash "$tests/../../../source/headless/build.sh" "$game" "$scratch/client.jar" client
-# No game, rule adapters or device stubs on the recording consumer's class path.
-mkdir archive
-"$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp client.jar -d archive \
-    "$tests"/{ArchiveCheck,SignalsCheck}.java
-"$JAVA_HOME/bin/java" -Xverify:all -Xmx128m -XX:ActiveProcessorCount=2 -cp archive:client.jar ArchiveCheck
-"$JAVA_HOME/bin/java" -Xverify:all -Xmx128m -XX:ActiveProcessorCount=2 -cp archive:client.jar SignalsCheck
+bash "$tests/latest/run.sh" "$game"
 mkdir classes
 core="$game/starsector-core"
 # The core startup adapter needs no runner or compatibility classes.
@@ -33,13 +27,15 @@ cp="$scratch/classes:$scratch/session.jar:$core/starfarer.api.jar:$core/lwjgl_ut
 for test in com.starsector.prepatcher.headless.SeedCheck ObserverCheck com.starsector.prepatcher.headless.core.CaptureCheck; do
     "$JAVA_HOME/bin/java" -Xverify:all -Xmx256m -XX:ActiveProcessorCount=2 -cp "$cp" "$test"
 done
-for suite in autofit bridge campaign clock codex contours contrails debris demand device division dmods facing frame grid higgs hostility images input latest lookups magic monitor mounts movement orbit order presentation random \
+for suite in autofit bridge campaign clock codex contours contrails debris demand device division dmods facing frame grid higgs hostility images input lookups magic monitor mounts movement orbit order presentation random \
              projectiles ray removal scoped scratch sensors series solace splinter spreadsheet stake stinger swarm templars texture trace veritas; do
     echo "Checking $suite"
     script="$tests/$suite/run.sh"
     [[ -f "$script" ]] || script="$tests/$suite/check.sh"
-    arg="$game"
-    [[ "$suite" == debris ]] && arg="$core"
-    bash "$script" "$arg"
+    case "$suite" in
+        debris) bash "$script" "$core" ;;
+        magic) bash "$script" "$game" "$scratch/session.jar" ;;
+        *) bash "$script" "$game" ;;
+    esac
 done
 echo 'Headless standalone tests passed'

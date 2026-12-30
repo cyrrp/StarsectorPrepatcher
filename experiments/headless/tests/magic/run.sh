@@ -5,7 +5,6 @@ game=$(realpath "${1:?Pass the RC10 mod pack directory}")
 tests=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-cd "$tmp"
 jdk="$game/jdk-28+13-linux/bin"
 core="$game/starsector-core"
 cp="$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/lwjgl.jar:$core/log4j-1.2.9.jar:$core/json.jar"
@@ -13,8 +12,11 @@ cp+=":$core/fs.common_obf.jar:$core/starfarer_obf.jar:$game/mods/MagicLib/jars/M
 cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar"
 cp+=":$game/mods/ApproLight/jars/ApproLightCore.jar:$game/mods/ApproLightPlus/jars/ApproLightPlusCore.jar"
 cp+=":$game/mods/Ashlib-2.3.1/jars/ashlib.jar"
-bash "$library" "$game" "$tmp/session.jar"
-cp="session.jar:$cp"
+if [[ $# == 1 ]]; then
+    bash "$library" "$game" "$tmp/session.jar"
+fi
+cp="$(realpath "${2:-$tmp/session.jar}"):$cp"
+cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -d classes -cp "$cp" "$tests"/Magic*.java
 printf 'Premain-Class: MagicProbe\n' > manifest
 "$jdk/jar" cfm probe.jar manifest -C classes .
