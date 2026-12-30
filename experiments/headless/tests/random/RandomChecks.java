@@ -319,14 +319,17 @@ public final class RandomChecks {
     long fingerprint = 0;
     for (boolean renderFirst : new boolean[]{true, false}) {
       var core = SimulationRandomStream.named(seed, "ENGINE");
-      var fx = SimulationRandomStream.named(seed, "RENDER");
+      var glow = SimulationRandomStream.named(seed, "ENGINE_GLOW");
+      var decals = SimulationRandomStream.named(seed, "RENDER");
       SimulationRandom.start(seed);
       try {
         require(SimulationRandom.engineGlowPhase() == core.nextDouble());
         SimulationRandom.deployed();
-        if (renderFirst) require(SimulationRandom.engineGlowPhase() == fx.nextDouble());
+        if (renderFirst) require(SimulationRandom.engineGlowPhase() == glow.nextDouble());
         require(SimulationRandom.draw(SimulationRandom.Domain.ENGINE.ordinal()) == core.nextDouble());
-        if (!renderFirst) require(SimulationRandom.engineGlowPhase() == fx.nextDouble());
+        for (int i = 0; i < 3; i++)
+          require(SimulationRandom.draw(SimulationRandom.Domain.RENDER.ordinal()) == decals.nextDouble());
+        if (!renderFirst) require(SimulationRandom.engineGlowPhase() == glow.nextDouble());
         if (renderFirst) fingerprint = SimulationRandom.fingerprint();
         else require(SimulationRandom.fingerprint() == fingerprint);
       } finally {

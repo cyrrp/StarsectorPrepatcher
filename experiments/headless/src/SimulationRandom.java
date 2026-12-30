@@ -9,7 +9,7 @@ import java.util.UUID;
 /** One headless battle on its owning thread. No effect during loading or on background threads. */
 public final class SimulationRandom {
   enum Domain {
-    ENGINE, AI, WEAPON, TIMER, PICKER, RENDER, MOD, MOD_AI, MOD_WEAPON, MOD_FX, CHATTER, ARC, SMOKE, DESTRUCTION, LAZY, TRACKER, VENT, STEERING, ID, TRAIL, OVERLOAD, SPLINTER_ARC, SPLINTER_MUZZLE, MINE, SHARD, SIGN, SHIP_EXPLOSION, STAKE_ARC, SHARD_FX, RIFT_OFFSET, HULL_SPLIT, ARC_ENDPOINT, ARC_GEOMETRY, EXCELSIOR_TARGET, JADEITE_SLIP, JADEITE_STONE, JADEITE_CHARGE, JADEITE_PLATING, JADEITE_ARMOR, JADEITE_FIRE, FDS_QUANTUM, BOMB_DRIFT
+    ENGINE, AI, WEAPON, TIMER, PICKER, RENDER, MOD, MOD_AI, MOD_WEAPON, MOD_FX, CHATTER, ARC, SMOKE, DESTRUCTION, LAZY, TRACKER, VENT, STEERING, ID, TRAIL, OVERLOAD, SPLINTER_ARC, SPLINTER_MUZZLE, MINE, SHARD, SIGN, SHIP_EXPLOSION, STAKE_ARC, SHARD_FX, RIFT_OFFSET, HULL_SPLIT, ARC_ENDPOINT, ARC_GEOMETRY, EXCELSIOR_TARGET, JADEITE_SLIP, JADEITE_STONE, JADEITE_CHARGE, JADEITE_PLATING, JADEITE_ARMOR, JADEITE_FIRE, FDS_QUANTUM, BOMB_DRIFT, ENGINE_GLOW
   }
 
   private static final Domain[] DOMAINS = Domain.values();
@@ -207,7 +207,7 @@ public final class SimulationRandom {
         if (s.calls != 0) usage.append(' ').append(name(i)).append('=').append(s.calls);
       }
       if (battle.stingerDraws != 0) usage.append(" STINGER=").append(battle.stingerDraws);
-      System.out.printf("[Probe] RNG v15 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
+      System.out.printf("[Probe] RNG v16 seed=%d fingerprint=%016x classes=%d draws%s%n", battle.seed, fingerprint(),
           SimulationRandomCalls.classes.get(), usage);
     } finally {
       current = null;
@@ -268,10 +268,11 @@ public final class SimulationRandom {
 
   // RC10 initializes the missile engine glow on its first render or advance. Both paths
   // consume the same draw, but in different order relative to weapon timers.
-  // Keep the original setup sequence until the fleets have been deployed.
+  // A shared render stream also shifts the EMP decal timer. Keep this lazy
+  // initialization separate after deployment and retain the original setup sequence.
   public static double engineGlowPhase() {
     if (!active()) return Math.random();
-    return draw(requireOwner().deployed ? Domain.RENDER.ordinal() : Domain.ENGINE.ordinal());
+    return draw(requireOwner().deployed ? Domain.ENGINE_GLOW.ordinal() : Domain.ENGINE.ordinal());
   }
 
   public static double draw(int slot) {
