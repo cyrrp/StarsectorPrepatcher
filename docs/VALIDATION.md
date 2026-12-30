@@ -407,6 +407,13 @@ python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --campaign --indexed-asse
 в `MagicAsteroidBeltTerrainPlugin.applyEffect` и конструкторе `MagicAsteroidImpact`.
 У второго seed проверять также `MagicAsteroidFieldTerrainPlugin.applyEffect`.
 
+Для патрулей добавить к шестисуточному прогону `--with-mod kira_mkxthreat
+--with-mod 'all_the_domain_drones+Vanilla' --fr-plugin-order --acknowledge-notices`.
+В двух процессах для каждого из seed 123456 и 891859 сверить сектор и потоки кампании,
+включая `spawnFleet` обоих менеджеров, создание орбиты станции и приказы
+`giveInitialAssignments` и `pickNext` у Threat MKX. Проверить также составы флотов в конце
+прогона и положение станции при первом такте. Снимок рынков этих данных не содержит.
+
 Кампания создаёт новый сектор. Для первого прогона можно остановиться на ближайшем выборе.
 При повторе передавать `--campaign-command` по одному разу на каждое решение в порядке поступления.
 Проверять адресатов и паузы, ход времени и результаты действий. Например, для проверки стартовых

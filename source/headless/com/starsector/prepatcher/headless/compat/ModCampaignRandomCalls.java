@@ -3,6 +3,8 @@ package com.starsector.prepatcher.headless.compat;
 import com.starsector.prepatcher.headless.core.CampaignRandomCalls;
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.lang.classfile.*;
+import java.lang.classfile.constantpool.InterfaceMethodRefEntry;
+import java.lang.classfile.constantpool.MemberRefEntry;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
@@ -229,6 +231,21 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
         || name.startsWith("data/scripts/") && name.endsWith("ModPlugin");
   }
 
+  // The bytecode owner can be a campaign subinterface of SectorEntityToken.
+  private static boolean order(MemberRefEntry ref) {
+    var name = ref.name();
+    var type = ref.owner().name();
+    if (name.equalsString("addAssignment")) return type.equalsString("com/fs/starfarer/api/campaign/CampaignFleetAPI");
+    return (name.equalsString("setCircularOrbit") || name.equalsString("setCircularOrbitWithSpin")
+        || name.equalsString("setCircularOrbitPointingDown"))
+        && type.stringValue().startsWith("com/fs/starfarer/api/campaign/");
+  }
+
+  private static boolean issuesOrders(ClassModel model) {
+    for (var e : model.constantPool()) if (e instanceof InterfaceMethodRefEntry i && order(i)) return true;
+    return false;
+  }
+
   private static boolean economyListener(ClassModel model) {
     for (var i : model.interfaces())
       if (i.name().equalsString("com/fs/starfarer/api/campaign/listeners/EconomyTickListener")) return true;
@@ -260,6 +277,60 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       }
     }
     return slot >= 0;
+  }
+
+  // Limit this to managers passing their own default generator directly to createFleet.
+  // Assignments and patrol sizes in the same method keep using that same object.
+  private static boolean sourceFleet(MethodModel method) {
+    if (!method.methodName().equalsString("spawnFleet") || !method.methodType().equalsString("()" + FLEET)
+        || method.flags().has(java.lang.reflect.AccessFlag.STATIC) || method.code().isEmpty())
+      return false;
+    String fleets = "com/fs/starfarer/api/impl/campaign/fleets/", params = fleets + "FleetParamsV3";
+    var ops = method.code().orElseThrow().elementStream().filter(Instruction.class::isInstance).toList();
+    int random = -1, local = -1;
+    boolean size = false, bound = false;
+    for (int j = 0; j < ops.size(); j++) {
+      var op = ops.get(j);
+      if (op instanceof StoreInstruction s && (s.slot() == random || s.slot() == local)
+          || op instanceof TypeCheckInstruction c && c.type().asInternalName().equals(RANDOM)
+          || op instanceof FieldInstruction f && (f.name().equalsString("seed") && f.opcode() != Opcode.PUTFIELD
+              || f.opcode() == Opcode.PUTFIELD && f.type().equalsString("Ljava/lang/Object;") && j > 0
+                  && ops.get(j - 1) instanceof LoadInstruction r && r.slot() == random))
+        return false;
+      if (op instanceof InvokeInstruction i) {
+        String owner = i.owner().asInternalName();
+        if (owner.equals(RANDOM) && i.name().equalsString("<init>")) {
+          if (random >= 0 || j + 1 >= ops.size() || !defaultAllocation(ops, j + 1)
+              || !(ops.get(j + 1) instanceof StoreInstruction s))
+            return false;
+          random = s.slot();
+          j++;
+        } else if (owner.equals(RANDOM) && i.name().equalsString("nextInt") && i.type().equalsString("(I)I")) {
+          size = random >= 0;
+        } else if (owner.equals(params) && i.name().equalsString("<init>")) {
+          if (!size || local >= 0 || j + 1 >= ops.size() || !(ops.get(j + 1) instanceof StoreInstruction s)
+              || s.slot() == random)
+            return false;
+          local = s.slot();
+          j++;
+        } else if (i.name().equalsString("setSeed") || i.name().equalsString("getSeed")
+            || i.type().stringValue().endsWith(")Ljava/util/Random;"))
+          return false;
+      }
+      if (op instanceof FieldInstruction f && f.type().equalsString("Ljava/util/Random;")) {
+        if (bound || local < 0 || j + 2 >= ops.size() || f.opcode() != Opcode.PUTFIELD
+            || !f.owner().asInternalName().equals(params) || !f.name().equalsString("random")
+            || !(ops.get(j - 2) instanceof LoadInstruction p) || p.slot() != local
+            || !(ops.get(j - 1) instanceof LoadInstruction r) || r.slot() != random
+            || !(ops.get(j + 1) instanceof LoadInstruction arg) || arg.slot() != local
+            || !(ops.get(j + 2) instanceof InvokeInstruction call) || call.opcode() != Opcode.INVOKESTATIC
+            || !call.owner().asInternalName().equals(fleets + "FleetFactoryV3")
+            || !call.name().equalsString("createFleet") || !call.type().equalsString("(L" + params + ";)" + FLEET))
+          return false;
+        bound = true;
+      } else if (hasExplicitSeedOrState(op)) return false;
+    }
+    return bound;
   }
 
   private boolean simulationConstructor(CodeBuilder b, String key, InvokeInstruction i) {
@@ -686,10 +757,10 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
     var model = ClassFile.of().parse(input);
     boolean script = !name.startsWith("com/fs/starfarer/");
     boolean economy = script && economyListener(model);
-    boolean terrain = script && model.superclass()
-        .map(t -> t.asInternalName().startsWith("com/fs/starfarer/api/impl/campaign/terrain/")).orElse(false);
-    if (!known && !discover && !economy && !terrain) return null;
-    var cf = ScriptHierarchy.reader(loader);
+    String parent = script ? model.superclass().map(t -> t.asInternalName()).orElse("") : "";
+    boolean terrain = parent.startsWith("com/fs/starfarer/api/impl/campaign/terrain/");
+    boolean manager = parent.equals("com/fs/starfarer/api/impl/campaign/fleets/SourceBasedFleetManager");
+    if (!known && !discover && !script) return null;
     if (name.equals(FREEHOLD) && !defaultFreeholdSource(model)) return null;
     boolean master = name.equals(APPRO) || name.equals(APPRO_PLUS);
     if (!master && !name.equals(EXECUTIVES) && !name.equals(ARK) && !name.equals(RO_NAMES) && !name.equals(RO_NOMADS)
@@ -697,9 +768,14 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       return null;
     var target = known ? GENERATORS.get(name) : discover ? generationMethods(model, world) : null;
     boolean unclaimed = !known && target == null && !economy;
-    var factories = unclaimed && script
-        ? model.methods().stream().filter(ModCampaignRandomCalls::fleetFactory).toList() : List.of();
-    if (unclaimed && factories.isEmpty() && !terrain) return null;
+    var factories =
+        unclaimed && script && (manager || discover || terrain)
+            ? model.methods().stream()
+                .filter(m -> manager && sourceFleet(m) || (discover || terrain) && fleetFactory(m)).toList()
+            : List.of();
+    boolean orders = unclaimed && factories.isEmpty() && !terrain;
+    if (orders && (!script || !issuesOrders(model))) return null;
+    var cf = ScriptHierarchy.reader(loader);
     boolean[] changed = {false};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
       if (!(element instanceof CodeModel body)) {
@@ -734,20 +810,22 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
           && (signature.equals("reportEconomyMonthEnd()V") || signature.equals("reportEconomyTick(I)V"));
       boolean managed = listener && body.elementStream().anyMatch(ModCampaignRandomCalls::hasExplicitSeedOrState);
       boolean constructorOnly = listener && !managed || factories.contains(owner);
-      boolean effect = terrain && !selected && signature.equals("applyEffect(" + TOKEN + "F)V");
-      if (method.equals("<clinit>") || !selected && !constructorOnly && !effect || routed(body)
+      boolean ambient = terrain && !selected && signature.equals("applyEffect(" + TOKEN + "F)V")
+          || orders && body.elementStream().anyMatch(
+              e -> e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE && order(i.method()));
+      if (method.equals("<clinit>") || !selected && !constructorOnly && !ambient || routed(body)
           || (name.equals(FOG) || name.equals(YARDS)) && !defaultFieldSource(name, body)) {
         mb.with(element);
         return;
       }
       String key = name + "." + signature;
-      if (managed || effect) {
+      if (managed || ambient) {
         // Keep the mod's Random objects intact, including a no-arg constructor followed by setSeed.
         // Existing package rules still own unrelated Math.random() and Collections.shuffle(list).
-        // Terrain effects outside those packages use the ambient roll only, not the orbit seed.
+        // Terrain and movement outside those packages use only the ambient Math.random() calls.
         mb.transformCode(body, (b, e) -> {
           if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
-              && (!effect || i.owner().asInternalName().equals("java/lang/Math")) && route(b, name, method, key, i))
+              && (!ambient || i.owner().asInternalName().equals("java/lang/Math")) && route(b, name, method, key, i))
             changed[0] = true;
           else b.with(e);
         });
