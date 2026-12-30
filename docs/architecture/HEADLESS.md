@@ -123,7 +123,11 @@
 восстановления, распределение добычи и повторные столкновения пока не входят в этот переход.
 При потере всего флота штатная проверка эвакуации выполняется до следующего такта, даже на паузе.
 
-[Создание сектора](../../source/headless/com/starsector/prepatcher/headless/core/CampaignCreation.java)
+[Новая кампания](../../source/headless/com/starsector/prepatcher/headless/core/NewCampaign.java)
+занимает отдельный процесс. Хост задаёт персонажа и флот, затем ядро передаёт положительный
+seed и соответствующую строку в RC10. [Адаптер Nexerelin](../../source/headless/com/starsector/prepatcher/headless/compat/NexCampaign.java)
+инициализирует категории справочника и варианты пропуска заданий до создания персонажа.
+[Генерация](../../source/headless/com/starsector/prepatcher/headless/core/CampaignCreation.java)
 проходит через обычный менеджер новой игры, включая все вызовы генераторов и загрузочных
 обработчиков модов. По умолчанию пропускается только первая запись на диск. Менеджер сам
 завершает генерацию и сбрасывает её флаг. Наблюдение за отдельными вызовами и проверка
@@ -485,7 +489,11 @@ Hydrofoil создаёт текстуры из нескольких изобра
 разделяют генерацию сектора, загрузку слота и дальнейшую игру. На стенде их включает
 `--world-streams`. Вне потока владельца сектора или во время встречи боевые и фоновые
 вызовы не продвигают потоки кампании.
-Неявные броски привязаны к методу и виду операции. Явные аргументы Random сохраняются.
+[Маршрутизация RC10](../../source/headless/com/starsector/prepatcher/headless/core/CampaignRandomCalls.java)
+привязывает неявные броски к методу и виду операции. Явные аргументы Random сохраняются.
+[Правила модов](../../source/headless/com/starsector/prepatcher/headless/compat/ModCampaignRandomCalls.java)
+расширяют этот проход. [Адаптеры библиотек](../../source/headless/com/starsector/prepatcher/headless/compat/ModCampaignRandom.java)
+используют те же фазы и владельца потоков.
 Для прямых реализаций `EconomyTickListener` в модах дополнительно проверяются
 `reportEconomyTick(int)` и `reportEconomyMonthEnd()`. На потоке симуляции сектора
 конструктор `Random()` получает значение из потока этого обработчика. Методы с явным seed,

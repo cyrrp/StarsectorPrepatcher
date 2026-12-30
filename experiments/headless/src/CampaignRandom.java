@@ -6,11 +6,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.UUID;
 
-/** Command-line observation and compatibility bindings for the shared campaign streams. */
-public final class CampaignRandom extends com.starsector.prepatcher.headless.core.CampaignRandom {
+/** Command-line observation for the shared campaign streams. */
+public final class CampaignRandom extends com.starsector.prepatcher.headless.compat.ModCampaignRandom {
   private static final boolean TRACE_CALLERS = Boolean.getBoolean("traceCallers");
   private int uidCallback, uidCount;
   private final Map<String, Integer> uidSites = new java.util.LinkedHashMap<>();
@@ -83,53 +82,12 @@ public final class CampaignRandom extends com.starsector.prepatcher.headless.cor
   }
 
   @Override
-  protected boolean wrapper(String type) {
-    return type.equals("org.lazywizard.lazylib.MathUtils") || super.wrapper(type);
-  }
-
-  public static Random lazy(Random source, String site) {
-    if (source == null || !active()) return source;
-    String key = consumer(site);
-    var result = stream(key);
+  protected void observeLazy(String key, SimulationRandomStream result) {
     if (TRACE_CALLERS && result.calls() < 4 && key.contains("(II)I/direct@data.hullmods.")) {
       var stack = CALLERS.walk(frames -> frames.filter(f -> !local().wrapper(f.getClassName())).limit(15)
           .map(f -> f.getClassName() + "." + f.getMethodName()).toList());
       System.out.printf("[LazyCall] site=%s bitsCalls=%d stack=%s%n", key, result.calls(), stack);
     }
-    return result;
-  }
-
-  // Stock picker.pick() multiplies a double by the float total before casting. Calling
-  // picker.pick(Random) instead would change that calculation to Random.nextFloat().
-  public static Object trade(com.fs.starfarer.api.util.WeightedRandomPicker<?> picker, Random source) {
-    if (source == null || !active() || picker.getClass() != com.fs.starfarer.api.util.WeightedRandomPicker.class
-        || picker.getRandom() != null)
-      return picker.pick();
-    var scope = local();
-    Random previous = scope.tradePicker;
-    try {
-      scope.tradePicker = source;
-      return picker.pick();
-    } finally {
-      scope.tradePicker = previous;
-    }
-  }
-
-  // Invoked only inside the active branch of the scoped Kotlin collection adapters.
-  public static Random collectionSource(String site) {
-    return stream(site);
-  }
-
-  // NAGen.random is public. Remember the mod's own constructor result, so replacing
-  // the field with an explicit generator also replaces the source on the owner thread.
-  private static volatile Random originalNebula;
-
-  public static void nebulaDefault(Random source) {
-    originalNebula = source;
-  }
-
-  public static Random nebula(Random source, String site) {
-    return source == originalNebula ? direct(source, site) : source;
   }
 
   // Work done by the engine between two plugins can account for thousands of

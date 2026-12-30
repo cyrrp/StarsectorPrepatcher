@@ -16,7 +16,7 @@ public class CampaignRandomCalls implements ClassFileTransformer {
   protected static final String RANDOM = "java/util/Random";
   protected static final ClassDesc RNG = ClassDesc.ofInternalName(RANDOM);
 
-  private final ClassDesc runtime;
+  protected final ClassDesc runtime;
   private volatile Throwable failure;
 
   public CampaignRandomCalls(ClassDesc owner) {

@@ -8,17 +8,9 @@ import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.Random;
 
-/** RC10 and Wide Horizons both skip Random.setSeed when CharacterCreationData.getSeed() <= 0. */
-record CampaignSeed(long value) {
-  CampaignSeed {
-    if (value <= 0) throw new IllegalArgumentException("Expected a positive campaign seed");
-  }
-
-  void configure(CharacterCreationData cc) {
-    cc.setSeed(value);
-    cc.setSeedString("MN-" + value);
-    if (cc.getSeed() != value || !cc.getSeedString().equals("MN-" + value))
-      throw new IllegalStateException("Campaign seed did not reach character creation");
+final class CampaignSeed extends com.starsector.prepatcher.headless.core.NewCampaign.Seed {
+  CampaignSeed(long value) {
+    super(value);
   }
 
   // The generator is shared by the entry point, mod callbacks and constellation generator.

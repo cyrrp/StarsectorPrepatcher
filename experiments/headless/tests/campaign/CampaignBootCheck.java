@@ -134,14 +134,24 @@ public final class CampaignBootCheck {
 
   private static void gameManager(String config) throws Exception {
     try (var in = CampaignBootCheck.class.getResourceAsStream("/" + MANAGER + ".class")) {
-      var loader = CampaignBootCheck.class.getClassLoader();
+      var loader = new ClassLoader(CampaignBootCheck.class.getClassLoader()) {
+        Class<?> define(byte[] game) {
+          byte[] repaired = com.starsector.prepatcher.agent.RepairFixture.apply(MANAGER, game);
+          return defineClass(null, repaired, 0, repaired.length);
+        }
+      };
       byte[] raw = in.readAllBytes();
       byte[] out = new CampaignGenerators().transform(loader, MANAGER, null, null, raw);
       var cf = ClassFile.of();
       var before = cf.parse(raw).methods();
       var after = cf.parse(out).methods();
-      var core = cf.parse(new CampaignCreation().transform(loader, MANAGER, null, null, raw)).methods();
-      CampaignCreation.require(CampaignBootCheck.class);
+      byte[] created = new CampaignCreation().transform(loader, MANAGER, null, null, raw);
+      var core = cf.parse(created).methods();
+      try {
+        CampaignCreation.require(CampaignBootCheck.class);
+        throw new AssertionError("Unrelated class passed the campaign manager check");
+      } catch (IllegalStateException expected) {}
+      CampaignCreation.require(loader.define(created));
       if (before.size() != core.size()) throw new AssertionError("Unexpected core manager methods");
       if (before.size() != after.size()) throw new AssertionError("Manager methods changed");
       int creates = 0, writes = 0, loads = 0;

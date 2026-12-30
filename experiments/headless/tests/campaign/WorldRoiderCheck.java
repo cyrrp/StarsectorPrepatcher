@@ -1,4 +1,5 @@
 import com.starsector.prepatcher.headless.SimulationRandomStream;
+import com.starsector.prepatcher.headless.compat.ModCampaignRandomCalls;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.*;
 import com.fs.starfarer.api.campaign.econ.EconomyAPI;
@@ -105,8 +106,27 @@ public final class WorldRoiderCheck extends ClassLoader {
     }
   }
 
+  private void standalone() throws Exception {
+    var runtime = java.lang.constant.ClassDesc.of("com.starsector.prepatcher.headless.compat.ModCampaignRandom");
+    var calls = new ModCampaignRandomCalls(runtime);
+    var out = calls.transform(this, SYSTEMS, null, null, bytes(SYSTEMS));
+    calls.check();
+    if (out == null || calls.transform(this, SYSTEMS, null, null, out) != null)
+      throw new AssertionError("Missing or repeated standalone Roider route");
+    calls.check();
+    int direct = 0;
+    for (var method : ClassFile.of().parse(out).methods()) if (method.code().isPresent())
+      for (var e : method.code().get()) if (e instanceof InvokeInstruction i) {
+        if (i.owner().asSymbol().equals(runtime) && i.name().equalsString("direct")) direct++;
+        if (i.owner().asInternalName().equals("CampaignGenerators") || i.owner().asInternalName().equals("CampaignRandom"))
+          throw new AssertionError("CLI dependency in standalone route");
+      }
+    if (direct != 1) throw new AssertionError("Expected one Roider binding");
+  }
+
   static void check() throws Exception {
     var loader = new WorldRoiderCheck();
+    loader.standalone();
     if (CampaignRandomCalls.apply(loader, HELPER, loader.bytes(HELPER)) != null) throw new AssertionError();
     var names = loader.route(NAMES, "pickPrefix", "pickPostfix", "pickSuffixType", "pickSuffix");
     var systems = loader.route(SYSTEMS, "pickSystemForRoiderBase");

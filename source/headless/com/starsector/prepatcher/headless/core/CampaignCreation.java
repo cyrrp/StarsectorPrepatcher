@@ -37,7 +37,8 @@ public class CampaignCreation implements ClassFileTransformer {
   }
 
   public static void require(Class<?> manager) {
-    if (failure != null || installed == null || installed != manager.getClassLoader())
+    if (failure != null || installed == null || installed != manager.getClassLoader()
+        || !manager.getName().replace('.', '/').equals(MANAGER))
       throw new IllegalStateException("Missing campaign creation hook", failure);
   }
 
