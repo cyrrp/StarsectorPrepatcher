@@ -4,7 +4,6 @@
 #include "pilot_hud.hpp"
 #include "pilot_stream.hpp"
 #include <thread>
-#include <unordered_set>
 
 // zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
 extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*, unsigned long*);
@@ -19,7 +18,6 @@ struct Pilot {
     Scene scene;
     Views views, previous;
     std::vector<Instance> overlay;
-    std::unordered_set<uint64_t> shots, nextShots;
     PilotStream stream;
     int32_t sequence{}, acknowledged{}, gap{};
     bool following = true, frozen = true, fitting{};
@@ -188,10 +186,7 @@ struct Pilot {
             }
             if (s.id==target.id) { target.dx=prior->x-s.x; target.dy=prior->y-s.y; }
             float x=s.x-state.cameraX, y=s.y-state.cameraY;
-            if (s.hp<=0 && prior->hp>0) sound.at(PilotAudio::Explosion,x,y);
-            else if (s.hp<prior->hp) sound.at(PilotAudio::Impact,x,y,.6f);
             if ((s.flags^prior->flags)&1) sound.at(PilotAudio::Phase,x,y);
-            if ((s.flags^prior->flags)&2) sound.at(PilotAudio::Shield,x,y,.7f);
         });
         state.ships.swap(now);
         if (target.id || oldTarget) {
@@ -200,13 +195,6 @@ struct Pilot {
             if (target.id && !live) throw std::runtime_error("Missing pilot target");
             state.lostUntil=live ? 0 : state.tick+90;
         }
-        nextShots.clear();
-        views.projectiles([&](auto p) {
-            nextShots.insert(p.id);
-            if (!shots.contains(p.id) && before>=0)
-                sound.at(PilotAudio::Fire,p.x-state.cameraX,p.y-state.cameraY,p.missile ? .85f : .45f);
-        });
-        shots.swap(nextShots);
     }
 
     void message() {
@@ -216,6 +204,14 @@ struct Pilot {
         case 0x315a4554: image(in,true); break;  // TEZ1
         case 0x31474b42: scene.sky.read(in,views); break; // BKG1
         case 0x32534f50: frame(in); break;  // POS2
+        case 0x31584653: {                 // SFX1
+            auto id=in.get<uint32_t>();
+            float pitch=in.number(), gain=in.number(), x=in.number(), y=in.number();
+            auto hz=in.get<uint32_t>();
+            sound.effect(id,hz,{in.data,in.remaining},pitch,gain,x-state.cameraX,y-state.cameraY);
+            in.remaining=0;
+            break;
+        }
         case 0x314b4341:                   // ACK1
             acknowledged=in.get<int32_t>();
             in.get<int32_t>(); // Last committed tick, even when the paused scene is unchanged.

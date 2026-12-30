@@ -19,13 +19,16 @@ import java.nio.channels.SocketChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
 import java.util.zip.Deflater;
 
 /** One local or forwarded full-duplex stream. Only immutable frames pass to the sender. */
@@ -65,7 +68,52 @@ public final class PilotLink implements AutoCloseable {
   }
 
   private record Sample(CombatFrame frame, long before, float previous, byte[] console, List<WeaponSprite> weapons,
-      List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots) {
+      List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots, List<Effect> sounds) {
+  }
+  private record Effect(String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
+  }
+  private record Heard(Effect sound, float time) {}
+  private final ArrayDeque<Heard> recent = new ArrayDeque<>();
+  private final ArrayList<Effect> sounds = new ArrayList<>();
+  private final HashMap<String, Integer> clips = new HashMap<>();
+  private int clipBytes;
+
+  public void effect(String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
+    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
+    if (sounds.size() < 32) sounds.add(new Effect(key, pitch, gain, x, y, pcm));
+  }
+
+  // SFX1 carries rate + mono PCM16 LE once, then just zero instead of the rate.
+  private void play(Effect s, float time) throws IOException {
+    // RC10 coalesces nearby repeats. Use game time even when several frames travel together.
+    while (!recent.isEmpty() && time - recent.getFirst().time > .05f) recent.removeFirst();
+    for (var hit : recent) {
+      var last = hit.sound;
+      float dx = last.x - s.x, dy = last.y - s.y;
+      if (s.key.equals(last.key) && Math.abs(last.pitch - s.pitch) < .2f
+          && Math.abs(last.gain - s.gain) < .2f && dx * dx + dy * dy <= 300 * 300) return;
+    }
+    var id = clips.get(s.key);
+    ByteBuffer data;
+    if (id == null) {
+      if (clips.size() >= 256) return;
+      data = s.pcm.get();
+      if (data == null || data.remaining() <= 4 || data.remaining() > (1 << 20) + 4
+          || clipBytes + data.remaining() - 4 > 32 << 20) {
+        clips.put(s.key, 0);
+        return;
+      }
+      clipBytes += data.remaining() - 4;
+      id = clips.size() + 1;
+      clips.put(s.key, id);
+    } else {
+      if (id == 0) return;
+      data = buffer(4);
+    }
+    if (recent.size() == 128) recent.removeFirst();
+    recent.addLast(new Heard(s, time));
+    write(buffer(28).putInt(0x31584653).putInt(20 + data.remaining()).putInt(id)
+        .putFloat(s.pitch).putFloat(s.gain).putFloat(s.x).putFloat(s.y).flip(), data);
   }
   private record Ack(int sequence, int tick, boolean paused) {
   }
@@ -182,7 +230,8 @@ public final class PilotLink implements AutoCloseable {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
     var sample = new Sample(frame, signals, elapsed, console.clone(), List.copyOf(weapons),
-        List.copyOf(jets), List.copyOf(shields), List.copyOf(shots));
+        List.copyOf(jets), List.copyOf(shields), List.copyOf(shots), List.copyOf(sounds));
+    sounds.clear();
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
@@ -455,6 +504,7 @@ public final class PilotLink implements AutoCloseable {
         var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining()
             + jets.remaining() + shields.remaining() + ordnance.remaining() + packet.remaining());
         write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, packet);
+        for (var sample : frames) for (var effect : sample.sounds) play(effect, sample.frame.view().elapsed());
       }
       var status = ack.getAndSet(null);
       if (status != null) {

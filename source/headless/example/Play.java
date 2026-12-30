@@ -10,6 +10,7 @@ import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.Instruments;
+import com.starsector.prepatcher.headless.core.PilotSounds;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import com.starsector.prepatcher.headless.core.TextureCapture;
@@ -183,7 +184,12 @@ public final class Play {
           var link = window != null ? window : peer;
           if (textures == null) TextureCapture.stream(link::image);
           link.background(CombatBackground.snapshot(), ShipMaterials::publish);
-          new Play(deployment, signals, link, log).run();
+          PilotSounds.listen(link::effect);
+          try {
+            new Play(deployment, signals, link, log).run();
+          } finally {
+            PilotSounds.listen(null);
+          }
         }
       }
     }

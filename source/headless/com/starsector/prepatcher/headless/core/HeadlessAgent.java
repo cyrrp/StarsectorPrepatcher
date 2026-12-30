@@ -214,6 +214,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         !campaignMode || encounters ? profile.calls() : null);
     runtime.register(instrumentation, runtime.battle() != null && events,
         new InputQueries(pilot ? PilotControls.class.describeConstable().orElseThrow() : null));
+    if (pilot) instrumentation.addTransformer(new HeadlessAgent(PilotSounds::apply), true);
     pilotInput = pilot;
   }
 

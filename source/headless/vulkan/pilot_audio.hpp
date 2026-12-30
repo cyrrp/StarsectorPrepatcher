@@ -6,6 +6,9 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <span>
+#include <stdexcept>
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
@@ -17,7 +20,7 @@
 
 // Construct only for the pilot session. All public calls belong to the client thread.
 struct PilotAudio {
-    enum Cue { Fire, Impact, Explosion, Phase, Shield, Click };
+    enum Cue { Phase, Click };
 
     PilotAudio() {
 #ifdef _WIN32
@@ -98,6 +101,35 @@ struct PilotAudio {
         float d2 = dx*dx + dy*dy;
         cue(type, dx / std::sqrt(d2 + 450.f*450), gain / (1 + d2 / (1350.f*1350)));
     }
+    // A clip is immutable once published. Repeated events only carry the ID.
+    void effect(uint32_t id, unsigned hz, std::span<const char> pcm, float pitch, float gain,
+                float dx, float dy) {
+        if (!id || id>clips.size() || !(pitch>0 && gain>0))
+            throw std::runtime_error("Invalid sound event");
+        auto& clip=clips[id-1];
+        if (hz) {
+            if (clip.hz || hz<8000 || hz>96000 || pcm.empty() || pcm.size()%2 ||
+                pcm.size()>(1u<<20) || clipBytes+pcm.size()>(32u<<20))
+                throw std::runtime_error("Invalid sound sample");
+            clip.hz=hz;
+            clipBytes+=pcm.size();
+            clip.data.resize(pcm.size()/2);
+            std::memcpy(clip.data.data(),pcm.data(),pcm.size());
+        } else if (!pcm.empty() || !clip.hz) throw std::runtime_error("Missing sound sample");
+
+        float d2=dx*dx+dy*dy;
+        if (!device || muted || paused || d2>1800.f*1800) return;
+        auto w=written.load(std::memory_order_relaxed);
+        if (w-consumed.load(std::memory_order_acquire)>=queue.size()) return;
+        // CombatState listens 200 units above the viewport. CombatMain sets linear rolloff.
+        float distance=std::sqrt(d2+200.f*200);
+        float right=.5f+.5f*dx/distance;
+        float volume=std::min(1.f,gain*(2500.f-distance)/(2500.f-200.f));
+        queue[w%queue.size()]={clip.data.data(),clip.data.size(),0,
+            std::clamp(pitch,.01f,8.f)*clip.hz/rate,volume*std::sqrt(1-right),volume*std::sqrt(right),gate.load()};
+        written.store(w+1,std::memory_order_release);
+    }
+
     void engine(float level) { throttle.store(std::isfinite(level) ? std::clamp(level, 0.f, 1.f) : 0.f); }
     void mute(bool value) { set(muted, value); }
     void pause(bool value) { set(paused, value); }
@@ -137,14 +169,26 @@ private:
     void (*quit)(uint32_t){};
 #endif
 
+    struct Clip { unsigned hz{}; std::vector<int16_t> data; };
+    std::array<Clip,256> clips{};
+    size_t clipBytes{};
+
     struct Sound {
-        std::vector<float> clip;
+        std::vector<int16_t> clip;
         std::atomic<uint32_t> pending{};
         int gap{}, remaining{};
     };
-    struct Voice { const float* p{}; int left{}; float l{}, r{}; };
-    std::array<Sound, 6> sounds{};
-    std::array<Voice, 24> voices{};
+    struct Voice {
+        const int16_t* p{};
+        size_t length{};
+        double position{};
+        float step{}, l{}, r{};
+        unsigned epoch{};
+    };
+    std::array<Voice,128> queue{};
+    std::atomic<unsigned> written{}, consumed{};
+    std::array<Sound, 2> sounds{};
+    std::array<Voice, 128> voices{};
     bool paused{}, muted{};
     std::atomic<unsigned> gate{};
     std::atomic<float> throttle{};
@@ -168,9 +212,9 @@ private:
 
     // Transients, pressure sweeps and filtered noise. Precompute before audio starts.
     void synthesize() {
-        constexpr int lengthMs[]{152, 126, 780, 385, 245, 38};
-        constexpr int intervalMs[]{40, 35, 185, 140, 80, 48};
-        for (int k = Fire; k <= Click; ++k) {
+        constexpr int lengthMs[]{385, 38};
+        constexpr int intervalMs[]{140, 48};
+        for (int k = Phase; k <= Click; ++k) {
             auto& s = sounds[k];
             s.gap = rate * intervalMs[k] / 1000;
             s.clip.resize(rate * lengthMs[k] / 1000);
@@ -182,14 +226,10 @@ private:
                 auto sweep = [&](float hz) { phase += hz * (6.2831853f / rate); return std::sin(phase); };
                 float y = 0;
                 switch (k) {
-                    case Fire: y = .24f * sweep(95 + 980*std::exp(-42*t)) + .44f*fast + .26f*n*std::exp(-99*t); break;
-                    case Impact: y = .51f*fast + .29f*sweep(160 + 490*std::exp(-92*t)) + .24f*n; break;
-                    case Explosion: y = 2.45f*slow + .49f*fast*std::exp(-12*t) + .23f*sweep(39 + 95*std::exp(-18*t)); break;
                     case Phase: y = std::min(1.f, u*6) * (.8f*(fast-slow) + .22f*sweep(85 + 1600*u*u)); break;
-                    case Shield: y = .19f*n + .26f*sweep(360 + 1260*std::exp(-29*t)) * (1 + .4f*std::sin(291*t)); break;
                     case Click: y = .29f*(n-fast) + .12f*sweep(1730 - 1290*u); break;
                 }
-                s.clip[i] = y * std::min(1.f, t*1800) * (1-u)*(1-u);
+                s.clip[i] = int16_t(y * std::min(1.f, t*1800) * (1-u)*(1-u) * 32767);
             }
         }
     }
@@ -200,6 +240,7 @@ private:
 
     void mix(float* out, int frames) {
         std::fill_n(out, 2*frames, 0.f);
+        auto r=consumed.load(std::memory_order_relaxed), w=written.load(std::memory_order_acquire);
         unsigned current = gate.load();
         if (current != seen) {
             seen = current;
@@ -207,14 +248,21 @@ private:
             for (auto& s : sounds) s.remaining = 0;
             drive = low = mid = 0;
         }
+        while (r!=w) {
+            const auto& request=queue[r++%queue.size()];
+            if (request.epoch==current) {
+                for (auto& v:voices) if (!v.p) { v=request; break; }
+            }
+        }
+        consumed.store(r,std::memory_order_release);
         if (current & 1u) return;
         for (auto& s : sounds) {
             auto request = s.pending.exchange(0);
             s.remaining = std::max(0, s.remaining - frames);
             if (!request || s.remaining) continue;
             float right = (request & 65535) / 65535.f, gain = (request >> 16) / 65535.f;
-            for (auto& v : voices) if (!v.left) {
-                v = {s.clip.data(), int(s.clip.size()), gain*std::sqrt(1-right), gain*std::sqrt(right)};
+            for (auto& v : voices) if (!v.p) {
+                v = {s.clip.data(), s.clip.size(), 0, 1, gain*std::sqrt(1-right), gain*std::sqrt(right)};
                 s.remaining = s.gap;
                 break;
             }
@@ -228,13 +276,15 @@ private:
             float hum = drive*(.68f*low + .12f*mid);
             out[2*i] = out[2*i+1] = hum;
         }
-        for (auto& v : voices) {
-            int n = std::min(frames, v.left);
-            v.left -= n;
-            for (int i = 0; i < n; ++i) {
-                float x = *v.p++;
-                out[2*i] += v.l*x;
-                out[2*i+1] += v.r*x;
+        for (auto& v : voices) if (v.p) {
+            for (int i=0; i<frames; ++i) {
+                auto k=size_t(v.position);
+                float y=k+1<v.length ? v.p[k+1] : 0;
+                float x=std::lerp(float(v.p[k]),y,float(v.position-k))/32768.f;
+                out[2*i]+=v.l*x;
+                out[2*i+1]+=v.r*x;
+                v.position+=v.step;
+                if (v.position>=v.length) { v.p=nullptr; break; }
             }
         }
         for (int i = 0; i < 2*frames; ++i) out[i] = std::clamp(out[i], -.96f, .96f);
