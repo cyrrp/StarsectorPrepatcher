@@ -10,6 +10,7 @@ import com.fs.starfarer.api.combat.BattleCreationContext;
 import com.fs.starfarer.api.combat.EngagementResultAPI;
 import com.fs.starfarer.api.fleet.FleetGoal;
 import com.fs.starfarer.api.fleet.FleetMemberAPI;
+import com.fs.starfarer.api.fleet.FleetMemberType;
 import com.fs.starfarer.api.impl.campaign.FleetInteractionDialogPluginImpl;
 import com.fs.starfarer.api.impl.campaign.FleetInteractionDialogPluginImpl.FIDConfig;
 import com.fs.starfarer.api.impl.campaign.FleetInteractionDialogPluginImpl.OptionId;
@@ -85,9 +86,26 @@ final class CombatEncounter {
     }
   }
 
-  private static CampaignFleetAPI spawn(CampaignFleetAPI player) {
-    var other = Global.getFactory().createEmptyFleet("pirates", "Test contact", true);
-    var member = other.getFleetData().addFleetMember(System.getProperty("encounterEnemy"));
+  private static CampaignFleetAPI spawn(CampaignFleetAPI player, String contactId) {
+    var factory = Global.getFactory();
+    String variant = System.getProperty("encounterEnemy");
+    CampaignFleetAPI other;
+    FleetMemberAPI member;
+    if (contactId == null) {
+      other = factory.createEmptyFleet("pirates", "Test contact", true);
+      member = other.getFleetData().addFleetMember(variant);
+    } else {
+      // RC10's convenience overloads call plugins before returning. Mods derive fleet bonuses
+      // from these IDs. Let the factory allocate IDs normally, then name only the test objects.
+      other = factory.createEmptyFleet(Global.getSector().getFaction("pirates"), true);
+      other.setId(contactId);
+      other.setAI(factory.createFleetAI(other));
+      other.setName("Test contact");
+      other.getCommander().setFaction("pirates");
+      member = factory.createFleetMember(FleetMemberType.SHIP, variant);
+      member.setId(contactId + "_ship");
+      other.getFleetData().addFleetMember(member);
+    }
     member.getRepairTracker().setCR(0.7f);
     other.getCargo().addCrew((int) Math.ceil(member.getNeededCrew()));
     other.getFleetData().ensureHasFlagship();
@@ -95,7 +113,7 @@ final class CombatEncounter {
     var p = player.getLocation();
     other.setLocation(p.x + player.getRadius() + other.getRadius() + 10f, p.y);
     // Specify the test fleet's map seed by its actual ID before BattleCreationPluginImpl requests it.
-    if (SimulationRandom.ENCOUNTER) Misc.getSalvageSeed(other, true);
+    if (contactId != null) Misc.getSalvageSeed(other, true);
     return other;
   }
 
@@ -144,8 +162,11 @@ final class CombatEncounter {
     long time = sector.getClock().getTimestamp();
     long frame = CampaignState.frame;
     if (player.getBattle() != null) throw new IllegalStateException("Already in a battle");
-    var enemy = SimulationRandom.ENCOUNTER ? CampaignRandom.contact(sector.getPlayerBattleSeed(), () -> spawn(player))
-        : spawn(player);
+    CampaignFleetAPI enemy;
+    if (SimulationRandom.ENCOUNTER) {
+      long contactSeed = sector.getPlayerBattleSeed();
+      enemy = CampaignRandom.contact(contactSeed, () -> spawn(player, "contact_" + Long.toUnsignedString(contactSeed, 16)));
+    } else enemy = spawn(player, null);
     var contact = contact(player, enemy);
     player.setInteractionTarget(enemy);
     System.out.printf("[Encounter] begin before=%d timestamp=%d player=%d enemy=%d%n",
