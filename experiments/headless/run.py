@@ -132,6 +132,7 @@ def arguments(argv=None):
     parser.add_argument("--trace-rng", type=int, default=0, metavar="N", help="show active streams for initial state and first N combat ticks")
     parser.add_argument("--trace-rng-sites", action="store_true", help="list transformed RNG calls when each combat class is loaded")
     parser.add_argument("--fr-plugin-order", action="store_true", help="register RC10 plugins in Fast Rendering script order")
+    parser.add_argument("--patchlib-classes", action="store_true", help="select PatchLib's class file backend by input version")
     parser.add_argument("--trace-streams", action="store_true", help="record counts and digests for every stream at every combat step")
     opt = parser.parse_args(argv)
     if opt.no_stubs:
@@ -283,6 +284,7 @@ def run(opt, out, *, builds=None):
                  "traceCallers": opt.trace_callers, "strictTick": opt.strict_tick, "cpuTextures": not opt.control_textures, "scene": opt.scene,
                  "traceState": opt.trace_state, "finalState": opt.final_state, "traceFacing": opt.trace_facing, "traceRng": opt.trace_rng,
                  "traceRngSites": opt.trace_rng_sites, "frPluginOrder": opt.fr_plugin_order,
+                 "patchlibClasses": opt.patchlib_classes,
                  "tracePluginOrder": opt.trace_rng_sites,
                  "traceStreams": opt.trace_streams, "marketTasks": opt.market_tasks, "traceMarketTasks": opt.trace_market_tasks,
                  "worldStreams": opt.world_streams,

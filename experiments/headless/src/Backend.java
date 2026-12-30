@@ -44,6 +44,7 @@ public final class Backend extends ModAgent {
 
   private Backend() {
     combat = COMBAT;
+    if (Boolean.getBoolean("patchlibClasses")) option("patchlib-classes");
     series = combat && System.getProperty("nextSeeds") != null;
     if (combat && Boolean.getBoolean("projectileScan")) projectiles = new ProjectileProbe();
     omitHud = Boolean.getBoolean("noHudChecks");
@@ -114,6 +115,7 @@ public final class Backend extends ModAgent {
 
   @Override
   protected void check(boolean indexedAssets) {
+    checkClassFiles();
     if (specSource && !SpecSource.installed()) throw new IllegalStateException("Missing SpecStore source filter");
     if (modIndex && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
     if (GRID && "after".equals(RunPhase.current) && !GridSnapshot.installed)

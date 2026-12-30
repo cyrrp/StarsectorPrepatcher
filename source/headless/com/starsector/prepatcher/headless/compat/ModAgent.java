@@ -13,6 +13,7 @@ import java.util.function.BiConsumer;
 /** Entry point of the all JAR when used as a standalone agent. */
 public class ModAgent extends HeadlessAgent.Profile {
   private boolean efStation;
+  private boolean patchlibClasses;
   protected boolean combat = true, series = true, omitHud = true;
   protected ProjectileScan projectiles;
   protected BiConsumer<ModCallbacks, String> audit;
@@ -25,6 +26,12 @@ public class ModAgent extends HeadlessAgent.Profile {
 
   @Override
   protected boolean option(String value) {
+    if (value.equals("patchlib-classes")) {
+      if (System.getProperty("patchlib.bytebuddy.processor") != null)
+        throw new IllegalArgumentException("PatchLib processor already specified");
+      patchlibClasses = true;
+      return true;
+    }
     if (!value.equals("projectile-scan")) return false;
     projectiles = new ProjectileScan();
     return true;
@@ -48,6 +55,7 @@ public class ModAgent extends HeadlessAgent.Profile {
 
   @Override
   protected void check(boolean indexedAssets) {
+    checkClassFiles();
     if (campaign()) CampaignTrade.check();
     if (indexedAssets) {
       ScopedLookup.check();
@@ -56,6 +64,10 @@ public class ModAgent extends HeadlessAgent.Profile {
     if (projectiles != null) ProjectileScan.check();
     DamageTrackers.check();
     InputClockHooks.report();
+  }
+
+  protected final void checkClassFiles() {
+    if (patchlibClasses) PatchLibClassFiles.check();
   }
 
   protected CampaignTrade trade() {
@@ -94,6 +106,8 @@ public class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected final byte[] adapt(ClassLoader loader, String name, byte[] input) {
     if (name == null) return null;
+    if (patchlibClasses && name.startsWith("patchlib/bytebuddy/utility/AsmClass"))
+      return PatchLibClassFiles.apply(loader, name, input);
     if (efStation && CampaignEuropa.TARGET.equals(name)) return CampaignEuropa.apply(loader, input);
     var callbacks = ModCallbacks.apply(name, input, originalDevice, audit);
     if (callbacks != null) return callbacks;

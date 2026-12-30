@@ -259,6 +259,7 @@ if __name__ == "__main__":
     cli.add_argument("--image-workers", type=int, choices=range(4), default=0, help="decode ahead during embedded startup")
     for option, description in (
             ("fr-plugin-order", "use FR's combat plugin order"),
+            ("patchlib-classes", "pair PatchLib class readers and writers by input version"),
             ("campaign", "create and advance a new sector in the standalone agent"),
             ("codex-links", "index blueprint tags when the campaign initializes the Codex"),
             ("relation-keys", "reuse faction relation lookup strings"),
