@@ -1,4 +1,5 @@
 """Compare the headless and native RC10 projections at each recorded boundary."""
+import argparse
 import json
 from pathlib import Path
 import re
@@ -95,7 +96,7 @@ def verify_native(path, log, options):
         require(sum(rgb[i:i+3] != rgb[:3] for i in range(0, len(rgb), 3)) == varied, "Invalid RGB readback " + name)
 
 
-def compare(a, b):
+def compare(a, b, original=False):
     options = validate(a)
     data, ref = [json.loads((p / "run.json").read_text()) for p in (a, b)]
     other = ref["options"]
@@ -103,7 +104,12 @@ def compare(a, b):
     for key in ("mode", "scenario", "a", "b", "steps", "seed", "distance", "mapSize", "traceState",
                 "traceStreams", "traceRngSites", "noHudChecks", "deferArcs", "finalState"):
         require(options[key] == other[key], "Different option " + key)
-    require(options["strictTick"] and not options.get("nextSeeds"), "Expected one strict simulation")
+    require(not options.get("nextSeeds"), "Expected one simulation")
+    if original:
+        # validate() also checked the byte audit, the VM library log and lack of stub counters.
+        require(options.get("noStubs") and not options["strictTick"], "Expected original LWJGL audit")
+    else:
+        require(options["strictTick"] and not options.get("noStubs"), "Expected strict tick diagnostics")
     check_sources(data["hashes"], ref["hashes"])
     for name in ("loaded-mods.tsv", "loaded-jars.tsv", "order.txt"):
         require((a / name).read_bytes() == (b / name).read_bytes(), name)
@@ -141,4 +147,9 @@ def compare(a, b):
 
 
 if __name__ == "__main__":
-    sys.exit(compare(Path(sys.argv[1]), Path(sys.argv[2])))
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("simulation", type=Path)
+    cli.add_argument("reference", type=Path)
+    cli.add_argument("--original", action="store_true", help="require the original LWJGL audit on the simulation")
+    args = cli.parse_args()
+    sys.exit(compare(args.simulation, args.reference, args.original))

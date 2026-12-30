@@ -21,3 +21,5 @@ diff -u reference normal
 "${java[@]}" -DdivisionProbe=true "$pkg.DivisionCheck" | tee probe
 grep -v '^\[Probe\]' probe > measured
 diff -u reference measured
+
+bash "$tests/audio.sh" "$game"

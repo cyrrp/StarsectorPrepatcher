@@ -35,6 +35,30 @@ def end(events=0):
 
 
 class Records(unittest.TestCase):
+    def test_original_lwjgl(self):
+        from runpy import run_path
+        verify = run_path(str(Path(__file__).resolve().parents[1] / "stage.py"))["verify_original"]
+        log = ("[Probe] Original LWJGL class bytes checked=14 stub counters unavailable\n"
+               "[Probe] no native LWJGL/GL mappings at exit\n")
+        events = ("Initializing 'Boot'\nInitializing 'org/lwjgl/util/vector/Vector2f'\n"
+                  "Initializing 'org/lwjgl/opengl/GL11'(no method)\nLoaded library /jdk/lib/libinstrument.so\n"
+                  "Initializing 'OriginalClasses$Checked'\n")
+        verify(log, events)
+        for bad_log, bad_events in [
+                (log.replace("checked=14", "checked=0"), events),
+                (log + "[Probe] setup GL=0 Display=0 Sys=0 input=0\n", events),
+                (log, ""), (log, events.replace("libinstrument", "unknown")),
+                (log, events.split("Initializing 'OriginalClasses$Checked'")[0]),
+                (log, events + "Loaded library /tmp/liblwjgl64.so"),
+                (log, events + "Failed to find JNI_OnLoad_lwjgl64 in library"),
+                (log, events + "Initializing 'org/lwjgl/input/OpenGLPackageAccess'"),
+                (log, events + "Initializing 'org/lwjgl/opengl/Display'"),
+                (log, events + "Initializing 'org/lwjgl/Sys'"),
+                (log, events + "Loaded library /tmp/libGL.so"),
+                (log, events + "Failed to find Java_org_lwjgl_opengl_CallbackUtil_getDebugCallbackKHR")]:
+            with self.assertRaises(ValueError):
+                verify(bad_log, bad_events)
+
     def test_profile_subset(self):
         from runpy import run_path
         stage = run_path(str(Path(__file__).resolve().parents[1] / "stage.py"))

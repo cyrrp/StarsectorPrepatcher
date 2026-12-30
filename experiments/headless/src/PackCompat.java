@@ -9,12 +9,15 @@ final class PackCompat {
   static final String FIELD = "data/scripts/autopilotwithgates/util/UiUtil$5$1";
   static final String BUTTONS = "data/scripts/autopilotwithgates/util/UiUtil$6$1";
   static final String VOPT = "DeCell/VOpt/Plugins/ModPlugin";
+  static final String DIVISION = "divisionai/DynamicBattleMusicController";
   private static final Map<String, String> expected =
       Map.of(FIELD, "d8d179a3e6d7cdd83d2b0e965a5936f7e20b63c2da3f23247cd15ea935ebb9b1", BUTTONS,
           "d400633cd4e25f620a98c4e3ed813cfcdb01525a2d446729d40ffe8d7346a678", VOPT,
-          "898acaf2fc85760b1ba6701c3821e0b30eb9d53a90308720f16c221ecf74dec7");
+          "898acaf2fc85760b1ba6701c3821e0b30eb9d53a90308720f16c221ecf74dec7", DIVISION,
+          "51f3749d7fedfe82f22b8a96162104e39dc8e1987749530cf8bff86a385bdb64");
   static byte[] apply(String name, byte[] input) {
     if (name == null || !expected.containsKey(name)) return null;
+    if (DIVISION.equals(name) && !Boolean.getBoolean("noStubs")) return null;
     if (!"JAVA27_STANDARD".equals(System.getProperty("starsector.prepatcher.javaCompatibilityProfile"))
         || System.getProperty("fr.version") != null)
       throw new IllegalStateException("PackCompat requires PP JAVA27_STANDARD");
@@ -25,6 +28,7 @@ final class PackCompat {
       int[] n = {0};
       var cf = ClassFile.of();
       var model = cf.parse(input);
+      if (DIVISION.equals(name)) return noAudioContext(cf, model);
       var output = cf.transformClass(model,
           ClassTransform.transformingMethodBodies(
               m -> dds ? m.methodName().equalsString("onApplicationLoad") && m.methodType().equalsString("()V")
@@ -54,5 +58,23 @@ final class PackCompat {
       t.printStackTrace();
       throw new IllegalStateException(name, t);
     }
+  }
+
+  // AL.isCreated triggers Sys.initialize even to report an absent context. Keep the controller's
+  // own no-context branch, including volume, layer state and engagement telemetry.
+  private static byte[] noAudioContext(ClassFile cf, ClassModel model) {
+    int[] sites = {0};
+    byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies(
+        m -> m.methodName().equalsString("isOpenAlContextActive") && m.methodType().equalsString("()Z"), (b, e) -> {
+          if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+              && i.owner().asInternalName().equals("org/lwjgl/openal/AL") && i.name().equalsString("isCreated")
+              && i.type().equalsString("()Z")) {
+            sites[0]++;
+            b.iconst_0();
+          } else b.with(e);
+        }));
+    if (sites[0] != 1) throw new IllegalStateException("Unexpected OpenAL probe in " + DIVISION);
+    System.out.println("[Probe] PackCompat " + DIVISION + " no OpenAL context");
+    return out;
   }
 }

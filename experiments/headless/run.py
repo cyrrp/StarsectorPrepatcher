@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from stage import HERE, digest, prepare, sandbox
+from stage import HERE, digest, prepare, sandbox, verify_original
 
 
 def arguments():
@@ -32,6 +32,7 @@ def arguments():
     parser.add_argument("--trace-uid", type=int, action="append", default=[], metavar="CALLBACK",
                         help="trace the first game IDs in a numbered sector generator callback, repeatable")
     parser.add_argument("--sample", action="store_true", help="record a bounded JFR from JVM start through final tick")
+    parser.add_argument("--no-stubs", action="store_true", help="load original LWJGL classes and audit native device access")
     parser.add_argument("--strict-tick", action="store_true", help="reject all LWJGL stub calls during ticks")
     parser.add_argument("--control-textures", action="store_true", help="reference decoding into instrumented GL stubs")
     parser.add_argument("--pixel-scan", choices=("rows", "verify", "packed", "workers"), default="rows",
@@ -107,6 +108,9 @@ def arguments():
     parser.add_argument("--trace-rng-sites", action="store_true", help="list transformed RNG calls when each combat class is loaded")
     parser.add_argument("--trace-streams", action="store_true", help="record counts and digests for every stream at every combat step")
     opt = parser.parse_args()
+    if opt.no_stubs:
+        if opt.strict_tick or opt.trace_callers or opt.control_textures or opt.held_input:
+            parser.error("--no-stubs has no stub diagnostics, GL texture control or emulated input")
     if opt.mount_owners and opt.control_mounts:
         parser.error("--mount-owners conflicts with --control-mounts")
     if opt.suffix_misses and opt.control_lookup:
@@ -292,6 +296,8 @@ def run(opt, out):
                 target = work / (key + ".tsv")
                 shutil.copyfile(path, target)
                 hashes[key] = digest(target)
+        if opt.no_stubs:
+            props["noStubs"] = True
         cores = sorted(os.sched_getaffinity(0))[:4]
         flags = [f"-D{k}={str(v).lower() if isinstance(v, bool) else v}" for k, v in props.items()]
         if opt.sample:
@@ -311,7 +317,7 @@ def run(opt, out):
         print(f"Starting {opt.profile} ({len(mods)} mods), {opt.steps} ticks", flush=True)
         with (out / "build.log").open("w") as stream:
             result = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT)
-        for file in ("simulation.log", "scene.tsv", "sector.tsv", "state.tsv", "frames.tsv", "view.hlv", "world-streams.tsv", "order.txt", "samples.jfr",
+        for file in ("simulation.log", "original.log", "scene.tsv", "sector.tsv", "state.tsv", "frames.tsv", "view.hlv", "world-streams.tsv", "order.txt", "samples.jfr",
                      "tmp/loaded-mods.tsv", "tmp/loaded-jars.tsv", "textures.txt"):
             src = work / file
             if src.is_file() and src.resolve().is_relative_to(work):
@@ -340,6 +346,8 @@ def run(opt, out):
         if not log.is_file():
             raise RuntimeError((out / "build.log").read_text(errors="replace")[-2400:])
         text = log.read_text(errors="replace")
+        if opt.no_stubs and result.returncode == 0:
+            verify_original(text, (out / "original.log").read_text())
         for line in text.splitlines():
             if line.startswith(("[Probe]", "[Timing]", "[Campaign]", "[Encounter]", "[Live] PASS", "IMPACT end", "[Scene]", "[Sampler]", "[Hostility]")):
                 print(line[:280])

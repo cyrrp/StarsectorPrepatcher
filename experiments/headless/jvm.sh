@@ -9,10 +9,16 @@ export ALSOFT_DRIVERS=null
 lib=../nonexistent
 unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
 cp="classes:StarsectorPrepatcherHeadless.jar:$(cat cp)"
+stubs=true
+for flag in "$@"; do
+    if [[ "$flag" == -DnoStubs=true ]]; then stubs=false; fi
+done
 if [[ ! -f backend.jar ]]; then
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar
-    /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -cp "$cp" -d nullgl \
-        /lab/src/stubs/*/*.java /lab/src/{Counts,HeldInput,CpuTextureStore}.java
+    if "$stubs"; then
+        /jdk/bin/javac --release 17 -encoding UTF-8 -proc:none -cp "$cp" -d nullgl \
+            /lab/src/stubs/*/*.java /lab/src/{Counts,HeldInput,CpuTextureStore}.java
+    fi
     /jdk/bin/javac -encoding UTF-8 -proc:none -cp "$cp" -d classes /lab/src/*.java
     printf 'Premain-Class: Backend\nCan-Retransform-Classes: true\n' > premain.mf
     /jdk/bin/jar --create --file backend.jar --manifest premain.mf -C classes .
@@ -21,6 +27,9 @@ fi
 # Java compatibility options used in the installed RC10 launcher.
 flags=(-XX:+UnlockDiagnosticVMOptions -XX:-BytecodeVerificationLocal -XX:-BytecodeVerificationRemote)
 flags+=(-XX:ActiveProcessorCount=4 -XX:+ExitOnOutOfMemoryError)
+if ! "$stubs"; then
+    flags+=(-Xlog:class+init=info,library=debug:file=../original.log:uptime,level,tags:filecount=0)
+fi
 for op in java.base/{java.nio,sun.nio.ch,sun.nio,jdk.internal.ref,java.util,java.lang,java.lang.reflect,java.util.concurrent,java.util.concurrent.atomic,java.util.concurrent.locks,java.lang.ref,java.text} java.desktop/{java.awt.font,java.awt}; do
     flags+=("--add-opens=$op=ALL-UNNAMED")
 done

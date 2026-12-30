@@ -9,6 +9,8 @@ import java.security.ProtectionDomain;
 /** Only active for a disposable campaign. Keep the exact CampaignState type for UI plugins. */
 final class CampaignGuards implements ClassFileTransformer {
   static final String STATE = "com/fs/starfarer/campaign/CampaignState";
+  private static final String CURSOR = "com/fs/starfarer/F/B";
+  private static final boolean NO_STUBS = Boolean.getBoolean("noStubs");
   static final String GRID = "com/fs/starfarer/combat/E/G";
   private static final boolean ENCOUNTER = Boolean.getBoolean("encounter");
   static final String PROGRESS = "com/fs/starfarer/campaign/save/B";
@@ -29,11 +31,13 @@ final class CampaignGuards implements ClassFileTransformer {
     try {
       if (STATE.equals(name)) {
         byte[] result = autosave(input);
-        if (ENCOUNTER) result = encounterDevice(loader, result, false);
+        if (ENCOUNTER || NO_STUBS) result = encounterDevice(loader, result, false);
         guarded = loader;
         return result;
       }
-      if (ENCOUNTER && GRID.equals(name)) return encounterDevice(loader, input, true);
+      if (NO_STUBS && CURSOR.equals(name)) return cursor(loader, input);
+      // With the original LWJGL, CoreTimer applies this same grid edit in every scenario.
+      if (ENCOUNTER && !NO_STUBS && GRID.equals(name)) return encounterDevice(loader, input, true);
       if (PROGRESS.equals(name)) return progress(input);
       if (SAVE_PROGRESS.equals(name) || LOAD_PROGRESS.equals(name)) return progressClock(input);
       if (SHADER.equals(name)) return shader(input);
@@ -47,6 +51,44 @@ final class CampaignGuards implements ClassFileTransformer {
       e.printStackTrace();
       return null;
     }
+  }
+
+  // RC10's software cursor path stores the selected cursor and returns without creating
+  // a native Cursor. Choose that branch here only and leave the global software flag intact.
+  static byte[] cursor(ClassLoader loader, byte[] input) {
+    var cf = ScriptHierarchy.reader(loader);
+    var model = cf.parse(input);
+    String type = "Lcom/fs/starfarer/F/B$o;";
+    var target = model.methods().stream()
+        .filter(m -> m.methodName().equalsString("o00000") && m.methodType().equalsString("(" + type + ")V"))
+        .findFirst().orElseThrow();
+    var code = target.code().orElseThrow().elementStream().filter(Instruction.class::isInstance)
+        .map(Instruction.class::cast).toList();
+    int site = -1;
+    for (int i = 0; i + 4 < code.size(); i++) {
+      if (!(code.get(i) instanceof FieldInstruction f && f.opcode() == Opcode.GETSTATIC
+          && f.owner().asInternalName().equals(CURSOR) && f.name().equalsString("Ó00000")
+          && f.type().equalsString("Z")))
+        continue;
+      if (site != -1 || code.get(i + 1).opcode() != Opcode.IFEQ || code.get(i + 2).opcode() != Opcode.ALOAD_0
+          || !(code.get(i + 3) instanceof FieldInstruction put && put.opcode() == Opcode.PUTSTATIC
+              && put.owner().asInternalName().equals(CURSOR) && put.name().equalsString("Ô00000")
+              && put.type().equalsString(type))
+          || code.get(i + 4).opcode() != Opcode.RETURN)
+        throw new IllegalStateException("Unknown software cursor path");
+      site = i;
+    }
+    if (!model.thisClass().asInternalName().equals(CURSOR) || site < 0)
+      throw new IllegalStateException("Missing software cursor path");
+    int at = site;
+    int[] index = {0};
+    byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies(
+        m -> m.methodName().equalsString("o00000") && m.methodType().equalsString("(" + type + ")V"), (b, e) -> {
+          if (e instanceof Instruction && index[0]++ == at) b.iconst_1();
+          else b.with(e);
+        }));
+    if (index[0] != code.size()) throw new IllegalStateException("Cursor transform failed");
+    return out;
   }
 
   // At the end of prepare() RC10 releases mouse capture on entry and after a battle.

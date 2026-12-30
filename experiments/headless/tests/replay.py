@@ -273,13 +273,20 @@ def environment(folder, mode):
             f"Missing successful monitor result for {folder}")
     require("[Probe] FR loaded classes = 0" in log and "[Probe] no native LWJGL/GL mappings at exit" in log,
             "Missing native library check")
-    phases = re.findall(r"^\[Probe\] (\w+) GL=(\d+) Display=(\d+) Sys=(\d+) input=(\d+)$", log, re.M)
-    require([p[0] for p in phases] == ["boot", "setup", "damage", "advance", "after"], "Missing counts")
-    for p, gl, display, time, keys in phases:
-        if opt["cpuTextures"] or p in ("damage", "advance"):
-            require(gl == display == "0", f"Graphics during {p}")
-        if opt["strictTick"] and p == "advance":
-            require(time == keys == "0", "Legacy input during strict tick")
+    if opt.get("noStubs"):
+        from runpy import run_path
+        require(opt["cpuTextures"] and not opt["strictTick"] and not opt.get("traceCallers")
+                and "held-input" not in run["hashes"], "Incompatible original LWJGL record")
+        verify = run_path(str(Path(__file__).resolve().parents[1] / "stage.py"))["verify_original"]
+        verify(log, (folder / "original.log").read_text())
+    else:
+        phases = re.findall(r"^\[Probe\] (\w+) GL=(\d+) Display=(\d+) Sys=(\d+) input=(\d+)$", log, re.M)
+        require([p[0] for p in phases] == ["boot", "setup", "damage", "advance", "after"], "Missing counts")
+        for p, gl, display, time, keys in phases:
+            if opt["cpuTextures"] or p in ("damage", "advance"):
+                require(gl == display == "0", f"Graphics during {p}")
+            if opt["strictTick"] and p == "advance":
+                require(time == keys == "0", "Legacy input during strict tick")
     mods = list(rows(folder / "loaded-mods.tsv"))
     loaded = [r[0] for r in mods]
     require(loaded == (folder / "order.txt").read_text().splitlines() and len(loaded) == run["mods"], "Mod order")

@@ -31,6 +31,7 @@ bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv --
     --bind "$out" /output \
     --setenv LANG C.UTF-8 --chdir /output /bin/bash -euo pipefail <<'CHECK'
 /jdk/bin/javac --release 17 -proc:none -d stubs /src/{stubs/opengl/GL11,Counts,CpuTextureStore}.java
+/jdk/bin/javac --release 17 -proc:none -d caps /src/stubs/opengl/ContextCapabilities.java
 /jdk/bin/javac -proc:none -cp "stubs:/libgame/*" -d classes /RasterStatistics.java /src/{CpuTexture*,DirectImages,ImagePrefetch,TextureExport,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,Counts,StubSymbols}.java /tests/*.java
 /jdk/bin/javac -proc:none -cp "classes:/libgame/*" -d fixture /C.java /tests/worker/WorkerCheck.java
 for mode in rows packed workers verify; do

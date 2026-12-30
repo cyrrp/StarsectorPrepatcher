@@ -1,6 +1,8 @@
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.LoadInstruction;
+import java.lang.classfile.instruction.NewObjectInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
@@ -67,13 +69,19 @@ public final class BootGraphics implements ClassFileTransformer {
     return switch (name) {
       case RESOURCES -> edit(input, 3, Set.of("init(Ljava/util/Map;)V"));
       case BATCH -> edit(input, 1, Set.of("<init>(Lcom/fs/graphics/Texture;IZ)V"));
-      case SHADERS -> edit(input, 8, Set.of("init()V", "loadShader(Ljava/lang/String;Ljava/lang/String;)I"));
+      case SHADERS -> {
+        byte[] out = edit(input, 8, Set.of("init()V", "loadShader(Ljava/lang/String;Ljava/lang/String;)I"));
+        yield Boolean.getBoolean("noStubs") ? omitDebugCallback(out) : out;
+      }
       case GRAPHICS_PLUGIN -> edit(input, 1, Set.of("refresh()V"));
       case APPRO -> edit(input, 1, Set.of("loadSettings()V"));
       case RADAR -> edit(input, 2, Set.of("reloadSettings()V"));
       case WRAPPER -> edit(input, 1, Set.of("init()V"));
       case SCREEN -> edit(input, 2, Set.of("initScreenSize()V"));
-      case DATABASE -> edit(input, 5, Set.of("<init>()V"));
+      case DATABASE -> {
+        byte[] out = edit(input, 5, Set.of("<init>()V"));
+        yield Boolean.getBoolean("noStubs") ? boxFlags(out, true) : out;
+      }
       case TEXTURES -> edit(input, 7, Set.of("loadTexture(Ljava/lang/String;IZZZZZ)[I"));
       case BOX -> edit(input, 16, Set.of(INIT));
       case BORDER -> edit(input, 6, Set.of("<init>(ZZ)V", "<init>([Lcom/fs/starfarer/api/graphics/SpriteAPI;)V"));
@@ -87,8 +95,103 @@ public final class BootGraphics implements ClassFileTransformer {
       case ROCKS, CpuTextureHydro.DISTANT -> edit(input, 2, Set.of("<clinit>()V"));
       case TERRAIN ->
         edit(input, 4, Set.of("<clinit>()V", "<init>(Ldata/scripts/combat/hydrofoil/CombatLogicScript;)V"));
-      default -> null;
+      default -> name.startsWith(WRAPPER + "$") && Boolean.getBoolean("noStubs") ? boxFlags(input, false) : null;
     };
+  }
+
+  // BoxUtil 1.6.3 passes capabilities through GLWrapper.inline_init to its private
+  // feature initializers. Keep their calculations and GLState limits. Every use
+  // of the missing record must be a boolean read, false on the CPU backend.
+  private static byte[] boxFlags(byte[] input, boolean database) {
+    var cf = ClassFile.of();
+    var model = cf.parse(input);
+    if (model.flags().has(java.lang.reflect.AccessFlag.INTERFACE)) return null; // GLWrapper also declares callback interfaces.
+    int[] reads = {0};
+    byte[] out =
+        cf.transformClass(model,
+            ClassTransform.transformingMethodBodies(
+                m -> database ? m.methodName().equalsString("<init>") && m.methodType().equalsString("()V")
+                    : m.methodName().equalsString("init")
+                        && m.methodType().equalsString("(Lorg/lwjgl/opengl/ContextCapabilities;)V"),
+                new CodeTransform() {
+                  boolean pending;
+
+                  public void accept(CodeBuilder b, CodeElement e) {
+                    if (!(e instanceof Instruction)) b.with(e);
+                    else if (pending) {
+                      if (!(e instanceof FieldInstruction f) || f.opcode() != Opcode.GETFIELD
+                          || !f.owner().asInternalName().equals("org/lwjgl/opengl/ContextCapabilities")
+                          || !f.type().equalsString("Z"))
+                        throw new IllegalStateException("Unexpected capabilities use in " + model.thisClass());
+                      pending = false;
+                      reads[0]++;
+                      b.iconst_0();
+                    } else if (e instanceof LoadInstruction l && l.typeKind() == TypeKind.REFERENCE
+                        && l.slot() == (database ? 1 : 0))
+                      pending = true;
+                    else b.with(e);
+                  }
+                }));
+    if (reads[0] == 0 || database && reads[0] != 66)
+      throw new IllegalStateException("Unexpected feature reads in " + model.thisClass() + ": " + reads[0]);
+    return out;
+  }
+
+  // GraphicsLib 1.12.4 constructs a native KHR callback even before deciding whether
+  // shaders are supported. Its sole consumer enables GL debug output, which stays guarded.
+  private static byte[] omitDebugCallback(byte[] input) {
+    var cf = ClassFile.of();
+    var model = cf.parse(input);
+    String callback = "org/lwjgl/opengl/KHRDebugCallback";
+    String handler = SHADERS + "$QuickHandler";
+    int uses = 0;
+    for (var m : model.methods()) {
+      if (m.code().isEmpty()) continue;
+      for (var e : m.code().get()) {
+        if (e instanceof FieldInstruction f && f.owner().asInternalName().equals(SHADERS)
+            && f.name().equalsString("debugHandler") && f.opcode() == Opcode.GETSTATIC) {
+          if (!m.methodName().equalsString("enableDebugLog") || !m.methodType().equalsString("()V"))
+            throw new IllegalStateException("Unexpected debug handler consumer");
+          uses++;
+        }
+      }
+    }
+    var method = model.methods().stream()
+        .filter(m -> m.methodName().equalsString("<clinit>") && m.methodType().equalsString("()V")).findFirst()
+        .orElseThrow();
+    var code = method.code().orElseThrow().elementStream().filter(Instruction.class::isInstance)
+        .map(Instruction.class::cast).toList();
+    int site = -1;
+    for (int i = 0; i + 6 < code.size(); i++) {
+      if (!(code.get(i) instanceof NewObjectInstruction n && n.className().asInternalName().equals(callback))) continue;
+      if (uses != 1 || site != -1 || code.get(i + 1).opcode() != Opcode.DUP
+          || !(code.get(i + 2) instanceof NewObjectInstruction h && h.className().asInternalName().equals(handler))
+          || code.get(i + 3).opcode() != Opcode.DUP || !constructor(code.get(i + 4), handler, "()V")
+          || !constructor(code.get(i + 5), callback, "(L" + callback + "$Handler;)V")
+          || !(code.get(i + 6) instanceof FieldInstruction f && f.opcode() == Opcode.PUTSTATIC
+              && f.owner().asInternalName().equals(SHADERS) && f.name().equalsString("debugHandler")
+              && f.type().equalsString("L" + callback + ";")))
+        throw new IllegalStateException("Unknown KHR callback construction");
+      site = i;
+    }
+    if (site < 0) throw new IllegalStateException("Missing debug callback");
+    int at = site;
+    int[] index = {0};
+    return cf.transformClass(model, ClassTransform.transformingMethodBodies(
+        m -> m.methodName().equalsString("<clinit>") && m.methodType().equalsString("()V"), (b, e) -> {
+          if (!(e instanceof Instruction)) b.with(e);
+          else {
+            int i = index[0]++;
+            if (i == at) b.aconst_null();
+            else if (i < at || i >= at + 6) b.with(e);
+          }
+        }));
+  }
+
+  private static boolean constructor(Instruction ins, String owner, String descriptor) {
+    return ins instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESPECIAL
+        && i.owner().asInternalName().equals(owner) && i.name().equalsString("<init>")
+        && i.type().equalsString(descriptor);
   }
 
   // LazyFont keeps this id private and logs it on construction and disposal.
@@ -168,10 +271,11 @@ public final class BootGraphics implements ClassFileTransformer {
                   && i.name().equalsString("getCapabilities")
                   && i.type().equalsString("()Lorg/lwjgl/opengl/ContextCapabilities;")) {
                 if (name.equals(WRAPPER) || name.equals(DATABASE)) {
-                  // BoxUtil passes this record to CPU feature initialization.
-                  // Construct the headless stub with all flags false.
-                  var none = ClassDesc.of("org.lwjgl.opengl.ContextCapabilities");
-                  b.new_(none).dup().invokespecial(none, "<init>", MethodTypeDesc.ofDescriptor("()V"));
+                  if (Boolean.getBoolean("noStubs")) b.aconst_null(); // Unused after boxFlags.
+                  else {
+                    var none = ClassDesc.of("org.lwjgl.opengl.ContextCapabilities");
+                    b.new_(none).dup().invokespecial(none, "<init>", MethodTypeDesc.ofDescriptor("()V"));
+                  }
                   changed[0]++;
                 } else capabilities = true;
                 return;

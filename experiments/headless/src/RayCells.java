@@ -38,6 +38,11 @@ public final class RayCells {
       throw new AssertionError("Ray cell verification requires a repeated query and complete accounting");
   }
 
+  private static byte[] initializer(ClassModel model) {
+    return model.methods().stream().filter(m -> m.methodName().equalsString("<clinit>")).findFirst().orElseThrow()
+        .findAttribute(Attributes.code()).orElseThrow().codeArray();
+  }
+
   private record Hooks(boolean afterContours) implements ClassFileTransformer {
     @Override
     public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
@@ -68,6 +73,10 @@ public final class RayCells {
           var out = cf.transformClass(model, invalidate.andThen(ClassTransform.endHandler(b -> b.withField(CACHE, HERE,
               ClassFile.ACC_PRIVATE | ClassFile.ACC_TRANSIENT | ClassFile.ACC_SYNTHETIC))));
           if (edits[0] != 1 || edits[1] != 1) throw new IllegalStateException("RC10 grid mutations");
+          // A campaign or direct timer adapter may already have removed the Sys call.
+          // Both passes share the constant pool. Preserve the entire current initializer.
+          if (!java.util.Arrays.equals(initializer(model), initializer(cf.parse(out))))
+            throw new IllegalStateException("Ray cache changed grid timer initialization");
           gridInstalled = true;
           return out;
         }

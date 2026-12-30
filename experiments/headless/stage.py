@@ -192,3 +192,24 @@ def sandbox(work, mounts, profile):
     for k, v in env.items():
         args += ["--setenv", k, v]
     return args + ["--chdir", "/lab", "/bin/bash", "/lab/jvm.sh"]
+
+
+def verify_original(text, events):
+    # The original classes do not call probe.Counts. A caught JNI lookup failure can
+    # leave neither an application exception nor a mapping at process exit.
+    if (len(re.findall(r"^\[Probe\] Original LWJGL class bytes checked=[1-9][0-9]* stub counters unavailable$", text, re.M)) != 1
+            or "[Probe] no native LWJGL/GL mappings at exit" not in text
+            or re.search(r"^\[Probe\] \w+ GL=", text, re.M)):
+        raise ValueError("Missing or conflicting LWJGL class audit")
+    if ("Initializing 'Boot'" not in events or "Initializing 'org/lwjgl/util/vector/Vector2f'" not in events
+            or "Loaded library /jdk/lib/libinstrument.so" not in events
+            or events.count("Initializing 'OriginalClasses$Checked'") != 1):
+        raise ValueError("Missing HotSpot class initialization or library audit")
+    forbidden = re.compile(
+        r"Initializing 'org/lwjgl/(?:Sys|opengl/(?:GLContext|Display|GlobalLock)|input/OpenGLPackageAccess|openal/AL|system/Library|glfw/GLFW)'"
+        r"|Loaded library [^,\n]*lib(?:lwjgl|glfw|GLX|OpenGL|GL\.so|EGL|OSMesa|GLdispatch|openal)"
+        r"|JNI_OnLoad_(?:lwjgl|glfw|GLX|OpenGL|GL\b|EGL|OSMesa|GLdispatch|openal)"
+        r"|Java_org_lwjgl_")
+    for line in events.splitlines():
+        if forbidden.search(line):
+            raise ValueError(f"LWJGL device access in original.log: {line}")

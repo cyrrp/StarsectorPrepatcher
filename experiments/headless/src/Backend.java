@@ -23,9 +23,15 @@ public final class Backend implements ClassFileTransformer {
       "campaign".equals(System.getProperty("mode")) && !"off".equals(System.getProperty("hostility", "off"));
   private static final boolean DEMAND_SOURCES =
       "campaign".equals(System.getProperty("mode")) && Boolean.getBoolean("demandSources");
-  private final Map<String, byte[]> stubs = new HashMap<>();
+  static final boolean NO_STUBS = Boolean.getBoolean("noStubs");
+  private final Map<String, byte[]> stubs;
 
   private Backend() throws java.io.IOException {
+    if (NO_STUBS) {
+      stubs = null;
+      return;
+    }
+    stubs = new HashMap<>();
     for (String file : List.of("opengl/ContextCapabilities", "opengl/GLContext", "opengl/GL11", "opengl/GL13",
         "opengl/GL14", "opengl/GL15", "opengl/GL30", "opengl/GL20", "opengl/GL40", "opengl/Display",
         "opengl/SharedDrawable", "input/Keyboard", "input/Mouse", "input/Cursor", "Sys")) {
@@ -138,6 +144,7 @@ public final class Backend implements ClassFileTransformer {
       if (compatibility != null) return compatibility;
       if ("org/boxutil/config/BoxConfigGUI".equals(name)) return NoGpuBoxUtil.apply(input);
       if ("cmu/shaders/BaseRenderPlugin".equals(name)) return NoGpuCmu.apply(input);
+      if (NO_STUBS) return CoreTimer.CONSUMERS.contains(name) ? CoreTimer.apply(loader, name, input) : null;
       byte[] stub = stubs.get(name);
       return stub == null ? null : StubSymbols.supplement(name, input, stub);
     } catch (RuntimeException | LinkageError problem) {

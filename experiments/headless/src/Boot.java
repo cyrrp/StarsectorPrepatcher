@@ -140,6 +140,7 @@ public class Boot {
       // Guard the final callback bodies, including wrappers introduced by Prepatcher.
       // The monitor never requests a retransformation.
       Backend.inst.addTransformer(new Monitor(), true);
+      if (Backend.NO_STUBS) Backend.inst.addTransformer(new OriginalClasses(), true);
       long start = System.nanoTime();
       Thread loading = Thread.currentThread();
       Thread.ofPlatform().daemon().name("Loader-probe").start(() -> {
@@ -184,25 +185,29 @@ public class Boot {
       VeritasTick.report();
       CombatAdapters.report(scenario.equals("mixed"));
       CpuTexturePixels.report();
-      Counts.verify(Boolean.getBoolean("strictTick"), Boolean.getBoolean("cpuTextures"));
+      if (Backend.NO_STUBS) {
+        CoreTimer.check();
+        OriginalClasses.check();
+      } else Counts.verify(Boolean.getBoolean("strictTick"), Boolean.getBoolean("cpuTextures"));
       if (Arrays.stream(Backend.inst.getAllLoadedClasses())
           .anyMatch(c -> c.getName().startsWith("com.genir.renderer.")))
         throw new AssertionError("FR loaded");
       System.out.println("[Probe] FR loaded classes = 0");
       try (var maps = Files.lines(Path.of("/proc/self/maps"))) {
         var libs = maps
-            .filter(line -> line.matches(".*(liblwjgl|libGLX|libOpenGL|libGL\\.so|libEGL|libOSMesa|libGLdispatch).*"))
+            .filter(line -> line
+                .matches(".*(liblwjgl|libglfw|libGLX|libOpenGL|libGL\\.so|libEGL|libOSMesa|libGLdispatch|libopenal).*"))
             .toList();
         if (!libs.isEmpty()) throw new IllegalStateException("Native graphics libraries mapped: " + libs.getFirst());
       }
       System.out.println("[Probe] no native LWJGL/GL mappings at exit");
       MountIndex.report();
-      Counts.report();
+      if (!Backend.NO_STUBS) Counts.report();
       System.out.println("[Probe] PASS");
       System.exit(0);
     } catch (Throwable t) {
       t.printStackTrace();
-      Counts.report();
+      if (!Backend.NO_STUBS) Counts.report();
       System.exit(1);
     }
   }

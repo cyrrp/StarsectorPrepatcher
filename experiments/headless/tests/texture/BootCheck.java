@@ -22,6 +22,44 @@ public final class BootCheck extends ClassLoader {
     return type;
   }
 
+  // Compare the launcher's supplemented stub and the installed LWJGL in separate loaders.
+  private static Map<String, Object> box(boolean original) throws Exception {
+    System.setProperty("noStubs", Boolean.toString(original));
+    var loader = new BootCheck();
+    String caps = "org/lwjgl/opengl/ContextCapabilities";
+    if (!original) loader.load(caps, StubSymbols.supplement(caps, read(caps),
+        java.nio.file.Files.readAllBytes(java.nio.file.Path.of("caps", caps + ".class"))));
+    String root = BootGraphics.WRAPPER;
+    var wrapper = loader.load(root, BootGraphics.apply(root, read(root)));
+    var types = new ArrayList<Class<?>>();
+    for (var m : ClassFile.of().parse(read(root)).methods()) {
+      if (!m.methodName().equalsString("inline_init")) continue;
+      for (var e : m.code().orElseThrow()) {
+        if (!(e instanceof InvokeInstruction i) || !i.name().equalsString("init")) continue;
+        String name = i.owner().asInternalName();
+        byte[] raw = read(name);
+        types.add(loader.load(name, original ? BootGraphics.apply(name, raw) : raw));
+      }
+    }
+    if (types.size() != 25) throw new AssertionError("Unexpected BoxUtil initializers");
+    wrapper.getMethod("init").invoke(null);
+    String db = BootGraphics.DATABASE;
+    var state = loader.load(db, BootGraphics.apply(db, read(db))).getConstructor().newInstance();
+    types.add(state.getClass());
+    var result = new TreeMap<String, Object>();
+    for (var type : types) {
+      for (var f : type.getDeclaredFields()) {
+        if (!f.getType().isPrimitive() && f.getType() != String.class) continue;
+        f.setAccessible(true);
+        result.put(type.getName() + "." + f.getName(), f.get(type == state.getClass() ? state : null));
+      }
+    }
+    if (state.getClass().getField("BOXUTIL_VALID").getBoolean(state)
+        || state.getClass().getField("MAX_TEXTURE_SIZE").getInt(state) != 16384)
+      throw new AssertionError("Unexpected BoxUtil CPU capabilities");
+    return result;
+  }
+
   private static void atlas() throws Exception {
     var loader = new BootCheck();
     // Keep the logger independent of Global and the mod's static engine fields.
@@ -135,6 +173,11 @@ public final class BootCheck extends ClassLoader {
   }
 
   public static void main(String[] args) throws Exception {
+    var expected = box(false);
+    var actual = box(true);
+    System.clearProperty("noStubs");
+    if (!expected.equals(actual)) throw new AssertionError("BoxUtil CPU feature mismatch");
+    System.out.println("Matching BoxUtil fields " + actual.size());
     atlas();
     font();
     var ids = java.nio.IntBuffer.allocate(4).position(1).limit(3);
