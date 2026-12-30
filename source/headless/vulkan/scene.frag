@@ -22,6 +22,19 @@ void main() {
         pixel = vec4(starfield(local, tint.xy, tint.z), 1.0);
         return;
     }
+    if (kind == 11) {
+        // +X runs aft. The nozzle is at x = -2/3 inside the halo.
+        float z = 0.6*x + 0.4;
+        float d = max(z, 0.0);
+        float w = y / (1.0 - 0.76*d + uv.x*d);
+        float gate = smoothstep(-0.15, 0.0, z);
+        float plume = gate * (1.0 - smoothstep(0.06, 1.0, d));
+        float hot = exp2(-98.0*w*w - 13.0*d*d) * gate;
+        float glow = smoothstep(-0.2,0.0,z) * exp2(-7.5*y*y - 6.0*d*d);
+        pixel.rgb += vec3(0.82*hot);
+        pixel.a *= min(1.0, hot + 0.82*plume*exp2(-26.0*w*w) + 0.22*uv.y*glow);
+        return;
+    }
     if (kind == 9 || kind == 10) {
         float u = kind == 9 ? max(-x * 0.55, x * 1.35) : 0.0;
         float r = length(vec2(u, y));

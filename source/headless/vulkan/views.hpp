@@ -89,8 +89,14 @@ private:
     };
     static_assert(sizeof(Weapon) == 64);
     std::vector<Weapon> weapons;
+    struct Jet {
+        uint32_t ship, slot, below, argb;
+        float x, y, angle, width, length, power, spread, glow;
+    };
+    static_assert(sizeof(Jet) == 48);
+    std::vector<Jet> jets, plumes;
     bool pilot{}, mixed{};
-    struct ShipPose : Ship { uint32_t firstWeapon; };
+    struct ShipPose : Ship { uint32_t firstWeapon, firstJet; };
     Poses<ShipPose> ships;
     Poses<Shot> shotsById;
     Poses<Beam> beamsById;
@@ -684,8 +690,26 @@ public:
                 throw std::runtime_error("Invalid WPN1 part or missing texture");
             mixed |= p.flags & 1;
         }
+        jets.clear();
+        if (source.peek() == 'J') {
+            if (!source.read(reinterpret_cast<char*>(prefix), sizeof(prefix)) || prefix[0] != 0x3154454a ||
+                prefix[1] > capacity) throw std::runtime_error("Invalid JET1 header");
+            jets.resize(prefix[1]);
+            if (!jets.empty() && !source.read(reinterpret_cast<char*>(jets.data()), jets.size()*sizeof(Jet)))
+                throw std::runtime_error("Truncated JET1");
+            const Jet* previous = nullptr;
+            for (const auto& j : jets) {
+                if (previous && previous->ship == j.ship && previous->slot >= j.slot)
+                    throw std::runtime_error("Unordered JET1 slots");
+                previous = &j;
+                validate({j.x,j.y,j.angle,j.width,j.length,j.power,j.spread,j.glow});
+                if (!j.ship || j.below > 1 || !(j.argb >> 24) || j.width <= 0 || j.length <= 0 ||
+                    j.power <= 0 || j.power > 1 || j.spread < 0 || j.glow < 0)
+                    throw std::runtime_error("Invalid JET1 nozzle");
+            }
+        }
         read(source);
-        if (version != '5') throw std::runtime_error("Expected HLV5 after WPN1");
+        if (version != '5') throw std::runtime_error("Expected pilot HLV5");
         pilot = true;
     }
 
@@ -741,6 +765,7 @@ public:
         pilot = current.pilot;
         mixed = current.mixed;
         weapons.swap(current.weapons);
+        jets.swap(current.jets);
         active = current.active;
         if (current.version == '5' && !current.interval) current.interval.emplace();
         textures = current.textures;
@@ -778,11 +803,12 @@ public:
         const size_t shots = mounts + header.mounts * sizeof(Mount);
         const size_t beams = shots + header.shots * sizeof(Shot);
         size_t next = mounts;
-        uint32_t part = 0;
+        uint32_t part = 0, jet = 0;
+        plumes.clear();
         for (size_t i = 0; i < mounts; i += shipStride) {
             const auto old = at<Ship>(i);
             auto s = old;
-            if (index) ships.add({s, part});
+            if (index) ships.add({s, part, jet});
             const ShipPose* goal = nullptr;
             if (target) {
                 auto p = ships.match(s.id, target->ships);
@@ -797,6 +823,33 @@ public:
             ids.push_back(s.id);
             validate({s.x,s.y,s.facing,s.w,s.h,s.cx,s.cy,s.shieldFacing,s.arc,s.radius,s.hp,s.flux});
             if (s.flags & ~3u) throw std::runtime_error("Invalid HLV1 ship flags");
+            if (pilot && jet < jets.size() && jets[jet].ship == s.id) {
+                // Slots can go dark independently. Rotate each mouth rigidly with its hull,
+                // interpolating thrust only between observations of the same engine.
+                uint32_t other = goal ? goal->firstJet : 0;
+                double turn = double(s.facing) - old.facing;
+                double c = std::cos(turn*radians), sn = std::sin(turn*radians);
+                do {
+                    auto j = jets[jet++];
+                    if (!flightPixel) continue;
+                    if (goal && target->pilot) {
+                        double x = double(j.x)-old.x, y = double(j.y)-old.y;
+                        j.x = s.x + x*c - y*sn;
+                        j.y = s.y + x*sn + y*c;
+                        j.angle += turn;
+                        auto& to = target->jets;
+                        while (other < to.size() && to[other].ship == s.id && to[other].slot < j.slot) ++other;
+                        if (other < to.size() && to[other].ship == s.id && to[other].slot == j.slot) {
+                            const auto& p = to[other];
+                            j.width = mix(j.width,p.width);
+                            j.length = mix(j.length,p.length);
+                            j.power = mix(j.power,p.power);
+                            j.spread = mix(j.spread,p.spread);
+                        } else j.power *= 1-t;
+                    }
+                    plumes.push_back(j);
+                } while (jet < jets.size() && jets[jet].ship == s.id);
+            }
             auto color = team(s.owner);
             UV uv{};
             bool mapped = false;
@@ -871,6 +924,7 @@ public:
                 sprite(m.x,m.y,7,3,m.angle*radians,{.85f,.95f,1},.8f);
             }
         }
+        if (pilot && jet != jets.size()) throw std::runtime_error("Unmatched or unordered JET1 ship");
         if (pilot && part != weapons.size()) throw std::runtime_error("Unmatched or unordered WPN1 part");
         if (next != shots) throw std::runtime_error("Unmatched or unordered HLV1 mounts");
         std::sort(ids.begin(), ids.end());
@@ -982,6 +1036,25 @@ public:
             if (e.kind == single && visible(e)) drawSprite(std::bit_cast<SingleSprite>(e.data), time, target);
         if (fakeBeams) for (auto events : {current, incoming}) for (const auto& e : events)
             if (e.kind == fakeBeam) drawBeam(std::bit_cast<FakeBeam>(e.data), time - e.time);
+        // One additive quad per nozzle. Animate in simulation time so pause and replay agree.
+        auto fire = [&](bool below) {
+            for (const auto& j : plumes) {
+                if (j.below != below) continue;
+                if (batch.size() + sampled.size() == capacity) { clipped = true; break; }
+                double a = j.angle*radians;
+                float pulse = std::sin(time*37 + j.ship*2.7 + j.slot*4.3);
+                float width = std::max(j.width, flightPixel*2);
+                float length = j.length*(1+.055f*pulse);
+                float fan = std::sin(std::min(j.spread,90.f)*radians);
+                float flare = std::min(2.f, 2.5f*length*fan / width);
+                float glow = std::min(3.f,j.glow);
+                float alpha = (j.argb>>24)/255.f * std::sqrt(j.power) * (.95f+.05f*pulse);
+                // No atlas sample. Both UV corners carry the spread and halo controls.
+                sprite(j.x + .4*length*std::cos(a), j.y + .4*length*std::sin(a), 1.2f*length,
+                       3*width, a, rgb(j.argb),alpha,11,-1,{flare,glow,flare,glow});
+            }
+        };
+        fire(false);
         // Fill only unused slots. The renderer submits this suffix below the hulls.
         auto ordinary = batch.size() + sampled.size();
         const auto& trails = target ? target->exhaust : exhaust;
@@ -993,6 +1066,7 @@ public:
             if (atlasW) sampled.push_back({item,{}});
             else batch.push_back(item);
         });
+        fire(true);
         auto data = atlasW ? std::as_bytes(std::span(sampled)) : std::as_bytes(std::span(batch));
         return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary), pilot && mixed};
     }

@@ -3,6 +3,7 @@ package com.starsector.prepatcher.headless.client;
 import com.starsector.prepatcher.headless.CombatFrame;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.WeaponSprite;
+import com.starsector.prepatcher.headless.CombatView.EngineJet;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
@@ -49,7 +50,7 @@ public final class PilotLink implements AutoCloseable {
     void publish(CombatView view, List<WeaponSprite> weapons) throws IOException;
   }
 
-  private record Sample(CombatFrame frame, long before, float previous, byte[] console, List<WeaponSprite> weapons) {
+  private record Sample(CombatFrame frame, long before, float previous, byte[] console, List<WeaponSprite> weapons, List<EngineJet> jets) {
   }
   private record Ack(int sequence, int tick, boolean paused) {
   }
@@ -146,10 +147,10 @@ public final class PilotLink implements AutoCloseable {
     LockSupport.unpark(sender);
   }
 
-  public void publish(CombatFrame frame, byte[] console, List<WeaponSprite> weapons) {
+  public void publish(CombatFrame frame, byte[] console, List<WeaponSprite> weapons, List<EngineJet> jets) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
-    var sample = new Sample(frame, signals, elapsed, console.clone(), List.copyOf(weapons));
+    var sample = new Sample(frame, signals, elapsed, console.clone(), List.copyOf(weapons), List.copyOf(jets));
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
@@ -170,6 +171,17 @@ public final class PilotLink implements AutoCloseable {
       b.putInt(part.ship()).putInt(part.mount()).putInt(s.id()).putInt(part.flags()).putInt(part.argb())
           .putFloat(part.x()).putFloat(part.y()).putFloat(part.angle()).putFloat(s.width()).putFloat(s.height())
           .putFloat(s.cx()).putFloat(s.cy()).putFloat(s.u()).putFloat(s.v()).putFloat(s.du()).putFloat(s.dv());
+    }
+    return b.flip();
+  }
+
+  private static ByteBuffer engines(List<EngineJet> jets) {
+    if (jets.size() > 65536) throw new IllegalArgumentException("Too many engine jets");
+    var b = buffer(8 + jets.size() * 48).putInt(0x3154454a).putInt(jets.size());
+    for (var jet : jets) {
+      b.putInt(jet.ship()).putInt(jet.slot()).putInt(jet.flags()).putInt(jet.argb())
+          .putFloat(jet.x()).putFloat(jet.y()).putFloat(jet.angle()).putFloat(jet.width())
+          .putFloat(jet.length()).putFloat(jet.power()).putFloat(jet.spread()).putFloat(jet.glow());
     }
     return b.flip();
   }
@@ -312,9 +324,10 @@ public final class PilotLink implements AutoCloseable {
         sent = last.before + last.frame.events().size();
         textures(last);
         var parts = weapons(last.weapons);
+        var jets = engines(last.jets);
         var packet = codec.packet(batch, first.before, sent);
-        var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining() + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.console), parts, packet);
+        var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining() + jets.remaining() + packet.remaining());
+        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, packet);
       }
       var status = ack.getAndSet(null);
       if (status != null) {

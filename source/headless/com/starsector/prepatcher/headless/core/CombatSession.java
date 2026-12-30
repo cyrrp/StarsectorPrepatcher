@@ -115,6 +115,10 @@ public final class CombatSession {
     return WeaponSprites.read(registry, view());
   }
 
+  public List<CombatView.EngineJet> engineJets() {
+    return EngineJets.read(registry, view());
+  }
+
   /** Claim the initial player ship so RC10 gives its selected group manual aim and fire. */
   public void pilot(int id) {
     checkBoundary();

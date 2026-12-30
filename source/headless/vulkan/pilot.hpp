@@ -8,7 +8,7 @@
 // zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
 extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*, unsigned long*);
 
-// POS2 carries a cockpit, WPN1 and a complete HLV5. Input stays responsive during partial frames.
+// POS2 carries a cockpit, WPN1, optional JET1 and a complete HLV5. Input stays responsive during partial frames.
 struct Pilot {
     PilotInput input;
     PilotAudio sound;
@@ -63,6 +63,7 @@ struct Pilot {
     struct Bytes {
         const char* data;
         size_t remaining;
+        int peek() const { return remaining ? *data : -1; }
         bool read(char* target,size_t n) {
             if (remaining<n) throw std::runtime_error("Short pilot packet");
             std::memcpy(target,data,n);

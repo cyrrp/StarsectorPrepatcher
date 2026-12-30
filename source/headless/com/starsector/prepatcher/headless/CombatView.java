@@ -14,6 +14,10 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     beams = List.copyOf(beams);
   }
 
+  /** A burning nozzle in world space. Angle points away from the hull. Flag 1 draws beneath it. */
+  public record EngineJet(int ship, int slot, int flags, int argb, float x, float y, float angle,
+      float width, float length, float power, float spread, float glow) {}
+
   /** The initial sprite metadata, even if a mod switches the active texture later. */
   public record Asset(String path, float width, float height, float cx, float cy) {
   }
