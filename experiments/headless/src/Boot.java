@@ -1,13 +1,9 @@
 import probe.RunPhase;
+import com.starsector.prepatcher.headless.core.GameResources;
 import com.fs.starfarer.launcher.ModManager;
-import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.starfarer.api.*;
-import com.fs.starfarer.api.ui.FocusManagerAPI;
-import com.fs.starfarer.loading.ResourceLoaderState;
-import com.fs.state.AppDriver;
 import java.util.*;
 import java.nio.file.*;
-import com.fs.starfarer.campaign.CampaignEngine;
 
 
 /** Probe for the RC10 Linux installation. Runs in a disposable tree only. */
@@ -15,22 +11,17 @@ public class Boot {
   static final String scenario = System.getProperty("scenario", "combat");
   static int steps = Integer.getInteger("steps", 180);
   static void boot() throws Exception {
-    configure().load();
+    load(configure());
   }
 
-  static Resources configure() throws Exception {
-    Class<?> files = Class.forName("com.fs.util.C");
-    Object fs = files.getMethod("Object").invoke(null);
-    files.getMethod("Õ00000").invoke(fs);
-    files.getMethod("Õ00000", String.class).invoke(fs, "../starfarer.res/res");
-    files.getMethod("Ò00000").invoke(fs);
-    var manager = ModManager.getInstance();
-    var mods = new ArrayList<>(manager.getEnabledMods());
-    mods.sort(Comparator
-        .comparing(m -> m.getSortString() == null || m.getSortString().isEmpty() ? m.getName() : m.getSortString()));
-    List<String> ids = mods.stream().map(m -> m.getId()).toList();
-    if (!ids.equals(Files.readAllLines(Path.of("../order.txt"))))
-      throw new IllegalStateException("Mod IDs/order differ from the expected profile");
+  static GameResources configure() throws Exception {
+    var resources = GameResources.configure(Files.readAllLines(Path.of("../order.txt")), Boot::scripts);
+    System.out.println("[Probe] viewport and framebuffer 1024x768 at 1x");
+    System.out.println("VFS OK");
+    return resources;
+  }
+
+  private static void scripts(List<ModSpecAPI> mods, List<String> jars) throws Exception {
     System.out.println("[Probe] loaded mods " + mods.size());
     try (var table = Files.newBufferedWriter(Path.of(System.getProperty("java.io.tmpdir"), "loaded-mods.tsv"))) {
       for (var mod : mods) {
@@ -39,69 +30,23 @@ public class Boot {
         table.newLine();
       }
     }
-    StarfarerSettings.class.getMethod("ÓO0000", boolean.class).invoke(null,
-        mods.stream().anyMatch(m -> m.isTotalConversion()));
-    @SuppressWarnings("unchecked") // RC10's mutable list of JAR paths, returned through reflection.
-    var jars =
-        (List<String>) Class.forName("com.fs.starfarer.loading.scripts.ScriptStore").getMethod("Ö00000").invoke(null);
-    for (var m : mods.reversed()) {
-      files.getMethod("o00000", String.class, boolean.class, Object.class).invoke(fs, m.getPath(), true, m);
-      for (String jar : m.getJars()) jars.add(m.getPath() + "/" + jar);
-    }
     recordJars(jars);
     if (scenario.equals("campaign") && !Boolean.getBoolean("encounter")) ScriptHierarchy.resources(jars);
     else SimulationRandom.resources(jars);
-    Class<?> s = StarfarerSettings.class;
-    s.getMethod("interface_Object").invoke(null);
-    s.getMethod("while", boolean.class).invoke(null, false);
-    Class.forName("com.fs.starfarer.String.oO0O").getMethod("Object", boolean.class).invoke(null, false);
-    Global.setSettings((SettingsAPI) s.getMethod("new_super").invoke(null));
-    Global.setFocusManager((FocusManagerAPI) Class.forName("com.fs.starfarer.ui.W").getMethod("o00000").invoke(null));
-    s.getMethod("o00000", float.class, int.class).invoke(null, 1f, 0);
-    // CombatMain sets both framebuffer dimensions and UI coordinates, even at scale 1.
-    Object screen = s.getMethod("ÓÖ0000").invoke(null);
-    screen.getClass().getMethod("Ò00000", int.class).invoke(screen, 1024);
-    screen.getClass().getMethod("o00000", int.class).invoke(screen, 768);
-    Class.forName("com.fs.starfarer.util.o0oO").getMethod("o00000", int.class, int.class).invoke(null, 1024, 768);
-    screen.getClass().getMethod("Ø00000", float.class).invoke(screen, 1024f);
-    screen.getClass().getMethod("return", float.class).invoke(screen, 768f);
-    SettingsAPI settings = Global.getSettings();
-    if (settings.getScreenWidth() != 1024 || settings.getScreenHeight() != 768
-        || settings.getScreenWidthPixels() != 1024 || settings.getScreenHeightPixels() != 768
-        || settings.getScreenScaleMult() != 1f)
-      throw new IllegalStateException("Expected 1024x768 at 1x");
-    System.out.println("[Probe] viewport and framebuffer 1024x768 at 1x");
-    var sound = Class.forName("com.fs.starfarer.combat.CombatMain$3").getDeclaredConstructor();
-    sound.setAccessible(true);
-    Global.setSoundPlayer((SoundPlayerAPI) sound.newInstance());
-    System.out.println("VFS OK");
-    return new Resources(manager, mods.size() > 1);
   }
 
-  record Resources(ModManager manager, boolean hasContent) {
-    void load() throws Exception {
-      Class.forName("com.fs.starfarer.F.B").getMethod("Object").invoke(null);
-      // Avoid caching an empty faction manager before the spec store is ready.
-      if (hasContent) Global.setFactory(new CampaignEngine());
-      else if (!scenario.equals("campaign")) CampaignEngine.getInstance();
-      try {
-        new ResourceLoaderState().init(AppDriver.getInstance().getSession());
-      } finally {
-        // Failed startup may not reach L's normal end-of-queue call.
-        ScopedLookup.finishLoading();
-        ImagePrefetch.stop();
-      }
-      System.out.println("[Probe] loaderDone");
-      if (Boolean.getBoolean("tracePluginOrder")) recordPlugins();
-
-      if (hasContent) {
-        var sector = CampaignEngine.getInstance();
-        if (sector.getPlayerFaction() == null || Global.getFactory() != sector)
-          throw new IllegalStateException("Incomplete campaign bootstrap");
-      }
-      System.out.printf("[Probe] hulls=%d plugins=%d variants=%d%n", Global.getSettings().getAllShipHullSpecs().size(),
-          manager.getEnabledModPlugins().size(), Global.getSettings().getAllVariantIds().size());
+  static void load(GameResources resources) throws Exception {
+    try {
+      resources.load(scenario.equals("campaign"));
+    } finally {
+      // Failed startup may not reach L's normal end-of-queue call.
+      ScopedLookup.finishLoading();
+      ImagePrefetch.stop();
     }
+    System.out.println("[Probe] loaderDone");
+    if (Boolean.getBoolean("tracePluginOrder")) recordPlugins();
+    System.out.printf("[Probe] hulls=%d plugins=%d variants=%d%n", Global.getSettings().getAllShipHullSpecs().size(),
+        ModManager.getInstance().getEnabledModPlugins().size(), Global.getSettings().getAllVariantIds().size());
   }
 
   private static void recordPlugins() throws ReflectiveOperationException {

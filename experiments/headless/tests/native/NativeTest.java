@@ -251,7 +251,7 @@ public final class NativeTest {
     if (split || jitter) NativeAgent.inst.addTransformer(new Isolate());
     var resources = Boot.configure();
     context();
-    resources.load();
+    Boot.load(resources);
     if (FR) com.fs.starfarer.loading.ResourceLoaderState.class.getMethod("initFastRendering").invoke(null);
     var settings = StarfarerSettings.class.getMethod("new", String.class, float.class);
     settings.invoke(null, "fps", 60f);
