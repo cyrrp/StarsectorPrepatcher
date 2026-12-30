@@ -25,6 +25,7 @@ public final class CampaignRandom {
   private final Map<String, SimulationRandomStream> simulation = new TreeMap<>();
   private Map<String, SimulationRandomStream> active = generation;
   private boolean inEncounter;
+  private String contact;
   private Random tradePicker;
   private long phaseSeed;
   private int uidCallback, uidCount;
@@ -72,6 +73,20 @@ public final class CampaignRandom {
     if (scope.active == scope.simulation) throw new IllegalStateException("Already simulating");
     scope.phaseSeed = SimulationRandomStream.mix(~scope.seed);
     scope.active = scope.simulation;
+  }
+
+  // Only for the fleet injected by --encounter. Its commander and loadout must not depend
+  // on the number of unrelated officers generated in this sector before the test.
+  static <T> T contact(long seed, java.util.function.Supplier<T> factory) {
+    var scope = owner();
+    if (scope.active != scope.simulation || scope.inEncounter || scope.contact != null)
+      throw new IllegalStateException("Expected a campaign tick before battle");
+    scope.contact = "contact/" + seed + "/";
+    try {
+      return factory.get();
+    } finally {
+      scope.contact = null;
+    }
   }
 
   // Keep the campaign suspended for the entire encounter, even during observer callbacks
@@ -126,6 +141,7 @@ public final class CampaignRandom {
   private static SimulationRandomStream stream(String name) {
     var scope = owner();
     if (scope.inEncounter) throw new IllegalStateException("Campaign stream during encounter");
+    if (scope.contact != null) name = scope.contact + name;
     var result = scope.active.get(name);
     if (result != null) return result;
     var created = SimulationRandomStream.named(scope.phaseSeed, name);

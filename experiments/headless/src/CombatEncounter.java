@@ -142,7 +142,8 @@ final class CombatEncounter {
     long time = sector.getClock().getTimestamp();
     long frame = CampaignState.frame;
     if (player.getBattle() != null) throw new IllegalStateException("Already in a battle");
-    var enemy = spawn(player);
+    var enemy = SimulationRandom.ENCOUNTER ? CampaignRandom.contact(sector.getPlayerBattleSeed(), () -> spawn(player))
+        : spawn(player);
     var contact = contact(player, enemy);
     player.setInteractionTarget(enemy);
     System.out.printf("[Encounter] begin before=%d timestamp=%d player=%d enemy=%d%n",

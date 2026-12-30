@@ -129,9 +129,30 @@ public final class CampaignReloadCheck {
     return Files.readAllLines(table);
   }
 
+  private static long commander(int previous) throws Exception {
+    var table = Path.of("contact-" + previous);
+    CampaignRandom.start(42L);
+    try {
+      CampaignRandom.enterSimulation();
+      for (int i = 0; i < previous; i++) CampaignRandom.nextSeed("officer");
+      long result = CampaignRandom.contact(101L, () -> CampaignRandom.nextSeed("officer"));
+      if (CampaignRandom.draws("contact/101/officer") != 2) throw new AssertionError("Wrong encounter stream");
+      if (CampaignRandom.draws("officer") != previous * 2L) throw new AssertionError("Advanced ambient officers");
+      reject(() -> CampaignRandom.contact(202L, () -> {
+        throw new IllegalStateException("failed spawn");
+      }));
+      CampaignRandom.nextSeed("officer");
+      if (CampaignRandom.draws("officer") != (previous + 1) * 2L) throw new AssertionError("Leaked contact scope");
+      return result;
+    } finally {
+      CampaignRandom.finish(table);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     start();
     movement();
+    if (commander(0) != commander(21)) throw new AssertionError("Encounter depends on unrelated officer rolls");
     var uninterrupted = resume(false);
     var resumed = resume(true);
     if (resumed.size() != 4 || !resumed.get(2).startsWith("reload\tsame-site\t20\t")
