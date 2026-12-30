@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.FacingGuard;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
@@ -16,8 +17,9 @@ final class FacingCheck {
   // that would be stored by BaseEntity.setFacing instead of writing to a game object.
   private static MethodHandle isolate(byte[] input) throws Exception {
     var cf = ClassFile.of();
-    var body =
-        cf.parse(input).methods().stream().filter(FacingGuard::method).findFirst().orElseThrow().code().orElseThrow();
+    var body = cf.parse(input).methods().stream()
+        .filter(m -> m.methodName().equalsString("setFacing") && m.methodType().equalsString("(F)V"))
+        .findFirst().orElseThrow().code().orElseThrow();
     var bytes = cf.build(ClassDesc.of("IsolatedFacing"),
         c -> c.withMethodBody("run", MethodTypeDesc.ofDescriptor("(IF)F"), ACC_PUBLIC | ACC_STATIC, b -> {
           for (var element : body) {
@@ -45,6 +47,11 @@ final class FacingCheck {
     try (var jar = new JarFile(Path.of(args[0]).toFile())) {
       byte[] ship = jar.getInputStream(jar.getEntry(FacingGuard.SHIP + ".class")).readAllBytes();
       var stock = isolate(ship);
+      FacingGuard.check(false);
+      try {
+        FacingGuard.check(true);
+        throw new AssertionError("Missing guard accepted");
+      } catch (IllegalStateException expected) {}
       var changed = FacingGuard.apply(ship);
       var guarded = isolate(changed);
       FacingTrace.apply(changed, false);
@@ -54,15 +61,23 @@ final class FacingCheck {
         same(stock, guarded, x);
       var rng = new Random(32);
       for (int i = 0; i < 10000; i++) same(stock, guarded, rng.nextFloat(-100_000, 100_000));
-      if (FacingGuard.failure != null) throw new AssertionError("Unexpected rejection");
+      FacingGuard.check(true);
       for (float stuck : new float[]{Math.nextUp(0x1p33f), Float.MAX_VALUE, Float.POSITIVE_INFINITY}) {
         if (stuck - 360f != stuck) throw new AssertionError(stuck);
         try {
           float ignored = (float) guarded.invokeExact(0, stuck);
           throw new AssertionError(ignored);
         } catch (IllegalStateException expected) {
-          if (FacingGuard.failure != expected || !expected.getMessage().contains(Float.toHexString(stuck)))
-            throw new AssertionError(expected);
+          if (!expected.getMessage().contains(Float.toHexString(stuck))) throw new AssertionError(expected);
+          same(stock, guarded, 721f);
+          for (boolean required : new boolean[]{false, true}) {
+            try {
+              FacingGuard.check(required);
+              throw new AssertionError("Caught failure no longer visible");
+            } catch (IllegalStateException retained) {
+              if (retained != expected) throw new AssertionError(retained);
+            }
+          }
         }
       }
     }

@@ -1,14 +1,24 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
-import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 
 /** Keep every subtraction in RC10 Ship.setFacing. Stop only when the backward edge cannot make progress. */
 public final class FacingGuard {
-  static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
-  static volatile boolean installed;
-  static volatile IllegalStateException failure;
+  public static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
+  private static volatile boolean installed;
+  private static volatile IllegalStateException failure;
+
+  private FacingGuard() {}
+
+  /** Check even if a mod caught the exception. Require the hook once Ship has loaded. */
+  public static void check(boolean required) {
+    var problem = failure;
+    if (problem != null) throw problem;
+    if (required && !installed) throw new IllegalStateException("No Ship.setFacing instrumentation");
+  }
 
   public static float subtract(float facing, float turn) {
     float next = facing - turn;
@@ -21,11 +31,11 @@ public final class FacingGuard {
     return next;
   }
 
-  static boolean method(MethodModel m) {
+  private static boolean method(MethodModel m) {
     return m.methodName().equalsString("setFacing") && m.methodType().equalsString("(F)V");
   }
 
-  static byte[] apply(byte[] input) {
+  public static byte[] apply(byte[] input) {
     var cf = ClassFile.of();
     var ship = cf.parse(input);
     if (!ship.thisClass().asInternalName().equals(SHIP)) throw new IllegalArgumentException("Expected Ship");
@@ -46,7 +56,8 @@ public final class FacingGuard {
     var bytes = cf.transformClass(ship, ClassTransform.transformingMethodBodies(FacingGuard::method, (b, e) -> {
       if (e instanceof Instruction i && i.opcode() == Opcode.FSUB) {
         changed[0]++;
-        b.invokestatic(ClassDesc.of("FacingGuard"), "subtract", MethodTypeDesc.ofDescriptor("(FF)F"));
+        b.invokestatic(FacingGuard.class.describeConstable().orElseThrow(), "subtract",
+            MethodTypeDesc.ofDescriptor("(FF)F"));
       } else b.with(e);
     }));
     if (changed[0] != 1) throw new IllegalArgumentException("Expected a single turn subtraction");

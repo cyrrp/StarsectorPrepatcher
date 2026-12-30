@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.FacingGuard;
 import com.starsector.prepatcher.headless.core.Spreadsheet;
 import com.starsector.prepatcher.headless.core.ContrailProbe;
 import com.starsector.prepatcher.headless.compat.ProjectileProbe;
@@ -6,6 +7,7 @@ import com.starsector.prepatcher.headless.core.InitPaths;
 import com.starsector.prepatcher.headless.core.CollisionProbe;
 import com.starsector.prepatcher.headless.core.EnabledModIndex;
 import com.starsector.prepatcher.headless.core.IdentityRemoval;
+import com.starsector.prepatcher.headless.core.LazyRay;
 import com.starsector.prepatcher.headless.compat.ModDevices;
 import com.starsector.prepatcher.headless.compat.NoGpuBoxUtil;
 import com.starsector.prepatcher.headless.core.StartupDevice;
@@ -99,9 +101,7 @@ public final class Backend implements ClassFileTransformer {
     if (CODEX && "after".equals(RunPhase.current) && !CodexLinks.installed)
       throw new IllegalStateException("Missing Codex links hook");
     if (DEMAND_SOURCES && "after".equals(RunPhase.current)) DemandSources.report();
-    if (FacingGuard.failure != null) throw FacingGuard.failure;
-    if (!FacingGuard.installed && !"campaign".equals(System.getProperty("mode")))
-      throw new IllegalStateException("No Ship.setFacing instrumentation");
+    FacingGuard.check(!"campaign".equals(System.getProperty("mode")));
     if (TickBoundary.failure != null) throw new IllegalStateException("Tick boundary failed", TickBoundary.failure);
     if (Boolean.getBoolean("cpuTextures")) {
       CpuTexture.requireInstalled();

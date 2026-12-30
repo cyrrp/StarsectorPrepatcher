@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.FacingGuard;
 import com.starsector.prepatcher.headless.core.CombatMission;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.fs.starfarer.api.GameState;
@@ -277,8 +278,8 @@ public final class NativeTest {
       if (split) require(starsUsed > 0 && Isolate.skyInstalled, "No visual split");
       System.out.println("[Reference] stars=" + starsUsed);
       if (jitter) require(Isolate.jitterInstalled && jitterSeeds > 0, "No jitter split");
-      require(FacingGuard.installed && FacingGuard.failure == null && TickBoundary.failure == null,
-          "Missing shared adapters");
+      FacingGuard.check(true);
+      require(TickBoundary.failure == null, "Missing shared adapters");
       System.out.println("[Reference] jitter=" + jitter + " doubles=" + jitterDraws + " seeds=" + jitterSeeds);
       SimulationRandom.reportArcs();
       int err = glError();

@@ -136,6 +136,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   public static void check() {
     var problem = failure;
     if (problem != null) throw problem;
+    FacingGuard.check(false);
     profile.check(indexedAssets);
     if (queries) CollisionQueries.check();
     if (calls != null) calls.check();
@@ -143,6 +144,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   static void checkDeployment() {
     check();
+    FacingGuard.check(true);
     DebrisEvents.requireInstalled();
     if (queries && !IdentityRemoval.installed()) throw new IllegalStateException("Missing ObjectRepository hook");
   }
@@ -166,6 +168,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
     return switch (name) {
       case DirectImages.TARGET -> imageWorkers == 0 ? null : DirectImages.apply(input, imageWorkers);
       case CpuTextureLoader.TARGET -> CpuTextureLoader.apply(input, imageWorkers != 0);
+      case FacingGuard.SHIP -> FacingGuard.apply(input);
+      case LazyRay.TARGET -> LazyRay.apply(name, input);
       case ShipRegistration.TARGET -> ShipRegistration.apply(input);
       case EnabledModIndex.TARGET -> queries ? EnabledModIndex.apply(input) : null;
       case IdentityRemoval.REPO -> queries ? IdentityRemoval.apply(input) : null;

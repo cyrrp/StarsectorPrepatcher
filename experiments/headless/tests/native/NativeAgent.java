@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.FacingGuard;
 import com.starsector.prepatcher.headless.core.ScriptHierarchy;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;

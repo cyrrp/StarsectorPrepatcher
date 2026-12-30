@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.core;
+
 import java.lang.classfile.*;
 import java.lang.constant.ClassDesc;
 import java.security.*;
@@ -5,6 +7,8 @@ import java.util.*;
 
 /** RC10 only. Apply on original class bytes before any call-site transforms. */
 public final class LazyRay {
+  private LazyRay() {}
+
   public static final String TARGET = "com/fs/starfarer/combat/entities/K";
   private static final String EXPECTED = "17fdfabbec28479df5be30d5802602fb342d75234929d3b868982269e827107a";
   private static final ClassDesc LINE = ClassDesc.of("com.fs.graphics.particle.TexturedLine");

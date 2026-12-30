@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.FacingGuard;
 import com.fs.starfarer.api.combat.ShipAPI;
 import java.lang.classfile.*;
 import java.lang.constant.ClassDesc;
@@ -81,8 +82,9 @@ public final class FacingTrace {
     var calls = body.elementStream().filter(java.lang.classfile.instruction.InvokeInstruction.class::isInstance)
         .map(java.lang.classfile.instruction.InvokeInstruction.class::cast).toList();
     if (calls.isEmpty() || !calls.getFirst().owner().asInternalName().equals("FacingTrace")
-        || !base && calls.stream()
-            .noneMatch(i -> i.owner().asInternalName().equals("FacingGuard") && i.name().equalsString("subtract")))
+        || !base && calls.stream().filter(i -> i.opcode() == Opcode.INVOKESTATIC
+            && i.owner().asSymbol().equals(FacingGuard.class.describeConstable().orElseThrow())
+            && i.name().equalsString("subtract") && i.type().equalsString("(FF)F")).count() != 1)
       throw new IllegalStateException("Missing angle hooks");
     if (base) baseHook = true;
     else shipHook = true;

@@ -1,4 +1,5 @@
 import com.starsector.prepatcher.headless.core.IdentityRemoval;
+import com.starsector.prepatcher.headless.core.LazyRay;
 import com.starsector.prepatcher.headless.compat.ProjectileScanLoop;
 import com.starsector.prepatcher.headless.compat.ProjectileScan;
 import com.starsector.prepatcher.headless.compat.ProjectileProbe;
