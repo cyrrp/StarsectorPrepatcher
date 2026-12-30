@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.compat.ProjectileProbe;
 import com.starsector.prepatcher.headless.compat.ScopedLookup;
 import com.starsector.prepatcher.headless.core.InitPaths;
 import com.starsector.prepatcher.headless.core.CollisionProbe;
@@ -58,7 +59,7 @@ public final class Backend implements ClassFileTransformer {
       inst.addTransformer(new AutofitIndex());
     }
     if (COMBAT) {
-      if (Boolean.getBoolean("projectileScan")) ProjectileScan.register(inst);
+      if (Boolean.getBoolean("projectileScan")) ProjectileProbe.register(inst);
       if (System.getProperty("nextSeeds") != null) BattleStatics.register(inst);
       InputClockHooks.register(inst);
       ContrailEvents.register(inst);

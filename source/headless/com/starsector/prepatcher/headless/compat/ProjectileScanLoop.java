@@ -1,3 +1,5 @@
+package com.starsector.prepatcher.headless.compat;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.reflect.AccessFlag;
@@ -9,7 +11,9 @@ import java.util.HashMap;
 import static java.lang.classfile.Opcode.*;
 
 /** Only a terminal foreach with a pure continue path. No assumption about the matching body. */
-final class ProjectileScanLoop {
+public final class ProjectileScanLoop {
+  private ProjectileScanLoop() {}
+
   private static final String SHOT = "com/fs/starfarer/api/combat/DamagingProjectileAPI";
   private static final byte[] NEEDLE = "getProjectiles".getBytes(StandardCharsets.US_ASCII);
 
@@ -19,7 +23,7 @@ final class ProjectileScanLoop {
     return false;
   }
 
-  static String field(ClassModel model) {
+  public static String field(ClassModel model) {
     if (model.superclass().isEmpty() || !model.superclass().get().name()
         .equalsString("com/fs/starfarer/api/combat/BaseEveryFrameCombatPlugin")) return null;
     for (var m : model.methods()) {

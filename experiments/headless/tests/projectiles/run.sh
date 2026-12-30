@@ -22,12 +22,19 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
     "$lab"/../../source/headless/com/starsector/prepatcher/headless/{SimulationRandomStream,core/IdentityRemoval,core/ScriptHierarchy,core/*Random*,compat/ModRandom*}.java \
-    "$lab"/src/{RunPhase,Counts,LazyRay,ProjectileScan*,SimulationRandom*,stubs/timer/Sys}.java \
+    "$lab"/../../source/headless/com/starsector/prepatcher/headless/compat/ProjectileScan*.java \
+    "$lab"/src/{RunPhase,Counts,LazyRay,ProjectileProbe,SimulationRandom*,stubs/timer/Sys}.java \
     "$lab"/tests/random/RepairFixture.java "$lab"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java \
     "$here"/*.java
 echo "Premain-Class: ProjectileFixture" > "$tmp/m"
 "$jdk/jar" --create --file "$tmp/test.jar" --manifest "$tmp/m" -C "$tmp/classes" .
-for mode in false true; do
-    "$jdk/java" -Dlog4j.defaultInitOverride=true -Dapply="$mode" -Xverify:all -Xmx240m -XX:ActiveProcessorCount=2 \
+for mode in false true standalone; do
+    flags=(-Dapply="$mode")
+    if [[ "$mode" == standalone ]]; then
+        mv "$tmp"/classes/com/starsector/prepatcher/headless/compat/ProjectileProbe.class "$tmp/"
+        "$jdk/jar" --create --file "$tmp/test.jar" --manifest "$tmp/m" -C "$tmp/classes" .
+        flags=(-Dapply=true -Dstandalone=true)
+    fi
+    "$jdk/java" -Dlog4j.defaultInitOverride=true "${flags[@]}" -Xverify:all -Xmx240m -XX:ActiveProcessorCount=2 \
         -javaagent:"$tmp/test.jar" -cp "$tmp/test.jar:$cp" ProjectileCheck
 done

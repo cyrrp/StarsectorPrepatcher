@@ -7,6 +7,7 @@ import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.client.FrameArchive;
 import com.starsector.prepatcher.headless.client.FrameSampler;
 import com.starsector.prepatcher.headless.client.SceneWriter;
+import com.starsector.prepatcher.headless.compat.ProjectileScan;
 import com.starsector.prepatcher.headless.compat.BattleStatics;
 import com.starsector.prepatcher.headless.compat.CombatEffects;
 import com.starsector.prepatcher.headless.compat.DivisionWaves;
@@ -120,8 +121,8 @@ final class CombatRun {
   static int withObservers(long seed, Path folder, Operation operation) throws Exception {
     var seeds = new CombatSeeds(seed, 1);
     int traceRng = Boolean.getBoolean("traceStreams") ? Integer.MAX_VALUE : Integer.getInteger("traceRng", 0);
-    ProjectileScan.start();
     try (var reader = sampler(folder)) {
+      ProjectileScan.start();
       int ticks;
       try (var effects = CombatEffects.open(seeds, SimulationRandom::stingerDraw);
           var archive =
@@ -130,7 +131,7 @@ final class CombatRun {
           var trace = Boolean.getBoolean("traceState") ? new StateTrace(folder.resolve("state.tsv")) : null) {
         ticks = operation.run(new Observers(effects, view, archive, reader, trace, traceRng, folder));
       } finally {
-        ProjectileScan.report();
+        ProjectileScan.finish();
       }
       if (reader != null) reader.complete(ticks);
       return ticks;

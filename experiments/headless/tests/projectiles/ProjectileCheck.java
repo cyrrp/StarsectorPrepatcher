@@ -1,4 +1,5 @@
 import com.starsector.prepatcher.headless.core.IdentityRemoval;
+import com.starsector.prepatcher.headless.compat.ProjectileScan;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.*;
 import com.fs.starfarer.api.util.IntervalUtil;
@@ -146,7 +147,7 @@ public final class ProjectileCheck {
     if (ProjectileFixture.APPLY) require(ProjectileScan.filtered(engine, live, 8).isEmpty());
     require(before == SimulationRandom.fingerprint());
     SimulationRandomCalls.check();
-    ProjectileScan.report();
+    ProjectileScan.finish();
     require(ProjectileScan.filtered(engine, live, 2) == live);
     SimulationRandom.report();
     System.out

@@ -177,6 +177,7 @@ if __name__ == "__main__":
     for option, description in (
             ("fr-plugin-order", "use FR's combat plugin order"),
             ("queries", "enable accelerated combat lookups"),
+            ("projectile-scan", "share mod projectile filters in the all agent"),
             ("indexed-assets", "index immutable assets and resolve Linux case aliases")):
         cli.add_argument("--" + option, dest="options", action="append_const", const=option, help=description)
     args = cli.parse_args()

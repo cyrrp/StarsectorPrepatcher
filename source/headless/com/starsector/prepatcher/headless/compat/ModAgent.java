@@ -10,10 +10,18 @@ import java.security.NoSuchAlgorithmException;
 
 /** Entry point of the all JAR when used as a standalone agent. */
 public final class ModAgent extends HeadlessAgent.Profile {
+  private boolean projectiles;
   private ModAgent() {}
 
   public static void premain(String arguments, Instrumentation inst) {
     HeadlessAgent.install(arguments, inst, new ModAgent());
+  }
+
+  @Override
+  protected boolean option(String value) {
+    if (!value.equals("projectile-scan")) return false;
+    projectiles = true;
+    return true;
   }
 
   @Override
@@ -32,12 +40,14 @@ public final class ModAgent extends HeadlessAgent.Profile {
   }
 
   @Override
-  protected void checkLookup() {
-    ScopedLookup.check();
+  protected void check(boolean indexedAssets) {
+    if (indexedAssets) ScopedLookup.check();
+    if (projectiles) ProjectileScan.check();
   }
 
   @Override
   protected void install(Instrumentation inst) {
+    if (projectiles) ProjectileScan.register(inst);
     BattleStatics.register(inst);
   }
 
@@ -84,12 +94,22 @@ public final class ModAgent extends HeadlessAgent.Profile {
   @Override
   protected CombatEffects openRegistry(long seed) {
     var effects = CombatEffects.open(new CombatSeeds(seed, 1), ModRandom::stingerDraw);
-    DivisionWaves.reset();
-    return effects;
+    try {
+      DivisionWaves.reset();
+      if (projectiles) ProjectileScan.start();
+      return effects;
+    } catch (RuntimeException | Error problem) {
+      effects.close();
+      throw problem;
+    }
   }
 
   @Override
   protected void finishBattle() throws ReflectiveOperationException {
-    DivisionWaves.finish(Global.getCombatEngine());
+    try {
+      DivisionWaves.finish(Global.getCombatEngine());
+    } finally {
+      if (projectiles) ProjectileScan.finish();
+    }
   }
 }

@@ -27,12 +27,15 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   /** One set of bindings for startup, class definition and all subsequent combat scopes. */
   public static class Profile {
+    protected boolean option(String value) {
+      return false;
+    }
     protected ClassDesc lookupOwner() {
       return null;
     }
     protected void installLookup(Instrumentation inst) {}
     protected void finishLoading() {}
-    protected void checkLookup() {}
+    protected void check(boolean indexedAssets) {}
     protected void install(Instrumentation inst) {}
     protected void beforeInit(CombatEngineAPI engine) {}
     protected void beforeDestroy() {}
@@ -66,6 +69,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   /** The full agent can install compatibility rules after the core and before Prepatcher. */
   public static synchronized void install(String arguments, Instrumentation inst, Profile compatibility) {
     if (instrumentation != null) throw new IllegalStateException("Expected one headless agent");
+    if (compatibility != null) profile = compatibility;
     if (arguments != null) {
       for (String option : arguments.split(",", -1)) switch (option) {
         case "workers=1", "workers=2", "workers=3" -> {
@@ -75,12 +79,13 @@ public final class HeadlessAgent implements ClassFileTransformer {
         case "fr-plugin-order" -> frPluginOrder = true;
         case "queries" -> queries = true;
         case "indexed-assets" -> indexedAssets = true;
-        default -> throw new IllegalArgumentException("Unknown headless option: " + option);
+        default -> {
+          if (!profile.option(option)) throw new IllegalArgumentException("Unknown headless option: " + option);
+        }
       }
     }
     instrumentation = inst;
     inst.addTransformer(new HeadlessAgent(HeadlessAgent::core));
-    if (compatibility != null) profile = compatibility;
     if (indexedAssets) {
       InitPaths.register(inst, profile.lookupOwner(), false, true, false);
       profile.installLookup(inst);
@@ -123,7 +128,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   public static void check() {
     var problem = failure;
     if (problem != null) throw problem;
-    if (indexedAssets) profile.checkLookup();
+    profile.check(indexedAssets);
     if (queries) CollisionQueries.check();
     if (calls != null) calls.check();
   }

@@ -1,4 +1,7 @@
 import com.starsector.prepatcher.headless.core.IdentityRemoval;
+import com.starsector.prepatcher.headless.compat.ProjectileScanLoop;
+import com.starsector.prepatcher.headless.compat.ProjectileScan;
+import com.starsector.prepatcher.headless.compat.ProjectileProbe;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -10,6 +13,7 @@ import java.security.ProtectionDomain;
 /** Add constructors without graphics. Leave all fields observed by these loops on the real RC10 objects. */
 public final class ProjectileFixture implements ClassFileTransformer {
   static final boolean APPLY = Boolean.getBoolean("apply");
+  static final boolean HOST = Boolean.getBoolean("standalone");
   static int hooks, trailReads;
 
   public static void trailRead() {
@@ -62,7 +66,10 @@ public final class ProjectileFixture implements ClassFileTransformer {
           b.with(e);
         }));
     if (writes[0] != 1 || !ClassFile.of().verify(bytes).isEmpty()) throw new AssertionError();
-    if (new ProjectileScan().transform(ProjectileFixture.class.getClassLoader(), name, null, null, bytes) != null)
+    var loader = ProjectileFixture.class.getClassLoader();
+    var changed = HOST ? new ProjectileScan().transform(loader, name, null, null, bytes)
+        : new ProjectileProbe().transform(loader, name, null, null, bytes);
+    if (changed != null)
       throw new AssertionError("Skipped an unconditional timer update");
   }
 
@@ -95,7 +102,8 @@ public final class ProjectileFixture implements ClassFileTransformer {
   }
 
   public static void premain(String args, Instrumentation inst) {
-    if (APPLY) ProjectileScan.register(inst);
+    if (HOST) ProjectileScan.register(inst);
+    else if (APPLY) ProjectileProbe.register(inst);
     inst.addTransformer(new ProjectileFixture());
     SimulationRandom.register(inst);
     inst.addTransformer(new ClassFileTransformer() {
@@ -104,7 +112,7 @@ public final class ProjectileFixture implements ClassFileTransformer {
         if (name != null && (name.startsWith("data/") || name.equals("org/magiclib/plugins/MagicAutoTrails")))
           for (var m : ClassFile.of().parse(input).methods()) if (m.methodName().equalsString("advance"))
             for (var op : m.code().orElseThrow()) if (op instanceof InvokeInstruction i
-                && i.owner().asInternalName().equals("ProjectileScan") && i.name().equalsString("filtered"))
+                && i.owner().asSymbol().equals(ProjectileScan.class.describeConstable().orElseThrow()) && i.name().equalsString("filtered"))
               hooks++;
         return null;
       }

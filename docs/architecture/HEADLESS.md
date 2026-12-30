@@ -323,9 +323,11 @@ Hydrofoil создаёт текстуры из нескольких изобра
 уже проверена. Тесты должны охватывать срабатывание эффекта. Регистрация класса при загрузке
 не доказывает, что в сценарии был нужный выстрел.
 
-[Фильтр снарядов](../../experiments/headless/src/ProjectileScan.java) объединяет проверки
-наличия нужного типа. У одиннадцати известных обработчиков проверяется версия кода. У других
-прямых наследников `BaseEveryFrameCombatPlugin` [анализ цикла](../../experiments/headless/src/ProjectileScanLoop.java)
+[Фильтр снарядов](../../source/headless/com/starsector/prepatcher/headless/compat/ProjectileScan.java) объединяет проверки
+наличия нужного типа. В сборке `all` он подключается параметром `projectile-scan`.
+Списки и ID живут в пределах одной миссии. Счётчики остаются на стенде.
+У одиннадцати известных обработчиков проверяется версия кода. У других
+прямых наследников `BaseEveryFrameCombatPlugin` [анализ цикла](../../source/headless/com/starsector/prepatcher/headless/compat/ProjectileScanLoop.java)
 проверяет единственный `getProjectiles()` в `advance(float,List)`. Итератор должен вести
 к выходу из метода, а ветви для отсутствующего ID и промаха по таблице сразу продолжать цикл.
 Перед поиском допускаются только чтения ID и проверки `didDamage` и `isFading` с таким же переходом.
