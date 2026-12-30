@@ -752,8 +752,8 @@ public:
                 throw std::runtime_error("Truncated SHOT");
             for (const auto& r : ordnance) {
                 validate({r.x,r.y,r.angle,r.cycles,r.offset,r.w,r.h,r.u,r.v,r.du,r.dv});
-                mixed |= r.kind == 7;
-                if (r.kind > 7 || (r.kind == 5) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
+                mixed |= r.kind == 7 || r.kind == 10;
+                if (r.kind > 10 || (r.kind == 5 || r.kind >= 8) != !r.id || !(r.argb >> 24) || r.w<=0 || r.h<=0 ||
                     !r.du || !r.dv || !material(r.texture)) throw std::runtime_error("Invalid SHOT sprite");
             }
         }
@@ -1026,7 +1026,8 @@ public:
                 throw std::runtime_error("Missing SHOT texture");
             // Scroll within this rectangle, never wrapping into the adjacent atlas material.
             float glyph = r.kind == 2 || r.kind == 3 ? 10+r.kind+.5f*(r.offset-std::floor(r.offset)) : 5;
-            sprite(r.x,r.y,r.w,r.h,r.angle*radians,rgb(r.argb),(r.argb>>24)/255.f,glyph,r.cycles,uv);
+            float style = r.kind == 8 ? -1 : r.kind == 10 ? -2 : r.cycles;
+            sprite(r.x,r.y,r.w,r.h,r.angle*radians,rgb(r.argb),(r.argb>>24)/255.f,glyph,style,uv);
         };
         for (size_t i = shots; i < beams; i += sizeof(Shot)) {
             auto s = at<Shot>(i);
@@ -1174,7 +1175,8 @@ public:
         }
         if (pilot) for (; round < ordnance.size(); ++round) {
             const auto& r = ordnance[round];
-            if (r.kind != 5) throw std::runtime_error("Unmatched or unordered SHOT sprite");
+            if (r.kind == 8 || r.kind == 9) break;
+            if (r.kind != 5 && r.kind != 10) throw std::runtime_error("Unmatched or unordered SHOT sprite");
             if (batch.size() + sampled.size() == capacity) clipped = true;
             else render(r);
         }
@@ -1227,6 +1229,12 @@ public:
         fire(false);
         // Fill only unused slots. The renderer submits this suffix below the hulls.
         auto ordinary = batch.size() + sampled.size();
+        if (pilot) for (; round < ordnance.size(); ++round) {
+            const auto& r = ordnance[round];
+            if (r.kind != 8 && r.kind != 9) throw std::runtime_error("Unordered SHOT contrail");
+            if (batch.size() + sampled.size() == capacity) clipped = true;
+            else render(r);
+        }
         const auto& trails = target ? target->exhaust : exhaust;
         if (trails) trails->draw(time, [&](float x, float y, float tx, float ty, float w, float tw,
                                            float r, float g, float b, float alpha, float blend) {

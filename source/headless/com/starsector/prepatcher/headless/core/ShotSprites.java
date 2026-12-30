@@ -12,11 +12,14 @@ import com.fs.starfarer.api.loading.ProjectileSpawnType;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.entities.BallisticProjectile;
 import com.fs.starfarer.combat.entities.BeamWeaponRay;
+import com.fs.starfarer.combat.entities.ContrailParticle;
 import com.fs.starfarer.combat.entities.Missile;
 import com.fs.starfarer.combat.entities.MovingRay;
 import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.loading.specs.D;
+import com.fs.starfarer.renderers.damage.ExplosionParticleSystem;
 import com.fs.starfarer.renderers.damage.OOoO;
+import com.fs.starfarer.renderers.fx.DetailedSmokeParticle;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.ShotSprite;
 import com.starsector.prepatcher.headless.CombatView.Surface;
@@ -31,6 +34,7 @@ import org.lwjgl.util.vector.Vector2f;
 /** Read the current RC10 animator and particle values without invoking a renderer or binding a texture. */
 final class ShotSprites {
   private static final int BODY = 0, ADD = 1, TRAIL = 2, BEAM = 3, TIP = 4, FLASH = 5, SCORCH = 6, HEAT = 7;
+  private static final int TRAIL_GLOW = 8, TRAIL_SMOKE = 9, SMOKE = 10;
   private static VarHandle field(Class<?> owner, String name) {
     try {
       return MethodHandles.privateLookupIn(owner, MethodHandles.lookup()).unreflectVarHandle(owner.getDeclaredField(name));
@@ -50,6 +54,8 @@ final class ShotSprites {
       SCALE = field(BeamWeaponRay.class, "scaleGlowBasedOnDamageEffectiveness"),
       RADIUS = field(BeamWeaponRay.class, "prevGlowMult"),
       HITS = field(CombatEngine.class, "OÔ0000"), FX = field(GenericTextureParticle.class, "texture"),
+      GROUPS = field(ExplosionParticleSystem.class, "groups"), DEST = field(GenericTextureParticle.class, "dst"),
+      CLOUD = field(DetailedSmokeParticle.class, "texture"),
       WIDTH = field(GenericTextureParticle.class, "width"), HEIGHT = field(GenericTextureParticle.class, "height"),
       SMOOTH = field(SmoothParticle.class, "texture"), OVERRIDE = field(SmoothParticle.class, "override");
   private static final VarHandle CELLS = field(com.fs.starfarer.renderers.damage.D.class, "ô00000"),
@@ -88,9 +94,16 @@ final class ShotSprites {
       capture.beam((BeamWeaponRay) beam);
     }
     capture.id = 0;
-    capture.flashes((DynamicParticleGroup) HITS.get(engine));
-    capture.flashes(engine.getSmoothParticles());
-    capture.flashes(engine.getExplosionParticles());
+    // CombatEngine.render orders alpha smoke between explosions and impacts. The client
+    // draws the two contrail groups below the layered scene, preserving their own order.
+    for (var group : (DynamicParticleGroup[]) GROUPS.get(engine.getExplosionSystem()))
+      capture.particles(group, FLASH);
+    capture.particles(engine.getSmoothParticles(), FLASH);
+    capture.particles(engine.getExplosionParticles(), FLASH);
+    capture.particles(engine.getSmokeParticles(), SMOKE);
+    capture.particles((DynamicParticleGroup) HITS.get(engine), FLASH);
+    capture.particles(engine.getGlowyContrailParticles(), TRAIL_GLOW);
+    capture.particles(engine.getSmokyContrailParticles(), TRAIL_SMOKE);
     return List.copyOf(capture.out);
   }
 
@@ -233,16 +246,21 @@ final class ShotSprites {
     }
   }
 
-  private void flashes(DynamicParticleGroup group) {
+  private void particles(DynamicParticleGroup group, int kind) {
     for (var p : group.getParticles()) {
-      if (p.getClass() == GenericTextureParticle.class) {
+      if (p.getClass() == DetailedSmokeParticle.class) {
+        var g = (DetailedSmokeParticle) p;
+        add(kind,(Texture)CLOUD.get(),g.getColor(),g.getBrightness(),g.getX(),g.getY(),g.getAngle(),
+            g.getSize(),g.getSize(),0,0);
+      } else if (p.getClass() == GenericTextureParticle.class) {
         var g = (GenericTextureParticle) p;
-        add(FLASH,(Texture)FX.get(g),g.getColor(),g.getBrightness(),g.getX(),g.getY(),g.getAngle(),
+        add(kind == FLASH && (int)DEST.get(g) == 771 ? SMOKE : kind,(Texture)FX.get(g),g.getColor(),
+            g.getBrightness(),g.getX(),g.getY(),g.getAngle(),
             (float)WIDTH.get(g),(float)HEIGHT.get(g),0,0);
-      } else if (p.getClass() == SmoothParticle.class) {
+      } else if (p.getClass() == SmoothParticle.class || p.getClass() == ContrailParticle.class) {
         var g = (SmoothParticle) p;
         var tex = (Texture) OVERRIDE.get(g);
-        add(FLASH,tex == null ? (Texture) SMOOTH.get() : tex,g.getColor(),g.getBrightness(),g.getX(),g.getY(),0,
+        add(kind,tex == null ? (Texture) SMOOTH.get() : tex,g.getColor(),g.getBrightness(),g.getX(),g.getY(),0,
             g.getSize(),g.getSize(),0,0);
       }
     }
