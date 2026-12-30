@@ -62,6 +62,39 @@ final class StateTrace implements AutoCloseable {
     add(shot.didDamage());
   }
 
+  private void aim(Vector2f point) {
+    add(point != null);
+    if (point != null) add(point);
+  }
+
+  private void controls(ShipAPI ship) {
+    add(ship.isDefenseDisabled());
+    add(ship.isShipSystemDisabled());
+    add(ship.isRetreating());
+    add(ship.isDirectRetreat());
+    // RC10 stores the target's ID at construction. A target can be outside the registered ships.
+    var target = ship.getShipTarget();
+    add(target != null);
+    if (target != null) add(target.getId());
+    aim(ship.getMouseTarget());
+    aim(ship.getShieldTarget());
+
+    // RC10 copies the command and engine lists. computeDisabledFraction() consumes a flag.
+    // Read the controller's applied movement and flameout state directly.
+    var drive = ship.getEngineController();
+    add(drive != null);
+    if (drive == null) return;
+    add(drive.isFlamingOut());
+    add(drive.isDisabled());
+    add(drive.isAccelerating());
+    add(drive.isAcceleratingBackwards());
+    add(drive.isDecelerating());
+    add(drive.isTurningLeft());
+    add(drive.isTurningRight());
+    add(drive.isStrafingLeft());
+    add(drive.isStrafingRight());
+  }
+
   void commit(CombatEngineAPI engine, CombatEffects ids, int tick) throws IOException {
     long rng = SimulationRandom.fingerprint();
     out.write(tick + "\t" + Integer.toHexString(Float.floatToRawIntBits(engine.getTotalElapsedTime(false))) + "\t"
@@ -77,7 +110,12 @@ final class StateTrace implements AutoCloseable {
       add(ship.isHulk());
       add(ship.isPhased());
       add(ship.getCurrFlux());
-      add(ship.getFluxTracker().getHardFlux());
+      var flux = ship.getFluxTracker();
+      add(flux.getHardFlux());
+      add(flux.isOverloaded());
+      add(flux.getOverloadTimeRemaining());
+      add(flux.isVenting());
+      controls(ship);
       var shield = ship.getShield();
       add(shield != null);
       if (shield != null) {
