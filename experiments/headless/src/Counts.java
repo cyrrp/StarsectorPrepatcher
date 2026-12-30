@@ -22,7 +22,7 @@ public final class Counts {
     String at = phase;
     String key = at + " " + method;
     calls.computeIfAbsent(key, k -> new LongAdder()).increment();
-    if (at.equals("boot") && (!trace || category(method) > 1)) return;
+    if (!trace && at.equals("boot")) return;
     if (!trace && !seen.add(key)) return;
     var stack = StackWalker.getInstance().walk(s -> s.skip(2).limit(10)
         .map(f -> f.getClassName() + "." + f.getMethodName() + "@" + f.getByteCodeIndex()).toList());
