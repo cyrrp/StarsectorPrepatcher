@@ -10,5 +10,6 @@ core="$game/starsector-core"
 lazy="$game/mods/LazyLib/jars"
 cp="$classes:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar"
 cp+=":$lazy/LazyLib.jar:$lazy/LazyLib-Kotlin.jar:$lazy/internal/Kotlin-Runtime.jar"
-"$j/javac" -proc:none -d "$classes" -cp "$cp" ../../src/{CampaignGuards,ScriptHierarchy}.java Sensors.java
+"$j/javac" -proc:none -d "$classes" -cp "$cp" ../../src/{CampaignGuards,ScriptHierarchy}.java \
+    ../../../../source/headless/com/starsector/prepatcher/headless/core/StartupDevice.java Sensors.java
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" Sensors "$game/mods/MnemonicSensors-0.2.3/jars/MnemonicSensors.jar"

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.StartupDevice;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -11,7 +12,6 @@ final class CampaignGuards implements ClassFileTransformer {
   static final String STATE = "com/fs/starfarer/campaign/CampaignState";
   private static final String CURSOR = "com/fs/starfarer/F/B";
   private static final boolean NO_STUBS = Boolean.getBoolean("noStubs");
-  static final String GRID = "com/fs/starfarer/combat/E/G";
   private static final boolean ENCOUNTER = Boolean.getBoolean("encounter");
   static final String PROGRESS = "com/fs/starfarer/campaign/save/B";
   static final String SAVE_PROGRESS = "com/fs/starfarer/util/do";
@@ -31,13 +31,13 @@ final class CampaignGuards implements ClassFileTransformer {
     try {
       if (STATE.equals(name)) {
         byte[] result = autosave(input);
-        if (ENCOUNTER || NO_STUBS) result = encounterDevice(loader, result, false);
+        if (ENCOUNTER || NO_STUBS) result = encounterCursor(loader, result);
         guarded = loader;
         return result;
       }
       if (NO_STUBS && CURSOR.equals(name)) return cursor(loader, input);
       // With the original LWJGL, CoreTimer applies this same grid edit in every scenario.
-      if (ENCOUNTER && !NO_STUBS && GRID.equals(name)) return encounterDevice(loader, input, true);
+      if (ENCOUNTER && !NO_STUBS && StartupDevice.GRID.equals(name)) return StartupDevice.apply(name, input);
       if (PROGRESS.equals(name)) return progress(input);
       if (SAVE_PROGRESS.equals(name) || LOAD_PROGRESS.equals(name)) return progressClock(input);
       if (SHADER.equals(name)) return shader(input);
@@ -93,38 +93,28 @@ final class CampaignGuards implements ClassFileTransformer {
 
   // At the end of prepare() RC10 releases mouse capture on entry and after a battle.
   // The headless mouse is always ungrabbed. Preserve the cursor transition, the separate
-  // simulator branch and all result callbacks. G.ticksPS is the scale of the millisecond
-  // Sys.getTime stub. Only the grid class's standalone benchmark reads it.
-  static byte[] encounterDevice(ClassLoader loader, byte[] input, boolean grid) {
+  // simulator branch and all result callbacks.
+  static byte[] encounterCursor(ClassLoader loader, byte[] input) {
     var cf = ScriptHierarchy.reader(loader);
     var model = cf.parse(input);
-    String owner = grid ? GRID : STATE;
-    String method = grid ? "<clinit>" : "prepare";
+    String method = "prepare";
     var target =
         model.methods().stream().filter(m -> m.methodName().equalsString(method) && m.methodType().equalsString("()V"))
             .findFirst().orElseThrow();
     var code = target.code().orElseThrow().elementStream().filter(Instruction.class::isInstance)
         .map(Instruction.class::cast).toList();
-    int at = code.size() - (grid ? 3 : 4);
-    if (!model.thisClass().asInternalName().equals(owner) || at < 1 || code.getLast().opcode() != Opcode.RETURN
-        || !(grid ? clockTail(code, at) : cursorTail(code, at)))
-      throw new IllegalStateException("Unknown encounter device operation in " + owner + "." + method);
+    int at = code.size() - 4;
+    if (!model.thisClass().asInternalName().equals(STATE) || at < 1 || code.getLast().opcode() != Opcode.RETURN
+        || !cursorTail(code, at))
+      throw new IllegalStateException("Unknown encounter device operation in " + STATE + "." + method);
     int[] index = {0};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies(
         m -> m.methodName().equalsString(method) && m.methodType().equalsString("()V"), (b, e) -> {
-          if (e instanceof Instruction && index[0]++ == at) {
-            if (grid) b.ldc(1000L);
-            else b.pop();
-          } else b.with(e);
+          if (e instanceof Instruction && index[0]++ == at) b.pop();
+          else b.with(e);
         }));
-    if (index[0] != code.size()) throw new IllegalStateException("Encounter device transform failed in " + owner);
+    if (index[0] != code.size()) throw new IllegalStateException("Encounter device transform failed in " + STATE);
     return out;
-  }
-
-  private static boolean clockTail(java.util.List<Instruction> code, int at) {
-    return call(code.get(at), "org/lwjgl/Sys", "getTimerResolution", "()J")
-        && code.get(at + 1) instanceof FieldInstruction f && f.opcode() == Opcode.PUTSTATIC
-        && f.owner().asInternalName().equals(GRID) && f.name().equalsString("ticksPS") && f.type().equalsString("J");
   }
 
   private static boolean cursorTail(java.util.List<Instruction> code, int at) {

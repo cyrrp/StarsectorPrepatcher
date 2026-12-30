@@ -30,7 +30,7 @@ bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv --
     --ro-bind "$session/core" /core \
     --bind "$out" /output \
     --setenv LANG C.UTF-8 --chdir /output /bin/bash -euo pipefail <<'CHECK'
-/jdk/bin/javac -proc:none -d classes /core/{CpuTextureStore,TextureExport,RasterStatistics,ImageDecodeQueue}.java /src/{RunPhase,Counts}.java
+/jdk/bin/javac -proc:none -d classes /core/{StartupDevice,CpuTextureStore,TextureExport,RasterStatistics,ImageDecodeQueue}.java /src/{RunPhase,Counts}.java
 /jdk/bin/javac --release 17 -proc:none -cp classes -d stubs /src/stubs/opengl/GL11.java
 /jdk/bin/javac --release 17 -proc:none -d caps /src/stubs/opengl/ContextCapabilities.java
 /jdk/bin/javac -proc:none -cp "classes:stubs:/libgame/*" -d classes /src/{CpuTexture*,DirectImages,ImagePrefetch,LoadTiming,TextureCapture,BootGraphics*,NoGpuBoxUtil,ResourceOrder,StubSymbols}.java /tests/*.java

@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.StartupDevice;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
@@ -15,8 +16,8 @@ import java.util.Set;
 
 /** Explicit queries made while loading RC10 resources and initializing combat plugins. */
 public final class BootGraphics implements ClassFileTransformer {
-  static final String RESOURCES = "com/fs/starfarer/loading/ResourceLoaderState";
-  static final String BATCH = "com/fs/graphics/F";
+  static final String RESOURCES = StartupDevice.RESOURCES;
+  static final String BATCH = StartupDevice.BATCH;
   static final String BOX = "org/boxutil/config/BoxConfigGUI";
   static final String BORDER = "org/boxutil/units/standard/misc/UIBorderObject";
   static final String HSI = "org/ajimu/HaloDynamics/scripts/HSIRenderer/HSICombatRendererV2";
@@ -68,8 +69,7 @@ public final class BootGraphics implements ClassFileTransformer {
 
   static byte[] apply(String name, byte[] input) {
     return switch (name) {
-      case RESOURCES -> edit(input, 3, Set.of("init(Ljava/util/Map;)V"));
-      case BATCH -> edit(input, 1, Set.of("<init>(Lcom/fs/graphics/Texture;IZ)V"));
+      case RESOURCES, BATCH -> StartupDevice.apply(name, input);
       case SHADERS -> {
         byte[] out = edit(input, 8, Set.of("init()V", "loadShader(Ljava/lang/String;Ljava/lang/String;)I"));
         yield Boolean.getBoolean("noStubs") ? omitDebugCallback(out) : out;

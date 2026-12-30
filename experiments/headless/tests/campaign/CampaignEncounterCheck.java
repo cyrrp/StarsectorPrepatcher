@@ -1,3 +1,4 @@
+import com.starsector.prepatcher.headless.core.StartupDevice;
 import com.starsector.prepatcher.agent.CampaignPipelineCheck;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
@@ -51,8 +52,8 @@ public final class CampaignEncounterCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    for (var name : List.of(CampaignGuards.STATE, CampaignGuards.GRID)) {
-      boolean grid = name.equals(CampaignGuards.GRID);
+    for (var name : List.of(CampaignGuards.STATE, StartupDevice.GRID)) {
+      boolean grid = name.equals(StartupDevice.GRID);
       String method = grid ? "<clinit>" : "prepare";
       byte[] raw = read(name);
       byte[] out = new CampaignGuards().transform(LOADER, name, null, null, raw);
@@ -67,10 +68,11 @@ public final class CampaignEncounterCheck {
       expected.set(target, grid ? "constant 1000" : "POP");
       if (!operations(out, method).equals(expected)) throw new AssertionError(method);
       try {
-        CampaignGuards.encounterDevice(LOADER, out, grid);
+        if (grid) StartupDevice.apply(name, out);
+        else CampaignGuards.encounterCursor(LOADER, out);
         throw new AssertionError("Accepted missing operation");
       } catch (IllegalStateException expectedFailure) {
-        if (!expectedFailure.getMessage().contains("Unknown encounter")) throw expectedFailure;
+        if (!expectedFailure.getMessage().contains(grid ? "Unexpected RC10 device" : "Unknown encounter")) throw expectedFailure;
       }
       if (grid) {
         if (!operations(raw, "getTime").equals(operations(out, "getTime"))

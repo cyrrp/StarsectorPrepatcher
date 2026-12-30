@@ -141,7 +141,7 @@ public final class Backend implements ClassFileTransformer {
       if (compatibility != null) return compatibility;
       if ("org/boxutil/config/BoxConfigGUI".equals(name)) return NoGpuBoxUtil.apply(input);
       if ("cmu/shaders/BaseRenderPlugin".equals(name)) return NoGpuCmu.apply(input);
-      if (NO_STUBS) return CoreTimer.CONSUMERS.contains(name) ? CoreTimer.apply(loader, name, input) : null;
+      if (NO_STUBS) return CoreTimer.apply(name, input);
       return diagnostics.apply(name, input);
     } catch (RuntimeException | LinkageError problem) {
       failure = new IllegalStateException(name, problem);
