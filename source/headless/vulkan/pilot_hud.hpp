@@ -5,6 +5,7 @@
 
 // Draw after the scene in a 1024 x 640, Y-down camera. All colors use normal alpha.
 struct PilotHUD {
+    struct Line { float x,y,dx1,dy1,dx2,dy2,width; uint32_t rgba; };
     struct Ship { uint32_t id; int32_t owner; float x,y,facing,hp,flux; uint32_t flags; };
     struct Group { std::string name; int ammo; float ready; uint32_t flags; };
     struct State {
@@ -39,9 +40,9 @@ private:
         void box(float x,float y,float w,float h,Color c,float a=1) {
             quad(x+w/2,y+h/2,w,h,c,a);
         }
-        void line(float x,float y,float a,float b,Color c,float width=1) {
+        void line(float x,float y,float a,float b,Color c,float width=1,float alpha=1) {
             float dx=a-x, dy=b-y, length=std::sqrt(dx*dx+dy*dy);
-            if (length>0) quad((x+a)/2,(y+b)/2,length,width,c,1,dx/length,dy/length);
+            if (length>0) quad((x+a)/2,(y+b)/2,length,width,c,alpha,dx/length,dy/length);
         }
         void border(float x,float y,float w,float h,Color c) {
             box(x,y,w,1,c); box(x,y+h-1,w,1,c);
@@ -380,6 +381,13 @@ private:
         }
     };
 public:
+    void lines(const State& s,std::vector<Instance>& out,std::span<const Line> records) {
+        Paint p{out};
+        for (auto& l : records) {
+            float x=512+(l.x-s.cameraX)*(640/s.span), y=320-(l.y-s.cameraY)*(640/s.span);
+            p.line(x+l.dx1,y-l.dy1,x+l.dx2,y-l.dy2,l.rgba>>8,l.width,(l.rgba&255)/255.f);
+        }
+    }
     void loading(std::vector<Instance>& out,bool refit,int phase) {
         Paint p{out};
         p.panel(301,255,422,130,mint);

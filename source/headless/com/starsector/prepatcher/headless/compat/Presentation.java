@@ -24,6 +24,7 @@ public final class Presentation {
     return switch (name) {
       case CockpitDrawing.SYSTEM, CockpitDrawing.ARMOR, CockpitDrawing.RADAR, CockpitDrawing.ENGINE_REPAIR,
           CockpitDrawing.WEAPON_REPAIR, CockpitDrawing.TORPEDO -> CockpitDrawing.apply(name, input);
+      case LeadingPip.TARGET -> LeadingPip.apply(input);
       case QOL, MARKER, ICONS, CHATTER -> omitDrawing(name, input);
       default -> null;
     };

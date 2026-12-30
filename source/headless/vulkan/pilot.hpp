@@ -41,6 +41,7 @@ struct Pilot {
     size_t have{};
     std::vector<char> payload;
     std::vector<std::byte> hudData, layerBytes;
+    std::vector<PilotHUD::Line> lines;
     float mapInput[4]{};
     struct LayerFrame {
         uint32_t type=0x31434c46, tick{};
@@ -184,7 +185,20 @@ struct Pilot {
         auto before=views.tick();
         if (before>=0) previous.retain(views);
         hudData.clear();
+        lines.clear();
         views.readPilot(in,[&](Bytes& src) {
+            if (src.startsWith("LIN1")) {
+                src.get<uint32_t>();
+                auto size=src.get<uint32_t>();
+                if (!size || size%32 || size>src.remaining || size/32>capacity)
+                    throw std::runtime_error("Invalid LIN1 length");
+                lines.resize(size/32);
+                for (auto& l : lines) {
+                    l={src.number(),src.number(),src.number(),src.number(),src.number(),src.number(),
+                       src.number(),src.get<uint32_t>()};
+                    if (!(l.width>0)) throw std::runtime_error("Invalid LIN1 width");
+                }
+            }
             if (!src.startsWith("HUD1")) return;
             auto start=src.data;
             src.get<uint32_t>();
@@ -445,6 +459,7 @@ struct Pilot {
                 scene.snapshot(packet);
                 overlay.clear();
                 bool stock=input.stock && !state.help;
+                if (!state.tactical && !state.help) hud.lines(state,overlay,lines);
                 if (!stock) hud.draw(state,overlay,interpolate ? 1-t : 0);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views);
                 if (stock || input.route)
