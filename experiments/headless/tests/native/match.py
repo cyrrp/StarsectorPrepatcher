@@ -100,12 +100,13 @@ def verify_native(path, log, options):
         require(sum(rgb[i:i+3] != rgb[:3] for i in range(0, len(rgb), 3)) == varied, "Invalid RGB readback " + name)
 
 
-def check_profile(a, data, ref, original):
+def check_profile(a, data, ref, original, extra=()):
     if data["profile"] != "mini":
+        require(not extra, "--with-mod requires --profile mini")
         require(data["profile"] == ref["profile"] == "core" and data["mods"] == ref["mods"] == 1, "Expected core")
         return
     from runpy import run_path
-    mini = run_path(str(Path(__file__).resolve().parents[2] / "stage.py"))["MINI"]
+    mini = run_path(str(Path(__file__).resolve().parents[2] / "stage.py"))["MINI"].union(extra)
     require(ref["profile"] == "mini" and data["mods"] == ref["mods"] == len(mini), "Expected mini")
     require(original and ref["options"]["frTest"], "Mini requires original LWJGL and FR")
     require(re.fullmatch(r"[a-f0-9]{64}", ref["hashes"].get("fr-linux.jar", "")), "Missing FR jar digest")
@@ -143,11 +144,11 @@ def impact(log, phase, steps):
     return (plugin, start), step, event[2:], end
 
 
-def compare(a, b, original=False):
+def compare(a, b, original=False, extra=()):
     options = validate(a)
     data, ref = [json.loads((p / "run.json").read_text()) for p in (a, b)]
     other = ref["options"]
-    check_profile(a, data, ref, original)
+    check_profile(a, data, ref, original, extra)
     for key in ("mode", "scenario", "a", "b", "steps", "seed", "distance", "mapSize", "traceState",
                 "traceStreams", "traceRngSites", "noHudChecks", "deferArcs", "finalState"):
         require(options[key] == other[key], "Different option " + key)
@@ -244,5 +245,6 @@ if __name__ == "__main__":
     cli.add_argument("simulation", type=Path)
     cli.add_argument("reference", type=Path)
     cli.add_argument("--original", action="store_true", help="require the original LWJGL audit on the simulation")
+    cli.add_argument("--with-mod", action="append", default=[], metavar="ID", help="extra mod required in both runs")
     args = cli.parse_args()
-    sys.exit(compare(args.simulation, args.reference, args.original))
+    sys.exit(compare(args.simulation, args.reference, args.original, args.with_mod))

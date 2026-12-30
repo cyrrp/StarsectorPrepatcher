@@ -39,7 +39,7 @@ def run(opt):
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as folder:
         root = Path(folder)
-        work, mounts, hashes, mods = prepare(game, root, opt.profile)
+        work, mounts, hashes, mods = prepare(game, root, opt.profile, extra=opt.with_mod)
         for file in HERE.glob("*.java"):
             shutil.copyfile(file, root / "src" / file.name)
         launcher(root / "jvm.sh", opt.fr)
@@ -97,6 +97,7 @@ if __name__ == "__main__":
     cli.add_argument("game", type=Path)
     cli.add_argument("--out", type=Path, required=True, help="New directory outside the installation")
     cli.add_argument("--profile", choices=("core", "mini"), default="core")
+    cli.add_argument("--with-mod", action="append", default=[], metavar="ID", help="extra enabled mod in mini")
     cli.add_argument("--scenario", choices=("combat", "splinter"), default="combat")
     cli.add_argument("--steps", type=int, default=360)
     cli.add_argument("--seed", type=int, default=42)
@@ -119,6 +120,8 @@ if __name__ == "__main__":
         cli.error("--trace-rng requires a per-step trace and a value in [0, steps]")
     if args.profile == "mini" and not args.fr:
         cli.error("--profile mini requires Faster Rendering")
+    if args.with_mod and args.profile != "mini":
+        cli.error("--with-mod requires --profile mini")
     if args.scenario == "splinter":
         if args.profile != "mini" or args.steps < 180 or args.final_state or not args.trace_rng_sites:
             cli.error("splinter requires --profile mini, 180+ traced steps and --trace-rng-sites")

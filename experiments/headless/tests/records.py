@@ -88,6 +88,13 @@ class Records(unittest.TestCase):
             sim = dict(profile="mini", mods=len(mini), hashes={"configured": files})
             ref = dict(sim, hashes={"fr-linux.jar": "b" * 64, "configured": dict(files)}, options={"frTest": True})
             check(path, sim, ref, True)
+            larger = [dict(record, mods=len(mini) + 1) for record in (sim, ref)]
+            table.write_text(table.read_text() + "additional\tpath\n")
+            check(path, *larger, True, ["additional"])
+            for wrong in ([], ["other"]):
+                with self.assertRaises(ValueError):
+                    check(path, *larger, True, wrong)
+            table.write_text("".join(f"{key}\t{key}\n" for key in sorted(mini)))
             for other, original in [(ref, False), (dict(ref, profile="core"), True),
                                     (dict(ref, options={"frTest": False}), True),
                                     (dict(ref, hashes=sim["hashes"]), True)]:
