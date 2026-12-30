@@ -9,7 +9,7 @@
 // zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
 extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*, unsigned long*);
 
-// POS2 carries a cockpit, WPN1, optional JET1, SHD1 and SHOT, then a complete HLV5. Input stays responsive during partial frames.
+// POS2 carries a cockpit, WPN1, optional JET2, SHD1 and SHOT, then a complete HLV5. Input stays responsive during partial frames.
 struct Pilot {
     PilotInput input;
     PilotAudio sound;

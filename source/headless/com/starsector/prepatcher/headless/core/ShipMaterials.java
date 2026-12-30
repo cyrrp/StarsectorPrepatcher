@@ -75,12 +75,11 @@ public final class ShipMaterials {
   }
 
   public static void publish(CombatView view, List<CombatView.WeaponSprite> weapons) throws IOException {
-    publish(view, weapons, List.of(), List.of());
+    publish(view, weapons, List.of(), List.of(), List.of());
   }
 
   public static void publish(CombatView view, List<CombatView.WeaponSprite> weapons, List<CombatView.Shield> shields,
-      List<CombatView.ShotSprite> shots)
-      throws IOException {
+      List<CombatView.ShotSprite> shots, List<CombatView.EngineJet> jets) throws IOException {
     var entries = sources;
     if (entries == null) throw new IllegalStateException("Select ship materials before publishing");
     for (var ship : view.ships()) {
@@ -90,6 +89,11 @@ public final class ShipMaterials {
     }
     for (var weapon : weapons) supply(entries, weapon.surface().id());
     for (var shot : shots) supply(entries, shot.surface().id());
+    for (var jet : jets) {
+      supply(entries, jet.strip());
+      supply(entries, jet.flame());
+      supply(entries, jet.glow());
+    }
     for (var shield : shields) {
       supply(entries, shield.inner());
       supply(entries, shield.line());

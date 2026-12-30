@@ -1,5 +1,7 @@
 package com.starsector.prepatcher.headless.core;
 
+import com.fs.graphics.Sprite;
+import com.fs.graphics.Texture;
 import com.fs.graphics.util.B;
 import com.fs.graphics.util.Fader;
 import com.fs.starfarer.combat.entities.G;
@@ -17,6 +19,7 @@ import java.util.List;
 /** RC10 nozzle state on the owner thread. Never call G.o00000(slot): it can create a random phase. */
 final class EngineJets {
   private static final VarHandle UNDER, EXTRA_ALPHA, FLARE, BOOST, WIDTH, GLOW, MIX;
+  private static final VarHandle FLASH, PHASE, NORMAL, SMOOTH, FLAME, LIGHT;
   static {
     try {
       var s = MethodHandles.privateLookupIn(Ship.class, MethodHandles.lookup());
@@ -28,6 +31,12 @@ final class EngineJets {
       WIDTH = g.findVarHandle(G.class, "Oo0000", ValueShifter.class);
       GLOW = g.findVarHandle(G.class, "Øo0000", ValueShifter.class);
       MIX = g.findVarHandle(G.class, "interface", float.class);
+      FLASH = g.findVarHandle(G.class, "new", Fader.class);
+      PHASE = g.findVarHandle(G.Oo.class, "void", float.class);
+      NORMAL = g.findVarHandle(G.class, "ÓO0000", Texture.class);
+      SMOOTH = g.findVarHandle(G.class, "ÔO0000", Texture.class);
+      FLAME = g.findVarHandle(G.class, "class_super", Texture.class);
+      LIGHT = g.findVarHandle(G.class, "oo0000", Sprite.class);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -49,15 +58,22 @@ final class EngineJets {
       G g = ship.getEngineController().getEngineGlow();
       var states = g.ØO0000();
       var tint = (ColorShifter) g.Õ00000();
-      float lengthMult = 1 + .25f * ((Fader) BOOST.get(g)).getBrightness() + g.ôO0000().getCurr();
+      float boost = ((Fader) BOOST.get(g)).getBrightness();
+      float flash = .75f * (float)Math.sqrt(((Fader) FLASH.get(g)).getBrightness());
+      float lengthMult = 1 + .25f * boost + g.ôO0000().getCurr();
       float widthMult = 1 + ((ValueShifter) WIDTH.get(g)).getCurr();
-      float glowMult = 1 + ((ValueShifter) GLOW.get(g)).getCurr() * .5f;
+      float glowShift = ((ValueShifter) GLOW.get(g)).getCurr();
       boolean flare = (boolean) FLARE.get(g);
       int flags = (boolean) UNDER.get(ship) ? 1 : 0;
       var first = slots.getFirst();
       if (first.getClass() != EngineSlot.class) continue;
       boolean omega = !ship.isFighter() && first.isOmegaMode();
       boolean fan = ship.isFighter() || first.isWithSpread();
+      flags |= ship.isFighter() ? 2 : omega ? 4 : 0;
+      float spin = ship.getAngularVelocity();
+      float bend = omega ? -Math.signum(spin) * 10 * (float)Math.pow(Math.min(1, Math.abs(spin)/120),2) : -.15f*spin;
+      int flame = ((Texture) FLAME.get(g)).getTextureID();
+      int light = ((Sprite) LIGHT.get(g)).getTexture().getTextureID();
       for (int i = 0; i < slots.size(); i++) {
         var slot = slots.get(i);
         if (slot.getClass() != EngineSlot.class) continue;
@@ -83,23 +99,41 @@ final class EngineJets {
         if (slot.getMaxSpread() > 0) fullness *= 1 + (omega ? 2 : 1) * spread / slot.getMaxSpread();
         float fraction = .2f + .8f * extension;
         float length = slot.getLength() * lengthMult * fraction;
-        float width = slot.getWidth() * widthMult * (.1f + .9f * fullness);
+        float base = slot.getWidth() * (.1f + .9f * fullness);
+        float width = base * widthMult;
         if (!fan) {
           float compact = Math.clamp(spread / 90, 0, 1);
           length *= 1 - .5f * compact;
           width *= 1 + .25f * compact;
         }
-        float arc = fan && !omega ? (1 - fraction) * spread : 0;
-        float glow = Math.max(0, slot.getGlowSizeMult() * glowMult);
+        float arc = !ship.isFighter() && fan && !omega ? (1 - fraction) * spread : 0;
+        float peak = Math.min(base/2,length/4);
+        float phase = (float) PHASE.get(state);
+        var type = slot.getGlowType() == G.o.Ó00000 ? NORMAL : SMOOTH;
+        int strip = ((Texture) type.get(g)).getTextureID();
+        // Both G.Object and G.Ø00000 reset power to 1 before the final two hit_glow layers.
+        float fanLight = fan && slot.getMaxSpread() > 0 ? .5f*spread/slot.getMaxSpread() : 0;
+        float intensity = Math.min(Math.min(1,power/.4f),
+            .75f*alpha*Math.max(.6f, Math.max(fanLight, Math.max(.25f*boost, flash))));
+        float radius = 2 * (width - base*(widthMult - 1)) * (1 + .5f*boost + glowShift);
+        if (ship.isFighter()) radius *= .66f;
+        if (intensity < .5f) radius *= .15f + 1.7f * intensity;
+        float extra = Math.min(radius,15)*boost*(1+flash);
+        float halo = slot.getGlowSizeMult()*(2*radius+extra), core = slot.getGlowSizeMult()*radius*.75f;
         var color = slot.getColor();
         if (tint.isShifted()) color = B.o00000(color, tint.getCurrForBase(color), (float) MIX.get(g));
+        var alt = slot.getGlowAlternateColor();
+        if (alt == null) alt = color;
+        else if (tint.isShifted()) alt = B.o00000(alt, tint.getCurrForBase(alt), (float) MIX.get(g));
         int a = Math.min(255, Math.round(color.getAlpha() * alpha * Math.min(1, power / .4f)));
         var pos = slot.computePosition(ship.getLocation(), pose.facing());
         float angle = slot.computeMidArcAngle(pose.facing());
-        if (a <= 0 || !(width > 0 && length > 0 && arc >= 0)
-            || !Float.isFinite(pos.x + pos.y + angle + width + length + arc + glow)) continue;
+        if (a <= 0 || !(width > 0 && length > 0 && peak > 0 && arc >= 0)
+            || !Float.isFinite(pos.x + pos.y + angle + width + length + arc + phase + bend + state.Ò00000
+                + halo + core + intensity)) continue;
         out.add(new EngineJet(pose.id(), i, flags, a << 24 | color.getRGB() & 0xffffff,
-            pos.x, pos.y, angle, width, length, power, arc, glow));
+            pos.x, pos.y, angle, width, length, power, arc, peak, phase, bend, state.Ò00000,
+            Math.max(0,halo), Math.max(0,core), intensity, alt.getRGB(), strip, flame, light));
       }
     }
     return List.copyOf(out);

@@ -49,17 +49,16 @@ void main() {
         if (kind == 12) pixel.a *= 1.0 - t;
         return;
     }
-    if (kind == 11) {
-        // +X runs aft. The nozzle is at x = -2/3 inside the halo.
-        float z = 0.6*x + 0.4;
-        float d = max(z, 0.0);
-        float w = y / (1.0 - 0.76*d + uv.x*d);
-        float gate = smoothstep(-0.15, 0.0, z);
-        float plume = gate * (1.0 - smoothstep(0.06, 1.0, d));
-        float hot = exp2(-98.0*w*w - 13.0*d*d) * gate;
-        float glow = smoothstep(-0.2,0.0,z) * exp2(-7.5*y*y - 6.0*d*d);
-        pixel.rgb += vec3(0.82*hot);
-        pixel.a *= min(1.0, hot + 0.82*plume*exp2(-26.0*w*w) + 0.22*uv.y*glow);
+    if (kind == 14) {
+        // Scroll the installed engine strip through its peak, then to the power-dependent tail.
+        float t = .5 + .5*x;
+        float peak = max(1.0, floor(style.y*.5))/16384.0;
+        float power = 2.0*fract(style.y*.5);
+        float start = floor(tint.a/256.0), high = mod(tint.a,256.0);
+        float s = (t-peak)/(1.0-peak);
+        float u = fract(2.0*fract(style.x) + (t<peak ? t : mix(peak,power,s)));
+        pixel.a = (t<peak ? mix(start,high,t/peak) : high*(1.0-s))/255.0;
+        pixel *= textureLod(atlas, vec2(mix(horizontal.x, horizontal.y, u), uv.y), 0.0);
         return;
     }
     if (kind == 9 || kind == 10) {

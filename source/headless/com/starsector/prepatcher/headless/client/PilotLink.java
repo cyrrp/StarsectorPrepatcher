@@ -60,7 +60,8 @@ public final class PilotLink implements AutoCloseable {
 
   @FunctionalInterface
   public interface Materials {
-    void publish(CombatView view, List<WeaponSprite> weapons, List<Shield> shields, List<ShotSprite> shots) throws IOException;
+    void publish(CombatView view, List<WeaponSprite> weapons, List<Shield> shields, List<ShotSprite> shots,
+        List<EngineJet> jets) throws IOException;
   }
 
   private record Sample(CombatFrame frame, long before, float previous, byte[] console, List<WeaponSprite> weapons,
@@ -243,13 +244,17 @@ public final class PilotLink implements AutoCloseable {
     return b.putInt(4, count).flip();
   }
 
-  private static ByteBuffer engines(List<EngineJet> jets) {
+  private ByteBuffer engines(List<EngineJet> jets) {
     if (jets.size() > 65536) throw new IllegalArgumentException("Too many engine jets");
-    var b = buffer(8 + jets.size() * 48).putInt(0x3154454a).putInt(jets.size());
+    var b = buffer(8 + jets.size() * 88).putInt(0x3254454a).putInt(jets.size());
     for (var jet : jets) {
       b.putInt(jet.ship()).putInt(jet.slot()).putInt(jet.flags()).putInt(jet.argb())
           .putFloat(jet.x()).putFloat(jet.y()).putFloat(jet.angle()).putFloat(jet.width())
-          .putFloat(jet.length()).putFloat(jet.power()).putFloat(jet.spread()).putFloat(jet.glow());
+          .putFloat(jet.length()).putFloat(jet.power()).putFloat(jet.spread()).putFloat(jet.peak())
+          .putFloat(jet.phase()).putFloat(jet.bend()).putFloat(jet.sway())
+          .putFloat(jet.halo()).putFloat(jet.core()).putFloat(jet.light())
+          .putInt(jet.tint()).putInt(available(jet.strip()) ? jet.strip() : 0)
+          .putInt(available(jet.flame()) ? jet.flame() : 0).putInt(available(jet.glow()) ? jet.glow() : 0);
     }
     return b.flip();
   }
@@ -386,7 +391,7 @@ public final class PilotLink implements AutoCloseable {
 
   private void textures(Sample sample) throws IOException {
     var view = sample.frame.view();
-    materials.publish(view, sample.weapons, sample.shields, sample.shots);
+    materials.publish(view, sample.weapons, sample.shields, sample.shots, sample.jets);
     if (directory == null) return;
     boolean fresh = false;
     for (var ship : view.ships()) {
@@ -396,6 +401,11 @@ public final class PilotLink implements AutoCloseable {
     }
     for (var part : sample.weapons) fresh |= supplied.add(part.surface().id());
     for (var shot : sample.shots) fresh |= supplied.add(shot.surface().id());
+    for (var jet : sample.jets) {
+      fresh |= supplied.add(jet.strip());
+      fresh |= supplied.add(jet.flame());
+      fresh |= supplied.add(jet.glow());
+    }
     for (var shield : sample.shields) {
       fresh |= supplied.add(shield.inner());
       fresh |= supplied.add(shield.line());

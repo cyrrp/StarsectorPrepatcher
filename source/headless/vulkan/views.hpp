@@ -91,10 +91,11 @@ private:
     static_assert(sizeof(Weapon) == 64);
     std::vector<Weapon> weapons;
     struct Jet {
-        uint32_t ship, slot, below, argb;
-        float x, y, angle, width, length, power, spread, glow;
+        uint32_t ship, slot, flags, argb;
+        float x, y, angle, width, length, power, spread, peak, phase, bend, sway, halo, core, light;
+        uint32_t tint, strip, flame, glow;
     };
-    static_assert(sizeof(Jet) == 48);
+    static_assert(sizeof(Jet) == 88);
     std::vector<Jet> jets, plumes;
     Shields shields;
     struct Round {
@@ -720,20 +721,23 @@ public:
         }
         jets.clear();
         if (source.peek() == 'J') {
-            if (!source.read(reinterpret_cast<char*>(prefix), sizeof(prefix)) || prefix[0] != 0x3154454a ||
-                prefix[1] > capacity) throw std::runtime_error("Invalid JET1 header");
+            if (!source.read(reinterpret_cast<char*>(prefix), sizeof(prefix)) || prefix[0] != 0x3254454a ||
+                prefix[1] > capacity) throw std::runtime_error("Invalid JET2 header");
             jets.resize(prefix[1]);
             if (!jets.empty() && !source.read(reinterpret_cast<char*>(jets.data()), jets.size()*sizeof(Jet)))
-                throw std::runtime_error("Truncated JET1");
+                throw std::runtime_error("Truncated JET2");
             const Jet* previous = nullptr;
             for (const auto& j : jets) {
                 if (previous && previous->ship == j.ship && previous->slot >= j.slot)
-                    throw std::runtime_error("Unordered JET1 slots");
+                    throw std::runtime_error("Unordered JET2 slots");
                 previous = &j;
-                validate({j.x,j.y,j.angle,j.width,j.length,j.power,j.spread,j.glow});
-                if (!j.ship || j.below > 1 || !(j.argb >> 24) || j.width <= 0 || j.length <= 0 ||
-                    j.power <= 0 || j.power > 1 || j.spread < 0 || j.glow < 0)
-                    throw std::runtime_error("Invalid JET1 nozzle");
+                validate({j.x,j.y,j.angle,j.width,j.length,j.power,j.spread,j.peak,j.phase,j.bend,j.sway,
+                          j.halo,j.core,j.light});
+                if (!j.ship || j.flags > 5 || !(j.argb >> 24) || j.width <= 0 || j.length <= 0 ||
+                    j.power <= 0 || j.power > 1 || j.spread < 0 || j.peak <= 0 || j.peak > j.length/4 ||
+                    j.light < 0 || j.light > 1 || j.halo < 0 || j.core < 0 ||
+                    (j.strip && !material(j.strip)) || (j.flame && !material(j.flame)) || (j.glow && !material(j.glow)))
+                    throw std::runtime_error("Invalid JET2 nozzle");
             }
         }
         shields.read(source,*this,capacity);
@@ -894,7 +898,17 @@ public:
                             j.length = mix(j.length,p.length);
                             j.power = mix(j.power,p.power);
                             j.spread = mix(j.spread,p.spread);
-                        } else j.power *= 1-t;
+                            j.peak = mix(j.peak,p.peak);
+                            j.phase += t*std::remainder(p.phase-j.phase,1.f);
+                            j.bend = mix(j.bend,p.bend);
+                            j.sway = mix(j.sway,p.sway);
+                            j.halo = mix(j.halo,p.halo);
+                            j.core = mix(j.core,p.core);
+                            j.light = mix(j.light,p.light);
+                        } else {
+                            j.argb = (j.argb & 0xffffff) | (uint32_t((j.argb >> 24)*(1-t)) << 24);
+                            j.light *= 1-t;
+                        }
                     }
                     plumes.push_back(j);
                 } while (jet < jets.size() && jets[jet].ship == s.id);
@@ -985,7 +999,7 @@ public:
             }
         }
         if (pilot && shield != shields.samples.size()) throw std::runtime_error("Unmatched or unordered SHD1 ship");
-        if (pilot && jet != jets.size()) throw std::runtime_error("Unmatched or unordered JET1 ship");
+        if (pilot && jet != jets.size()) throw std::runtime_error("Unmatched or unordered JET2 ship");
         if (pilot && part != weapons.size()) throw std::runtime_error("Unmatched or unordered WPN1 part");
         if (next != shots) throw std::runtime_error("Unmatched or unordered HLV1 mounts");
         std::sort(ids.begin(), ids.end());
@@ -1151,22 +1165,50 @@ public:
             if (batch.size() + sampled.size() == capacity) clipped = true;
             else render(r);
         }
-        // One additive quad per nozzle. Animate in simulation time so pause and replay agree.
+        // G.Object(float) and the shorter fighter pass G.Ø00000(float), on the client only.
         auto fire = [&](bool below) {
             for (const auto& j : plumes) {
-                if (j.below != below) continue;
-                if (batch.size() + sampled.size() == capacity) { clipped = true; break; }
-                double a = j.angle*radians;
-                float pulse = std::sin(time*37 + j.ship*2.7 + j.slot*4.3);
-                float width = std::max(j.width, flightPixel*2);
-                float length = j.length*(1+.055f*pulse);
-                float fan = std::sin(std::min(j.spread,90.f)*radians);
-                float flare = std::min(2.f, 2.5f*length*fan / width);
-                float glow = std::min(3.f,j.glow);
-                float alpha = (j.argb>>24)/255.f * std::sqrt(j.power) * (.95f+.05f*pulse);
-                // No atlas sample. Both UV corners carry the spread and halo controls.
-                sprite(j.x + .4*length*std::cos(a), j.y + .4*length*std::sin(a), 1.2f*length,
-                       3*width, a, rgb(j.argb),alpha,11,-1,{flare,glow,flare,glow});
+                if (bool(j.flags & 1) != below) continue;
+                bool fighter = j.flags & 2, omega = j.flags & 4;
+                int n = fighter ? 3 : omega ? 1 : 6;
+                if (batch.size() + sampled.size() + (omega || fighter ? 5 : 9) > capacity) { clipped = true; break; }
+                auto texture = [&](uint32_t id, float u, float v) {
+                    UV uv;
+                    if (!(target ? target : this)->region({id,u,v,1-2*u,1-2*v},uv))
+                        throw std::runtime_error("Missing JET2 texture");
+                    return uv;
+                };
+                auto color = rgb(j.argb);
+                float alpha = (j.argb>>24)/255.f;
+                UV strip = j.strip ? texture(j.strip,0,.01f) : UV{};
+                // One quad per strip. The original middle vertex has a distinct alpha and U.
+                // Store the peak in the high bits, power in [0,1] and both alpha bytes in tint.a.
+                float shape = std::round(j.peak/j.length*16384)*2 + j.power;
+                int bright = int(alpha*(fighter ? 255 : 100));
+                for (int pass=0; j.strip && pass<(omega ? 2 : n); ++pass) {
+                    int i = omega ? 0 : pass;
+                    float f = float(n-i-1)/n;
+                    float fan = fighter ? 0 : (n-i-3.f)/n * (i%2 ? 2 : -2)*j.spread;
+                    double a = (j.angle + (omega ? j.bend : f*j.bend) + fan)*radians;
+                    float len = j.length*(.5f+.5f*(i+1)/n), mid = .5f*(len+f*j.peak);
+                    float u = j.phase+float(i)/n;
+                    float gradient = int(i*5*alpha)*256 + bright;
+                    sprite(j.x+mid*std::cos(a), j.y+mid*std::sin(a), len, j.width*(1.f-i/float(n)), a,
+                           color, gradient, 14+.5f*(u-std::floor(u)),shape,strip);
+                }
+                double a = (j.angle+(fighter ? 0 : j.sway))*radians;
+                if (!fighter && j.flame) {
+                    double fireAngle = a + (omega ? j.bend*radians : 0);
+                    float len = .9f*j.length;
+                    sprite(j.x+.5f*len*std::cos(fireAngle), j.y+.5f*len*std::sin(fireAngle),
+                           len,j.width,fireAngle,color,int(50*j.power*alpha)/255.f,5,-1,texture(j.flame,.01f,.01f));
+                }
+                if (j.light>0 && j.glow) {
+                    UV glow = texture(j.glow,0,0);
+                    float k = fighter ? 1 : .9f;
+                    sprite(j.x,j.y,k*j.halo,j.halo,a,rgb(j.tint),j.light*(j.tint>>24)/255.f,5,-1,glow);
+                    sprite(j.x,j.y,k*j.core,j.core,a,{1,1,1},j.light,5,-1,glow);
+                }
             }
         };
         fire(false);

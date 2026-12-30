@@ -24,9 +24,10 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     public float opacity(int index) { return opacity[index]; }
   }
 
-  /** A burning nozzle in world space. Angle points away from the hull. Flag 1 draws beneath it. */
+  /** A burning nozzle in world space. Angle points away from the hull. Flags: 1 below hull, 2 fighter, 4 omega. */
   public record EngineJet(int ship, int slot, int flags, int argb, float x, float y, float angle,
-      float width, float length, float power, float spread, float glow) {}
+      float width, float length, float power, float spread, float peak, float phase, float bend, float sway,
+      float halo, float core, float light, int tint, int strip, int flame, int glow) {}
 
   /** The initial sprite metadata, even if a mod switches the active texture later. */
   public record Asset(String path, float width, float height, float cx, float cy) {

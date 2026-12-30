@@ -470,7 +470,7 @@ struct Scene {
         for (uint32_t i = begin; i < count; ++i) {
             float style[2];
             std::memcpy(style, data + i * stride + 6 * sizeof(float), sizeof(style));
-            const bool add = style[0] != 2 && style[1] == -1;
+            const bool add = style[0] != 2 && (style[1] == -1 || (style[0] >= 14 && style[0] < 15));
             if (runs.empty() || runs.back().additive != add || runs.back().first + runs.back().count != i)
                 runs.push_back({i, 1, add});
             else ++runs.back().count;
