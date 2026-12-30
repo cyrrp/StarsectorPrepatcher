@@ -5,6 +5,8 @@ import com.fs.starfarer.api.StarsectorPrepatcherHooks;
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
 import com.starsector.prepatcher.headless.CampaignSession.Action;
+import com.starsector.prepatcher.headless.CampaignSession.Command;
+import com.starsector.prepatcher.headless.compat.CampaignDialogs;
 import com.starsector.prepatcher.headless.CampaignSession.Stop;
 import com.fs.starfarer.api.ui.ButtonAPI;
 import com.fs.starfarer.ui.newui.O;
@@ -55,8 +57,13 @@ public final class CampaignCheck {
   }
 
   private static void commands() {
-    for (Action action : Action.values()) {
-      if (Action.parse(action.id()) != action) throw new AssertionError(action);
+    List<Command> commands = List.of(Action.CONFIRM_FACTION, Action.CANCEL_FACTION, Action.CONFIRM_MESSAGE,
+        Action.CANCEL_MESSAGE, CampaignDialogs.APPLY_TRUCKING, CampaignDialogs.CONFIRM_ROGUELITE, Action.RESUME);
+    if (!commands.stream().map(Command::id).toList().equals(List.of("confirm-faction", "cancel-faction",
+        "confirm-message", "cancel-message", "apply-trucking", "confirm-roguelite-start", "resume")))
+      throw new AssertionError("Campaign CLI changed");
+    for (Command action : commands) {
+      if (CampaignDialogs.parse(action.id()) != action) throw new AssertionError(action);
       for (Stop stop : Stop.values())
         for (String dialog : new String[]{null, "CONFIRM", "FACTION_CONFIG", "MESSAGE_WITH_ACTION"}) {
           boolean allowed = switch (stop) {
@@ -70,17 +77,20 @@ public final class CampaignCheck {
           if (action.accepts(stop, dialog, null) != allowed)
             throw new AssertionError(action + " " + stop + " " + dialog);
           if (action.accepts(stop, "INTERACTION",
-              "ConfigMenu.ConfigIDP") != (stop == Stop.DIALOG && action == Action.APPLY_TRUCKING))
+              "ConfigMenu.ConfigIDP") != (stop == Stop.DIALOG && action == CampaignDialogs.APPLY_TRUCKING))
             throw new AssertionError(action);
           if (action.accepts(stop, "INTERACTION",
               "data.campaign.interactions.RLS_StartupInteraction") != (stop == Stop.DIALOG
-                  && action == Action.CONFIRM_ROGUELITE))
+                  && action == CampaignDialogs.CONFIRM_ROGUELITE))
             throw new AssertionError(action);
-          if (action.accepts(stop, "INTERACTION", "another.plugin")) throw new AssertionError(action);
+          if (action.accepts(stop, "INTERACTION", "another.plugin")
+              || action.accepts(stop, dialog, "ConfigMenu.ConfigIDP")
+              || action.accepts(stop, dialog, "data.campaign.interactions.RLS_StartupInteraction"))
+            throw new AssertionError(action);
         }
     }
     try {
-      Action.parse("unknown");
+      CampaignDialogs.parse("unknown");
       throw new AssertionError("Invalid decision accepted");
     } catch (IllegalArgumentException expected) {
       // Reject unknown actions before generating the campaign.

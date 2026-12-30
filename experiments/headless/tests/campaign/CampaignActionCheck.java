@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.headless;
 
+import com.starsector.prepatcher.headless.compat.CampaignDialogs;
 import ConfigMenu.ConfigPlugin;
 import Util.UI.UISlider;
 import com.fs.starfarer.api.*;
@@ -135,14 +136,14 @@ public final class CampaignActionCheck {
     set(config, "commodityMap", new HashMap<>(Map.of(button(false), "x", button(true), "y")));
     set(config, "rewardSlider", slider(125));
     set(config, "freightImpactSlider", slider(75));
-    CampaignCommands.truckingForm(dialog, config, apply);
-    reject(() -> CampaignCommands.applyTrucking(null));
+    CampaignDialogs.truckingForm(dialog, config, apply);
+    reject(() -> CampaignDialogs.APPLY_TRUCKING.selection().choose(null));
     apply.setEnabled(false);
-    reject(() -> CampaignCommands.applyTrucking(dialog));
+    reject(() -> CampaignDialogs.APPLY_TRUCKING.selection().choose(dialog));
     check(memory.isEmpty() && callbacks.isEmpty());
     apply.setEnabled(true);
-    CampaignCommands.applyTrucking(dialog);
-    reject(() -> CampaignCommands.applyTrucking(dialog));
+    CampaignDialogs.APPLY_TRUCKING.selection().choose(dialog);
+    reject(() -> CampaignDialogs.APPLY_TRUCKING.selection().choose(dialog));
     check(callbacks.equals(List.of("dismissDialog", "dismiss")) && !apply.isChecked());
     check(memory.equals(Map.of("$ST_enabledFactionIDs", List.of("a"), "$ST_disabledFactionIDs", List.of("b"),
         "$ST_enabledCommoditiesIDs", List.of("y"), "$ST_disabledCommoditiesIDs", List.of("x"), "$ST_RewardScale", 1.25f,
@@ -193,12 +194,12 @@ public final class CampaignActionCheck {
     ready[0] = true;
     check(!closed[0] && credits.get() == 1525 && leave.isEnabled());
     leave.setEnabled(false);
-    reject(() -> CampaignCommands.confirmRoguelite(dialog));
+    reject(() -> CampaignDialogs.CONFIRM_ROGUELITE.selection().choose(dialog));
     check(!closed[0] && credits.get() == 1525);
     leave.setEnabled(true);
-    CampaignCommands.confirmRoguelite(dialog);
+    CampaignDialogs.CONFIRM_ROGUELITE.selection().choose(dialog);
     check(closed[0] && credits.get() == 975);
-    reject(() -> CampaignCommands.confirmRoguelite(dialog));
+    reject(() -> CampaignDialogs.CONFIRM_ROGUELITE.selection().choose(dialog));
     check(credits.get() == 975);
   }
 

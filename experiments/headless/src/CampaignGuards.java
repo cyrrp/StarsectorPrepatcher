@@ -168,7 +168,7 @@ final class CampaignGuards implements ClassFileTransformer {
           if (e instanceof Instruction i && i.opcode() == Opcode.RETURN) {
             seen[2]++;
             b.aload(1).aload(0).aload(0).getfield(ClassDesc.ofInternalName(TRUCK), "applyButton", button).invokestatic(
-                ClassDesc.of("com.starsector.prepatcher.headless.CampaignCommands"), "truckingForm",
+                ClassDesc.of("com.starsector.prepatcher.headless.compat.CampaignDialogs"), "truckingForm",
                 MethodTypeDesc.ofDescriptor("(" + dialog
                     + "Lcom/fs/starfarer/api/campaign/CustomUIPanelPlugin;Lcom/fs/starfarer/api/ui/ButtonAPI;)V"));
           }

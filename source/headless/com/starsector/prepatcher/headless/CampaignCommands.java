@@ -1,7 +1,6 @@
 package com.starsector.prepatcher.headless;
 
 import com.fs.starfarer.api.ui.ButtonAPI;
-import com.fs.starfarer.api.campaign.CustomUIPanelPlugin;
 import com.fs.starfarer.api.campaign.InteractionDialogAPI;
 import com.fs.starfarer.api.ui.TextFieldAPI;
 import com.fs.starfarer.campaign.CampaignEngine;
@@ -10,6 +9,8 @@ import com.fs.starfarer.campaign.ui.marketinfo.W;
 import com.fs.starfarer.ui.newui.Y;
 import com.fs.starfarer.ui.newui.O;
 import com.starsector.prepatcher.headless.CampaignSession.Action;
+import com.starsector.prepatcher.headless.CampaignSession.Command;
+import com.starsector.prepatcher.headless.CampaignSession.Interaction;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.List;
@@ -18,30 +19,6 @@ import java.util.Map;
 /** Explicit commands consumed at campaign stops, between complete market groups. */
 public final class CampaignCommands {
   private CampaignCommands() {}
-
-  private record Trucking(InteractionDialogAPI dialog, CustomUIPanelPlugin plugin, ButtonAPI button) {
-  }
-  private static Trucking trucking;
-
-  /** Called after Space Truckin has loaded the live sector settings and built its own controls. */
-  public static void truckingForm(InteractionDialogAPI dialog, CustomUIPanelPlugin plugin, ButtonAPI apply) {
-    if (!plugin.getClass().getName().equals("ConfigMenu.ConfigPlugin") || dialog == null || apply == null)
-      throw new IllegalStateException("Missing Space Truckin settings");
-    trucking = new Trucking(dialog, plugin, apply);
-  }
-
-  static void applyTrucking(InteractionDialogAPI active) {
-    Trucking form = trucking;
-    if (form == null || form.dialog != active || active.isBeingDismissed2() || !form.button.isEnabled()
-        || form.button.isChecked())
-      throw new IllegalStateException("Unusable Space Truckin settings form");
-    trucking = null;
-    // The plugin handles Apply first. This commits to sector memory and invokes both dismissal
-    // callbacks. The separate save-to-file control is never selected.
-    form.button.setChecked(true);
-    form.plugin.advance(0f);
-    if (form.button.isChecked() || !active.isBeingDismissed2()) throw new IllegalStateException("Apply not consumed");
-  }
 
   // RC10's plain confirmation callback passes the original text and data to the plugin.
   // A disabled, absent or story-point option must never be treated as an ordinary "yes".
@@ -58,15 +35,15 @@ public final class CampaignCommands {
     return selected;
   }
 
-  static void confirmRoguelite(InteractionDialogAPI dialog) throws ReflectiveOperationException {
+  public static boolean confirmOption(InteractionDialogAPI dialog, String key) throws ReflectiveOperationException {
     if (!(dialog.getOptionPanel() instanceof O options) || dialog.isBeingDismissed2()
-        || options.getOptionBeingConfirmed() != null || !options.hasOption("leave"))
-      throw new IllegalStateException("Roguelite start options are not ready");
+        || options.getOptionBeingConfirmed() != null || !options.hasOption(key))
+      return false;
     var index = O.class.getDeclaredField("õÕØO00");
     index.setAccessible(true);
-    var choice = confirmable((Map<?, ?>) index.get(options), "leave");
-    // Commit the current selection. The mod must revoke the temporary credits itself.
+    var choice = confirmable((Map<?, ?>) index.get(options), key);
     dialog.getPlugin().optionSelected(choice.oO0000, choice.Ò00000());
+    return true;
   }
 
   // RC10 InteractionDialogAPI.dismiss() only sets a pending flag. Normally advanceImpl waits
@@ -96,7 +73,7 @@ public final class CampaignCommands {
       throw new IllegalStateException("Campaign dialog still active after dismissal");
   }
 
-  static void apply(CampaignState state, CampaignEngine engine, Action command) throws Exception {
+  static void apply(CampaignState state, CampaignEngine engine, Command command) throws Exception {
     long time = engine.getClock().getTimestamp();
     if (command == Action.RESUME) {
       if (!engine.isPaused() || state.isShowingDialog() || state.getCurrentInteractionDialog() != null
@@ -104,10 +81,9 @@ public final class CampaignCommands {
         throw new IllegalStateException("Expected a plain campaign pause");
       engine.setPaused(false);
       if (engine.isPaused()) throw new IllegalStateException("Campaign did not resume");
-    } else if (command == Action.APPLY_TRUCKING || command == Action.CONFIRM_ROGUELITE) {
+    } else if (command instanceof Interaction interaction) {
       var dialog = state.getCurrentInteractionDialog();
-      if (command == Action.APPLY_TRUCKING) applyTrucking(dialog);
-      else confirmRoguelite(dialog);
+      interaction.selection().choose(dialog);
       finishDismissal(state, dialog);
     } else if (command == Action.CONFIRM_MESSAGE || command == Action.CANCEL_MESSAGE) {
       CampaignMessage.choose(state, command == Action.CONFIRM_MESSAGE);

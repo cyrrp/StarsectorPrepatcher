@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.headless;
 
+import com.fs.starfarer.api.campaign.InteractionDialogAPI;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
 import com.fs.state.AppDriver;
@@ -16,10 +17,32 @@ public final class CampaignSession {
     READY, DIALOG, MENU, PAUSE, TRANSITION
   }
 
-  public enum Action {
+  public sealed interface Command permits Action, Interaction {
+    String id();
+    boolean accepts(Stop stop, String dialog, String plugin);
+  }
+
+  /** A plugin-specific choice must name the exact owner of the active interaction. */
+  public record Interaction(String id, String owner, Selection selection) implements Command {
+    @FunctionalInterface
+    public interface Selection {
+      void choose(InteractionDialogAPI dialog) throws ReflectiveOperationException;
+    }
+
+    public Interaction {
+      Objects.requireNonNull(id);
+      Objects.requireNonNull(owner);
+      Objects.requireNonNull(selection);
+    }
+
+    public boolean accepts(Stop stop, String dialog, String plugin) {
+      return stop == Stop.DIALOG && "INTERACTION".equals(dialog) && owner.equals(plugin);
+    }
+  }
+
+  public enum Action implements Command {
     CONFIRM_FACTION("confirm-faction"), CANCEL_FACTION("cancel-faction"), CONFIRM_MESSAGE(
-        "confirm-message"), CANCEL_MESSAGE("cancel-message"), APPLY_TRUCKING(
-            "apply-trucking"), CONFIRM_ROGUELITE("confirm-roguelite-start"), RESUME("resume");
+        "confirm-message"), CANCEL_MESSAGE("cancel-message"), RESUME("resume");
 
     private final String id;
 
@@ -43,10 +66,6 @@ public final class CampaignSession {
           stop == Stop.DIALOG && "FACTION_CONFIG".equals(dialog) && plugin == null;
         case CONFIRM_MESSAGE, CANCEL_MESSAGE ->
           stop == Stop.DIALOG && "MESSAGE_WITH_ACTION".equals(dialog) && plugin == null;
-        case APPLY_TRUCKING ->
-          stop == Stop.DIALOG && "INTERACTION".equals(dialog) && "ConfigMenu.ConfigIDP".equals(plugin);
-        case CONFIRM_ROGUELITE -> stop == Stop.DIALOG && "INTERACTION".equals(dialog)
-            && "data.campaign.interactions.RLS_StartupInteraction".equals(plugin);
       };
     }
   }
@@ -208,9 +227,13 @@ public final class CampaignSession {
   }
 
   public Snapshot respond(Action action) throws Exception {
+    return respond((Command) action);
+  }
+
+  public Snapshot respond(Command action) throws Exception {
     var before = snapshot();
     if (!action.accepts(before.stop, before.dialog, before.plugin))
-      throw new IllegalStateException("Cannot apply " + action.id + " at " + before.stop + " dialog=" + before.dialog);
+      throw new IllegalStateException("Cannot apply " + action.id() + " at " + before.stop + " dialog=" + before.dialog);
     busy = true;
     CampaignCommands.apply(state, engine, action);
     resolveFleet();

@@ -247,6 +247,15 @@ public final class CampaignBootCheck {
       if (name.equals(CampaignGuards.CLOCK) && (!calls(before).contains(name + ".openGL11ForText")
           || !calls(before).contains("java/util/Calendar.getInstance") || !calls(out).isEmpty()))
         throw new AssertionError("Unexpected HUD clock behavior");
+      if (name.equals(CampaignGuards.TRUCK)) {
+        String hook = "com/starsector/prepatcher/headless/compat/CampaignDialogs.truckingForm"
+            + "(Lcom/fs/starfarer/api/campaign/InteractionDialogAPI;Lcom/fs/starfarer/api/campaign/CustomUIPanelPlugin;"
+            + "Lcom/fs/starfarer/api/ui/ButtonAPI;)V";
+        long hits = ClassFile.of().parse(out).methods().stream().filter(m -> m.methodName().equalsString("init"))
+            .flatMap(m -> m.code().orElseThrow().elementStream())
+            .filter(e -> e instanceof InvokeInstruction i && hook.equals(target(i))).count();
+        if (hits != 1) throw new AssertionError("Campaign form callback");
+      }
       if (name.equals(CampaignGuards.SENSORS)) {
         var previous = calls(before);
         var observed = calls(out);

@@ -1,6 +1,8 @@
 import com.starsector.prepatcher.headless.CampaignSession;
 import com.starsector.prepatcher.headless.compat.CampaignBudget;
+import com.starsector.prepatcher.headless.compat.CampaignDialogs;
 import com.starsector.prepatcher.headless.CampaignSession.Action;
+import com.starsector.prepatcher.headless.CampaignSession.Command;
 import com.starsector.prepatcher.headless.CampaignSession.Encounter;
 import com.starsector.prepatcher.headless.CampaignSession.Move;
 import com.starsector.prepatcher.headless.CampaignSession.Stop;
@@ -46,7 +48,7 @@ public final class CampaignTicks {
   private static int runCampaign(int steps, boolean streams, Encounter encounter) throws Exception {
     int battleTicks = 0;
     int beforeTick = Integer.getInteger("encounterTick", 0);
-    var commands = new ArrayDeque<Action>();
+    var commands = new ArrayDeque<Command>();
     var moves = new ArrayDeque<Move>();
     String movement = System.getProperty("campaignMoves");
     if (movement != null) for (var entry : movement.split(";", -1)) {
@@ -58,7 +60,7 @@ public final class CampaignTicks {
       moves.add(move);
     }
     var plan = System.getProperty("campaignCommands");
-    if (plan != null) for (String id : plan.split(",", -1)) commands.addLast(Action.parse(id));
+    if (plan != null) for (String id : plan.split(",", -1)) commands.addLast(CampaignDialogs.parse(id));
     RunPhase.current = "setup";
     var clock = java.lang.management.ManagementFactory.getThreadMXBean();
     boolean timeCpu = clock.isCurrentThreadCpuTimeSupported() && clock.isThreadCpuTimeEnabled();
