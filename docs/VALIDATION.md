@@ -623,6 +623,8 @@ C тормозит, X удерживает огонь. Сравнить штат
 Сверить положение камеры и масштаб с игровыми `O0OO`, трекером масштаба и `smoothZoom`
 по одинаковой траектории мыши с резкими скачками, остановками, колесом и сменой размера
 корабля, на разных частотах кадров. Проверить границы карты и прицел на паузе.
+В сопровождении цели по T получить высоту из RC10 и сравнить порог смещения с курсором
+между четвертью высоты видимой области и четвертью логической высоты.
 Сопоставить фон с `CombatEngine.renderBG` при одинаковых центре и масштабе.
 Проверить кадрирование, цвет ярких и тёмных участков, движение трёх слоёв звёзд
 при панорамировании и размер звёзд после изменения масштаба.
@@ -657,8 +659,17 @@ junction удалены, а исходные ресурсы и штатные с
 Для установки SectorLab к `--profile installed` добавить `--mod-agent sectorlab`.
 Убедиться, что перед Prepatcher запущен SectorLabAgent и плагин находит `SectorLabBridge`.
 
-Для проверки WGL открыть `Play.cmd --refit --record --out "$env:TEMP\first-refit"`
-на рабочем столе Windows. В Local pilot выбрать Lasher противником, Hammerhead своим кораблём.
+Для проверки штатных приборов на Linux нужны Xvfb, xauth, Mesa, MagicLib и LazyLib.
+Главное окно использует Vulkan. Для графической JVM создаётся отдельный дисплей.
+
+```bash
+python3 -B source/headless/play.py "$GAME" --profile core --hud --distance 332 --record --out "$OUT/hud"
+python3 -B source/headless/play.py "$GAME" --profile mini --refit --distance 332 --record --out "$OUT/refit"
+```
+
+Для проверки WGL открыть `Play.cmd --hud` и отдельно
+`Play.cmd --refit --record --out "$env:TEMP\first-refit"` на рабочем столе Windows.
+В Local pilot выбрать Lasher противником, Hammerhead своим кораблём.
 Установить оружие и повторить установку в совместимый слот через Shift и левую кнопку.
 В длинном списке проверить колесо, щелчок по дорожке и перетаскивание бегунка. Удерживая
 бегунок, переключиться через Alt+Tab и отпустить кнопку в другом окне. При возврате
@@ -667,6 +678,11 @@ junction удалены, а исходные ресурсы и штатные с
 короткий клик и обычное удержание. Изменить модификации, подтвердить кнопкой Launch или Enter.
 Проверить сборку в окне и в `run/launch.variant`. В `run/battle.tsv` находятся вариант игрока,
 противник, дистанция и seed. При отмене инвентарь и сохранения игрока должны остаться прежними.
+В обеих системах подтвердить вывод штатной панели после старта. Сравнить с графическим
+RC10 расположение корпуса и дуг оружия, номер группы, цель и подписи урона при одинаковых
+центре, масштабе и такте. Учесть отрисовку RC10 до шага и центральные 640 строк обзора.
+Проверить паузу, U, R, карту и возврат. Отдельно дать Paragon уничтожить Kite. После распада
+корпуса приборы скрыты, графический процесс продолжает обслуживать окно до выхода.
 Отдельно запустить `Play.cmd --legacy` с установленными MagicLib и LazyLib и проверить
 действия боевых панелей. Проверку назначения устройств проводить также на гибридной графике.
 
@@ -679,7 +695,8 @@ junction удалены, а исходные ресурсы и штатные с
 
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPilot.java \
-    --source source/headless/example/Play.java --profile mini --client \
+    --source source/headless/example/Play.java --source source/headless/example/HudSnapshot.java \
+    --profile mini --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,defer-trails,defer-arcs \
     -- 42 hammerhead_Balanced lasher_Standard 880 < "$OUT/flight/run/pilot.tsv"
 ```

@@ -26,12 +26,12 @@ compile() {
         -C "$work/$name" .
 }
 base="$game/starsector-core"
-compile host "$out/all.jar:$base/starfarer.api.jar:$base/starfarer_obf.jar:$game/mikohime/lwjgl_util.jar" \
-    "$src/example/Play.java"
+compile host "$out/all.jar:$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$game/mikohime/lwjgl_util.jar" \
+    "$src/example/"{Play,HudSnapshot}.java
 ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$base/json.jar"
 ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
 compile display "$out/core.jar:$ui:$game/mods/MagicLib/jars/MagicLib.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar" \
-    "$src/legacy/"{LegacyLayer,FlightLayer,DisplayUI}.java "$src/windows/Panel.java"
+    "$src/legacy/"{LegacyLayer,FlightLayer,DisplayUI,Panel,CombatHud}.java
 mkdir "$work/WindowsHost"
 cp "$src/quiet.properties" "$work/WindowsHost/"
 compile WindowsHost "$base/json.jar" "$src/windows/WindowsHost.java"
@@ -41,8 +41,9 @@ cd "$src/vulkan"
 "$glsl" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 for stage in vert frag; do
     "$glsl" -V -DSAMPLED=1 "scene.$stage" -o "$out/atlas.$stage.spv"
-    "$glsl" -V -DPANEL=1 "gl_layer.$stage" -o "$out/gl_layer.$stage.spv"
 done
+"$glsl" -V gl_layer.vert -o "$out/gl_layer.vert.spv"
+"$glsl" -V -DPANEL=1 gl_layer.frag -o "$out/panel.frag.spv"
 # Use only the platform-independent Vulkan headers from the host. MinGW supplies Win32.
 cp -r "$vk/vulkan" "$vk/vk_video" "$work/"
 {

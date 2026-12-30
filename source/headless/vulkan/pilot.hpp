@@ -20,7 +20,7 @@ struct Pilot {
     std::vector<Instance> overlay;
     PilotStream stream;
     int32_t sequence{}, acknowledged{}, gap{};
-    bool following = true, frozen = true, fitting{};
+    bool following = true, frozen = true, fitting{}, nativeHud{};
     float offsetX{}, offsetY{}, zoom=height;
     float playerBackX{}, playerBackY{};
     Clock::time_point arrival{}, lastSend{}, lastDisplay{};
@@ -40,6 +40,7 @@ struct Pilot {
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
+    std::vector<std::byte> hudData, layerBytes;
     struct LayerFrame {
         uint32_t type=0x31434c46, tick{};
         float elapsed{},x{},y{},span{},mouseX{},mouseY{};
@@ -57,16 +58,17 @@ struct Pilot {
         f.mouseX=state.mouseX;
         f.mouseY=height-1-state.mouseY;
         f.flags=state.paused | state.tactical<<1 | state.help<<2 | fitting<<3 | state.autopilot<<5;
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-        // Deliver cancellation even on an empty batch, before any input after focus returns.
-        if (fitting && scene.window->cancelPanelInput) {
-            f.flags |= 16;
-            scene.window->cancelPanelInput=false;
-        }
-#endif
+        if (fitting && std::exchange(input.cancelPanel,false)) f.flags|=16;
         f.count=input.collect(f.events);
-        auto bytes=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
-        scene.layer.frame(std::as_bytes(std::span{&f,1}).first(bytes));
+        auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
+        auto events=std::as_bytes(std::span{&f,1}).first(used);
+        if (!input.stock || hudData.empty()) scene.layer->frame(events);
+        else {
+            layerBytes.resize(used+hudData.size());
+            std::memcpy(layerBytes.data(),events.data(),used);
+            std::memcpy(layerBytes.data()+used,hudData.data(),hudData.size());
+            scene.layer->frame(layerBytes);
+        }
     }
 
     struct Bytes {
@@ -179,7 +181,19 @@ struct Pilot {
             throw std::runtime_error("Invalid pilot zoom range");
         auto before=views.tick();
         if (before>=0) previous.retain(views);
-        views.readPilot(in);
+        hudData.clear();
+        views.readPilot(in,[&](Bytes& src) {
+            if (!src.startsWith("HUD1")) return;
+            auto start=src.data;
+            src.get<uint32_t>();
+            auto size=src.get<uint32_t>();
+            if (!size || size>60*1024-8 || size>src.remaining)
+                throw std::runtime_error("Invalid HUD1 length");
+            hudData.resize(size+8);
+            std::memcpy(hudData.data(),start,hudData.size());
+            src.data+=size;
+            src.remaining-=size;
+        });
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
         views.shieldImages([this](uint32_t id) { shieldImage(id); });
         views.instances(true);
@@ -309,7 +323,7 @@ struct Pilot {
         // The current mouse target uses this frame's view. Movement towards
         // the cursor and zoom changes appear on the next displayed frame.
         if (!input.tactical && !input.help)
-            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,input.scroll,dt,sx,sy,height);
+            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,input.scroll,dt,sx,sy,768);
         input.scroll=0;
     }
 
@@ -336,40 +350,42 @@ struct Pilot {
         sent+=stream.write(reinterpret_cast<char*>(&command)+sent,sizeof(command)-sent,quit);
     }
 
-#ifdef VK_USE_PLATFORM_WIN32_KHR
     void prepare() {
         state.span=zoom;
         state.mouseX=input.mouseX;
         state.mouseY=input.mouseY;
         overlay.clear();
-        if (!input.route) hud.loading(overlay,fitting,int(GetTickCount64()/80%24));
+        if (!input.route) {
+            auto now=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch());
+            hud.loading(overlay,fitting,int(now.count()/80%24));
+        }
         scene.snapshot({});
         scene.overlay(overlay,0,0,zoom);
-        if (scene.layer.active()) submitLayer(0);
+        if (fitting && input.route) submitLayer(0);
         scene.draw(0,0,zoom);
-        if (fitting && !scene.layer.active()) throw std::runtime_error("Refit display unavailable");
+        if (fitting && !scene.layer->active()) throw std::runtime_error("Refit display unavailable");
         if (!input.route) {
             stream.wait(*scene.window,false,40);
             return;
         }
-        auto mask=scene.layer.reply();
+        auto mask=scene.layer->reply();
         input.resume(mask & ((1ull<<56)-1));
         auto action=mask>>56;
         if (action==255) input.quit=true;
         else if (action==1) {
-            auto result=scene.layer.response();
+            auto result=scene.layer->response();
             if (result.size()<=8) throw std::runtime_error("Empty refit");
             std::array<uint32_t,8> header{0x31524156,uint32_t(result.size())};
             if (stream.write(reinterpret_cast<const char*>(header.data()),sizeof(header),false)!=sizeof(header)
                 || stream.write(reinterpret_cast<const char*>(result.data()),result.size(),false)!=result.size())
                 throw std::runtime_error("Incomplete refit");
-            scene.layer.finish();
             fitting=false;
             input.blur();
+#ifdef VK_USE_PLATFORM_WIN32_KHR
             SetWindowTextW(scene.window->id,L"Prepatcher | Loading");
+#endif
         }
     }
-#endif
 
     int run(const char* path,const std::filesystem::path& shaders) {
         stream.connect(path);
@@ -385,35 +401,32 @@ struct Pilot {
             while (!input.quit) {
                 auto start=Clock::now();
                 bool wasRouting=input.route;
-                input.route=scene.layer.running() && (fitting || views.tick()>=0);
-#ifdef VK_USE_PLATFORM_WIN32_KHR
+                bool ready=scene.layer->running();
+                input.route=ready && (fitting || (!nativeHud && views.tick()>=0));
+                input.stock=ready && nativeHud && !fitting && !hudData.empty();
                 if (fitting && input.route && !wasRouting) {
                     input.blur();
+#ifdef VK_USE_PLATFORM_WIN32_KHR
                     SetWindowTextW(scene.window->id,L"Prepatcher | Refit");
-                }
-#else
-                (void)wasRouting;
 #endif
+                }
                 scene.window->events();
                 sound.mute(input.muted);
                 sound.pause(input.paused);
                 if (!receive()) break;
                 if (views.tick()<0) {
-#ifdef VK_USE_PLATFORM_WIN32_KHR
                     prepare();
-#else
-                    stream.wait(*scene.window,false,16);
-#endif
                     continue;
                 }
-#ifdef VK_USE_PLATFORM_WIN32_KHR
                 if (!frames) {
                     input.blur();
                     input.help=input.tactical=false;
                     input.scroll=input.dragX=input.dragY=0;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
                     SetWindowTextW(scene.window->id,L"Prepatcher | Flight");
-                }
 #endif
+                }
+                input.stock=ready && nativeHud && !hudData.empty();
                 auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
                 bool interpolate=!(input.paused || frozen) && t<1 && previous.continuous(views);
                 camera(interpolate ? 1-t : 0);
@@ -424,13 +437,14 @@ struct Pilot {
                                           views.instances(false,nullptr,0,pixel);
                 scene.snapshot(packet);
                 overlay.clear();
-                hud.draw(state,overlay,interpolate ? 1-t : 0);
+                bool stock=input.stock && !state.tactical && !state.help;
+                if (!stock) hud.draw(state,overlay,interpolate ? 1-t : 0);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views);
-                if (scene.layer.active())
+                if (stock || input.route)
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);
                 if (input.route) {
-                    if (scene.layer.active()) input.resume(scene.layer.reply());
+                    if (scene.layer->active()) input.resume(scene.layer->reply());
                     else {
                         input.queue.clear();
                         input.routed=0;

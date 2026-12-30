@@ -1,0 +1,150 @@
+import com.fs.graphics.util.Fader;
+import com.fs.starfarer.api.combat.ShipAPI;
+import com.fs.starfarer.api.combat.ShipSystemAPI.SystemState;
+import com.fs.starfarer.combat.CombatEngine;
+import com.fs.starfarer.combat.entities.Ship;
+import com.fs.starfarer.combat.systems.F;
+import com.fs.starfarer.combat.systems.Q;
+import com.fs.starfarer.combat.systems.WeaponGroup;
+import com.fs.starfarer.renderers.P;
+import java.awt.Color;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
+import org.lwjgl.util.vector.Vector2f;
+
+/** Pilot-only readout for the two RC10 ship widgets. Never select a weapon on the observer's behalf. */
+final class HudSnapshot {
+  private static final VarHandle ACTIVE, LABELS;
+  private static final Method COLOR;
+  static {
+    try {
+      // WeaponGroup.getActiveWeapon() can call selectNextActive().
+      ACTIVE = MethodHandles.privateLookupIn(WeaponGroup.class, MethodHandles.lookup())
+          .findVarHandle(WeaponGroup.class, "active", Q.class);
+      LABELS = read(CombatEngine.class.getMethod("getFloatingTextManager").getReturnType(), "super");
+      COLOR = P.class.getMethod("return");
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  private final ByteBuffer b = ByteBuffer.allocate(60 * 1024).order(ByteOrder.LITTLE_ENDIAN);
+
+  byte[] capture(float elapsed, ShipAPI pilot, ShipAPI target) {
+    b.clear().putInt(0x31445548).putInt(0).putFloat(elapsed);
+    var player = (Ship) pilot;
+    // A wreck may split into smaller armor grids and lose its weapon groups in place.
+    boolean controlled = player.isAlive();
+    b.putInt(controlled ? 1 : 0);
+    if (controlled) {
+      ship(player);
+      b.putInt(target != null ? 1 : 0);
+      if (target != null) ship((Ship) target);
+      b.putInt(player.areAnyEnemiesInRange() ? 1 : 0);
+      b.putInt(player.areSignificantEnemiesInRange() ? 1 : 0);
+      b.putFloat(player.getTimeDeployedForCRReduction());
+      b.putInt(target != null && target.getShipTarget() == player ? 1 : 0);
+    }
+    labels();
+    b.putInt(4, b.position() - 8);
+    return Arrays.copyOf(b.array(), b.position());
+  }
+
+  private static VarHandle read(Class<?> type, String field) {
+    try {
+      return MethodHandles.privateLookupIn(type, MethodHandles.lookup())
+          .unreflectVarHandle(type.getDeclaredField(field));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  private static final VarHandle KIND = read(P.class, "class"),
+      POSITION = read(P.class, "new"), OFFSET = read(P.class, "ÔO0000"),
+      TEXT = read(P.class, "interface"), FADER = read(P.class, "while"), FADE = read(P.class, "öO0000"),
+      SIZE = read(P.class, "Ø00000"), BASE = read(P.class, "o00000"), PULSE = read(P.class, "ö00000"),
+      STRING = read(TEXT.varType(), "õo0000");
+
+  private static Color color(P p) {
+    try {
+      return (Color) COLOR.invoke(p);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private void labels() {
+    // RC10 P.o00000(1) follows its manager's merge, attachment, drift and flash updates.
+    var list = (List<?>) LABELS.get(CombatEngine.getInstance().getFloatingTextManager());
+    for (var entry : list) {
+      // Only whole UTF-8 records fit. Never displace the ship instruments.
+      if (b.remaining() <= 28) break;
+      var p = (P) entry;
+      var font = TEXT.get(p);
+      var text = (String) STRING.get(font);
+      if (text == null || text.isEmpty() || text.length() > b.remaining() - 28) continue;
+      byte[] utf = text.getBytes(StandardCharsets.UTF_8);
+      if (utf.length > b.remaining() - 28) continue;
+      boolean status = ((Enum<?>) KIND.get(p)).ordinal() == 1;
+      var at = (Vector2f) POSITION.get(p);
+      var offset = (Vector2f) OFFSET.get(p);
+      float pulse = ((Fader) FADER.get(p)).getBrightness();
+      float size = status ? -(float) SIZE.get(p) * (1 + pulse * .25f)
+          : (float) BASE.get(p) + Math.min(1, pulse * 2) * (float) PULSE.get(p);
+      float override = p.Õ00000();
+      float alpha = (float) FADE.get(p) * (override > 0 ? override : status ? .85f : .75f);
+      float x = status ? at.x : at.x + offset.x, y = status ? at.y : at.y + offset.y;
+      Color tint = color(p);
+      // A caller-supplied zero hold time can make RC10's later drift non-finite.
+      if (tint == null || !Float.isFinite(x) || !Float.isFinite(y)
+          || !Float.isFinite(size) || !Float.isFinite(alpha)) continue;
+      b.putInt(status ? 1 : 0).putFloat(x).putFloat(y).putFloat(size).putFloat(alpha);
+      b.putInt(tint.getRGB()).putInt(utf.length).put(utf);
+    }
+  }
+
+  private void ship(Ship s) {
+    var p = s.getLocation();
+    var v = s.getVelocity();
+    var f = s.getFluxTracker();
+    b.putFloat(p.x).putFloat(p.y).putFloat(v.x).putFloat(v.y).putFloat(s.getFacing());
+    b.putFloat(s.getHitpoints()).putFloat(s.getMaxHitpoints()).putFloat(s.getCurrentCR());
+    b.putFloat(s.getCurrFlux()).putFloat(s.getMaxFlux()).putFloat(f.getHardFlux());
+    b.putFloat(f.isOverloaded() ? f.getOverloadTimeRemaining() : 0).putInt(f.isVenting() ? 1 : 0);
+    system(s.getSystem());
+    system(s.getPhaseCloak());
+    float[][] grid = s.getArmorGrid().getGrid();
+    b.putInt(grid.length).putInt(grid[0].length);
+    for (var column : grid) for (float cell : column) b.putFloat(cell);
+    var groups = s.getGroups();
+    b.putInt(groups.size()).putInt(groups.indexOf(s.getSelectedGroup()));
+    for (var g : groups) {
+      var weapons = g.getWeapons();
+      var active = g.isAlternating() ? ACTIVE.get(g) : null;
+      b.putInt(g.isAutofiring() ? 1 : 0).putInt(weapons.size()).putInt(weapons.indexOf(active));
+      for (var w : weapons) {
+        b.putFloat(w.getCurrAngle()).putInt(w.getAmmo()).putFloat(w.getCooldownRemaining());
+        b.putInt(w.isDisabled() ? 1 : 0);
+      }
+    }
+  }
+
+  private void system(F s) {
+    if (s == null) {
+      b.putInt(-1);
+      return;
+    }
+    var state = s.getState();
+    // Effect level stays at 1 for the entire ACTIVE phase. The widget shows its progress.
+    float level = state == SystemState.ACTIVE && s.getChargeTracker().OO0000() > 0
+        ? s.getChargeTracker().ö00000() : s.getEffectLevel();
+    b.putInt(state.ordinal()).putFloat(level).putInt(s.getAmmo())
+        .putFloat(s.getCooldownRemaining()).putFloat(s.getAmmoReloadProgress());
+  }
+}

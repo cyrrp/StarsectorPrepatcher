@@ -1,34 +1,48 @@
 #pragma once
 #include "gl_overlay.hpp"
-#include <array>
+#include <atomic>
+#include <cstdint>
+#include <thread>
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <chrono>
 #include <cstring>
 #include <iostream>
 
 namespace glbridge {
-// One local mapping shared by the Vulkan process and the optional WGL display JVM.
+// One local mapping shared by the Vulkan process and the LWJGL display JVM.
 // Reuse the slot only after its reply. The receiver can use a different physical GPU.
-class Layer : public Overlay {
+class MappedLayer final : public Overlay {
     static constexpr size_t header=64, limit=65536, pixels=1024*640*4, bytes=header+limit+pixels;
     std::byte* slot{};
-    LONG sequence{};
+    int32_t sequence{};
     uint64_t mask{};
-    std::span<const std::byte> packet, answer;
+    std::span<const std::byte> answer;
     VkBuffer stage{};
     VkDeviceMemory upload{};
     void* cpu{};
     bool initialized{};
 
-    LONG read(int offset) const {
-        return InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(slot+offset),0,0);
+    // Pairs with VarHandle.getAcquire/setRelease in Panel.java. The owner
+    // of this one slot changes only after its complete message is visible.
+    static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
+    std::atomic_ref<int32_t> word(int offset) const {
+        return std::atomic_ref(*reinterpret_cast<int32_t*>(slot+offset));
     }
-    void publish(int offset,LONG value) {
-        InterlockedExchange(reinterpret_cast<volatile LONG*>(slot+offset),value);
-    }
+    int32_t read(int offset) const { return word(offset).load(std::memory_order_acquire); }
+    void publish(int offset,int32_t value) { word(offset).store(value,std::memory_order_release); }
     void disconnect() {
         if (!slot) return;
         publish(20,1);
+#ifdef VK_USE_PLATFORM_WIN32_KHR
         UnmapViewOfFile(slot);
+#else
+        munmap(slot,bytes);
+#endif
         slot=nullptr;
         answer={};
     }
@@ -38,10 +52,11 @@ class Layer : public Overlay {
         std::memcpy(slot+header,packet.data(),packet.size());
         packet={};
         publish(0,++sequence);
-        auto until=GetTickCount64()+(sequence==1 ? 3000 : 500);
+        using Wall=std::chrono::steady_clock;
+        auto until=Wall::now()+std::chrono::milliseconds(sequence==1 ? 3000 : 500);
         while (read(4)!=sequence) {
-            if (read(8)<0 || GetTickCount64()>until) return false;
-            Sleep(1);
+            if (read(8)<0 || Wall::now()>until) return false;
+            std::this_thread::sleep_for(std::chrono::microseconds(400));
         }
         std::memcpy(&n,slot+16,4);
         if (n<0 || size_t(n)>limit) throw std::runtime_error("Invalid panel response");
@@ -51,8 +66,8 @@ class Layer : public Overlay {
         return true;
     }
 public:
-    static constexpr std::array<const char*,0> deviceExtensions{};
     void connect(const char* path) {
+#ifdef VK_USE_PLATFORM_WIN32_KHR
         // The JVM passes an ASCII filename relative to the private session directory.
         auto file=CreateFileA(path,GENERIC_READ | GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                               nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -64,20 +79,28 @@ public:
         if (!mapping) throw std::runtime_error("Invalid panel mapping");
         slot=static_cast<std::byte*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,bytes));
         CloseHandle(mapping);
+#else
+        int fd=::open(path,O_RDWR|O_CLOEXEC);
+        if (fd<0) throw std::runtime_error("Cannot open panel mapping");
+        struct stat st{};
+        void* addr= fstat(fd,&st)==0 && st.st_size==bytes ?
+            mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0) : MAP_FAILED;
+        ::close(fd);
+        if (addr!=MAP_FAILED) slot=static_cast<std::byte*>(addr);
+#endif
         if (!slot) throw std::runtime_error("Cannot map panel");
     }
-    bool active() const { return slot; }
-    bool running() {
+    bool active() const override { return slot; }
+    bool running() override {
         if (!slot) return false;
         auto state=read(8);
         if (state<0) disconnect();
         return state>0;
     }
-    bool matches(VkPhysicalDevice) const { return true; }
-    uint64_t reply() const { return mask; }
-    std::span<const std::byte> response() const { return answer; }
-    void finish() { disconnect(); }
-    void frame(std::span<const std::byte> bytesIn) {
+    bool matches(VkPhysicalDevice) const override { return true; }
+    uint64_t reply() const override { return mask; }
+    std::span<const std::byte> response() const override { return answer; }
+    void frame(std::span<const std::byte> bytesIn) override {
         if (bytesIn.size()>limit) throw std::runtime_error("Oversized panel input");
         packet=bytesIn;
     }
@@ -90,7 +113,7 @@ public:
         scene.buffer(stage,upload,pixels,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         checkVk(vkMapMemory(dev,upload,0,VK_WHOLE_SIZE,0,&cpu));
     }
-    void draw(VkQueue,VkCommandPool,VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) {
+    void draw(VkQueue,VkCommandPool,VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) override {
         mask=0;
         if (!exchange()) {
             std::cerr << "Panel stopped responding at frame " << sequence << '\n';
@@ -120,8 +143,8 @@ public:
         compose(cmd,rendering);
         initialized=true;
     }
-    void sync(VkSubmitInfo&) {}
-    void close() {
+    void sync(VkSubmitInfo&) override {}
+    void close() override {
         disconnect();
         if (!dev) return;
         if (cpu) vkUnmapMemory(dev,upload);
@@ -129,6 +152,6 @@ public:
         vkFreeMemory(dev,upload,nullptr);
         release();
     }
-    ~Layer() { close(); }
+    ~MappedLayer() { close(); }
 };
 }

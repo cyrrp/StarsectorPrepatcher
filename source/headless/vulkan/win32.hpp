@@ -13,7 +13,7 @@ struct PlatformWindow {
     bool dirty = true, closed{};
     PilotInput* controls{};
     int wheel{};
-    bool captured{}, cancelPanelInput{};
+    bool captured{};
     std::exception_ptr failure;
 
     ~PlatformWindow() {
@@ -106,7 +106,6 @@ private:
         bool lostRelease = msg == WM_MOUSEMOVE && captured && !(w & buttons);
         if (msg == WM_KILLFOCUS || (msg == WM_CAPTURECHANGED && (captured || l)) || lostRelease) {
             captured = false;
-            cancelPanelInput = true;
             controls->blur();
             wheel = 0;
             if (GetCapture() == hwnd) ReleaseCapture();

@@ -13,7 +13,6 @@ class Layer : public Overlay {
     Channel peer;
     Device id{};
     VkSemaphore ready{},painted{};
-    std::span<const std::byte> packet;
     uint32_t family{};
     uint64_t seq{};
     uint64_t mask{};
@@ -122,8 +121,8 @@ public:
         peer.attach(socket);
         require(peer.receive(id,8000)==0, "missing GL display host");
     }
-    bool active() const { return peer.active(); }
-    bool running() {
+    bool active() const override { return peer.active(); }
+    bool running() override {
         if (active() && !loaded && peer.readable()) {
             Reply ack{};
             if (peer.receive(ack,0)==0 && !ack.sequence && ack.mask==1) loaded=true;
@@ -134,15 +133,15 @@ public:
         }
         return active() && loaded;
     }
-    uint64_t reply() const { return mask; }
-    std::span<const std::byte> response() const { return {}; }
+    uint64_t reply() const override { return mask; }
+    std::span<const std::byte> response() const override { return {}; }
     // Borrow one optional packet through Scene::draw only. Caller owns the contents.
-    void frame(std::span<const std::byte> bytes) {
+    void frame(std::span<const std::byte> bytes) override {
         require(bytes.size()<=maxBytes, "oversized GL layer packet");
         packet=bytes;
     }
 
-    bool matches(VkPhysicalDevice gpu) const {
+    bool matches(VkPhysicalDevice gpu) const override {
         if (identity(gpu)!=id) return false;
         uint32_t count=0; checkVk(vkEnumerateDeviceExtensionProperties(gpu,nullptr,&count,nullptr));
         std::vector<VkExtensionProperties> ex(count);
@@ -175,7 +174,7 @@ public:
         sendOffer({id,allocate(gpu,size),size.width,size.height});
     }
 
-    void draw(VkQueue queue, VkCommandPool pool, VkCommandBuffer cmd, VkImage source, VkRenderingInfo rendering) {
+    void draw(VkQueue queue, VkCommandPool pool, VkCommandBuffer cmd, VkImage source, VkRenderingInfo rendering) override {
         prefill(queue,pool,cmd,source,rendering.renderArea.extent);
         mask=0;
         Reply ack{};
@@ -196,7 +195,7 @@ public:
                              0,0,nullptr,0,nullptr,1,&acquire);
         compose(cmd,rendering);
     }
-    void sync(VkSubmitInfo& s) {
+    void sync(VkSubmitInfo& s) override {
         // Preserve the XCB image-availability wait, if present.
         require(s.waitSemaphoreCount<=1 && s.signalSemaphoreCount==0,"unexpected scene submission");
         if (s.waitSemaphoreCount) { waits[0]=s.pWaitSemaphores[0]; stages[0]=s.pWaitDstStageMask[0]; }
@@ -204,7 +203,7 @@ public:
         ++s.waitSemaphoreCount; s.pWaitSemaphores=waits; s.pWaitDstStageMask=stages;
     }
     ~Layer() { close(); }
-    void close() {
+    void close() override {
         peer.close();
         if (!dev) return;
         vkDestroySemaphore(dev,ready,nullptr); vkDestroySemaphore(dev,painted,nullptr);

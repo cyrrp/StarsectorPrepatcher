@@ -13,6 +13,7 @@ inline void checkVk(VkResult r) {
 // Composition into the existing color attachment for a shared GPU image or a mapped UI panel.
 class Overlay {
 protected:
+    std::span<const std::byte> packet;
     VkDevice dev{};
     VkImage image{};
     VkImageView view{};
@@ -45,6 +46,18 @@ protected:
         vkCmdEndRendering(cmd);
     }
 public:
+    virtual ~Overlay() = default;
+    bool pending() const { return !packet.empty(); }
+    virtual bool active() const = 0;
+    virtual bool running() = 0;
+    virtual bool matches(VkPhysicalDevice) const = 0;
+    virtual uint64_t reply() const = 0;
+    virtual std::span<const std::byte> response() const = 0;
+    virtual void frame(std::span<const std::byte>) = 0;
+    virtual void draw(VkQueue, VkCommandPool, VkCommandBuffer, VkImage, VkRenderingInfo) = 0;
+    virtual void sync(VkSubmitInfo&) = 0;
+    virtual void close() = 0;
+
     VkShaderModule vert{}, frag{};
     // Inherit Scene's viewport, triangle topology and render target, but use an independent sampler.
     void graphics(VkGraphicsPipelineCreateInfo info) {

@@ -16,12 +16,14 @@ mkdir -p "$out"
 out=$(realpath "$out")
 cd "$(dirname "$0")"
 if (( ${#extra[@]} )); then
+    "${GLSLANG_VALIDATOR:-glslangValidator}" -V gl_layer.vert -o "$out/gl_layer.vert.spv"
+    "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DPANEL=1 gl_layer.frag -o "$out/panel.frag.spv"
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 fi
 for stage in vert frag; do
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V "scene.$stage" -o "$out/scene.$stage.spv"
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 "scene.$stage" -o "$out/atlas.$stage.spv"
-    if $legacy; then
+    if $legacy && [[ "$stage" == frag ]]; then
         "${GLSLANG_VALIDATOR:-glslangValidator}" -V "gl_layer.$stage" -o "$out/gl_layer.$stage.spv"
     fi
 done

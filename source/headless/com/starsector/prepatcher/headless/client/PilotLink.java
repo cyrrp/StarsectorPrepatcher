@@ -68,13 +68,13 @@ public final class PilotLink implements AutoCloseable {
 
   @FunctionalInterface
   public interface Materials {
-    void publish(CombatView view, List<WeaponSprite> weapons, List<Shield> shields, List<ShotSprite> shots,
-        List<EngineJet> jets) throws IOException;
+    void publish(CombatView view, CombatView.Appearance art) throws IOException;
   }
 
-  private record Sample(CombatFrame frame, long before, float previous, byte[] console, List<WeaponSprite> weapons,
-      List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots, List<Effect> sounds) {
+  private record Sample(CombatFrame frame, long before, float previous, byte[] console, CombatView.Appearance art,
+      byte[] panels, List<Effect> sounds) {
   }
+
   private record Effect(String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
   }
   private record Heard(Effect sound, float time) {}
@@ -159,11 +159,16 @@ public final class PilotLink implements AutoCloseable {
 
   public static PilotLink accept(Path endpoint, Path directory, Materials materials)
       throws IOException {
+    return accept(endpoint, directory, materials, false);
+  }
+
+  public static PilotLink accept(Path endpoint, Path directory, Materials materials, boolean refit)
+      throws IOException {
     try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
       listener.bind(UnixDomainSocketAddress.of(endpoint));
       try {
         var client = listener.accept();
-        return new PilotLink(client, client, null, directory, materials, false);
+        return new PilotLink(client, client, null, directory, materials, refit);
       } finally {
         Files.deleteIfExists(endpoint);
       }
@@ -180,7 +185,7 @@ public final class PilotLink implements AutoCloseable {
       throws IOException {
     var window = new ProcessBuilder(executable.toAbsolutePath().toString(), "--play", "-");
     if (!mode.isEmpty()) {
-      if (!mode.equals("--panel") && !mode.equals("--refit")) throw new IllegalArgumentException("Invalid panel mode");
+      if (!List.of("--panel", "--refit", "--hud").contains(mode)) throw new IllegalArgumentException("Invalid panel mode");
       window.command().addAll(java.util.List.of(mode, "../output/panel.bin"));
     }
     var child = window.redirectError(ProcessBuilder.Redirect.INHERIT).start();
@@ -230,12 +235,13 @@ public final class PilotLink implements AutoCloseable {
     LockSupport.unpark(sender);
   }
 
-  public void publish(CombatFrame frame, byte[] console, List<WeaponSprite> weapons,
-      List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots) {
+  private static final byte[] NO_PANELS = {};
+
+  public void publish(CombatFrame frame, byte[] console, CombatView.Appearance art, byte[] panels) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
-    var sample = new Sample(frame, signals, elapsed, console.clone(), List.copyOf(weapons),
-        List.copyOf(jets), List.copyOf(shields), List.copyOf(shots), List.copyOf(sounds));
+    var sample = new Sample(frame, signals, elapsed, console.clone(), art,
+        panels == null ? NO_PANELS : panels.clone(), List.copyOf(sounds));
     sounds.clear();
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
@@ -455,7 +461,7 @@ public final class PilotLink implements AutoCloseable {
 
   private void textures(Sample sample) throws IOException {
     var view = sample.frame.view();
-    materials.publish(view, sample.weapons, sample.shields, sample.shots, sample.jets);
+    materials.publish(view, sample.art);
     if (directory == null) return;
     boolean fresh = false;
     for (var ship : view.ships()) {
@@ -463,14 +469,14 @@ public final class PilotLink implements AutoCloseable {
       if (surface != null && surface.id() > 0 && surface.width() != 0 && surface.height() != 0)
         fresh |= supplied.add(surface.id());
     }
-    for (var part : sample.weapons) fresh |= supplied.add(part.surface().id());
-    for (var shot : sample.shots) fresh |= supplied.add(shot.surface().id());
-    for (var jet : sample.jets) {
+    for (var part : sample.art.weapons()) fresh |= supplied.add(part.surface().id());
+    for (var shot : sample.art.shots()) fresh |= supplied.add(shot.surface().id());
+    for (var jet : sample.art.jets()) {
       fresh |= supplied.add(jet.strip());
       fresh |= supplied.add(jet.flame());
       fresh |= supplied.add(jet.glow());
     }
-    for (var shield : sample.shields) {
+    for (var shield : sample.art.shields()) {
       fresh |= supplied.add(shield.inner());
       fresh |= supplied.add(shield.line());
     }
@@ -511,14 +517,15 @@ public final class PilotLink implements AutoCloseable {
         sent = last.before + last.frame.events().size();
         textures(last);
         if (sky != null) write(sky);
-        var parts = weapons(last.weapons);
-        var jets = engines(last.jets);
-        var ordnance = shots(last.shots);
-        var shields = shields(last.shields);
+        var parts = weapons(last.art.weapons());
+        var jets = engines(last.art.jets());
+        var ordnance = shots(last.art.shots());
+        var shields = shields(last.art.shields());
         var packet = codec.packet(batch, first.before, sent);
         var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining()
-            + jets.remaining() + shields.remaining() + ordnance.remaining() + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, packet);
+            + jets.remaining() + shields.remaining() + ordnance.remaining() + last.panels.length + packet.remaining());
+        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance,
+            ByteBuffer.wrap(last.panels), packet);
         for (var sample : frames) for (var effect : sample.sounds) play(effect, sample.frame.view().elapsed());
       }
       var status = ack.getAndSet(null);

@@ -14,6 +14,17 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     beams = List.copyOf(beams);
   }
 
+  /** Optional per-frame artwork. A headless host without a pilot never builds these lists. */
+  public record Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields,
+      List<ShotSprite> shots) {
+    public Appearance {
+      weapons = List.copyOf(weapons);
+      jets = List.copyOf(jets);
+      shields = List.copyOf(shields);
+      shots = List.copyOf(shots);
+    }
+  }
+
   /** Pilot-only shield. World center, angles in degrees, texture and wave phases in radians. */
   public record Shield(int ship, int inner, int line, int innerArgb, int ringArgb, boolean additive, float x,
       float y, float facing, float arc, float radius, float alpha, float spin, float wave, float width,

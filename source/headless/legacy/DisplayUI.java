@@ -34,11 +34,17 @@ public final class DisplayUI implements AutoCloseable {
   private final java.awt.Frame hidden;
   private final FlightLayer flight;
   private final Refit refit;
+  private CombatHud hud;
   private long sequence;
   private ByteBuffer reply;
 
   /** Supply variant IDs in catalogue order, or no IDs for the in-flight MagicLib panels. */
   public DisplayUI(String[] variants) throws Exception {
+    this(variants, false);
+  }
+
+  public DisplayUI(String[] variants, boolean direct) throws Exception {
+    if (direct && variants.length != 2) throw new IllegalArgumentException("Expected two HUD variants");
     GameResources resources = variants.length == 0 ? null
         : GameResources.configure(Files.readAllLines(Path.of("../order.txt")), (mods, jars) -> {});
     logicalHeight = resources == null ? HEIGHT : 768;
@@ -68,7 +74,8 @@ public final class DisplayUI implements AutoCloseable {
         Arrays.stream(com.fs.starfarer.combat.B.class.getDeclaredMethods())
             .filter(m -> Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0
                 && m.getReturnType() == HullVariantSpec.class).findFirst().orElseThrow().invoke(null);
-        refit = new Refit(List.of(variants));
+        refit = direct ? null : new Refit(List.of(variants));
+        if (direct) hud = new CombatHud(Refit.ship(variants[0]), Refit.ship(variants[1]), WIDTH, HEIGHT);
       }
       Display.setVSyncEnabled(false);
       glDisable(GL_DITHER);
@@ -104,7 +111,9 @@ public final class DisplayUI implements AutoCloseable {
     reply = null;
     Display.processMessages();
     glBindFramebuffer(GL_FRAMEBUFFER, surface);
-    glViewport(0, 0, WIDTH, logicalHeight);
+    boolean inFlight = hud != null;
+    int rows = inFlight ? HEIGHT : logicalHeight;
+    glViewport(0, 0, WIDTH, rows);
     glDisable(GL_SCISSOR_TEST);
     glColorMask(true, true, true, true);
     glDepthMask(true);
@@ -113,22 +122,24 @@ public final class DisplayUI implements AutoCloseable {
     glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     // Legacy GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA also squares alpha. Preserve coverage.
     GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_MAX);
-    int size = WIDTH * HEIGHT / logicalHeight, left = (WIDTH - size) / 2;
-    long mask = flight != null ? flight.draw(++sequence, WIDTH, HEIGHT, packet)
+    int size = WIDTH * HEIGHT / rows, left = (WIDTH - size) / 2;
+    long mask = 0;
+    if (inFlight) hud.draw(packet);
+    else mask = flight != null ? flight.draw(++sequence, WIDTH, HEIGHT, packet)
         : refit.draw(packet, left, size);
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pixels);
     glColorMask(true, true, true, true);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    glBlitFramebuffer(0, 0, WIDTH, logicalHeight, left, HEIGHT, left + size, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBlitFramebuffer(0, 0, WIDTH, rows, left, HEIGHT, left + size, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pixels);
     glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return mask;
   }
 
   public ByteBuffer reply() { return reply; }
-  public boolean done() { return refit != null && refit.done; }
+  public boolean done() { return hud == null && refit != null && refit.done; }
   @Override public void close() {
     try { Display.destroy(); }
     finally { hidden.dispose(); }
@@ -371,6 +382,7 @@ public final class DisplayUI implements AutoCloseable {
       panel.saveCurrentVariant();
       var member = panel.getMember();
       reply = encode(fleet.indexOf(member), member.getVariant());
+      hud = new CombatHud(member, ship(ids.get(enemy)), WIDTH, HEIGHT);
       return mask | (1L << 56);
     }
   }

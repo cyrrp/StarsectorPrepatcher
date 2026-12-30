@@ -8,17 +8,17 @@ import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.concurrent.locks.LockSupport;
 
-/** WGL owner of the display side of mapped_layer.hpp. Exactly one request may be outstanding. */
+/** LWJGL 2 owner of the display side of mapped_layer.hpp. Exactly one request may be outstanding. */
 public final class Panel {
   private static final int HEADER = 64, MAX_MESSAGE = 65536, PIXELS = 1024 * 640 * 4;
   private static final VarHandle WORD = MethodHandles.byteBufferViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
-  private static void run(ByteBuffer slot, String[] variants) throws Exception {
-    try (var ui = new DisplayUI(variants)) {
+  private static void run(ByteBuffer slot, String[] variants, boolean direct) throws Exception {
+    try (var ui = new DisplayUI(variants, direct)) {
       var rgba = slot.slice(HEADER + MAX_MESSAGE, PIXELS);
       int completed = 0;
       WORD.setRelease(slot, 8, 1);
-      System.out.println("WGL ready " + org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
+      System.out.println("Display ready " + org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
       while ((int) WORD.getAcquire(slot, 20) == 0) {
         int serial = (int) WORD.getAcquire(slot, 0);
         if (serial == completed) {
@@ -36,7 +36,7 @@ public final class Panel {
         completed = serial;
         if (ui.done()) break;
       }
-      System.out.println("WGL frames=" + completed);
+      System.out.println("Display frames=" + completed);
     } catch (Throwable failure) {
       WORD.setRelease(slot, 8, -1);
       throw failure;
@@ -47,7 +47,7 @@ public final class Panel {
     try (var file = FileChannel.open(Path.of(args[0]), StandardOpenOption.READ, StandardOpenOption.WRITE)) {
       if (file.size() != HEADER + MAX_MESSAGE + PIXELS) throw new IllegalArgumentException("Invalid panel mapping");
       var slot = file.map(FileChannel.MapMode.READ_WRITE, 0, file.size()).order(ByteOrder.LITTLE_ENDIAN);
-      run(slot, Arrays.copyOfRange(args, 1, args.length));
+      run(slot, Arrays.copyOfRange(args, 2, args.length), args[1].equals("--hud"));
     } catch (Throwable failure) {
       failure.printStackTrace();
       System.exit(1);

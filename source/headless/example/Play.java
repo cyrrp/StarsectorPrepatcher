@@ -1,4 +1,5 @@
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.combat.ShipAPI;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.client.CombatSignals;
@@ -29,7 +30,9 @@ public final class Play {
   private static final long PERIOD = 1_000_000_000L / CombatSession.TICKS_PER_SECOND;
   private static final int ARENA = 8000;
   private final CombatSession battle;
-  private final int player;
+  private final int player, opponent;
+  private final HudSnapshot hud;
+  private final ShipAPI flagship;
   private final CombatSignals signals;
   private final PilotLink link;
   private final float minZoom, maxZoom;
@@ -39,6 +42,13 @@ public final class Play {
   private Instruments deck;
 
   Play(StandaloneBattle.Deployment deployment, CombatSignals signals, PilotLink link, BufferedWriter log) {
+    this(deployment, signals, link, log, null);
+  }
+
+  private Play(StandaloneBattle.Deployment deployment, CombatSignals signals, PilotLink link, BufferedWriter log,
+      HudSnapshot hud) {
+    this.hud = hud;
+    opponent = deployment.shipIds().get(1);
     battle = deployment.session();
     player = deployment.shipIds().getFirst();
     this.signals = signals;
@@ -49,6 +59,8 @@ public final class Play {
     maxZoom = devZoom ? 4 : settings.getFloat("maxCombatZoom");
     this.log = log;
     battle.pilot(player);
+    // Both instrument panels belong to the hulls selected at deployment.
+    flagship = hud != null ? Global.getCombatEngine().getPlayerShip() : null;
     observe(0);
   }
 
@@ -99,8 +111,12 @@ public final class Play {
     for (var s : view.ships()) if (s.id() == player) ship = s;
     if (link == null) return;
     battle.events().forEach(signals::add);
-    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.weaponSprites(),
-        battle.engineJets(), battle.shields(), battle.shotSprites());
+    byte[] panels = null;
+    if (hud != null && flagship != null) {
+      var target = deck.target() != null && deck.target().id() == opponent ? flagship.getShipTarget() : null;
+      panels = hud.capture(view.elapsed(), flagship, target);
+    }
+    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.appearance(), panels);
   }
 
   void step(Control c) throws ReflectiveOperationException, IOException {
@@ -158,13 +174,16 @@ public final class Play {
     var textures = args.length > 5 && args[5].equals("compact") ? null : out.resolve("textures");
     String mode = args.length > 7 ? args[7] : "";
     ShipMaterials.select();
-    try (var window = args.length > 6 ? PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode) : null;
+    boolean refit = mode.equals("--refit");
+    try (var window = args.length <= 6 ? null : "--local-ui".equals(args[6])
+            ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish, refit)
+            : PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode);
         var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
       HeadlessAgent.loadPilot(Files.readAllLines(Path.of("../order.txt")));
       if (window != null && window.poll() == null) return;
       String player = args[1], enemy = args[2];
       ByteBuffer variant = null;
-      if (mode.equals("--refit")) {
+      if (refit) {
         var selection = window.awaitSelection();
         if (selection == null) return;
         var roster = List.of(args).subList(8, args.length);
@@ -188,7 +207,8 @@ public final class Play {
           link.background(CombatBackground.snapshot(), ShipMaterials::publish);
           PilotSounds.listen(link::effect);
           try {
-            new Play(deployment, signals, link, log).run();
+            var hud = refit || mode.equals("--hud") ? new HudSnapshot() : null;
+            new Play(deployment, signals, link, log, hud).run();
           } finally {
             PilotSounds.listen(null);
           }

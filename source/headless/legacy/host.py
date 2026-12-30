@@ -36,3 +36,24 @@ def command(game, binary, device):
         exec /jdk/bin/java -Xmx384m -XX:ActiveProcessorCount=2 --enable-native-access=ALL-UNNAMED \\
             -Djava.awt.headless=true -Djava.library.path=/bridge:/native -cp '.:/bridge:/cp/*' FlightLayer "$1"
     """, "--", str(device)]
+
+
+def panels(game, root, mode, variants):
+    """Run the same LWJGL 2 widgets as on Windows, isolated from the user's X server."""
+    work, mounts, _ = launch.prepare(game, root, "core")
+    deps = launch.select_mods(game / "mods", "core", ["MagicLib", "lw_lazylib"])
+    mounts += [(game / "mikohime/linux", "/lab/set/mikohime/linux"),
+               (Path(__file__).parent, "/lab/ui"),
+               (deps["MagicLib"] / "jars/MagicLib.jar", "/MagicLib.jar"),
+               (deps["lw_lazylib"] / "jars/internal/Kotlin-Runtime.jar", "/Kotlin.jar"),
+               (Path("/etc/X11"), "/etc/X11")]
+    cmd = launch.sandbox(work, mounts, "core", launcher="/lab/ui/panel.sh")
+    cmd[-2:-2] = ["--dir", "/tmp/.X11-unix", "--setenv", "LIBGL_ALWAYS_SOFTWARE", "1",
+                  "--setenv", "__GLX_VENDOR_LIBRARY_NAME", "mesa",
+                  "--setenv", "__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+                  "--ro-bind-try", "/etc/alternatives/awk", "/etc/alternatives/awk",
+                  "xvfb-run", "-a", "-e", "/dev/stderr", "-s", "-screen 0 1280x1024x24 +extension GLX -nolisten tcp"]
+    file = work / "panel.bin"
+    with file.open("xb") as slot:
+        slot.truncate(64 + 65536 + 1024 * 640 * 4)
+    return file, [*cmd, mode, *variants]

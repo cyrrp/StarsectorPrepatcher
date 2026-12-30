@@ -27,7 +27,7 @@ public final class WindowsHost {
   private String profile = "core", player = "hammerhead_Balanced", enemy = "lasher_Standard";
   private long seed = 42;
   private float distance = 880;
-  private boolean record, refit, legacy;
+  private boolean record, refit, hud, legacy;
   private Path out;
 
   WindowsHost(String[] args) throws Exception {
@@ -38,6 +38,7 @@ public final class WindowsHost {
       String key = args[i++];
       if (key.equals("--record")) { record = true; continue; }
       if (key.equals("--refit")) { refit = true; continue; }
+      if (key.equals("--hud")) { hud = true; continue; }
       if (key.equals("--legacy")) { legacy = true; continue; }
       if (i == args.length) throw new IllegalArgumentException("Expected a value for " + key);
       String value = args[i++];
@@ -59,7 +60,7 @@ public final class WindowsHost {
     if (seed <= 0 || !(distance > 0 && distance <= 7000) || player.isBlank() || enemy.isBlank())
       throw new IllegalArgumentException("Expected two variant IDs, a positive seed and a distance within 7000");
     if (record && out == null) throw new IllegalArgumentException("Use --record with a fresh --out directory");
-    if (refit && legacy) throw new IllegalArgumentException("Choose --refit or --legacy");
+    if (refit && legacy || hud && (refit || legacy)) throw new IllegalArgumentException("Choose --refit, --hud or --legacy");
   }
 
   private static String text(Path path) throws IOException {
@@ -332,13 +333,15 @@ public final class WindowsHost {
 
     Process display = null;
     var file = work.resolve("output/panel.bin");
-    if (refit || legacy) {
+    if (refit || legacy || hud) {
       try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
         data.write(java.nio.ByteBuffer.allocate(1), 64 + 65536 + 1024 * 640 * 4 - 1);
       }
       var panel = prepare(Files.createDirectory(work.resolve("ui")), Map.of(PP, mods.get(PP)), true);
-      panel.command().addAll(List.of("Panel", file.toString()));
-      child.command().add(refit ? "--refit" : "--panel");
+      var mode = refit ? "--refit" : hud ? "--hud" : "--panel";
+      panel.command().addAll(List.of("Panel", file.toString(), mode));
+      child.command().add(mode);
+      if (hud) panel.command().addAll(List.of(player, enemy));
       if (refit) {
         var fleet = List.of("hammerhead_Balanced", "lasher_Standard", "heron_Strike");
         panel.command().addAll(fleet);

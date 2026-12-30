@@ -70,16 +70,14 @@ public final class ShipMaterials {
   }
 
   /** Before publishing a view, upload only newly visible, unfiltered, file-backed IDs. */
+  private static final CombatView.Appearance HULLS = new CombatView.Appearance(
+      List.of(), List.of(), List.of(), List.of());
+
   public static void publish(CombatView view) throws IOException {
-    publish(view, List.of());
+    publish(view, HULLS);
   }
 
-  public static void publish(CombatView view, List<CombatView.WeaponSprite> weapons) throws IOException {
-    publish(view, weapons, List.of(), List.of(), List.of());
-  }
-
-  public static void publish(CombatView view, List<CombatView.WeaponSprite> weapons, List<CombatView.Shield> shields,
-      List<CombatView.ShotSprite> shots, List<CombatView.EngineJet> jets) throws IOException {
+  public static void publish(CombatView view, CombatView.Appearance art) throws IOException {
     var entries = sources;
     if (entries == null) throw new IllegalStateException("Select ship materials before publishing");
     for (var ship : view.ships()) {
@@ -87,14 +85,14 @@ public final class ShipMaterials {
       if (surface == null || surface.id() <= 0 || surface.width() == 0 || surface.height() == 0) continue;
       supply(entries, surface.id());
     }
-    for (var weapon : weapons) supply(entries, weapon.surface().id());
-    for (var shot : shots) supply(entries, shot.surface().id());
-    for (var jet : jets) {
+    for (var weapon : art.weapons()) supply(entries, weapon.surface().id());
+    for (var shot : art.shots()) supply(entries, shot.surface().id());
+    for (var jet : art.jets()) {
       supply(entries, jet.strip());
       supply(entries, jet.flame());
       supply(entries, jet.glow());
     }
-    for (var shield : shields) {
+    for (var shield : art.shields()) {
       supply(entries, shield.inner());
       supply(entries, shield.line());
     }

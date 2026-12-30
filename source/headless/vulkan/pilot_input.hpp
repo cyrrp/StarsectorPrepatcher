@@ -60,7 +60,7 @@ struct PilotInput {
     // Let old UI plugins consume input before applying it as a flight command. The first
     // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
     struct LegacyEvent { int32_t type, code, x, y, modifiers; };
-    bool route{};
+    bool route{}, stock{}, cancelPanel{};
     std::deque<Event> queue;
     size_t routed{};
     size_t collect(LegacyEvent* dst) {
@@ -129,6 +129,7 @@ struct PilotInput {
 #endif
 
     void blur() {
+        cancelPanel=true;
         routed=0;
         queue.clear();
         paused = true;
@@ -156,7 +157,7 @@ struct PilotInput {
             if (e.detail == 2) dragging = press && inside;
             if (!press && (e.detail==1 || e.detail==3)) change(1u<<(e.detail==1 ? 8 : 9),false);
             if (!press || !inside) return;
-            if (!dispatch && e.detail==1 && cockpit()) return;
+            if (!dispatch && e.detail==1 && (!stock || tactical || help) && cockpit()) return;
             if (e.detail == 4) ++scroll;
             if (e.detail == 5) --scroll;
             if (paused || tactical) return;

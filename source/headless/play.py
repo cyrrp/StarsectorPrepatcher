@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start a headless battle and its interactive Linux Vulkan client, together or on separate machines."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import socket
@@ -11,6 +11,7 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+ROSTER = ("hammerhead_Balanced", "lasher_Standard", "heron_Strike")
 
 
 def client(opt, folder):
@@ -46,9 +47,12 @@ def process(cmd, **kwargs):
 
 
 @contextmanager
-def display(opt, exe, endpoint):
+def display(opt, exe, endpoint, panels=None):
     # The relative address stays short even inside a deeply nested project.
     cmd = [exe, "--play", endpoint.name]
+    if panels:
+        mode, mapping = panels
+        cmd.extend([mode, mapping])
     if not opt.legacy:
         with process(cmd, cwd=endpoint.parent) as window:
             yield window
@@ -84,11 +88,25 @@ def host(opt, folder, exe):
     print(f"Loading {opt.player} and {opt.enemy} ({opt.profile})", flush=True)
     work, mounts, _ = launch.prepare(game, folder, opt.profile, extra=opt.with_mod)
     options = ["indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs"]
+    argv = [str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower(), "compact"]
+    panels = None
+    if opt.refit or opt.hud:
+        from legacy.host import panels as panel_host
+        mode = "--refit" if opt.refit else "--hud"
+        variants = ROSTER if opt.refit else (opt.player, opt.enemy)
+        mapping, gl = panel_host(game, folder / "ui", mode, variants)
+        panels = mode, mapping
+        argv.extend(["--local-ui", mode, *variants])
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
-                         args=[str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower(), "compact"],
+                         sources=[HERE / "example/HudSnapshot.java"], args=argv,
                          output=out, client=True, library=opt.library)
     try:
-        with log.open("wb") as stream, process(cmd, stdout=stream, stderr=subprocess.STDOUT) as sim:
+        with ExitStack() as stack:
+            if panels:
+                panel_log = stack.enter_context((destination / "panel.log").open("wb"))
+                panel = stack.enter_context(process(gl, stdout=panel_log, stderr=subprocess.STDOUT))
+            stream = stack.enter_context(log.open("wb"))
+            sim = stack.enter_context(process(cmd, stdout=stream, stderr=subprocess.STDOUT))
             while not endpoint.is_socket():
                 if sim.poll() is not None:
                     raise RuntimeError("The battle ended before the client connected")
@@ -98,8 +116,15 @@ def host(opt, folder, exe):
                 result = sim.wait()
             else:
                 print("Space to fly or pause, F1 for controls, Esc to exit", flush=True)
-                with display(opt, exe, endpoint) as window:
+                with display(opt, exe, endpoint, panels) as window:
                     while window.poll() is None and sim.poll() is None:
+                        if panels and panel.poll() is not None and panel.returncode:
+                            print(f"Display adapter stopped. See {destination / 'panel.log'}", file=sys.stderr)
+                            # Notify the client even when compilation failed before Panel.main.
+                            with mapping.open("r+b") as slot:
+                                slot.seek(8)
+                                slot.write(b"\xff" * 4)
+                            panels = None
                         time.sleep(.05)
                     if sim.poll() is not None and sim.returncode:
                         raise RuntimeError(f"Battle exited with status {sim.returncode}")
@@ -125,7 +150,10 @@ def main():
     role.add_argument("--serve", type=Path, help="Host only, with a new session directory")
     role.add_argument("--join", type=Path, help="Client only, with a local or forwarded play.sock")
     parser.add_argument("--client", type=Path, help="Existing scene-vk executable built with --window")
-    parser.add_argument("--legacy", action="store_true", help="Run the optional GL layer using the local game")
+    adapter = parser.add_mutually_exclusive_group()
+    adapter.add_argument("--hud", action="store_true", help="Draw the installed RC10 pilot and target panels")
+    adapter.add_argument("--refit", action="store_true", help="Open the installed ship selection and refit UI, then fly with --hud")
+    adapter.add_argument("--legacy", action="store_true", help="Run the optional GL layer using the local game")
     parser.add_argument("--egl-device", type=int, default=0, help="Legacy layer EGL device index")
     parser.add_argument("--library", type=Path, help="Reuse a matching headless agent JAR")
     parser.add_argument("--profile", choices=["core", "mini", "pack"], default="mini")
@@ -137,6 +165,8 @@ def main():
     parser.add_argument("--out", type=Path, help="Keep a local session in a new directory")
     parser.add_argument("--record", action="store_true", help="Log each applied pilot input and the resulting state")
     opt = parser.parse_args()
+    if (opt.refit or opt.hud) and (opt.serve or opt.join):
+        parser.error("--refit and --hud use a local game and Vulkan window")
     if opt.join:
         if (opt.game and not opt.legacy) or opt.out or opt.record or opt.library or opt.with_mod:
             parser.error("--join needs a socket path. Provide a local game only with --legacy")
