@@ -3,11 +3,18 @@
 #include <span>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <stdexcept>
 
 namespace glbridge {
 inline void checkVk(VkResult r) {
     if (r!=VK_SUCCESS) throw std::runtime_error("GL layer VkResult="+std::to_string(r));
+}
+
+inline void releaseImage(VkDevice dev,VkImage& image,VkDeviceMemory& memory,VkImageView& view) {
+    vkDestroyImageView(dev,std::exchange(view,{}),nullptr);
+    vkDestroyImage(dev,std::exchange(image,{}),nullptr);
+    vkFreeMemory(dev,std::exchange(memory,{}),nullptr);
 }
 
 // Composition into the existing color attachment for a shared GPU image or a mapped UI panel.
@@ -31,7 +38,7 @@ protected:
         vkDestroyPipelineLayout(dev,layout,nullptr);
         vkDestroyDescriptorPool(dev,descriptors,nullptr); vkDestroyDescriptorSetLayout(dev,desc,nullptr);
         vkDestroySampler(dev,sampler,nullptr);
-        vkDestroyImageView(dev,view,nullptr); vkDestroyImage(dev,image,nullptr); vkFreeMemory(dev,memory,nullptr);
+        releaseImage(dev,image,memory,view);
         dev={};
     }
     void compose(VkCommandBuffer cmd,VkRenderingInfo rendering,bool keepOpen=false) {
@@ -41,6 +48,7 @@ protected:
         vkCmdBeginRendering(cmd,&rendering);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
+        vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(VkExtent2D),&rendering.renderArea.extent);
         vkCmdDraw(cmd,3,1,0,0);
         if (!keepOpen) vkCmdEndRendering(cmd);
     }
@@ -72,7 +80,8 @@ public:
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,0,0,1,type,&im,nullptr,nullptr},
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,1,0,1,raw,nullptr,&buf,nullptr}};
         vkUpdateDescriptorSets(dev,count,writes,0,nullptr);
-        VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,1,&desc,0,nullptr};
+        VkPushConstantRange target{VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(VkExtent2D)};
+        VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,1,&desc,1,&target};
         checkVk(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
         VkPipelineShaderStageCreateInfo ss[]={
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vert,"main",nullptr},

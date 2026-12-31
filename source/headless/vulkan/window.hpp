@@ -145,6 +145,7 @@ struct Window : PlatformWindow {
     static constexpr VkFormat surfaceFormat = VK_FORMAT_B8G8R8A8_UNORM;
     VkSwapchainKHR chain{};
     VkSemaphore acquired{};
+    PilotInput::Fit fit{};
     std::vector<VkImage> images;
     uint32_t index{};
 
@@ -199,6 +200,7 @@ struct Window : PlatformWindow {
             throw std::runtime_error("Surface does not support opaque transfers");
         extent = caps.currentExtent;
         if (!extent.width || !extent.height) return;
+        fit=PilotInput::fit(int(extent.width),int(extent.height));
         VkSwapchainCreateInfoKHR info{.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface=surface, .minImageCount=caps.minImageCount, .imageFormat=surfaceFormat,
             .imageColorSpace=VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageExtent=extent, .imageArrayLayers=1,
@@ -213,7 +215,7 @@ struct Window : PlatformWindow {
         dirty = false;
     }
 
-    void blit(VkPhysicalDevice gpu, VkDevice device, VkCommandBuffer cmd, VkImage src, VkSubmitInfo& submit) {
+    void acquire(VkPhysicalDevice gpu, VkDevice device) {
         if (!acquired) {
             VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
             check(vkCreateSemaphore(device, &info, nullptr, &acquired));
@@ -229,6 +231,10 @@ struct Window : PlatformWindow {
             if (!dirty) check(rc);
             break;
         }
+    }
+
+    void blit(VkCommandBuffer cmd, VkImage src, VkExtent2D source, VkSubmitInfo& submit) {
+        if (!chain) return;
         static constexpr VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
         submit.waitSemaphoreCount = 1;
         submit.pWaitSemaphores = &acquired;
@@ -243,7 +249,7 @@ struct Window : PlatformWindow {
         // Fit the camera image without changing world proportions on window resize.
         int w = int(extent.width), h = int(extent.height);
         static_assert(width == 1024 && height == 640);
-        auto [x0, y0, fittedWidth, fittedHeight] = PilotInput::fit(w,h);
+        auto [x0, y0, fittedWidth, fittedHeight] = fit;
         if (w != fittedWidth || h != fittedHeight) {
             VkClearColorValue black{{0,0,0,1}};
             vkCmdClearColorImage(cmd, dst.image, dst.newLayout, &black, 1, &dst.subresourceRange);
@@ -253,7 +259,7 @@ struct Window : PlatformWindow {
                                  0, 0, nullptr, 0, nullptr, 1, &dst);
         }
         VkImageSubresourceLayers layer{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-        VkImageBlit region{layer, {{},{width,height,1}}, layer,
+        VkImageBlit region{layer, {{},{int(source.width),int(source.height),1}}, layer,
                            {{x0,y0,0},{x0+fittedWidth,y0+fittedHeight,1}}};
         vkCmdBlitImage(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image, dst.newLayout,
                        1, &region, VK_FILTER_NEAREST);

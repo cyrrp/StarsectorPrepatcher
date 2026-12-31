@@ -86,6 +86,7 @@ struct Scene {
     VkPipelineLayout layout{};
     VkPipeline pipeline{}, additive{};
     VkShaderModule vert{}, frag{};
+    VkExtent2D renderExtent{width,height};
     VkImage image{};
     VkImageView view{};
     VkBuffer instances{}, pixels{};
@@ -133,11 +134,10 @@ struct Scene {
             vkDestroyBuffer(device, staging, nullptr);
             vkDestroyShaderModule(device, vert, nullptr);
             vkDestroyShaderModule(device, frag, nullptr);
-            vkDestroyImageView(device, view, nullptr);
-            vkDestroyImage(device, image, nullptr);
+            glbridge::releaseImage(device,image,texture,view);
             vkDestroyBuffer(device, instances, nullptr);
             vkDestroyBuffer(device, pixels, nullptr);
-            for (auto mem : {texture, upload, download, staged, atlasMemory}) vkFreeMemory(device, mem, nullptr);
+            for (auto mem : {upload, download, staged, atlasMemory}) vkFreeMemory(device, mem, nullptr);
             vkDestroyDevice(device, nullptr);
         }
 #ifdef SCENE_WINDOW
@@ -474,8 +474,7 @@ struct Scene {
             buffer(pixels, download, width * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
             check(vkMapMemory(device, download, 0, VK_WHOLE_SIZE, 0, &rgba));
         }
-        makeImage({width,height,1}, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                  image, texture, view, outputFormat);
+        makeTarget();
         VkCommandBufferAllocateInfo alloc{.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .commandPool=pool, .level=VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount=1};
         check(vkAllocateCommandBuffers(device, &alloc, &cmd));
@@ -631,6 +630,12 @@ struct Scene {
             .stageCount=2, .pStages=stages, .pVertexInputState=&vertices, .pInputAssemblyState=&assembly,
             .pViewportState=&viewport, .pRasterizationState=&raster, .pMultisampleState=&samples,
             .pColorBlendState=&blending, .layout=layout};
+#ifdef SCENE_WINDOW
+        constexpr VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dynamic{.sType=VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+            .dynamicStateCount=2, .pDynamicStates=states};
+        if (window && layer==&panels) info.pDynamicState=&dynamic;
+#endif
         check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline));
         blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -675,6 +680,26 @@ struct Scene {
                              0, 1, &host, 0, nullptr, 0, nullptr);
     }
 
+    void makeTarget() {
+        makeImage({renderExtent.width,renderExtent.height,1},
+                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                  image, texture, view, outputFormat);
+    }
+
+#ifdef SCENE_WINDOW
+    void acquireTarget() {
+        window->acquire(gpu,device);
+        // Only the standalone external GL display exports the entire 1024x640 world image.
+        if (!window->chain || layer!=&panels) return;
+        VkExtent2D size{uint32_t(window->fit.w),uint32_t(window->fit.h)};
+        if (renderExtent.width==size.width && renderExtent.height==size.height) return;
+        glbridge::releaseImage(device,image,texture,view);
+        renderExtent=size;
+        makeTarget();
+        panels.resize(*this);
+    }
+#endif
+
     void draw(float x, float y, float span) {
         // The previous fence releases the command pool, image and mappings for reuse.
         auto start = Clock::now();
@@ -682,6 +707,9 @@ struct Scene {
             check(vkResetCommandPool(device, pool, 0));
             check(vkResetFences(device, 1, &ready));
         }
+#ifdef SCENE_WINDOW
+        if (window) acquireTarget();
+#endif
         VkCommandBufferBeginInfo begin{.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
         check(vkBeginCommandBuffer(cmd, &begin));
@@ -702,7 +730,14 @@ struct Scene {
             .clearValue={.color={{0.025f,0.043f,0.082f,1}}}};
         if (overlayLimit) color.clearValue.color={{0,0,0,1}};
         VkRenderingInfo rendering{.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea={{0,0},{width,height}}, .layerCount=1, .colorAttachmentCount=1, .pColorAttachments=&color};
+            .renderArea={{0,0},renderExtent}, .layerCount=1, .colorAttachmentCount=1, .pColorAttachments=&color};
+#ifdef SCENE_WINDOW
+        if (window && layer==&panels) {
+            VkViewport vp{0,0,float(renderExtent.width),float(renderExtent.height),0,1};
+            vkCmdSetViewport(cmd,0,1,&vp);
+            vkCmdSetScissor(cmd,0,1,&rendering.renderArea);
+        }
+#endif
         vkCmdBeginRendering(cmd, &rendering);
         if (atlas) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
         VkDeviceSize offset = 0;
@@ -762,7 +797,7 @@ struct Scene {
         }
         VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
 #ifdef SCENE_WINDOW
-        if (window) window->blit(gpu, device, cmd, image, submit);
+        if (window) window->blit(cmd, image, renderExtent, submit);
 #endif
         if (composite && layer->active()) layer->sync(submit);
         check(vkEndCommandBuffer(cmd));

@@ -158,6 +158,8 @@ public:
     void effects(Scene& scene,const Path& dir,VkGraphicsPipelineCreateInfo info) {
         if (bytes>baseBytes) field.open(scene,dir,info);
     }
+    template<class Scene>
+    void resize(Scene& scene) { field.resize(scene); }
     bool receive() {
         mask=0;
         if (exchange()) return true;

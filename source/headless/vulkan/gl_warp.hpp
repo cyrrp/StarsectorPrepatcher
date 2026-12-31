@@ -6,17 +6,29 @@
 namespace glbridge {
 // Distort the finished world layer before rendering screen-space annotations and the HUD.
 class WarpPass : private Composite {
-    static constexpr VkExtent3D size{1024,640,1};
-    static constexpr size_t bytes=size.width*size.height*4;
+    static constexpr size_t bytes=1024*640*4;
     VkBuffer field{};
     VkDeviceMemory upload{};
     void* cpu{};
 public:
+    // The distortion field stays at GL resolution. Only the sampled world copy follows the window.
+    template<class Scene>
+    void resize(Scene& scene) {
+        if (!dev) return;
+        releaseImage(dev,image,memory,view);
+        auto size=scene.renderExtent;
+        scene.makeImage({size.width,size.height,1},VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                        image,memory,view,scene.outputFormat);
+        if (!set) return;
+        VkDescriptorImageInfo im{sampler,view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,0,0,1,
+                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,&im,nullptr,nullptr};
+        vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
+    }
     template<class Scene,class Path>
     void open(Scene& scene,const Path& dir,VkGraphicsPipelineCreateInfo info) {
         dev=scene.device;
-        scene.makeImage(size,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                        image,memory,view,scene.outputFormat);
+        resize(scene);
         scene.buffer(field,upload,bytes+4,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         checkVk(vkMapMemory(dev,upload,0,VK_WHOLE_SIZE,0,&cpu));
         scene.shader(dir/"gl_layer.vert.spv",vert);
@@ -44,7 +56,8 @@ public:
                 VK_IMAGE_LAYOUT_UNDEFINED,dst,ignored,ignored,image,range}};
         vkCmdPipelineBarrier(cmd,attach,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,barriers);
         constexpr VkImageSubresourceLayers layer{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-        VkImageCopy copy{layer,{},layer,{},size};
+        auto size=rendering.renderArea.extent;
+        VkImageCopy copy{layer,{},layer,{},{size.width,size.height,1}};
         vkCmdCopyImage(cmd,source,src,image,dst,1,&copy);
         VkImageMemoryBarrier ready[]={
             {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_READ_BIT,
