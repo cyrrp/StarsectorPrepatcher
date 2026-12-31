@@ -3,8 +3,9 @@ import static com.starsector.prepatcher.headless.core.FleetOrders.Action.*;
 import com.fs.starfarer.combat.B;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatFleetManager;
-import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.combat.CombatFleetManager.O0;
+import com.fs.starfarer.combat.entities.BattlefieldWaypoint;
+import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.combat.tasks.C;
 import com.fs.starfarer.combat.tasks.CombatTask;
 import com.fs.starfarer.combat.tasks.CombatTask.CombatTaskType;
@@ -19,6 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import org.lwjgl.util.vector.Vector2f;
 
 /** War room command sink. The widgets still choose the task, target, weights and selected ships. */
 final class OrderInput extends CombatTaskManager {
@@ -34,7 +36,7 @@ final class OrderInput extends CombatTaskManager {
     @Override public B.o ÓÔO000() { return transit; }
     @Override public Ship ØÔO000() { return origin; }
     @Override public void OO0000(boolean on) { cost = on; }
-    @Override public void o00000(Ship from, Ship to, org.lwjgl.util.vector.Vector2f start) {
+    @Override public void o00000(Ship from, Ship to, Vector2f start) {
       var engine = CombatEngine.getInstance();
       var unit = engine.getPlayerFleetManager().getDeployedFleetMember(to);
       if (unit == null || transit == B.o.Ò00000) return;
@@ -70,6 +72,16 @@ final class OrderInput extends CombatTaskManager {
     for (var action : actions) action.accept(out);
     actions.clear();
     return out.flip();
+  }
+
+  @Override public BattlefieldWaypoint createWaypoint(Vector2f location, boolean ally) {
+    // The map creates points directly and removes empty ones on close. A snapshot
+    // still in flight can refer to a removed point. Reuse the previous task's
+    // target without putting it back on the map or consuming another name.
+    for (var task : tasks)
+      if (task.Ò00000() instanceof BattlefieldWaypoint point && point.isAlly() == ally
+          && point.getLocation().equals(location)) return point;
+    return super.createWaypoint(location, ally);
   }
 
   @Override public void addTask(CombatTask task, boolean free, boolean assign) {
@@ -137,7 +149,6 @@ final class OrderInput extends CombatTaskManager {
     transfer.o00000(last == null ? null : last.getShip());
     channel = b.getFloat();
     next = b.getFloat();
-    tasks.clear();
     direct.clear();
     orders.clear();
     int count = b.getInt();
@@ -151,8 +162,9 @@ final class OrderInput extends CombatTaskManager {
         task.Ò00000(unit);
         orders.put(unit, new C(C.o.valueOf("CARRY_OUT_COMBAT_TASK"), task, unit));
       }
-      if (task != null) tasks.add(task);
     }
+    tasks.clear();
+    for (var task : all) if (task != null) tasks.add(task);
     for (int i = b.getInt(); i > 0; --i) {
       var unit = FleetOrders.member(0, b.getInt());
       var type = C.o.values()[b.getInt()];
