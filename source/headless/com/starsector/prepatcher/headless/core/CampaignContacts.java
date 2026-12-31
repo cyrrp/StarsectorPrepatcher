@@ -8,6 +8,7 @@ import com.fs.starfarer.api.campaign.CampaignEngineLayers;
 import com.fs.starfarer.api.campaign.SectorEntityToken.VisibilityLevel;
 import com.fs.starfarer.api.impl.campaign.terrain.DebrisFieldTerrainPlugin;
 import com.fs.starfarer.api.impl.campaign.terrain.NebulaTerrainPlugin;
+import com.fs.starfarer.api.impl.campaign.terrain.StarCoronaTerrainPlugin;
 import com.fs.starfarer.api.util.Misc;
 import com.fs.starfarer.campaign.BaseCampaignEntity;
 import com.fs.starfarer.campaign.CampaignAsteroid;
@@ -23,6 +24,8 @@ import com.fs.starfarer.campaign.SensorContactIndicatorManager;
 import com.fs.starfarer.campaign.fleet.CampaignFleet;
 import com.fs.starfarer.campaign.fleet.CampaignFleetMemberView;
 import com.fs.starfarer.combat.CombatViewport;
+import com.fs.starfarer.prototype.Utils;
+import com.fs.starfarer.renderers.JitterRenderer;
 import com.starsector.prepatcher.headless.CampaignScene.Detail;
 import com.starsector.prepatcher.headless.CampaignScene.Jump;
 import com.starsector.prepatcher.headless.CampaignScene.PlanetLayer;
@@ -35,6 +38,7 @@ import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import org.lwjgl.util.vector.Vector2f;
 
 /** Player-facing RC10 artwork. Construct once per sector and sample only on the campaign owner thread. */
@@ -66,6 +70,9 @@ public final class CampaignContacts {
       FADE = field(SensorContactIndicatorManager.SensorContactIndicator.class, "fader"),
       SHIP = field(CampaignFleetMemberView.class, "sprite"), FACING = field(CampaignFleetMemberView.class, "facing"),
       SHIP_FADE = field(CampaignFleetMemberView.class, "fader"), JITTER = field(CampaignFleetMemberView.class, "jitterFader"),
+      RENDERER = field(CampaignFleetMemberView.class, "jr"), SEED = field(JitterRenderer.class, "seed"),
+      COPIES = field(CampaignFleetMemberView.class, "jitterCopies"), RANGE = field(CampaignFleetMemberView.class, "maxJitterRange"),
+      JITTER_COLOR = field(CampaignFleetMemberView.class, "jitterColor"),
       ROCK = field(CampaignAsteroid.class, "sprite"), ROCK_MASK = field(CampaignAsteroid.class, "shadowMask"),
       ARROW = field(CampaignFleet.class, "arrow");
 
@@ -132,22 +139,58 @@ public final class CampaignContacts {
       var s = (Sprite) SHIP.get(ship);
       float a = alpha * ((Fader) SHIP_FADE.get(ship)).getBrightness() * ship.getExtraAlphaMult();
       var jitter = (Fader) JITTER.get(ship);
-      if (jitter != null) {
-        float m = 1 - jitter.getBrightness();
-        a *= m * m;
-      }
+      float amount = jitter == null ? 0 : jitter.getBrightness();
+      float strength = (1 - amount) * (1 - amount);
       var offset = ship.getMovementModule().getLocation();
       float x = pos.x + offset.x, y = pos.y + offset.y;
       float angle = (ship.getMember().isStation() ? origin.getFacing() : (float) FACING.get(ship)) - 90;
-      sprite(out, s, x, y, s.getWidth(), s.getHeight(), angle, light, a, false);
+      sprite(out, s, x, y, s.getWidth(), s.getHeight(), angle, light, a * strength, false);
       if (ship.getGlowColor().isShifted())
-        sprite(out, s, x, y, s.getWidth(), s.getHeight(), angle, ship.getGlowColor().getCurr(), a, true);
+        sprite(out, s, x, y, s.getWidth(), s.getHeight(), angle, ship.getGlowColor().getCurr(), a * strength, true);
+      if (amount > 0) {
+        // The transition sets rectangular jitter. Sample this frame's seed without advancing the renderer.
+        var random = new Random((long) SEED.get(RENDERER.get(ship)));
+        float range = amount * (float) RANGE.get(ship);
+        var color = (Color) JITTER_COLOR.get(ship);
+        int copies = (int) COPIES.get(ship);
+        for (int i = 0; i < copies; i++) {
+          float dx = random.nextFloat() * range - range / 2, dy = random.nextFloat() * range - range / 2;
+          sprite(out, s, x + dx, y + dy, s.getWidth(), s.getHeight(), angle, color, a * (1 - strength), true);
+        }
+      }
     }
-    if (!fleet.isDespawning() && !fleet.isStationMode()) {
+    if (!fleet.isDespawning() && !fleet.isStationMode()
+        && origin.getVisibilityLevelToPlayerFleet() != VisibilityLevel.SENSOR_CONTACT) {
       float degrees = origin.getFacing(), distance = fleet.getSelectionSize() + 5;
       float x = pos.x + (float) Math.cos(Math.toRadians(degrees)) * distance;
       float y = pos.y + (float) Math.sin(Math.toRadians(degrees)) * distance;
-      sprite(out, (Sprite) ARROW.get(fleet), x, y, 10, 10, degrees - 90, fleet.getIndicatorColor(), alpha * .5f, false);
+      var arrow = (Sprite) ARROW.get(fleet);
+      var color = fleet.getIndicatorColor();
+      sprite(out, arrow, x, y, 10, 10, degrees - 90, color, alpha * .5f, false);
+      if (fleet.isPlayerFleet()) course(out, arrow, pos, distance, color, alpha);
+    }
+  }
+
+  // CampaignFleet.renderCourseArrow uses the course widget's animated phase and inner fader.
+  private static void course(List<OverlaySprite> out, Sprite arrow, Vector2f pos, float start, Color color, float alpha) {
+    var ui = CampaignEngine.getInstance().getCampaignUI();
+    var widget = ui == null ? null : ui.getCourseWidget();
+    var target = widget == null ? null : widget.getCurrentTarget();
+    if (target == null) return;
+    float size = 10 * ui.getZoomFactor(), span = (size + 3) * 15;
+    var end = target.getLocation();
+    float remaining = Misc.getDistance(pos, end) - span - 50;
+    if (remaining <= 0) return;
+    alpha *= widget.getInner().getBrightness();
+    if (remaining < span) alpha *= remaining / span;
+    float degrees = Utils.ô00000(pos, end);
+    float cos = (float) Math.cos(Math.toRadians(degrees)), sin = (float) Math.sin(Math.toRadians(degrees));
+    for (int i = 0; i < 15; i++) {
+      float phase = widget.getPhase() + i * (1f / 15);
+      while (phase > 1) phase -= 1;
+      float fade = phase < .1f ? phase / .1f : phase > .75f ? (1 - phase) / .25f : 1;
+      float distance = start + size + phase * span;
+      sprite(out, arrow, pos.x + cos * distance, pos.y + sin * distance, size, size, degrees - 90, color, alpha * fade, false);
     }
   }
 
@@ -172,8 +215,10 @@ public final class CampaignContacts {
     var p = e.getLocation();
     float f = camera.getAlphaMult();
     if (e instanceof CampaignFleet cf) {
-      if (!camera.isNearViewport(p, 450) || !identified(cf)) return;
-      f *= alpha(cf, SENSOR) * alpha(cf, CONTACT);
+      // RC10 fades the previously identified hull into a sensor contact before dropping it.
+      if (!camera.isNearViewport(p, 450) || cf.isHidden() || !cf.isVisibleToPlayerFleet()) return;
+      f *= alpha(cf, SENSOR);
+      f *= alpha(cf, CONTACT);
       if (f > 0) fleet(out, cf, cf, f);
       return;
     }
@@ -202,9 +247,10 @@ public final class CampaignContacts {
     var manager = (SensorContactIndicatorManager) MANAGER.get(e);
     if (manager == null || manager.isEmpty() || e.isPlayerFleet() || e.isHidden()
         || !camera.isNearViewport(e.getLocation(), e.getRadius() + 20)
-        || e instanceof CustomCampaignEntity custom && !custom.isShowInCampaign()
-        || !e.isVisibleToPlayerFleet() || e.getVisibilityLevelToPlayerFleet() == VisibilityLevel.NONE) return;
+        || e instanceof CustomCampaignEntity custom && !custom.isShowInCampaign()) return;
+    // The question mark fades independently of the current detection level.
     float f = camera.getAlphaMult() * alpha(e, SENSOR);
+    if (f <= 0) return;
     var pos = e.getLocation();
     for (var mark : (List<?>) MARKS.get(manager)) {
       var offset = (Vector2f) OFFSET.get(mark);
@@ -237,6 +283,8 @@ public final class CampaignContacts {
           CampaignDebris.sample(out, details, t, debris, camera, camera.getAlphaMult() * alpha(t, SENSOR) * alpha(t, CONTACT));
         else if (item instanceof CampaignTerrain t && t.getPlugin() instanceof NebulaTerrainPlugin nebula)
           CampaignNebula.sample(out, nebula, layer, camera);
+        else if (item instanceof CampaignTerrain t && t.getPlugin() instanceof StarCoronaTerrainPlugin corona)
+          CampaignCorona.sample(details, out.size(), corona, camera);
         else if (item instanceof BaseCampaignEntity e) entity(out, layer, e, camera);
       }
     }

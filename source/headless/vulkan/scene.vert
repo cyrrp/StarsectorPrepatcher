@@ -55,13 +55,14 @@ void main() {
         gl_Position = vec4((rect.xy - camera.center + local * camera.pixel) * camera.scale, 0, 1);
         return;
     }
-    if (style.x == 24.0) {
+    if (style.x == 24.0 || style.x == 27.0) {
         // GL_QUAD_STRIP uses the diagonal from the current inner vertex to the next outer one.
         Tile next = sprites[gl_InstanceIndex + 1];
         vec4 pair = local.y < 0.0 ? rect : next.rect;
         vec2 p = local.x < 0.0 ? pair.xy : pair.zw;
         uv = vec2(local.x < 0.0 ? axis.x : axis.y,local.y < 0.0 ? style.y : next.axis.w);
         tint = color;
+        maskUV = local.y < 0.0 ? color : next.color;
         bounds = region;
         gl_Position = vec4((p - camera.center) * camera.scale, 0, 1);
         return;

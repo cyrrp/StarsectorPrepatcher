@@ -402,10 +402,7 @@ struct Pilot {
         scene.jumps.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"JMP1"); });
         scene.jumps.materials([&](uint32_t id) { mipImage(id); });
         scene.details.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"DEC1"); });
-        for (auto& d:scene.details.items) {
-            if (d.mask.id && d.mask.full()) mipImage(d.mask.id);
-            if (d.ring.id) mipImage(d.ring.id);
-        }
+        scene.details.materials([&](uint32_t id) { mipImage(id); });
         scene.planets.read(in,views);
         spriteLayer(in,"SPR1",sprites);
         scene.planets.materials([this](uint32_t id) { mipImage(id); });

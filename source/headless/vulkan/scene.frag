@@ -98,8 +98,9 @@ void main() {
     }
 #endif
 #ifdef SAMPLED
-    if (kind == 24) {
-        pixel *= mipPixel(vec2(uv.x,1.0-uv.y),bounds);
+    if (kind == 24 || kind == 27) {
+        // The aurora's flare color and intensity vary along the strip.
+        pixel = (kind == 27 ? maskUV : tint) * mipPixel(vec2(uv.x,1.0-uv.y),bounds);
         return;
     }
     if (kind == 21 || kind == 22 || kind == 23) {

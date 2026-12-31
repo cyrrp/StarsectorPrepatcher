@@ -758,10 +758,12 @@ public final class PilotLink implements AutoCloseable {
     return b.putInt(4, b.position() - 8).flip();
   }
 
-  // DEC1 inserts rings, shadow masks and debris brackets at the chosen TER1 boundaries.
+  // DEC1 inserts campaign artwork at the chosen TER1 boundaries.
   private ByteBuffer details(List<CampaignScene.Detail> details, int[] starts) {
     if (details.isEmpty()) return EMPTY;
-    var b = buffer(8 + 56 * details.size()).putInt(0x31434544).putInt(0);
+    int bytes = 8;
+    for (var detail : details) bytes += detail instanceof CampaignScene.Strip s ? 32 + 20 * s.sections().size() : 56;
+    var b = buffer(bytes).putInt(0x31434544).putInt(0);
     for (var detail : details) {
       int i = detail.after();
       if (detail instanceof CampaignScene.Shadow s) {
@@ -774,6 +776,12 @@ public final class PilotLink implements AutoCloseable {
         strip(b, ring.band());
       } else if (detail instanceof CampaignScene.PlanetLayer) {
         if (starts[i] > 0) b.putInt(starts[i]).putInt(4);
+      } else if (detail instanceof CampaignScene.Strip s) {
+        if (!available(s.id())) continue;
+        b.putInt(starts[i]).putInt(5).putInt(s.id()).putInt(s.sections().size())
+            .putFloat(s.u0()).putFloat(s.u1()).putFloat(s.v()).putFloat(s.dv());
+        for (var point : s.sections())
+          b.putFloat(point.innerX()).putFloat(point.innerY()).putFloat(point.outerX()).putFloat(point.outerY()).putInt(point.argb());
       } else if (detail instanceof CampaignScene.Brackets m) {
         b.putInt(starts[i]).putInt(2).putFloat(m.x()).putFloat(m.y()).putFloat(m.size()).putInt(m.argb()).putInt(m.glow());
       }

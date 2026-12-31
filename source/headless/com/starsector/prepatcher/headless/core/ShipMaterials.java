@@ -152,6 +152,7 @@ public final class ShipMaterials {
     for (var detail : scene.details()) {
       if (detail instanceof CampaignScene.Shadow shade) supply(entries, shade.mask().surface().id());
       else if (detail instanceof CampaignScene.Ring ring) supply(entries, ring.band().id());
+      else if (detail instanceof CampaignScene.Strip strip) supply(entries, strip.id());
     }
     for (var jump : scene.jumps()) {
       if (jump.mask() != null) {

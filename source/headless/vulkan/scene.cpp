@@ -601,11 +601,11 @@ struct Scene {
             };
             auto detail=details.items.begin();
             auto drawDetail=[&](const CampaignDetails::Item& d) {
-                if (d.planets) {
+                if (std::holds_alternative<CampaignDetails::PlanetLayer>(d.draw)) {
                     beforePlanets=runs.size()-split;
-                } else if (d.mask.id) {
+                } else if (auto* mask=std::get_if<Views::OverlaySprite>(&d.draw)) {
                     const auto& s=terrain[d.after-1];
-                    float w=d.mask.width*1.41f+2;
+                    float w=mask->width*1.41f+2;
                     if (std::abs(s.x-x)>halfX+w*.5f || std::abs(s.y-y)>halfY+w*.5f) return;
                     // Isolate the source alpha, multiply it by the light mask, then blend RGB.
                     runs.push_back({start,2,false,Run::copy});
@@ -613,17 +613,21 @@ struct Scene {
                     tile(views->overlay(s));
                     runs.push_back({start,1,false,Run::multiply});
                     runs.push_back({start,1,false,Run::dest});
-                    tile(views->overlay(d.mask));
-                } else if (d.ring.id) {
-                    strip(d.ring,d.x,d.y,1);
+                    tile(views->overlay(*mask));
+                } else if (auto* ring=std::get_if<CampaignDetails::Ring>(&d.draw)) {
+                    strip(ring->band,ring->x,ring->y,1);
+                } else if (auto* band=std::get_if<CampaignDetails::Strip>(&d.draw)) {
+                    runs.push_back({start,uint32_t(band->sections.size()-1),true,Run::strip});
+                    band->draw(*views,tile);
                 } else {
+                    auto& mark=std::get<CampaignDetails::Brackets>(d.draw);
                     auto brackets=[&](uint32_t color,bool glow) {
                         auto tint=Planets::color(color);
                         runs.push_back({start,1,glow});
-                        tile({{{d.x,d.y,d.size,d.size},{1,0,glow?25.5f:25.f,0},{tint[0],tint[1],tint[2],tint[3]}},{}});
+                        tile({{{mark.x,mark.y,mark.size,mark.size},{1,0,glow?25.5f:25.f,0},{tint[0],tint[1],tint[2],tint[3]}},{}});
                     };
-                    brackets(d.color,false);
-                    if (d.glow>>24) brackets(d.glow,true);
+                    brackets(mark.color,false);
+                    if (mark.glow>>24) brackets(mark.glow,true);
                 }
             };
             size_t cursor=0;

@@ -1,15 +1,32 @@
 #pragma once
 #include "campaign_band.hpp"
+#include <variant>
 
-// DEC1 interleaves rings, shadow masks and debris indicators with the ordinary TER1 sprites.
+// DEC1 interleaves campaign effects with the ordinary TER1 sprites.
 struct CampaignDetails {
+    struct Brackets { float x,y,size; uint32_t color,glow; };
+    struct Ring { float x,y; CampaignBand band; };
+    struct PlanetLayer {};
+    struct Strip {
+        struct Section { float x1,y1,x2,y2; uint32_t argb; };
+        uint32_t id;
+        float u0,u1,v,dv;
+        std::vector<Section> sections;
+
+        void draw(const Views& views,auto append) const {
+            auto region=views.mipRegion(id);
+            float progress=v;
+            for (auto& s:sections) {
+                auto tint=Planets::color(s.argb);
+                append(Views::Textured{{{s.x1,s.y1,s.x2,s.y2},{u0,u1,27,progress},
+                    {tint[0],tint[1],tint[2],tint[3]}},region});
+                progress+=dv;
+            }
+        }
+    };
     struct Item {
         uint32_t after;
-        bool planets{};
-        Views::OverlaySprite mask;
-        CampaignBand ring{};
-        float x,y,size;
-        uint32_t color,glow;
+        std::variant<Views::OverlaySprite,Brackets,Ring,PlanetLayer,Strip> draw;
     };
     std::vector<Item> items;
     uint32_t slots{};
@@ -33,21 +50,41 @@ struct CampaignDetails {
             if (d.after<prior || d.after>count) throw std::runtime_error("Invalid DEC1 order");
             prior=d.after;
             if (type==1 && d.after) {
-                d.mask=sprite(in);
+                d.draw=sprite(in);
                 slots+=3;
             } else if (type==2) {
-                d.x=in.number(); d.y=in.number(); d.size=in.number();
-                d.color=word(); d.glow=word();
-                if (d.size<=0) throw std::runtime_error("Invalid DEC1 brackets");
-                slots+=1+bool(d.glow>>24);
+                auto& b=d.draw.emplace<Brackets>();
+                b.x=in.number(); b.y=in.number(); b.size=in.number();
+                b.color=word(); b.glow=word();
+                if (b.size<=0) throw std::runtime_error("Invalid DEC1 brackets");
+                slots+=1+bool(b.glow>>24);
             } else if (type==3) {
-                d.x=in.number(); d.y=in.number();
-                d.ring.read(in,views);
-                slots+=d.ring.count+1;
+                auto& r=d.draw.emplace<Ring>();
+                r.x=in.number(); r.y=in.number();
+                r.band.read(in,views);
+                slots+=r.band.count+1;
             } else if (type==4) {
-                d.planets=true;
+                d.draw.emplace<PlanetLayer>();
+            } else if (type==5) {
+                auto& s=d.draw.emplace<Strip>();
+                s.id=word();
+                auto n=word();
+                s.u0=in.number(); s.u1=in.number(); s.v=in.number(); s.dv=in.number();
+                if (!s.id || (s.id&mip::flag) || !views.material(s.id) || s.u1<=s.u0 || s.dv<=0 ||
+                    n<2 || n>in.remaining/20 || n>capacity-slots) throw std::runtime_error("Invalid DEC1 strip");
+                slots+=n;
+                s.sections.resize(n);
+                for (auto& p:s.sections) p={in.number(),in.number(),in.number(),in.number(),word()};
             } else throw std::runtime_error("Invalid DEC1 detail");
             if (slots>capacity) throw std::runtime_error("Too many DEC1 details");
+        }
+    }
+
+    void materials(auto load) const {
+        for (auto& item:items) {
+            if (auto* mask=std::get_if<Views::OverlaySprite>(&item.draw);mask && mask->full()) load(mask->id);
+            if (auto* ring=std::get_if<Ring>(&item.draw)) load(ring->band.id);
+            if (auto* strip=std::get_if<Strip>(&item.draw)) load(strip->id);
         }
     }
 };
