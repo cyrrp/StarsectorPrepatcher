@@ -428,7 +428,10 @@ struct Scene {
                     auto pos = views.material(r.id);
                     copy(r,pos->x,pos->y);
                 }
-            } else copy({0,0,0,atlasSize.width,atlasSize.height},0,0);
+            } else if (!views.emptyAtlas()) {
+                // The first upload after a mission reset may be narrower than the last atlas.
+                copy({0,0,0,atlasSize.width,atlasSize.height},0,0);
+            }
             vkUnmapMemory(device, memory);
             vkDestroyBuffer(device, old, nullptr);
             vkFreeMemory(device, memory, nullptr);

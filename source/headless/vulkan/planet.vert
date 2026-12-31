@@ -55,6 +55,7 @@ void main() {
         // Absolute campaign lights fade the ring on the far side of the planet.
         if (light.y>0.0) {
             float delta=acos(clamp(cos(angle-light.x),-1.0,1.0));
+            // RC10 closes the strip outside its loop with 1.5 even in the glow pass.
             tint.a*=mix(1.0,pow(max(0.0,1.0-delta/pi),j==64 ? 1.5 : light.z),light.y);
         }
         tint.a=floor(tint.a*255.0)/255.0;
