@@ -21,6 +21,7 @@ public final class OrderProbe {
     var out = CombatOrder.apply(name, input, HERE);
     if (out != null) {
       if (CombatOrder.MISSION.equals(name)) System.out.println("[Probe] RC10 mission fleets follow insertion order");
+      else if (CombatOrder.RESERVES.equals(name)) System.out.println("[Probe] RC10 reserve order preserved before shuffle");
       else if (CombatOrder.CONTACTS.equals(name))
         System.out.println("[Probe] RC10 simultaneous contacts follow insertion order");
       else if (EVALUATOR.equals(name)) System.out.println("[Probe] RC10 threats follow ship insertion order");

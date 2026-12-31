@@ -10,7 +10,9 @@ import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.io.IOException;
 import java.security.ProtectionDomain;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Select RC10 combat consumers at definition time. Leave explicit sources and library RNGs alone. */
 public class Rc10RandomCalls implements ClassFileTransformer {
@@ -244,6 +246,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       }
     }
     if (!found) return null;
+    var mission = name.startsWith(MISSIONS) ? missionMethods(model) : null;
     boolean[] edited = {false};
     int[] glow = name.equals("com/fs/starfarer/combat/entities/G$Oo") ? new int[1] : null;
     int[] splitReads = {0};
@@ -254,7 +257,8 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       }
       String method = body.parent().orElseThrow().methodName().stringValue();
       // MissileAI.updateCourseOffset uses a separate random sign after the AI draw.
-      if (!targetMethod(name, domain, method, body)) {
+      if (!targetMethod(domain, method, body)
+          || mission != null && !mission.contains(method + body.parent().orElseThrow().methodType().stringValue())) {
         mb.with(element);
         return;
       }
@@ -362,10 +366,27 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     return domain;
   }
 
-  private static boolean targetMethod(String name, Domain domain, String method, CodeModel body) {
+  // A mission can delegate fleet generation. Do not select unrelated helpers, plugins or class initializers.
+  private static Set<String> missionMethods(ClassModel model) {
+    String api = "Lcom/fs/starfarer/api/mission/MissionDefinitionAPI;";
+    var methods = new HashSet<String>();
+    for (var m : model.methods()) {
+      if (!m.methodName().equalsString("defineMission") || !m.methodType().equalsString("(" + api + ")V")
+          || m.code().isEmpty()) continue;
+      methods.add("defineMission(" + api + ")V");
+      for (var e : m.code().get()) {
+        if (!(e instanceof InvokeInstruction call) || !call.owner().equals(model.thisClass())
+            || call.name().equalsString("<init>")) continue;
+        var descriptor = call.type().stringValue();
+        if (descriptor.substring(0, descriptor.indexOf(')')).contains(api))
+          methods.add(call.name().stringValue() + descriptor);
+      }
+    }
+    return methods;
+  }
+
+  private static boolean targetMethod(Domain domain, String method, CodeModel body) {
     var type = body.parent().orElseThrow().methodType();
-    if (name.startsWith(MISSIONS))
-      return method.equals("defineMission") && type.equalsString("(Lcom/fs/starfarer/api/mission/MissionDefinitionAPI;)V");
     return switch (domain) {
       case SIGN -> method.equals("Ò00000") && type.equalsString("()F");
       case SHIP_EXPLOSION -> method.equals("explosionSpecForShip") && type.equalsString(SHIP_SPEC);

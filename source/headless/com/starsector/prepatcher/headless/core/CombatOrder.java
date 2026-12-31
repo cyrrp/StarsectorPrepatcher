@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 /** Stable RC10 deployment, contact, threat and landing choices on the simulation thread. */
 public final class CombatOrder {
   public static final String MISSION = "com/fs/starfarer/title/C/for";
+  public static final String RESERVES = "com/fs/starfarer/combat/ai/admiral/G";
   public static final String CONTACTS = "com/fs/starfarer/combat/E/super/oo" + "O".repeat(254);
   public static final String EVALUATOR = "com/fs/starfarer/combat/ai/D";
   public static final String BAY = "com/fs/starfarer/combat/entities/ship/oOOO/C";
@@ -32,6 +33,7 @@ public final class CombatOrder {
       var standalone = replace(input, name, "()V", 15, "return");
       return replace(standalone, name, "(Lcom/fs/starfarer/title/C/N;)V", 15, "return");
     }
+    if (RESERVES.equals(name)) return reserves(input);
     // Time-accelerated ships reapply impulses to all touching bodies in keySet order.
     if (CONTACTS.equals(name)) return replace(input, name, "()V", 8, "class");
     // Ties use the first entry. The second map (ÓO0000) is only a lookup cache.
@@ -57,13 +59,39 @@ public final class CombatOrder {
         || f.opcode() != Opcode.PUTFIELD || !f.owner().asInternalName().equals(owner) || !f.name().equalsString(field)
         || !f.type().equalsString("Ljava/util/Map;"))
       throw new IllegalStateException("Unexpected RC10 map in " + owner + "." + field);
-    return cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m.equals(ctor), new CodeTransform() {
+    return allocate(cf, model, ctor, start, ORDERED, init);
+  }
+
+  // Both pursuit and regular deployment shuffle a copy of this filtered reserve.
+  private static byte[] reserves(byte[] input) {
+    var cf = ClassFile.of();
+    var model = cf.parse(input);
+    var method = model.methods().stream().filter(m -> m.methodName().equalsString("oÔO000")
+        && m.methodType().equalsString("()Ljava/util/Set;")).findFirst().orElseThrow();
+    var code = method.code().orElseThrow().elementStream().filter(Instruction.class::isInstance)
+        .map(Instruction.class::cast).toList();
+    if (!model.thisClass().asInternalName().equals(RESERVES) || code.size() < 7
+        || !(code.get(0) instanceof NewObjectInstruction allocation)
+        || !allocation.className().asInternalName().equals("java/util/HashSet") || code.get(1).opcode() != Opcode.DUP
+        || !(code.get(2) instanceof InvokeInstruction init) || init.opcode() != Opcode.INVOKESPECIAL
+        || !init.owner().equals(allocation.className()) || !init.name().equalsString("<init>")
+        || !init.type().equalsString("()V") || code.get(3).opcode() != Opcode.ASTORE_1
+        || !(code.get(6) instanceof InvokeInstruction read) || !read.name().equalsString("getReserves")
+        || !read.owner().asInternalName().equals("com/fs/starfarer/combat/CombatFleetManager")
+        || !read.type().equalsString("()Ljava/util/Set;"))
+      throw new IllegalStateException("Unexpected RC10 reserve selection");
+    return allocate(cf, model, method, 0, ClassDesc.of("java.util.LinkedHashSet"), init);
+  }
+
+  private static byte[] allocate(ClassFile cf, ClassModel model, MethodModel method, int start, ClassDesc ordered,
+      InvokeInstruction init) {
+    return cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m.equals(method), new CodeTransform() {
       int position;
       @Override
       public void accept(CodeBuilder b, CodeElement e) {
         int index = e instanceof Instruction ? position++ : -1;
-        if (index == start) b.new_(ORDERED);
-        else if (index == start + 2) b.invokespecial(ORDERED, "<init>", init.typeSymbol());
+        if (index == start) b.new_(ordered);
+        else if (index == start + 2) b.invokespecial(ordered, "<init>", init.typeSymbol());
         else b.with(e);
       }
     }));

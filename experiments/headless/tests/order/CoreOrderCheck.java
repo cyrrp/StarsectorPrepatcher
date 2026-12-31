@@ -39,7 +39,8 @@ final class CoreOrderCheck {
   public static void main(String[] args) throws Exception {
     if (CombatOrder.apply(null, new byte[0]) != null || CombatOrder.apply("com/fs/starfarer/combat/ai/J", null) != null)
       throw new AssertionError("Unexpected target");
-    for (String name : List.of(CombatOrder.MISSION, CombatOrder.CONTACTS, CombatOrder.EVALUATOR, CombatOrder.BAY)) {
+    for (String name : List.of(CombatOrder.MISSION, CombatOrder.RESERVES, CombatOrder.CONTACTS,
+        CombatOrder.EVALUATOR, CombatOrder.BAY)) {
       try (var in = CoreOrderCheck.class.getResourceAsStream("/" + name + ".class")) {
         var out = CombatOrder.apply(name, in.readAllBytes());
         if (name.equals(CombatOrder.BAY)) landing(out);
@@ -47,7 +48,8 @@ final class CoreOrderCheck {
           CombatOrder.apply(name, out);
           throw new AssertionError("Reapplied " + name);
         } catch (IllegalStateException expected) {
-          String message = name.equals(CombatOrder.BAY) ? "Unexpected RC10 landing" : "Unexpected RC10 map";
+          String message = name.equals(CombatOrder.BAY) ? "Unexpected RC10 landing"
+              : name.equals(CombatOrder.RESERVES) ? "Unexpected RC10 reserve" : "Unexpected RC10 map";
           if (!expected.getMessage().contains(message)) throw expected;
         }
       }

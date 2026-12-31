@@ -81,7 +81,11 @@ public final class MissionCheck {
     var result = run(first, 20000, false, false);
     require(result.winner >= 0, "Opening mission did not finish");
     run(first, 900, true, true);
-    for (String id : args) run(MissionSelection.preview(MissionSelection.definition(id)), 240, true, false);
+    for (String id : args) {
+      var preview = MissionSelection.preview(MissionSelection.definition(id));
+      var baseline = run(preview, 240, false, false);
+      require(baseline.equals(run(preview, 240, true, false)), "Changed opening for " + id);
+    }
     require(result.equals(run(first, 20000, true, false)), "Changed outcome after intervening missions");
     HeadlessAgent.check();
   }
