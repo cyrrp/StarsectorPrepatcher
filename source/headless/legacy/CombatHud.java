@@ -623,7 +623,7 @@ final class CombatHud {
     view.setScale(scale);
     player.getMouseTarget().set(view.convertScreenXToWorldX(mx), view.convertScreenYToWorldY(my));
     if (!fleet || (flags & 2) == 0) messageStep.invoke(ui.getMessageWidget(), dt);
-    if (autopilot != ((flags & 32) != 0)) {
+    if (!fleet && autopilot != ((flags & 32) != 0)) {
       autopilot = !autopilot;
       ui.getMessageWidget().o00000(autopilot
           ? "Autopilot enabled. Any attempt at manual ship control will disable it."

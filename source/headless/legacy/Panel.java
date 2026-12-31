@@ -85,8 +85,10 @@ public final class Panel {
 
   // HUD1 has already been validated and drawn. A flight packet may include a complete RPL1 tail.
   private static float distortion(RippleField shader, ByteBuffer input, ByteBuffer field) {
-    if ((input.getInt(32) & (2 | 4 | 8 | 64)) != 0) return 0;
+    int flags = input.getInt(32);
+    if ((flags & (2 | 4 | 8)) != 0) return 0;
     int start = 40 + input.getInt(36) * 20;
+    if ((flags & 64) != 0) start += 4 + input.getInt(start);
     if (start == input.limit()) return 0;
     input.position(start + 8 + input.getInt(start + 4));
     if (!input.hasRemaining()) return 0;

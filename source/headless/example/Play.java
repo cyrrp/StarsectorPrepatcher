@@ -20,6 +20,7 @@ import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.Instruments;
 import com.starsector.prepatcher.headless.core.PilotControls;
+import com.starsector.prepatcher.headless.core.PilotMessages;
 import com.starsector.prepatcher.headless.core.PilotSounds;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
@@ -51,7 +52,7 @@ public final class Play {
   private CombatView view;
   private CombatView.Ship ship;
   private Instruments deck;
-  private boolean exiting, claim, ended;
+  private boolean exiting, claim, ended, retreatAnnounced;
 
   Play(StandaloneBattle.Deployment deployment, CombatSignals signals, PilotLink link, BufferedWriter log) {
     this(deployment.session(), deployment.shipIds(), signals, link, log, null, null);
@@ -75,7 +76,7 @@ public final class Play {
       flagship = hud == null ? null : deployed(player);
     }
     opponent = mission == null && hud != null ? deployed(ids.get(1)) : null;
-    observe(0, HudCommands.Frame.EMPTY);
+    update(0, HudCommands.Frame.EMPTY);
   }
 
   private static ShipAPI deployed(int id) {
@@ -144,8 +145,15 @@ public final class Play {
     return b.array();
   }
 
-  private void observe(int sequence, HudCommands.Frame commands) {
+  private void update(int sequence, HudCommands.Frame commands) {
     if (mission != null) {
+      // CombatState.traverse does this before the next iteration. Checking orders may create
+      // an idle order, so it belongs to the owner and replay, even without a display.
+      var engine = CombatEngine.getInstance();
+      if (!retreatAnnounced && engine.isEnemyInFullRetreat() && !engine.isSimulation()) {
+        engine.getCombatUI().addMessage(0, "The enemy fleet is defeated. Press ESCAPE to end the battle at any time.");
+        retreatAnnounced = true;
+      }
       player = battle.followFlagship();
       flagship = Global.getCombatEngine().getPlayerShip();
     }
@@ -160,6 +168,7 @@ public final class Play {
         deck.target() == null ? 0 : deck.target().id(), commands.ripples());
     link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.appearance(commands.sprites()),
         overlay(commands.lines(), panels));
+    if (mission != null) hud.sendMessages(link);
   }
 
   void step(Control c) throws ReflectiveOperationException, IOException {
@@ -168,10 +177,10 @@ public final class Play {
     HudCommands.Step advance = () -> battle.fly(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
     if (link == null) {
       advance.run();
-      observe(c.sequence(), HudCommands.Frame.EMPTY);
+      update(c.sequence(), HudCommands.Frame.EMPTY);
     } else {
       PilotSounds.beginStep(c.llx() + 512 * c.zoom(), c.lly() + 384 * c.zoom());
-      observe(c.sequence(), HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
+      update(c.sequence(), HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
     }
     if (log != null) {
       var t = deck.target();
@@ -237,8 +246,11 @@ public final class Play {
     player = battle.followFlagship();
     flagship = Global.getCombatEngine().getPlayerShip();
     deck = battle.flagshipInstruments();
-    if (link != null) link.dialog(ByteBuffer.wrap(hud.capture(view.elapsed(), flagship, null,
-        deck.target() == null ? 0 : deck.target().id(), List.of())));
+    if (link != null) {
+      link.dialog(ByteBuffer.wrap(hud.capture(view.elapsed(), flagship, null,
+          deck.target() == null ? 0 : deck.target().id(), List.of())));
+      hud.sendMessages(link);
+    }
   }
 
   boolean finished() {
@@ -254,6 +266,7 @@ public final class Play {
     var result = CombatEngine.getInstance().getResults();
     System.out.printf("Mission result tick=%d winner=%d score=%s%n",
         battle.tick(), result.Ó00000().getOwner(), result.ö00000());
+    hud.sendMessages(link);
     link.dialog(report);
     // The last pose can already be in flight when an order is issued. A finished
     // battle accepts only the Continue action from its own result dialog.
@@ -344,10 +357,12 @@ public final class Play {
           plan = selection(request);
         }
         try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
+          var hud = refit || mode.equals("--hud") ? new HudSnapshot(refit) : null;
           FleetMission mission = null;
           CombatSession session;
           List<Integer> ids = List.of();
           if (plan != null) {
+            PilotMessages.listen(hud::message);
             mission = scope.mission(seed, plan);
             var own = CombatEngine.getInstance().getPlayerFleetManager();
             System.out.printf("Mission ready id=%s player=%d enemy=%d deploy=%b%n",
@@ -382,13 +397,14 @@ public final class Play {
             PilotSounds.listen(link::effect);
             if (refit) PilotControls.onCenter(() -> link.dialog(signal(CENTER_CURSOR)));
             try {
-              var hud = refit || mode.equals("--hud") ? new HudSnapshot(refit) : null;
               if (!new Play(session, ids, signals, link, log, hud, mission).run()) break;
             } finally {
               PilotControls.onCenter(null);
               PilotSounds.listen(null);
             }
           }
+        } finally {
+          if (refit) PilotMessages.listen(null);
         }
         ShipMaterials.nextMission();
         window.returnToMenu();

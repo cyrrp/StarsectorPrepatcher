@@ -1,17 +1,22 @@
 import static com.starsector.prepatcher.headless.core.FleetOrders.Action.*;
 
 import com.fs.starfarer.api.combat.DamageType;
+import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatEngine;
+import com.fs.starfarer.combat.CombatFleetManager;
+import com.fs.starfarer.combat.entities.Ship;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.FleetOrders;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.MissionSelection;
+import com.starsector.prepatcher.headless.core.PilotMessages;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import com.starsector.prepatcher.headless.core.FleetMission.Entry;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 /** A HUD read while the original flagship is alive must not change its later transfer as a wreck. */
@@ -20,13 +25,20 @@ public final class MissionTransferCheck {
 
   private static Result run(MissionSelection plan, long[] rng, boolean observe) throws Exception {
     try (var scope = StandaloneBattle.open()) {
+      var hud = observe ? new HudSnapshot(true) : null;
+      var icons = new ArrayList<Object>();
+      if (observe) PilotMessages.listen((priority, parts) -> {
+        hud.message(priority, parts);
+        for (var part : parts)
+          if (part instanceof FleetMember || part instanceof Ship || part instanceof CombatFleetManager.O0)
+            icons.add(part);
+      });
       var mission = scope.mission(42, plan);
       mission.deploy(List.of(new Entry(0, ""), new Entry(1, "")));
       var session = mission.start(false);
       var ce = CombatEngine.getInstance();
       var flagship = ce.getPlayerShip();
       var target = FleetOrders.member(0, 1).getShip();
-      var hud = observe ? new HudSnapshot(true) : null;
       int transfer = -1;
       while (!ce.isCombatOver() && session.tick() < rng.length) {
         int tick = session.tick();
@@ -49,7 +61,12 @@ public final class MissionTransferCheck {
         else if (rng[tick] != CombatRandom.fingerprint()) throw new AssertionError("Changed RNG at " + session.tick());
       }
       if (!ce.isCombatOver() || flagship.isAlive() || transfer < 0) throw new AssertionError("Missing loss or transfer");
+      if (observe && (!icons.contains(mission.fleet().get(0)) || !icons.contains(mission.fleet().get(2))
+          || !icons.contains(flagship) || icons.stream().noneMatch(CombatFleetManager.O0.class::isInstance)))
+        throw new AssertionError("Missing deployment, reinforcement, loss or retreat message");
       return new Result(session.tick(), transfer, HudSnapshot.results());
+    } finally {
+      PilotMessages.listen(null);
     }
   }
 

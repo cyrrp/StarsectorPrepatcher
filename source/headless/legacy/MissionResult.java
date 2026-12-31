@@ -1,9 +1,10 @@
+import static com.starsector.prepatcher.headless.client.MissionProtocol.text;
+
 import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.C.E;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatFleetManager;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -15,12 +16,6 @@ final class MissionResult extends E {
   private final String title, summary;
   private final Side first, second;
   private final List<E.o> scores = new ArrayList<>();
-
-  private static String text(ByteBuffer data) {
-    byte[] bytes = new byte[data.getInt()];
-    data.get(bytes);
-    return new String(bytes, StandardCharsets.UTF_8);
-  }
 
   private final class Side extends CombatFleetManager {
     private final IdentityHashMap<FleetMember, String> statuses = new IdentityHashMap<>();

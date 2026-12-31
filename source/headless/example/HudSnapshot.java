@@ -6,6 +6,7 @@ import com.fs.starfarer.api.combat.StatBonus;
 import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatFleetManager;
+import com.fs.starfarer.combat.entities.BattleObjective;
 import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.combat.entities.ship.E;
 import com.fs.starfarer.combat.entities.terrain.Asteroid;
@@ -14,6 +15,8 @@ import com.fs.starfarer.combat.systems.Q;
 import com.fs.starfarer.combat.systems.WeaponGroup;
 import com.fs.starfarer.renderers.P;
 import com.starsector.prepatcher.headless.client.MissionProtocol;
+import com.starsector.prepatcher.headless.client.MissionProtocol.Part;
+import com.starsector.prepatcher.headless.client.PilotLink;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.FleetOrders;
 import com.starsector.prepatcher.headless.core.HudCommands.Ripple;
@@ -51,6 +54,7 @@ final class HudSnapshot {
   private final ArrayDeque<Wave> waves = new ArrayDeque<>();
 
   private final boolean fleet;
+  private ByteBuffer messages;
 
   HudSnapshot(boolean fleet) { this.fleet = fleet; }
 
@@ -160,6 +164,49 @@ final class HudSnapshot {
   private static void string(ByteBuffer dst, String text) {
     byte[] data = text.getBytes(StandardCharsets.UTF_8);
     dst.putInt(data.length).put(data);
+  }
+
+  // Resolve references while RC10 still owns the deploy/loss notification, even for
+  // a ship that will no longer be present in the next visible contacts snapshot.
+  void message(int priority, Object[] parts) {
+    if (messages == null) messages = MissionProtocol.packet(MissionProtocol.MESSAGES, 64000 - 4);
+    var out = messages.putInt(priority);
+    var engine = CombatEngine.getInstance();
+    int count = out.position();
+    out.putInt(0);
+    int written = 0;
+    for (var part : parts) {
+      if (part instanceof String text) string(out.putInt(Part.TEXT.ordinal()), text);
+      else if (part instanceof Color color) out.putInt(Part.COLOR.ordinal()).putInt(color.getRGB());
+      else if (part instanceof BattleObjective objective)
+        out.putInt(Part.OBJECTIVE.ordinal()).putInt(engine.getObjectives().indexOf(objective));
+      else {
+        // The native widget resolves Ship and DeployedFleetMember to the same icon.
+        FleetMember member;
+        if (part instanceof FleetMember m) member = m;
+        else if (part instanceof CombatFleetManager.O0 unit) member = unit.getMember();
+        else if (part instanceof Ship ship) {
+          var manager = engine.getFleetManager(ship.getOriginalOwner());
+          if (manager == null) continue;
+          var unit = manager.getDeployedFleetMemberEvenIfDisabled(ship);
+          if (unit == null) unit = (CombatFleetManager.O0) manager.getDeployedFleetMemberFromAllEverDeployed(ship);
+          member = unit == null ? null : unit.getMember();
+        } else throw new IllegalArgumentException("Unknown RC10 combat message parameter");
+        if (member == null) continue;
+        int owner = member.getOwner();
+        int slot = engine.getFleetManager(owner).getFleet().Ó00000().indexOf(member);
+        if (slot < 0) continue;
+        out.putInt((part instanceof FleetMember ? Part.MEMBER : Part.UNIT).ordinal()).putInt(owner).putInt(slot);
+      }
+      written++;
+    }
+    out.putInt(count, written);
+  }
+
+  void sendMessages(PilotLink link) {
+    if (messages == null) return;
+    link.dialog(messages.flip());
+    messages = null;
   }
 
   /** RC10's final reports include ships that never became visible to the other side. */

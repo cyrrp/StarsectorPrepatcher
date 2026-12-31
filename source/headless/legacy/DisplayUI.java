@@ -196,7 +196,7 @@ public final class DisplayUI implements AutoCloseable {
     Display.processMessages();
     glBindFramebuffer(GL_FRAMEBUFFER, surface);
     int flags = packet.getInt(32);
-    boolean full = missions != null && missions.fullScreen(flags);
+    boolean full = missions != null && missions.fullScreen(packet);
     boolean chart = coverage != null && (flags & (2 | 8)) == 2;
     int rows = hud != null || missions != null && !full ? HEIGHT : logicalHeight;
     glViewport(0, 0, WIDTH, rows);

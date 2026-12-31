@@ -291,7 +291,8 @@ public final class PilotLink implements AutoCloseable {
     synchronized (pending) {
       if (pending.size() >= 8) {
         var queued = pending.iterator();
-        while (queued.hasNext()) if (queued.next() instanceof Sample) {
+        // The first pose binds the display fleet before its deployment messages.
+        while (queued.hasNext()) if (queued.next() instanceof Sample s && s.frame.view().tick() != 0) {
           queued.remove();
           break;
         }

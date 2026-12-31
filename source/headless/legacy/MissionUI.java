@@ -20,6 +20,7 @@ import com.fs.starfarer.ui.interfacenew;
 import com.fs.state.AppDriver;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.MissionSelection;
+import java.awt.Color;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -70,8 +71,10 @@ final class MissionUI {
     void accept() { onStateTransition(CombatState.STATE_ID); }
   }
 
-  boolean fullScreen(int flags) {
-    return (flags & (2 | 8 | 64)) != 0 || ui != null && ui.isShowingDialog();
+  boolean fullScreen(ByteBuffer frame) {
+    int flags = frame.getInt(32);
+    if ((flags & (2 | 8)) != 0 || ui != null && ui.isShowingDialog()) return true;
+    return (flags & 64) != 0 && frame.getInt(44 + 20 * frame.getInt(36)) != MESSAGES;
   }
   ByteBuffer reply() { return reply; }
   boolean done() { return done; }
@@ -169,8 +172,43 @@ final class MissionUI {
     if (!Global.getSettings().isDevMode()) dialog.setOptionOnKeyboardConfirm(-1);
   }
 
+  private Object icon(Part part, int owner, int slot) {
+    var manager = CombatEngine.getInstance().getFleetManager(owner);
+    var member = manager.getFleet().Ó00000().get(slot);
+    if (part == Part.MEMBER) return member;
+    for (var unit : manager.getAllEverDeployed()) if (unit.getMember() == member) return unit;
+    // A ship outside sensor range may appear first in a loss message. Keep its icon
+    // detached from the display fleet and from the war room's visible contacts.
+    var ship = member.instantiateForCombat(null, 0, manager);
+    ship.setOwner(owner);
+    ship.setOriginalOwner(owner);
+    return new CombatFleetManager.O0(member, ship);
+  }
+
+  private void messages(ByteBuffer data) {
+    while (data.hasRemaining()) {
+      int priority = data.getInt(), count = data.getInt();
+      if (count < 0 || count > data.remaining() / 4) throw new IllegalArgumentException("Invalid combat message");
+      var args = new Object[count];
+      for (int i = 0; i < count; ++i) {
+        var part = Part.values()[data.getInt()];
+        args[i] = switch (part) {
+          case TEXT -> text(data);
+          case COLOR -> new Color(data.getInt(), true);
+          case MEMBER, UNIT -> icon(part, data.getInt(), data.getInt());
+          case OBJECTIVE -> CombatEngine.getInstance().getObjectives().get(data.getInt());
+        };
+      }
+      ui.addMessage(priority, args);
+    }
+  }
+
   private void dialog(ByteBuffer data) throws Exception {
     int kind = data.getInt();
+    if (kind == MESSAGES) {
+      messages(data);
+      return;
+    }
     if (kind == MENU) {
       input.reset();
       ui = null;

@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.client;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 
 /** Ordered messages between mission widgets and the local owner. No game classes on this boundary. */
 public final class MissionProtocol {
@@ -11,7 +12,17 @@ public final class MissionProtocol {
   public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, CONTINUE = 6, DISMISS = 7;
 
   // MUI1 also carries a complete HUD1 update when a command changes the paused world.
-  public static final int RESERVE = 1, RESULTS = 2, MENU = 3, EXIT_DIALOG = 4, CENTER_CURSOR = 5;
+  public static final int RESERVE = 1, RESULTS = 2, MENU = 3, EXIT_DIALOG = 4, CENTER_CURSOR = 5, MESSAGES = 6;
+
+  public enum Part { TEXT, COLOR, MEMBER, UNIT, OBJECTIVE }
+
+  public static String text(ByteBuffer data) {
+    int size = data.getInt();
+    if (size < 0 || size > data.remaining()) throw new IllegalArgumentException("Invalid mission text");
+    byte[] bytes = new byte[size];
+    data.get(bytes);
+    return new String(bytes, StandardCharsets.UTF_8);
+  }
 
   public static ByteBuffer packet(int action, int bytes) {
     return ByteBuffer.allocate(4 + bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(action);

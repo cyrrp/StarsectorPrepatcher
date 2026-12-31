@@ -77,7 +77,10 @@ struct Pilot {
             scene.layer->frame(events,missions && views.tick()<0);
             return;
         }
-        auto n=!stock || results ? 0 : state.tactical || !dialog.empty() ? hudBytes : hudData.size();
+        auto n=!stock || results ? 0 : state.tactical ? hudBytes : hudData.size();
+        // An ordered message shares this frame with the latest pose. Keep its
+        // full payload, leaving any omitted ripple or HUD for the next redraw.
+        if (used+dialog.size()+n>65536) n=used+dialog.size()+hudBytes<=65536 ? hudBytes : 0;
         bool pan=stock && state.tactical && !missions;
         layerBytes.resize(used+dialog.size()+n+(pan ? sizeof mapInput : 0));
         auto dest=layerBytes.data();
@@ -353,6 +356,7 @@ struct Pilot {
             case 3: returnToMenu(); break;
             case 4: break; // Escape dialog
             case 5: scene.window->centerCursor(); in=kind; break;
+            case 6: break; // RC10 message widget
             default: throw std::runtime_error("Unknown mission dialog");
             }
             if (!in.remaining) break;
