@@ -28,7 +28,10 @@ public final class CombatOrder {
   /** A host with a separate simulation lifetime can supply its own static landingKey(ShipAPI). */
   public static byte[] apply(String name, byte[] input, ClassDesc landingOwner) {
     // The mission loader assigns admiral timers in values() order.
-    if (MISSION.equals(name)) return replace(input, name, "()V", 15, "return");
+    if (MISSION.equals(name)) {
+      var standalone = replace(input, name, "()V", 15, "return");
+      return replace(standalone, name, "(Lcom/fs/starfarer/title/C/N;)V", 15, "return");
+    }
     // Time-accelerated ships reapply impulses to all touching bodies in keySet order.
     if (CONTACTS.equals(name)) return replace(input, name, "()V", 8, "class");
     // Ties use the first entry. The second map (ÓO0000) is only a lookup cache.

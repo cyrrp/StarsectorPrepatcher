@@ -14,6 +14,7 @@ import java.util.List;
 
 /** Select RC10 combat consumers at definition time. Leave explicit sources and library RNGs alone. */
 public class Rc10RandomCalls implements ClassFileTransformer {
+  private static final String MISSIONS = "data/missions/";
   private static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
   private static final String UTILS = "com/fs/starfarer/prototype/Utils";
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
@@ -99,6 +100,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   }
 
   private static Domain group(String name) {
+    if (name.startsWith(MISSIONS)) return Domain.ENGINE;
     if (name.startsWith("com/fs/graphics/") || name.startsWith("com/fs/starfarer/renderers/"))
       return Domain.RENDER;
     if (name.startsWith("com/fs/starfarer/combat/ai/")) return Domain.AI;
@@ -252,7 +254,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       }
       String method = body.parent().orElseThrow().methodName().stringValue();
       // MissileAI.updateCourseOffset uses a separate random sign after the AI draw.
-      if (!targetMethod(domain, method, body)) {
+      if (!targetMethod(name, domain, method, body)) {
         mb.with(element);
         return;
       }
@@ -360,8 +362,10 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     return domain;
   }
 
-  private static boolean targetMethod(Domain domain, String method, CodeModel body) {
+  private static boolean targetMethod(String name, Domain domain, String method, CodeModel body) {
     var type = body.parent().orElseThrow().methodType();
+    if (name.startsWith(MISSIONS))
+      return method.equals("defineMission") && type.equalsString("(Lcom/fs/starfarer/api/mission/MissionDefinitionAPI;)V");
     return switch (domain) {
       case SIGN -> method.equals("Ò00000") && type.equalsString("()F");
       case SHIP_EXPLOSION -> method.equals("explosionSpecForShip") && type.equalsString(SHIP_SPEC);
