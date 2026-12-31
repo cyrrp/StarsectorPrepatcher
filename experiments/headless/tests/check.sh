@@ -16,10 +16,13 @@ mkdir classes
 core="$game/starsector-core"
 # The core startup adapter needs no runner or compatibility classes.
 "$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp core.jar -d device \
-    "$tests"/{StartupDeviceCheck,random/RepairFixture}.java \
+    "$tests"/{StartupDeviceCheck,input/DeviceInventory,random/RepairFixture}.java \
     "$tests"/../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 "$JAVA_HOME/bin/java" -Xverify:all -Xmx192m -XX:ActiveProcessorCount=2 \
     -cp "device:core.jar:$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar" StartupDeviceCheck
+"$JAVA_HOME/bin/java" -Xverify:all -XX:TieredStopAtLevel=1 -Xmx192m -XX:ActiveProcessorCount=2 \
+    -cp "device:core.jar:$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar" \
+    DeviceInventory "$core/starfarer_obf.jar"
 cp="$scratch/classes:$scratch/session.jar:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/log4j-1.2.9.jar:$core/json.jar:$core/fs.common_obf.jar"
 "$JAVA_HOME/bin/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
     "$source_dir"/{SceneEvents,FirstHit,RunPhase,DamageProbe,SimulationRandom*}.java \

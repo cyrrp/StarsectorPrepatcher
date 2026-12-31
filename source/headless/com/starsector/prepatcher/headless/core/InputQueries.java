@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
 import java.util.Arrays;
 
-/** Direct polling only. Keep the original Keyboard name table and all device classes intact. */
+/** Logical device calls. Keep the original Keyboard name table and all device classes intact. */
 public final class InputQueries implements ClassFileTransformer {
   private static final byte[] PREFIX = "org/lwjgl/input/".getBytes(StandardCharsets.US_ASCII);
   private static final int CENTER_X = 512, CENTER_Y = 384, BUTTON_COUNT = 3;
@@ -55,12 +55,37 @@ public final class InputQueries implements ClassFileTransformer {
     var cf = ScriptHierarchy.reader(loader);
     var model = cf.parse(input);
     if (model.thisClass().asInternalName().startsWith("org/lwjgl/")) return null;
+    boolean transfer = model.thisClass().asInternalName().equals("com/fs/starfarer/combat/B")
+        && ClassDesc.of(InputQueries.class.getPackageName(), "PilotControls").equals(provider);
     boolean[] changed = {false};
-    byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies((b, e) -> {
-      if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC && poll(b, i, provider)) changed[0] = true;
-      else b.with(e);
+    int[] centers = {0};
+    byte[] out = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
+      if (!(element instanceof CodeModel body)) {
+        mb.with(element);
+        return;
+      }
+      var method = body.parent().orElseThrow();
+      boolean shuttle = transfer && method.methodName().equalsString("o00000")
+          && method.methodType().equalsString("(Lcom/fs/starfarer/combat/entities/Ship;"
+              + "Lcom/fs/starfarer/combat/entities/Ship;Lorg/lwjgl/util/vector/Vector2f;)V");
+      mb.transformCode(body, (b, e) -> {
+        if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC) {
+          if (shuttle && i.owner().name().equalsString(MOUSE) && i.name().equalsString("setCursorPosition")
+              && i.type().equalsString("(II)V")) {
+            b.invokestatic(provider, "centerCursor", i.typeSymbol());
+            centers[0]++;
+            return;
+          }
+          if (poll(b, i, provider)) {
+            changed[0] = true;
+            return;
+          }
+        }
+        b.with(e);
+      });
     }));
-    return changed[0] ? out : null;
+    if (transfer && centers[0] != 1) throw new IllegalStateException("Expected one RC10 transfer cursor move");
+    return changed[0] || transfer ? out : null;
   }
 
   private static final String KEY = "org/lwjgl/input/Keyboard";

@@ -24,6 +24,19 @@ public final class PilotControls {
   private static final int[] KEY = {17,31,30,32,16,18,42,45,-1,-1,33,47,44,19,29,56,46,20,34,35,
       2,3,4,5,6,7,8,9,10,11,28,21};
   private static final ThreadLocal<PilotControls> device = new ThreadLocal<>();
+  private static final ThreadLocal<Runnable> center = new ThreadLocal<>();
+
+  public static void onCenter(Runnable callback) {
+    if (callback == null) center.remove();
+    else center.set(callback);
+  }
+
+  // The game requests the logical center. Only the current window knows its actual pixel coordinates.
+  public static void centerCursor(int x, int y) {
+    var callback = center.get();
+    if (callback != null) callback.run();
+  }
+
   private int held, mouseX, mouseY;
   private boolean atOrigin, viewport;
   private float left, bottom, width, height, scale;
