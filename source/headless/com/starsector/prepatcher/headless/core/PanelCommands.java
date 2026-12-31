@@ -79,7 +79,9 @@ public final class PanelCommands {
   }
 
   private final BitSet textures = new BitSet();
-  private final ByteBuffer commands = ByteBuffer.allocate(4 << 20).order(ByteOrder.LITTLE_ENDIAN);
+  // The mapped slot also carries the FLC1 header and up to 56 original input events.
+  private static final int PANEL_BYTES = (4 << 20) - 40 - 56 * 20;
+  private final ByteBuffer commands = ByteBuffer.allocate(PANEL_BYTES).order(ByteOrder.LITTLE_ENDIAN);
   private final Method dim;
   private final Field alpha;
 
@@ -117,6 +119,14 @@ public final class PanelCommands {
   }
 
   ByteBuffer capture(Render render) throws ReflectiveOperationException {
+    try {
+      return record(render);
+    } catch (java.nio.BufferOverflowException e) {
+      throw new IllegalStateException("RC10 panel exceeds " + PANEL_BYTES + " bytes", e);
+    }
+  }
+
+  private ByteBuffer record(Render render) throws ReflectiveOperationException {
     textures.clear();
     commands.clear().putInt(0);
     boolean previous = GLListManager.suspend;

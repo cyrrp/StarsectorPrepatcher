@@ -68,7 +68,7 @@ final class CampaignPlay implements AutoCloseable {
   static String frame(CampaignSession.Snapshot snapshot, CampaignCapture.Camera camera) {
     return "F\t" + snapshot.tick() + "\t" + camera.x() + "\t" + camera.y() + "\t" + camera.zoom() + "\t"
         + snapshot.elapsedMs() + "\t" + snapshot.stop() + "\t" + snapshot.dialog() + "\t" + snapshot.plugin()
-        + "\t" + snapshot.marketInputs() + "\t" + snapshot.marketDeliveries();
+        + "\t" + snapshot.marketInputs() + "\t" + snapshot.marketDeliveries() + "\t" + snapshot.paused();
   }
 
   void replayView(CampaignCapture.Camera camera) throws ReflectiveOperationException {
@@ -121,7 +121,8 @@ final class CampaignPlay implements AutoCloseable {
       deadline = Math.max(deadline + PERIOD, System.nanoTime() - PERIOD);
       while (link.connected() && System.nanoTime() < deadline) LockSupport.parkNanos(deadline - System.nanoTime());
       if (!link.connected()) break;
-      while (link.poll() instanceof PilotLink.MissionAction action) {
+      // The next batch may start with a focus reset. Finish earlier actions first.
+      if (link.poll() instanceof PilotLink.MissionAction action) {
         var command = action.command();
         if (log != null) {
           var bytes = new byte[command.remaining()];

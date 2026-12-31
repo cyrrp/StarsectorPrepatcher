@@ -76,8 +76,15 @@ final class PanelInput {
     // button record at a time to preserve its position among the window events.
     mouseEvents.clear().put((byte) value).put((byte) (type == InputEventType.MOUSE_DOWN ? 1 : 0))
         .putInt(x).putInt(y).putInt(0).putLong(System.nanoTime()).flip();
-    for (var item : (List<?>) poll.invoke(null)) {
-      if (item instanceof InputEventAPI e && e.getEventType() == type && e.getEventValue() == value) return e;
+    // The logical radar and the edges of fitted panels can lie outside the hidden Display.
+    boolean clip = Mouse.isClipMouseCoordinatesToWindow();
+    Mouse.setClipMouseCoordinatesToWindow(false);
+    try {
+      for (var item : (List<?>) poll.invoke(null)) {
+        if (item instanceof InputEventAPI e && e.getEventType() == type && e.getEventValue() == value) return e;
+      }
+    } finally {
+      Mouse.setClipMouseCoordinatesToWindow(clip);
     }
     throw new IllegalStateException("Missing RC10 mouse button event");
   }

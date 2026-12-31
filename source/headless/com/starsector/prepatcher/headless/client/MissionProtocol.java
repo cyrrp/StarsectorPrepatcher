@@ -31,4 +31,22 @@ public final class MissionProtocol {
   }
 
   public static ByteBuffer signal(int action) { return packet(action, 0).flip(); }
+
+  // Several display frames can arrive during a synchronous save. Retain every
+  // event, the last polled pointer and the reset (if any) at the head of the batch.
+  static ByteBuffer appendInput(ByteBuffer earlier, ByteBuffer next) {
+    int header = 16;
+    if (earlier.limit() < header || next.limit() < header || earlier.getInt(0) != CAMPAIGN_INPUT
+        || next.getInt(0) != CAMPAIGN_INPUT || (next.getInt(4) & 16) != 0
+        || ((earlier.getInt(4) ^ next.getInt(4)) & 128) != 0) return null;
+    int size = earlier.limit() + next.limit() - header;
+    if (size > 65536) return null;
+    ByteBuffer result = earlier;
+    if (size > earlier.capacity()) {
+      result = ByteBuffer.allocate(Math.min(65536, 2 * size)).order(ByteOrder.LITTLE_ENDIAN);
+      result.put(earlier).flip();
+    }
+    result.putLong(8, next.getLong(8));
+    return result.position(result.limit()).limit(size).put(next.position(header)).flip();
+  }
 }

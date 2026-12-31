@@ -92,8 +92,9 @@ struct PilotInput {
         if (!routed && !mission) return;
         for (size_t i=0;i<routed;i++) {
             auto kind=queue.front().kind;
-            if (!(mask & (1ull<<i)) || kind==keyUp || kind==buttonUp || (mission && kind==motion))
+            if (!(mask & (1ull<<i)) || kind==keyUp || kind==buttonUp || kind==motion)
                 event(queue.front(),true);
+            else if (kind==buttonDown) pointer(queue.front().x,queue.front().y,queue.front().pixel);
             queue.pop_front();
         }
         routed=0;

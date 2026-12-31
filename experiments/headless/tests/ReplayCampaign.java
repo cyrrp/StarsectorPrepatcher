@@ -24,8 +24,11 @@ public final class ReplayCampaign {
       CampaignSession.Snapshot snapshot = session.snapshot();
       String row = rows.readLine();
       if (row == null) throw new AssertionError("No campaign frames");
+      boolean legacy = row.split("\t", -1).length == 11;
+      if (legacy) System.err.println("Legacy campaign journal: pause under dialogs cannot be verified");
       while (true) {
         String actual = CampaignPlay.frame(snapshot, pilot.camera());
+        if (legacy) actual = actual.substring(0, actual.lastIndexOf('\t'));
         if (!actual.equals(row)) throw new AssertionError("Campaign divergence\nrecorded " + row + "\nreplayed " + actual);
         String[] f = row.split("\t", 6);
         pilot.replayView(new CampaignCapture.Camera(Float.parseFloat(f[2]), Float.parseFloat(f[3]),

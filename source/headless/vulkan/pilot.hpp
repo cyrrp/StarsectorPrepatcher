@@ -40,6 +40,7 @@ struct Pilot {
     std::vector<char> sending;
     size_t sent{};
     std::vector<std::byte> dialog, campaignUI;
+    bool changingScene{};
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
@@ -410,9 +411,10 @@ struct Pilot {
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s:terrain) mipImage(s.id,true);
         for (auto& s:sprites) if (s.full()) mipImage(s.id);
-        if (in.remaining<4 || in.remaining>4u<<20) throw std::runtime_error("Invalid campaign panel");
+        if (in.remaining<4 || in.remaining>(4u<<20)-sizeof(LayerFrame)) throw std::runtime_error("Invalid campaign panel");
         campaignUI.resize(in.remaining);
         in.read(reinterpret_cast<char*>(campaignUI.data()),in.remaining);
+        changingScene=false;
         sound.listener(state.cameraX,state.cameraY);
     }
 
@@ -426,6 +428,7 @@ struct Pilot {
         case 0x31545352: // RST1. Old location may have reused texture names.
             if (!missions || in.get<uint32_t>()!=0) throw std::runtime_error("Invalid scene change");
             clearWorld();
+            changingScene=true;
             break;
         case 0x32534f50: frame(in); break;  // POS2
         case 0x31534e49: { // INS1. Same physics tick, new controls and camera.
@@ -712,8 +715,9 @@ struct Pilot {
                 sound.mute(input.muted);
                 sound.pause(input.paused);
                 if (!receive()) break;
-                if (!campaignUI.empty()) {
-                    campaign();
+                if (changingScene || !campaignUI.empty()) {
+                    // Retain the last presented image until the new scene and panel arrive together.
+                    if (!changingScene) campaign();
                     stream.wait(*scene.window,!sending.empty(),2);
                     continue;
                 }

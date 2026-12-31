@@ -506,6 +506,13 @@ public final class PilotLink implements AutoCloseable {
   }
 
   private void enqueue(Input action) throws IOException {
+    if (action instanceof MissionAction next && actions.peekLast() instanceof MissionAction last) {
+      var batch = MissionProtocol.appendInput(last.command(), next.command());
+      if (batch != null) {
+        actions.removeLast();
+        action = new MissionAction(batch);
+      }
+    }
     if (actions.size() >= 64) throw new IOException("Pilot action backlog");
     actions.addLast(action);
   }
