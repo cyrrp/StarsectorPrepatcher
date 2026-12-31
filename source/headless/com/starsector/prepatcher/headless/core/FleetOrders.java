@@ -151,7 +151,9 @@ public final class FleetOrders {
         case DIRECT -> direct(in, flags);
         case CANCEL -> {
           var unit = member(0, in.getInt());
-          if (unit != null) tasks.cancelDirectOrdersForMember(unit, first, second);
+          if (unit == null) continue;
+          tasks.cancelDirectOrdersForMember(unit, first, second);
+          unit.setDirectRetreat((flags & 4) != 0);
         }
         case REASSIGN -> tasks.reassignPlayerShipsOnly();
         case SPEND -> tasks.spendCP();

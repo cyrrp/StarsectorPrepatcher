@@ -16,9 +16,14 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
 
   /** Optional per-frame artwork. A headless host without a pilot never builds these lists. */
   public record Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields,
-      List<ShotSprite> shots, List<OverlaySprite> overlays) {
+      List<ShotSprite> shots, List<OverlaySprite> overlays, List<OverlaySprite> terrain) {
     public Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots) {
-      this(weapons, jets, shields, shots, List.of());
+      this(weapons, jets, shields, shots, List.of(), List.of());
+    }
+
+    public Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots,
+        List<OverlaySprite> overlays) {
+      this(weapons, jets, shields, shots, overlays, List.of());
     }
 
     public Appearance {
@@ -27,10 +32,11 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
       shields = List.copyOf(shields);
       shots = List.copyOf(shots);
       overlays = List.copyOf(overlays);
+      terrain = List.copyOf(terrain);
     }
   }
 
-  /** One centered SpriteAPI call projected back to world units for the local camera. */
+  /** One centered sprite in world units for the local camera. */
   public record OverlaySprite(int argb, boolean additive, float x, float y, float angle, Surface surface) {}
 
   /** Pilot-only shield. World center, angles in degrees, texture and wave phases in radians. */

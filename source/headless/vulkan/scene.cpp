@@ -533,8 +533,9 @@ struct Scene {
 
     // The cockpit has its own screen-space camera, even at maximum scene capacity.
     void overlay(std::span<const Instance> hud, float x, float y, float span, const Views* views=nullptr,
-                 std::span<const Views::OverlaySprite> sprites={}) {
-        if (!overlayLimit || hud.size()+sprites.size()>overlayLimit || (!sprites.empty() && (!views || !atlas)))
+                 std::span<const Views::OverlaySprite> sprites={}, std::span<const Views::OverlaySprite> terrain={}) {
+        if (!overlayLimit || hud.size()+sprites.size()+terrain.size()>overlayLimit ||
+            ((!sprites.empty() || !terrain.empty()) && (!views || !atlas)))
             throw std::runtime_error("Invalid HUD batch");
         overlayCount = hud.size();
         foreground.clear();
@@ -545,14 +546,28 @@ struct Scene {
             dst += stride;
         }
         uint32_t start=capacity+overlayCount;
-        for (auto& s : sprites) {
+        auto append=[&](const auto& s, auto& batches, size_t prior) {
             auto sprite=views->overlay(s);
             std::memcpy(dst,&sprite,sizeof(sprite));
             dst+=stride;
-            if (foreground.empty() || foreground.back().additive!=bool(s.additive))
-                foreground.push_back({start,0,bool(s.additive)});
-            ++foreground.back().count;
+            if (batches.size()==prior || batches.back().additive!=bool(s.additive))
+                batches.push_back({start,0,bool(s.additive)});
+            ++batches.back().count;
             ++start;
+        };
+        for (auto& s : sprites) append(s,foreground,0);
+        if (!terrain.empty()) {
+            // ASTEROIDS_LAYER is behind the ships but in front of the background.
+            auto split=runs.size();
+            // span is the visible height in world units. The sum of half-sizes
+            // bounds either axis of a rotated sprite even while panning on pause.
+            float halfY=span*.5f, halfX=halfY*width/height;
+            for (auto& s : terrain) {
+                float extent=(s.width+s.height)*.5f;
+                if (std::abs(s.x-x)>halfX+extent || std::abs(s.y-y)>halfY+extent) continue;
+                append(s,runs,split);
+            }
+            std::rotate(runs.begin(),runs.begin()+split,runs.end());
         }
         if (!views || !sky.id) return;
         auto n=sky.draw(dst,*views,atlasSize.width,atlasSize.height,x,y,span);
@@ -817,7 +832,7 @@ int main(int argc, char** argv) try {
             } else
 #endif
             if (mode=="--panel" || mode=="--refit" || mode=="--hud") {
-                pilot.fitting=mode=="--refit";
+                pilot.missions=mode=="--refit";
                 pilot.nativeHud=mode!="--panel";
                 pilot.scene.panels.connect(argv[4]);
             } else throw std::runtime_error("Unknown display adapter");

@@ -3,7 +3,10 @@ import static org.lwjgl.opengl.GL11.*;
 import com.fs.graphics.Sprite;
 import com.fs.graphics.util.GLListManager;
 import com.fs.starfarer.api.GameState;
+import com.fs.starfarer.api.combat.BattleObjectiveAPI;
 import com.fs.starfarer.api.combat.CombatEngineLayers;
+import com.fs.starfarer.combat.CombatFleetManager;
+import com.fs.starfarer.combat.entities.BattleObjective;
 import com.fs.starfarer.api.combat.ShipSystemAPI;
 import com.fs.starfarer.api.combat.ShipSystemAPI.SystemState;
 import com.fs.starfarer.api.fleet.FleetMemberType;
@@ -11,6 +14,7 @@ import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.starfarer.combat.entities.Ship;
+import com.fs.starfarer.combat.entities.terrain.Asteroid;
 import com.fs.starfarer.combat.systems.WeaponGroup;
 import com.fs.starfarer.renderers.A;
 import com.fs.starfarer.renderers.P;
@@ -26,11 +30,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import org.lwjgl.util.vector.Vector2f;
 
-/** RC10's own widgets, bound to detached display models. Neither ship is deployed. */
+/** RC10's own widgets, bound to detached display models. No ship is deployed on this side. */
 final class CombatHud {
-  private final CombatState ui = new CombatState();
+  private final CombatState ui;
+  private final boolean fleet;
   private final CombatEngine engine = CombatEngine.getInstance();
-  private final Ship player, enemy;
+  private Ship player;
+  private final Ship enemy;
+  private int playerId;
+  private final LinkedHashMap<Integer, CombatFleetManager.O0> units = new LinkedHashMap<>();
   private final int width, height;
   private final Field selected, capacity, vent;
   private final Object normal, venting;
@@ -42,8 +50,8 @@ final class CombatHud {
   private O objective;
   private com.fs.starfarer.ui.d orders, replacement;
   private boolean paused, autopilot;
-  private DisplayUI.RefitInput mapInput;
-  private boolean onMap;
+  private PanelInput mapInput;
+  private boolean onMap, centered;
   private long mapTime;
   private long lastFrame;
   private final Field indicator = field(Ship.class, "ffInd");
@@ -69,24 +77,39 @@ final class CombatHud {
   }
 
   CombatHud(FleetMember pilot, FleetMember opponent, int width, int height) throws Exception {
+    this(new CombatState(), pilot, opponent, width, height);
+  }
+
+  CombatHud(CombatState ui, int width, int height) throws Exception {
+    this(ui, null, null, width, height);
+  }
+
+  private CombatHud(CombatState ui, FleetMember pilot, FleetMember opponent, int width, int height) throws Exception {
+    this.ui = ui;
+    fleet = pilot == null;
     this.width = width;
     this.height = height;
     ui.init(AppDriver.getInstance().getSession());
     GameResources.activate(ui, GameState.COMBAT);
     engine.setCombatUI(ui);
-    engine.createDummyFleetsIfNeeded();
+    if (!fleet) engine.createDummyFleetsIfNeeded();
     var setup = CombatState.class.getDeclaredMethod("resetSomeUIThings");
     setup.setAccessible(true);
     setup.invoke(ui);
     // CombatFleetManager.spawnFleetMember would run ten Ship.advance calls even at deployment time zero.
-    pilot.setShipName("A");
-    opponent.setShipName("B");
-    opponent.setOwner(1);
-    player = pilot.instantiateForCombat(null, 0, engine.getFleetManager(0));
-    enemy = opponent.instantiateForCombat(null, 0, engine.getFleetManager(1));
-    enemy.setOwner(1);
-    enemy.setOriginalOwner(1);
-    indicator(enemy);
+    if (fleet) {
+      player = engine.getFakePlayerShip();
+      enemy = null;
+    } else {
+      pilot.setShipName("A");
+      opponent.setShipName("B");
+      opponent.setOwner(1);
+      player = pilot.instantiateForCombat(null, 0, engine.getFleetManager(0));
+      enemy = opponent.instantiateForCombat(null, 0, engine.getFleetManager(1));
+      enemy.setOwner(1);
+      enemy.setOriginalOwner(1);
+      indicator(enemy);
+    }
     ui.setPlayerShip(player);
     selected = field(Ship.class, "selected");
     var flux = player.getFluxTracker();
@@ -119,6 +142,131 @@ final class CombatHud {
     var screen = type.getMethod("ö00000", boolean.class);
     screen.invoke(damage, false);
     screen.invoke(status, false);
+  }
+
+  private Ship member(int id, int owner, int slot) throws IllegalAccessException {
+    var manager = engine.getFleetManager(owner);
+    var member = manager.getFleet().Ó00000().get(slot);
+    var unit = units.get(id);
+    if (unit == null) {
+      var ship = member.instantiateForCombat(null, 0, manager);
+      ship.setOwner(owner);
+      ship.setOriginalOwner(owner);
+      indicator(ship);
+      unit = new CombatFleetManager.O0(member, ship);
+      units.put(id, unit);
+      manager.getDeployed().add(unit);
+      manager.getAllEverDeployed().add(unit);
+      manager.removeFromReserves(member);
+      engine.getObjects().add(ship);
+    }
+    require(unit.getMember() == member);
+    return unit.getShip();
+  }
+
+  void terrain(ByteBuffer b) throws java.nio.charset.CharacterCodingException {
+    int count = b.getInt();
+    var objectives = engine.getObjectives();
+    for (int i = 0; i < count; ++i) {
+      int length = b.getInt();
+      String type = StandardCharsets.UTF_8.newDecoder().decode(b.slice(b.position(), length)).toString();
+      b.position(b.position() + length);
+      float x = number(b), y = number(b);
+      int importance = b.getInt(), owner = b.getInt();
+      if (i == objectives.size()) {
+        var objective = new BattleObjective(type, new Vector2f(x, y), BattleObjectiveAPI.Importance.values()[importance]);
+        engine.getObjects().add(objective);
+      }
+      var objective = (BattleObjective) objectives.get(i);
+      objective.getLocation().set(x, y);
+      objective.setOwner(owner);
+    }
+    // RC10 centers once, even when the opening deployment is automatic.
+    // Its mission maps are centered on (0,0), with objectives shown from the player's quarter.
+    if (!centered) {
+      ui.getWarroom().centerOn(0, objectives.isEmpty() ? 0 : -engine.getMapHeight() / 4);
+      centered = true;
+    }
+    int rocks = b.getInt();
+    require(rocks >= 0 && rocks <= b.remaining() / 16);
+    var asteroids = engine.getAsteroids();
+    for (int i = asteroids.size() - 1; i >= rocks; --i) engine.getObjects().remove(asteroids.get(i));
+    for (int i = 0; i < rocks; ++i) {
+      if (i == asteroids.size()) engine.getObjects().add(new Asteroid());
+      var asteroid = (Asteroid) asteroids.get(i);
+      asteroid.getLocation().set(number(b), number(b));
+      asteroid.setCollisionRadius(number(b));
+      asteroid.setOwner(b.getInt());
+    }
+  }
+
+  private record FleetFrame(ByteBuffer roster, ByteBuffer orders) {}
+
+  private FleetFrame fleet(ByteBuffer b) throws Exception {
+    require(b.getInt() == 0x31544c46);
+    int id = b.getInt(), slot = b.getInt();
+    if (id != playerId) {
+      player = slot < 0 ? engine.getFakePlayerShip() : member(id, 0, slot);
+      ui.setPlayerShip(player);
+      playerId = id;
+      orders = replacement = null;
+      lastTarget = lastHover = null;
+    }
+    var own = engine.getPlayerFleetManager();
+    fleetPoints(b);
+    var members = own.getFleet().Ó00000();
+    require(b.getInt() == members.size());
+    var roster = b.slice(b.position(), members.size() * 4).order(ByteOrder.LITTLE_ENDIAN);
+    b.position(b.position() + roster.remaining());
+    terrain(b);
+    int bytes = b.getInt();
+    var assignments = b.slice(b.position(), bytes).order(ByteOrder.LITTLE_ENDIAN);
+    b.position(b.position() + bytes);
+    return new FleetFrame(roster, assignments);
+  }
+
+  void fleetPoints(ByteBuffer b) {
+    var own = engine.getPlayerFleetManager();
+    int max = b.getInt(), cp = b.getInt();
+    // RC10 computes spent deployment points from the deployed members on the display.
+    if (max != own.getMaxStrength()) own.setMaxStrength(max);
+    var tasks = engine.getPlayerTaskManager();
+    int delta = cp - tasks.getCommandPointsLeft();
+    if (delta != 0) {
+      var points = tasks.getCommandPointsStat();
+      points.setBaseValue(points.getBaseValue() + delta);
+    }
+  }
+
+  // Contacts instantiate newly deployed ships. Apply the roster after that
+  // pass so the very first snapshot also restores their retreat state.
+  private void roster(ByteBuffer b) {
+    var own = engine.getPlayerFleetManager();
+    for (var member : own.getFleet().Ó00000()) {
+      int flags = b.getInt(), status = flags & 7;
+      if (status == 1) own.addToReserves(member);
+      else own.removeFromReserves(member);
+      if (status == 1) continue;
+      var unit = own.getDeployedFleetMember(member);
+      if (unit == null) continue;
+      if (status == 0) {
+        unit.setDirectRetreat((flags & 8) != 0);
+        unit.getShip().setRetreating((flags & 16) != 0, (flags & 32) != 0);
+        continue;
+      }
+      own.getDeployed().remove(unit);
+      engine.getObjects().remove(unit.getShip());
+      if (status == 2) own.getDestroyed().add(member);
+      if (status == 3) own.getDisabled().add(unit);
+      if (status == 4) own.getRetreated().add(member);
+    }
+  }
+
+  void toggleArcs() { arc.Õ00000(); }
+
+  void messages(int rows, float dt) throws ReflectiveOperationException {
+    messageStep.invoke(ui.getMessageWidget(), dt);
+    messageDraw.invoke(ui.getMessageWidget(), 20f, rows - 20f, 1f);
   }
 
   private void wings(ByteBuffer b) {
@@ -296,7 +444,7 @@ final class CombatHud {
     if (b.remaining() >= 4 && b.getInt(b.position()) == 0x31525446) {
       b.getInt();
       count = b.getInt();
-      require(count > 0 && count <= 32);
+      require(count > 0 && count <= (fleet ? b.remaining() / 72 : 32));
     }
     for (int i = 0; i < count; ++i) {
       int size = b.getInt();
@@ -304,18 +452,25 @@ final class CombatHud {
       var row = b.slice(b.position(), size).order(ByteOrder.LITTLE_ENDIAN);
       b.position(b.position() + size);
       int id = row.getInt(), owner = row.getInt(), bits = row.getInt(), n = row.getInt();
-      require(id > 0 && (owner == 0 || owner == 1) && (bits & ~15) == 0 && n > 0 && n <= size - 68);
+      require(id > 0 && (owner == 0 || owner == 1) && (bits & ~(fleet ? 31 : 15)) == 0 && n > 0 && n <= size - 68);
       String variant = StandardCharsets.UTF_8.newDecoder().decode(row.slice(row.position(), n)).toString();
+      row.position(row.position() + n);
+      int slot = (bits & 16) != 0 ? row.getInt() : -1;
       var c = contacts.get(id);
       if (c == null) {
-        c = fighter(owner, variant);
+        if (slot < 0) c = fighter(owner, variant);
+        else {
+          c = new Contact(variant);
+          c.ship = member(id, owner, slot);
+          require(variant.equals(c.ship.getSpec().getHullVariantId()));
+          c.mapped = engine.getObjects().getList(Ship.class).contains(c.ship);
+        }
         contacts.put(id, c);
       }
       require(!c.seen);
       if (!c.variant.equals(variant) || (c.ship != null && c.ship.getOwner() != owner)) continue;
       c.seen = true;
       if (c.ship == null) continue;
-      row.position(row.position() + n);
       pose(row, c.ship);
       c.ship.setShipTarget((bits & 4) != 0 ? player : null);
       c.hover = (bits & 2) != 0;
@@ -336,7 +491,7 @@ final class CombatHud {
     vanished = false;
     for (var it = contacts.values().iterator(); it.hasNext();) {
       var c = it.next();
-      boolean show = c.ship != null && c.seen && map;
+      boolean show = c.ship != null && (map || fleet) && (c.seen || fleet && player == c.ship);
       if (show != c.mapped) {
         if (show) engine.getObjects().add(c.ship);
         else engine.getObjects().remove(c.ship);
@@ -389,7 +544,7 @@ final class CombatHud {
       var room = field(CombatState.class, "warroom");
       room.set(ui, room.getType().getConstructor(CombatState.class, com.fs.starfarer.ui.interfacenew.class)
           .newInstance(ui, ui.getWidgetPanel()));
-      mapInput = new DisplayUI.RefitInput();
+      mapInput = new PanelInput();
     }
     if (onMap != visible) {
       if (visible) engine.getObjects().add(enemy);
@@ -434,7 +589,7 @@ final class CombatHud {
     float mx = packet.getFloat(24), my = packet.getFloat(28);
     int flags = packet.getInt(32), events = packet.getInt(36);
     require(events >= 0 && events <= 56 && span > 0 && Float.isFinite(cx + cy + span + mx + my));
-    packet.position(40 + events * 20);
+    if (!fleet) packet.position(40 + events * 20);
     if ((flags & 8) != 0 || !packet.hasRemaining()) return;
     require(packet.getInt() == 0x31445548);
     int size = packet.getInt();
@@ -445,6 +600,7 @@ final class CombatHud {
     boolean first = lastFrame == 0;
     float dt = first ? .25f : Math.clamp((now - lastFrame) * 1e-9f, 0f, .1f);
     lastFrame = now;
+    var snapshot = fleet ? fleet(b) : null;
     boolean controlled = flag(b), visible = false, targeted = false;
     if (controlled) {
       apply(b, player);
@@ -455,7 +611,8 @@ final class CombatHud {
       player.setAnyEnemiesInRange(flag(b));
       player.setSignificantEnemiesInRange(flag(b));
       player.setTimeDeployed(number(b));
-      enemy.setShipTarget(flag(b) ? player : null);
+      boolean threatened = flag(b);
+      if (enemy != null) enemy.setShipTarget(threatened ? player : null);
     }
     float scale = span / height;
     var view = engine.getViewport();
@@ -465,7 +622,7 @@ final class CombatHud {
     view.setViewMult(scale);
     view.setScale(scale);
     player.getMouseTarget().set(view.convertScreenXToWorldX(mx), view.convertScreenYToWorldY(my));
-    messageStep.invoke(ui.getMessageWidget(), dt);
+    if (!fleet || (flags & 2) == 0) messageStep.invoke(ui.getMessageWidget(), dt);
     if (autopilot != ((flags & 32) != 0)) {
       autopilot = !autopilot;
       ui.getMessageWidget().o00000(autopilot
@@ -473,12 +630,20 @@ final class CombatHud {
           : "Autopilot disabled.");
     }
     boolean pause = (flags & 1) != 0;
-    engine.setPaused(pause);
+    if (!fleet) engine.setPaused(pause);
     // RC10 posts this on a pause command. The first, frozen pilot frame is not one.
-    if (!first && pause && !paused) ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
+    if (!first && pause && !paused && !fleet) ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
     paused = pause;
     boolean showPoints = controlled && points(b, dt);
     var target = fighters(b, controlled && (flags & 2) != 0, targeted ? enemy : null);
+    if (fleet) {
+      roster(snapshot.roster());
+      ((OrderInput) engine.getPlayerTaskManager()).read(snapshot.orders());
+    }
+    if (fleet && ((flags & 2) != 0 || ui.isShowingDialog())) {
+      player.setShipTarget(target);
+      return;
+    }
     var hover = controlled ? hover(visible, scale) : null;
     var reticle = ui.getTargetReticleRenderer();
     player.setShipTarget(target);
@@ -487,14 +652,14 @@ final class CombatHud {
       reticle.o00000(0f);
       reticle.o00000(.25f);
     } else {
-      boolean settle = vanished || !visible && (lastTarget == enemy || lastHover == enemy);
+      boolean settle = vanished || !fleet && !visible && (lastTarget == enemy || lastHover == enemy);
       if (settle) {
         reticle.o00000(0f);
         reticle.o00000(.25f);
       }
       if (target != null) reticle.o00000(target, abbreviated ? .75f : 1f);
       if (hover != null && hover != target) reticle.o00000(hover, .75f);
-      if (!player.isFighter() && !player.isStation() && !player.isStationModule()) reticle.o00000(player, .75f);
+      if (!player.isShuttlePod() && !player.isFighter() && !player.isStation() && !player.isStationModule()) reticle.o00000(player, .75f);
       lastTarget = target;
       lastHover = hover;
       // The pending ShipInfo widget only binds its ship at the end of its first advance.
@@ -531,6 +696,12 @@ final class CombatHud {
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     messageDraw.invoke(ui.getMessageWidget(), 20f, height - 20f, 1f);
+    if (fleet) {
+      glPushMatrix();
+      glTranslatef(0, height - org.lwjgl.opengl.Display.getHeight(), 0);
+      ui.getWarroom().getObjectiveWidget().renderJustFP(1f);
+      glPopMatrix();
+    }
     if (controlled) {
       if (showPoints) objective.renderJustFP(1f);
       // CombatState dims the bottom-left panel as the target approaches it.

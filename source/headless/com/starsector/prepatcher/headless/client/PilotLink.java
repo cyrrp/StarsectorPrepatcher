@@ -17,7 +17,6 @@ import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.channels.WritableByteChannel;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -37,7 +36,7 @@ public final class PilotLink implements AutoCloseable {
   private static final int INPUT = 0x324e4950, FRAME = 0x32534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
   private static final int VIEW_INPUT = 0x334e4950; // PIN3
   private static final int COMPRESSED = 0x315a4554; // TEZ1
-  private static final int VARIANT = 0x31524156; // VAR1
+  private static final int MISSION = 0x314e534d, DIALOG = 0x3149554d; // MSN1, MUI1
   private static final int PAUSE = 1, QUIT = 2;
 
   public record Control(int sequence, int held, int pressed, byte[] edges, float x, float y, boolean paused,
@@ -72,8 +71,11 @@ public final class PilotLink implements AutoCloseable {
     void publish(CombatView view, CombatView.Appearance art) throws IOException;
   }
 
+  private sealed interface Publication {}
+  private enum Menu implements Publication { RETURN }
+  private record Dialog(ByteBuffer packet) implements Publication {}
   private record Sample(CombatFrame frame, long before, float previous, byte[] console, CombatView.Appearance art,
-      byte[] panels, List<Effect> sounds, List<Effect> loops) {
+      byte[] panels, List<Effect> sounds, List<Effect> loops) implements Publication {
   }
 
   private record Effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
@@ -170,22 +172,13 @@ public final class PilotLink implements AutoCloseable {
   private final AtomicReference<Control> input = new AtomicReference<>(new Control(0, 0, 0, new byte[0], 0, 0, true, 0));
   private final AtomicReference<Ack> ack = new AtomicReference<>();
   private final AtomicReference<Throwable> fault = new AtomicReference<>();
-  private final ArrayBlockingQueue<Sample> pending = new ArrayBlockingQueue<>(8);
+  // A dialog is ordered with respect to the surrounding poses. Only poses can be dropped.
+  private final ArrayDeque<Publication> pending = new ArrayDeque<>();
   private final HashSet<Integer> supplied = new HashSet<>();
   private volatile boolean done;
   private volatile boolean quit;
-  public record Selection(String player, String opponent, ByteBuffer variant) {
-    private static Selection decode(ByteBuffer data) throws IOException {
-      int a = data.getInt(), b = data.getInt();
-      if (a <= 0 || b <= 0 || a >= data.remaining() || b >= data.remaining() - a)
-        throw new IOException("Invalid refit IDs");
-      var utf8 = StandardCharsets.UTF_8.newDecoder();
-      String player = utf8.decode(data.slice(8, a)).toString();
-      String opponent = utf8.decode(data.slice(8 + a, b)).toString();
-      return new Selection(player, opponent, data.position(8 + a + b).asReadOnlyBuffer());
-    }
-  }
-  private volatile Selection selection;
+  // Mission actions survive pause and frame coalescing. Only the local panel speaks this protocol.
+  private final ArrayBlockingQueue<ByteBuffer> actions = new ArrayBlockingQueue<>(64);
   private float elapsed;
   private long signals;
   private int nextTick;
@@ -210,13 +203,13 @@ public final class PilotLink implements AutoCloseable {
     return accept(endpoint, directory, materials, false);
   }
 
-  public static PilotLink accept(Path endpoint, Path directory, Materials materials, boolean refit)
+  public static PilotLink accept(Path endpoint, Path directory, Materials materials, boolean missions)
       throws IOException {
     try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
       listener.bind(UnixDomainSocketAddress.of(endpoint));
       try {
         var client = listener.accept();
-        return new PilotLink(client, client, null, directory, materials, refit);
+        return new PilotLink(client, client, null, directory, materials, missions);
       } finally {
         Files.deleteIfExists(endpoint);
       }
@@ -242,7 +235,7 @@ public final class PilotLink implements AutoCloseable {
   }
 
   private PilotLink(ReadableByteChannel commands, WritableByteChannel display, Process child, Path directory,
-      Materials materials, boolean refit) {
+      Materials materials, boolean missions) {
     this.commands = commands;
     this.display = display;
     this.child = child;
@@ -250,7 +243,7 @@ public final class PilotLink implements AutoCloseable {
     this.directory = directory;
     reader = Thread.ofPlatform().name("Pilot commands").inheritInheritableThreadLocals(false).start(() -> {
       try {
-        receive(refit);
+        receive(missions);
       } catch (Throwable failure) {
         if (!done) fault.compareAndSet(null, failure);
       } finally {
@@ -295,7 +288,16 @@ public final class PilotLink implements AutoCloseable {
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
-    while (!pending.offer(sample)) pending.poll();
+    synchronized (pending) {
+      if (pending.size() >= 8) {
+        var queued = pending.iterator();
+        while (queued.hasNext()) if (queued.next() instanceof Sample) {
+          queued.remove();
+          break;
+        }
+      }
+      pending.addLast(sample);
+    }
     LockSupport.unpark(sender);
   }
 
@@ -355,11 +357,11 @@ public final class PilotLink implements AutoCloseable {
 
   private static final ByteBuffer EMPTY = ByteBuffer.allocate(0).asReadOnlyBuffer();
 
-  /** Optional, length-delimited overlay. Skip sprites whose texture could not be exported. */
-  private ByteBuffer sprites(List<CombatView.OverlaySprite> sprites) {
+  /** Optional, length-delimited layer. Skip sprites whose texture could not be exported. */
+  private ByteBuffer sprites(int tag, List<CombatView.OverlaySprite> sprites) {
     if (sprites.isEmpty()) return EMPTY;
     if (sprites.size() > 65536) throw new IllegalArgumentException("Too many overlay sprites");
-    var b = buffer(8 + sprites.size() * 48).putInt(0x31525053).putInt(0);
+    var b = buffer(8 + sprites.size() * 48).putInt(tag).putInt(0);
     for (var sprite : sprites) {
       var s = sprite.surface();
       if (!available(s.id())) continue;
@@ -385,16 +387,51 @@ public final class PilotLink implements AutoCloseable {
     return b.flip();
   }
 
-  /** Called by the simulation owner before it opens a mission. Null means the pilot left the menu. */
-  public Selection awaitSelection() throws IOException {
+  public ByteBuffer action() {
+    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
+    return actions.poll();
+  }
+
+  /** No simulation ticks while the title or the opening deployment owns input. */
+  public ByteBuffer awaitAction() throws IOException {
     while (poll() != null) {
-      if (selection != null) return selection;
+      var next = action();
+      if (next != null) return next;
       LockSupport.park();
     }
     return null;
   }
 
-  private void receive(boolean refit) throws IOException {
+  /** Acknowledgement of the displayed result is the barrier after the last sample. */
+  public void returnToMenu() {
+    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
+    nextTick = 0;
+    elapsed = 0;
+    signals = 0;
+    background = null;
+    skyMaterials = null;
+    sounds.clear();
+    loops.clear();
+    ack.set(null);
+    input.updateAndGet(c -> new Control(c.sequence, 0, 0, new byte[0], 0, 0, true, 0));
+    synchronized (pending) {
+      pending.addLast(Menu.RETURN);
+    }
+    LockSupport.unpark(sender);
+  }
+
+  public void dialog(ByteBuffer payload) {
+    if (Thread.currentThread() != owner || payload.remaining() < 4 || payload.remaining() > 64000)
+      throw new IllegalArgumentException("Invalid mission dialog");
+    var packet = buffer(8 + payload.remaining()).putInt(DIALOG).putInt(payload.remaining()).put(payload.duplicate()).flip();
+    synchronized (pending) {
+      if (pending.size() >= 64) throw new IllegalStateException("Mission display backlog");
+      pending.addLast(new Dialog(packet));
+    }
+    LockSupport.unpark(sender);
+  }
+
+  private void receive(boolean missions) throws IOException {
     var b = buffer(32);
     int last = 0;
     while (!done) {
@@ -405,14 +442,12 @@ public final class PilotLink implements AutoCloseable {
         return;
       }
       b.flip();
-      if (refit && b.getInt(0) == VARIANT) {
+      if (missions && b.getInt(0) == MISSION) {
         int length = b.getInt(4);
-        if (length <= 8 || length > 65536) throw new IOException("Invalid refit packet");
+        if (length < 4 || length > 65536) throw new IOException("Invalid mission packet");
         var data = buffer(length);
-        while (data.hasRemaining()) if (commands.read(data) < 0) throw new EOFException("Incomplete refit");
-        data.flip();
-        selection = Selection.decode(data);
-        refit = false;
+        while (data.hasRemaining()) if (commands.read(data) < 0) throw new EOFException("Incomplete mission action");
+        if (!actions.offer(data.flip())) throw new IOException("Mission action backlog");
         LockSupport.unpark(owner);
         continue;
       }
@@ -440,7 +475,6 @@ public final class PilotLink implements AutoCloseable {
         quit = true;
         return;
       }
-      if (refit) throw new IOException("Expected a loadout before flight controls");
       last = seq;
       var cmd = new Control(seq, held, pressed, edges, x, y, (flags & PAUSE) != 0, System.nanoTime(), llx, lly, zoom);
       input.updateAndGet(cmd::merge);
@@ -537,6 +571,7 @@ public final class PilotLink implements AutoCloseable {
     }
     for (var part : sample.art.weapons()) fresh |= supplied.add(part.surface().id());
     for (var shot : sample.art.shots()) fresh |= supplied.add(shot.surface().id());
+    for (var sprite : sample.art.terrain()) fresh |= supplied.add(sprite.surface().id());
     for (var sprite : sample.art.overlays()) fresh |= supplied.add(sprite.surface().id());
     for (var jet : sample.art.jets()) {
       fresh |= supplied.add(jet.strip());
@@ -573,7 +608,25 @@ public final class PilotLink implements AutoCloseable {
     long sent = 0;
     while (!done) {
       frames.clear();
-      pending.drainTo(frames);
+      Publication message;
+      synchronized (pending) {
+        while (pending.peekFirst() instanceof Sample) frames.add((Sample) pending.removeFirst());
+        message = frames.isEmpty() ? pending.pollFirst() : null;
+      }
+      if (message == Menu.RETURN) {
+        tick = -1;
+        sent = 0;
+        codec = new ViewPublisher(null, true, java.util.Set.of(), true);
+        recent.clear();
+        supplied.clear();
+        playLoops(List.of());
+        write(buffer(12).putInt(DIALOG).putInt(4).putInt(MissionProtocol.MENU).flip());
+        continue;
+      }
+      if (message instanceof Dialog dialog) {
+        write(dialog.packet());
+        continue;
+      }
       if (!frames.isEmpty()) {
         var first = frames.getFirst();
         var last = frames.getLast();
@@ -587,13 +640,14 @@ public final class PilotLink implements AutoCloseable {
         var parts = weapons(last.art.weapons());
         var jets = engines(last.art.jets());
         var ordnance = shots(last.art.shots());
-        var foreground = sprites(last.art.overlays());
+        var terrain = sprites(0x31524554, last.art.terrain()); // TER1
+        var foreground = sprites(0x31525053, last.art.overlays()); // SPR1
         var shields = shields(last.art.shields());
         var packet = codec.packet(batch, first.before, sent);
         var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining()
-            + jets.remaining() + shields.remaining() + ordnance.remaining() + foreground.remaining()
+            + jets.remaining() + shields.remaining() + ordnance.remaining() + terrain.remaining() + foreground.remaining()
             + last.panels.length + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, foreground,
+        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, terrain, foreground,
             ByteBuffer.wrap(last.panels), packet);
         for (var sample : frames) for (var effect : sample.sounds) play(effect, sample.frame.view().elapsed());
         playLoops(last.loops);

@@ -46,6 +46,11 @@ struct PlatformWindow {
         ::check(vkCreateWin32SurfaceKHR(api, &info, nullptr, &surface));
     }
 
+    void centerCursor() {
+        POINT p{LONG(extent.width/2),LONG(extent.height/2)};
+        if (GetForegroundWindow()==id && !IsIconic(id) && ClientToScreen(id,&p)) SetCursorPos(p.x,p.y);
+    }
+
     void events() {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -105,11 +110,13 @@ private:
         // A lost release can leave us with capture even though no button is down.
         bool lostRelease = msg == WM_MOUSEMOVE && captured && !(w & buttons);
         if (msg == WM_KILLFOCUS || (msg == WM_CAPTURECHANGED && (captured || l)) || lostRelease) {
+            if (msg == WM_KILLFOCUS) controls->focused=false;
             captured = false;
             controls->blur();
             wheel = 0;
             if (GetCapture() == hwnd) ReleaseCapture();
         } else if (msg == WM_SETFOCUS) {
+            controls->focused=true;
             for (unsigned scan=1; scan<=88; ++scan) {
                 UINT vk = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX);
                 if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan));

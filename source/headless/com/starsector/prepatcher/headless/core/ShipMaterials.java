@@ -4,6 +4,7 @@ import com.fs.graphics.Texture;
 import com.starsector.prepatcher.headless.CombatView;
 import java.awt.image.BufferedImage;
 import java.io.*;
+import java.util.HashMap;
 import java.util.List;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,8 +14,9 @@ import javax.imageio.ImageIO;
 public final class ShipMaterials {
   private record Source(String key, File file, CpuTextureStore.Image storage) {}
   private static volatile ConcurrentHashMap<Integer, Source> sources;
-  private static final Source CHANGED = new Source(null, null, null);
-  private static final Source SENT = new Source(null, null, null);
+  // RC10 reuses the background's GL name while choosing the mission scene. Only a
+  // published material is immutable. The sampler owns this set for the whole stream.
+  private static final HashMap<Integer, Source> published = new HashMap<>();
   private static final ThreadLocal<File> reading = new ThreadLocal<>();
   private static final WeakHashMap<BufferedImage, File> queued = new WeakHashMap<>();
   private static final File WAITING = new File("");
@@ -25,8 +27,17 @@ public final class ShipMaterials {
   public static void select() {
     var owner = ShipMaterials.class.describeConstable().orElseThrow();
     InitPaths.observeFiles(owner);
-    TextureCapture.automatic(owner, () -> sources = null);
+    TextureCapture.automatic(owner, () -> {
+      sources = null;
+      published.clear();
+    });
     sources = new ConcurrentHashMap<>();
+  }
+
+  /** Keep the loaded source catalog. RC10 may now repurpose a texture ID for a different scene. */
+  public static void nextMission() throws IOException {
+    TextureCapture.nextMission();
+    published.clear();
   }
 
   public static void begin() {
@@ -65,8 +76,7 @@ public final class ShipMaterials {
     var storage = CpuTextureStore.image(id);
     String key = texture.getResourceName();
     if (id <= 0 || key == null || id != CpuTextureStore.bound() || storage == null || storage.compressed()) return;
-    var source = new Source(key, file, storage);
-    if (entries.putIfAbsent(id, source) != null) entries.put(id, CHANGED);
+    entries.put(id, new Source(key, file, storage));
   }
 
   /** Before publishing a view, upload only newly visible, unfiltered, file-backed IDs. */
@@ -87,6 +97,7 @@ public final class ShipMaterials {
     }
     for (var weapon : art.weapons()) supply(entries, weapon.surface().id());
     for (var shot : art.shots()) supply(entries, shot.surface().id());
+    for (var sprite : art.terrain()) supply(entries, sprite.surface().id());
     for (var sprite : art.overlays()) supply(entries, sprite.surface().id());
     for (var jet : art.jets()) {
       supply(entries, jet.strip());
@@ -110,8 +121,9 @@ public final class ShipMaterials {
 
   private static void supply(ConcurrentHashMap<Integer, Source> entries, int id) throws IOException {
     var source = entries.get(id);
-    if (source == CHANGED) throw new IOException("Reassigned live texture " + id);
-    if (source == null || source == SENT) return;
+    var sent = published.get(id);
+    if (source == sent) return;
+    if (sent != null) throw new IOException("Reassigned live texture " + id);
     // RC10 SmoothParticle uses TextureLoader's bundled resource, outside mounted data.
     boolean particle = "graphics/particlealpha32sq.png".equals(source.key);
     if (source.file == null && !particle) return;
@@ -124,6 +136,7 @@ public final class ShipMaterials {
       if (image == null) throw new IOException("Undecodable live texture " + id);
       TextureCapture.supply(id, source.key, image, source.storage);
     }
-    if (!entries.replace(id, source, SENT)) throw new IOException("Reassigned live texture " + id);
+    if (entries.get(id) != source) throw new IOException("Reassigned live texture " + id);
+    published.put(id, source);
   }
 }

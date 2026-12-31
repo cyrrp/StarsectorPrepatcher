@@ -38,6 +38,16 @@ public final class TextureCapture {
     write(null, true);
   }
 
+  // The result was displayed, so every material from this mission has passed the sampler.
+  static synchronized void nextMission() throws IOException {
+    if (transfer == null) throw new IllegalStateException("Mission requires live materials");
+    write(null, false);
+    images.clear();
+    requested.clear();
+    ready = written = 0;
+    decodedBytes = encodedBytes = 0;
+  }
+
   public static synchronized void finishStream() throws IOException {
     if (transfer == null) throw new IllegalStateException("Not streaming");
     try {

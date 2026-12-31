@@ -85,7 +85,8 @@ def host(opt, folder, exe):
     out = destination / "run"
     endpoint = out / "play.sock"
     log = destination / "host.log"
-    print(f"Loading {opt.player} and {opt.enemy} ({opt.profile})", flush=True)
+    selection = "Missions" if opt.refit else f"{opt.player} and {opt.enemy}"
+    print(f"Loading {selection} ({opt.profile})", flush=True)
     work, mounts, selected = launch.prepare(game, folder, opt.profile, extra=opt.with_mod)
     options = ["indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs"]
     argv = [str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower(), "compact"]
@@ -120,7 +121,8 @@ def host(opt, folder, exe):
                 print(f"Ready for one pilot on {endpoint}", flush=True)
                 result = sim.wait()
             else:
-                print("Space to fly or pause, F1 for controls, Esc to exit", flush=True)
+                print("Select Missions to play" if opt.refit else "Space to fly or pause, F1 for controls, Esc to exit",
+                      flush=True)
                 with display(opt, exe, endpoint, panels) as window:
                     while window.poll() is None and sim.poll() is None:
                         if panels and panel.poll() is not None and panel.returncode:
@@ -134,6 +136,10 @@ def host(opt, folder, exe):
                     if sim.poll() is not None and sim.returncode:
                         raise RuntimeError(f"Battle exited with status {sim.returncode}")
                     if window.wait(timeout=8):
+                        # A lost mission panel sends QUIT before the window reports failure.
+                        # Let Play close its journal before ExitStack stops the host.
+                        if opt.refit and opt.record and (out / "pilot.tsv").is_file():
+                            sim.wait(timeout=12)
                         raise RuntimeError(f"Window exited with status {window.returncode}")
                 result = sim.wait(timeout=12)
             if result:
@@ -143,8 +149,9 @@ def host(opt, folder, exe):
             stream.seek(max(0, log.stat().st_size - 2400))
             print(stream.read().decode(errors="replace"), file=sys.stderr)
         raise
-    if opt.record:
-        print(f"Pilot input and state log {out / 'pilot.tsv'}")
+    finally:
+        if opt.record and (out / "pilot.tsv").is_file():
+            print(f"Pilot input and state log {out / 'pilot.tsv'}", flush=True)
     return result
 
 
@@ -157,7 +164,7 @@ def main():
     parser.add_argument("--client", type=Path, help="Existing scene-vk executable built with --window")
     adapter = parser.add_mutually_exclusive_group()
     adapter.add_argument("--hud", action="store_true", help="Draw the installed RC10 pilot and target panels")
-    adapter.add_argument("--refit", action="store_true", help="Open the installed ship selection and refit UI, then fly with --hud")
+    adapter.add_argument("--refit", action="store_true", help="Open the installed title screen, Missions, refit and deployment")
     parser.add_argument("--legacy", action="store_true", help="Run the optional GL layer using the local game")
     parser.add_argument("--ripples", action="store_true", help="Render finite GraphicsLib ripples under the stock panels")
     parser.add_argument("--egl-device", type=int, default=0, help="Legacy layer EGL device index")

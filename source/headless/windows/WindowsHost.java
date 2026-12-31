@@ -335,7 +335,7 @@ public final class WindowsHost {
     return child;
   }
 
-  private void play(Path work, Path exe) throws Exception {
+  private int play(Path work, Path exe) throws Exception {
     var mods = mods();
     var child = prepare(work, mods, false);
     // The pilot loads its mixer from the same Prepatcher installation as the agent.
@@ -378,8 +378,7 @@ public final class WindowsHost {
             break;
           }
         }
-        int result = process.waitFor();
-        if (result != 0) throw new IOException("Battle process exited " + result);
+        return process.waitFor();
       } finally {
         if (process.isAlive()) process.destroyForcibly().waitFor();
       }
@@ -402,17 +401,16 @@ public final class WindowsHost {
     System.out.println("Preparing isolated " + profile + " battle");
     Path work = Files.createTempDirectory(temp, "ss-");
     try {
-      play(work, exe);
+      int result = play(work, exe);
       if (record) {
         var log = work.resolve("output/pilot.tsv");
-        if (!Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing pilot log");
-        Files.createDirectory(out.resolve("run"));
-        Files.copy(log, out.resolve("run/pilot.tsv"));
-        for (String name : List.of("launch.variant", "battle.tsv")) {
-          var data = work.resolve("output").resolve(name);
-          if (Files.isRegularFile(data, LinkOption.NOFOLLOW_LINKS)) Files.copy(data, out.resolve("run").resolve(name));
-        }
+        // A mission panel failure still leaves the accepted inputs in the host's journal.
+        if (Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) {
+          Files.createDirectory(out.resolve("run"));
+          Files.copy(log, out.resolve("run/pilot.tsv"));
+        } else if (result == 0) throw new IOException("Missing pilot log");
       }
+      if (result != 0) throw new IOException("Battle process exited " + result);
     } finally {
       remove(work);
     }

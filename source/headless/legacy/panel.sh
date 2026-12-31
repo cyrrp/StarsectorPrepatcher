@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The UI alone owns an OpenGL context on a private X display. Only pixels leave this process.
+# The UI owns a private X display. It returns pixels, consumed input and native dialog commands.
 source /lab/headless/jvm.sh
 lib=../mikohime/linux
 export LP_NUM_THREADS=2 LD_LIBRARY_PATH=/jdk/lib
@@ -10,6 +10,7 @@ if [[ -f /graphicslib/jars/Graphics.jar ]]; then
     agents+=("-Dheadless.graphics=/graphicslib")
 fi
 /jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath '' -cp "$cp" -d classes \
-    /lab/headless/com/starsector/prepatcher/headless/core/GameResources.java \
-    /lab/ui/{Panel,DisplayUI,LegacyLayer,FlightLayer,CombatHud,RippleField}.java
+    /lab/headless/com/starsector/prepatcher/headless/client/MissionProtocol.java \
+    /lab/headless/com/starsector/prepatcher/headless/core/{GameResources,MissionSelection,FleetOrders}.java \
+    /lab/ui/{Panel,DisplayUI,PanelInput,MissionUI,MissionResult,OrderInput,LegacyLayer,FlightLayer,CombatHud,RippleField}.java
 run_rc10 -Djava.awt.headless=false -cp "$cp" Panel ../panel.bin "$@"

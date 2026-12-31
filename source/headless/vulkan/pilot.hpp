@@ -20,7 +20,8 @@ struct Pilot {
     std::vector<Instance> overlay;
     PilotStream stream;
     int32_t sequence{}, acknowledged{}, gap{};
-    bool following = true, frozen = true, fitting{}, nativeHud{};
+    bool following = true, frozen = true, missions{}, deploying{}, results{}, nativeHud{};
+    float arenaHeight{}, pilotX{}, pilotY{};
     float offsetX{}, offsetY{}, zoom=height;
     float playerBackX{}, playerBackY{};
     Clock::time_point arrival{}, lastSend{}, lastDisplay{};
@@ -36,14 +37,16 @@ struct Pilot {
         float left, bottom, scale;
     } command{};
     static_assert(sizeof(Controls)==76);
-    size_t sent = sizeof(Controls);
+    std::vector<char> sending;
+    size_t sent{};
+    std::vector<std::byte> dialog;
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
     std::vector<std::byte> hudData, layerBytes;
     size_t hudBytes{};
     std::vector<PilotHUD::Line> lines;
-    std::vector<Views::OverlaySprite> sprites;
+    std::vector<Views::OverlaySprite> sprites, terrain;
     float mapInput[4]{};
     bool cockpitShown{}, mapShown{};
     struct LayerFrame {
@@ -62,22 +65,30 @@ struct Pilot {
         f.span=state.span;
         f.mouseX=state.mouseX;
         f.mouseY=height-1-state.mouseY;
-        f.flags=state.paused | state.tactical<<1 | state.help<<2 | fitting<<3 | state.autopilot<<5;
-        if (fitting && std::exchange(input.cancelPanel,false)) f.flags|=16;
+        f.flags=state.paused | state.tactical<<1 | state.help<<2 | (missions && views.tick()<0)<<3 | state.autopilot<<5;
+        if (missions && std::exchange(input.cancelPanel,false)) f.flags|=16;
+        if (!dialog.empty()) f.flags|=64;
+        if (missions && !input.focused) f.flags|=128;
         f.count=input.collect(f.events);
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         auto events=std::as_bytes(std::span{&f,1}).first(used);
-        if (!input.stock || hudData.empty()) scene.layer->frame(events,fitting);
-        else {
-            auto n=state.tactical ? hudBytes : hudData.size();
-            layerBytes.resize(used+n+(state.tactical ? sizeof mapInput : 0));
-            std::memcpy(layerBytes.data(),events.data(),used);
-            std::memcpy(layerBytes.data()+used,hudData.data(),n);
-            if (state.tactical) std::memcpy(layerBytes.data()+used+n,mapInput,sizeof mapInput);
-            // Both stock panes construct RC10 widgets on their first request.
-            bool& shown = state.tactical ? mapShown : cockpitShown;
-            scene.layer->frame(layerBytes,!state.help && !std::exchange(shown,true));
+        bool stock=input.stock && !hudData.empty();
+        if (!stock && dialog.empty()) {
+            scene.layer->frame(events,missions && views.tick()<0);
+            return;
         }
+        auto n=!stock || results ? 0 : state.tactical || !dialog.empty() ? hudBytes : hudData.size();
+        bool pan=stock && state.tactical && !missions;
+        layerBytes.resize(used+dialog.size()+n+(pan ? sizeof mapInput : 0));
+        auto dest=layerBytes.data();
+        std::memcpy(dest,events.data(),used);
+        if (!dialog.empty()) std::memcpy(dest+used,dialog.data(),dialog.size());
+        used+=dialog.size();
+        dialog.clear();
+        if (n) std::memcpy(dest+used,hudData.data(),n);
+        if (pan) std::memcpy(dest+used+n,mapInput,sizeof mapInput);
+        bool& shown = state.tactical ? mapShown : cockpitShown;
+        scene.layer->frame(layerBytes,!stock || (!state.help && !std::exchange(shown,true)));
     }
 
     struct Bytes {
@@ -142,6 +153,45 @@ struct Pilot {
         scene.append(views,id | Shields::mip,n/2,n,n/2,pixels.data());
     }
 
+    void instruments(Bytes& src) {
+        auto start=src.data;
+        src.get<uint32_t>();
+        auto size=src.get<uint32_t>();
+        if (!size || size>60*1024-8 || size>src.remaining)
+            throw std::runtime_error("Invalid HUD1 length");
+        hudBytes=size+8;
+        src.data+=size;
+        src.remaining-=size;
+        if (src.startsWith("RPL1")) {
+            src.get<uint32_t>();
+            auto bytes=src.get<uint32_t>();
+            if (!bytes || bytes%64 || bytes>40*64 || bytes>src.remaining)
+                throw std::runtime_error("Invalid RPL1 length");
+            src.data+=bytes;
+            src.remaining-=bytes;
+        }
+        hudData.resize(src.data-start);
+        std::memcpy(hudData.data(),start,hudData.size());
+    }
+
+    void spriteLayer(Bytes& src, const char (&tag)[5], std::vector<Views::OverlaySprite>& layer) {
+        layer.clear();
+        if (!src.startsWith(tag)) return;
+        src.get<uint32_t>();
+        auto size=src.get<uint32_t>();
+        if (!size || size%48 || size>src.remaining || size/48>capacity)
+            throw std::runtime_error(std::string("Invalid sprite layer length: ")+tag);
+        layer.resize(size/48);
+        for (auto& s : layer) {
+            s={src.get<uint32_t>(),src.get<uint32_t>(),src.get<uint32_t>(),
+               src.number(),src.number(),src.number(),src.number(),src.number(),
+               src.number(),src.number(),src.number(),src.number()};
+            if (!s.id || (s.id & Shields::mip) || !views.material(s.id) || s.additive>1 ||
+                !(s.argb>>24) || s.width<=0 || s.height<=0 || !s.du || !s.dv)
+                throw std::runtime_error(std::string("Invalid sprite in ")+tag);
+        }
+    }
+
     void frame(Bytes& in) {
         acknowledged=in.get<int32_t>();
         state.player=in.get<uint32_t>();
@@ -153,7 +203,7 @@ struct Pilot {
         state.selected=in.get<int32_t>();
         uint32_t count=in.get<uint32_t>();
         state.shipName=in.label();
-        if (!state.player || !(state.arena>0 && state.arena<1000000) || count>10)
+        if ((!missions && !state.player) || !(state.arena>0 && state.arena<1000000) || count>10)
             throw std::runtime_error("Invalid pilot instruments");
         state.groups.clear();
         for (size_t i=0; i<count; ++i) {
@@ -188,27 +238,21 @@ struct Pilot {
         }
         if (!(viewOffset.minScale>0 && viewOffset.maxScale>=viewOffset.minScale))
             throw std::runtime_error("Invalid pilot zoom range");
+        arenaHeight=state.arena;
+        if (in.startsWith("MAP1")) {
+            in.get<uint32_t>();
+            arenaHeight=in.number();
+            pilotX=in.number();
+            pilotY=in.number();
+            if (!(arenaHeight>0 && arenaHeight<1000000)) throw std::runtime_error("Invalid map height");
+        }
         auto before=views.tick();
         if (before>=0) previous.retain(views);
         hudData.clear();
         lines.clear();
-        sprites.clear();
         views.readPilot(in,[&](Bytes& src) {
-            if (src.startsWith("SPR1")) {
-                src.get<uint32_t>();
-                auto size=src.get<uint32_t>();
-                if (!size || size%48 || size>src.remaining || size/48>capacity)
-                    throw std::runtime_error("Invalid SPR1 length");
-                sprites.resize(size/48);
-                for (auto& s : sprites) {
-                    s={src.get<uint32_t>(),src.get<uint32_t>(),src.get<uint32_t>(),
-                       src.number(),src.number(),src.number(),src.number(),src.number(),
-                       src.number(),src.number(),src.number(),src.number()};
-                    if (!s.id || (s.id & Shields::mip) || !views.material(s.id) || s.additive>1 ||
-                        !(s.argb>>24) || s.width<=0 || s.height<=0 || !s.du || !s.dv)
-                        throw std::runtime_error("Invalid SPR1 sprite");
-                }
-            }
+            spriteLayer(src,"TER1",terrain);
+            spriteLayer(src,"SPR1",sprites);
             if (src.startsWith("LIN1")) {
                 src.get<uint32_t>();
                 auto size=src.get<uint32_t>();
@@ -221,28 +265,11 @@ struct Pilot {
                     if (!(l.width>0)) throw std::runtime_error("Invalid LIN1 width");
                 }
             }
-            if (!src.startsWith("HUD1")) return;
-            auto start=src.data;
-            src.get<uint32_t>();
-            auto size=src.get<uint32_t>();
-            if (!size || size>60*1024-8 || size>src.remaining)
-                throw std::runtime_error("Invalid HUD1 length");
-            hudBytes=size+8;
-            src.data+=size;
-            src.remaining-=size;
-            if (src.startsWith("RPL1")) {
-                src.get<uint32_t>();
-                auto bytes=src.get<uint32_t>();
-                if (!bytes || bytes%64 || bytes>40*64 || bytes>src.remaining)
-                    throw std::runtime_error("Invalid RPL1 length");
-                src.data+=bytes;
-                src.remaining-=bytes;
-            }
-            hudData.resize(src.data-start);
-            std::memcpy(hudData.data(),start,hudData.size());
+            if (src.startsWith("HUD1")) instruments(src);
         });
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
         views.shieldImages([this](uint32_t id) { mipImage(id); });
+        for (auto& s : terrain) if (s.full()) mipImage(s.id);
         for (auto& s : sprites) if (s.full()) mipImage(s.id);
         views.instances(true);
         gap=before<0 ? 0 : views.tick()-before;
@@ -272,6 +299,38 @@ struct Pilot {
         }
     }
 
+    void logFlight() const {
+        std::cerr<<"Flight tick="<<state.tick<<" snapshots="<<received<<" presents="<<frames
+                 <<" inputs="<<sequence<<" ack="<<acknowledged<<"\n";
+    }
+
+    void returnToMenu() {
+        // The result was the final publication. Keep the device, window and audio
+        // samples, but begin an independent pose history and texture ID space.
+        logFlight();
+        views=Views{};
+        previous=Views{};
+        scene.sky={};
+        scene.cursorX=scene.cursorY=scene.rowHeight=0;
+        state=PilotHUD::State{};
+        viewOffset=PilotCamera{};
+        frames=received=hudBytes=0;
+        following=frozen=true;
+        deploying=results=cockpitShown=mapShown=false;
+        offsetX=offsetY=playerBackX=playerBackY=0;
+        zoom=height;
+        hudData.clear();
+        lines.clear();
+        sprites.clear();
+        terrain.clear();
+        input.blur();
+        input.stock=input.help=input.tactical=false;
+        input.scroll=input.dragX=input.dragY=0;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        SetWindowTextW(scene.window->id,L"Prepatcher | Missions");
+#endif
+    }
+
     void message() {
         Bytes in{payload.data(),payload.size()};
         switch (prefix.type) {
@@ -279,6 +338,29 @@ struct Pilot {
         case 0x315a4554: image(in,true); break;  // TEZ1
         case 0x31474b42: scene.sky.read(in,views); break; // BKG1
         case 0x32534f50: frame(in); break;  // POS2
+        case 0x3149554d: { // MUI1. Deliver once even when several simulation poses are ready.
+            if (!missions || !dialog.empty() || in.remaining<4 || in.remaining>64000)
+                throw std::runtime_error("Invalid mission dialog");
+            if (in.startsWith("HUD1")) {
+                if (views.tick()<0) throw std::runtime_error("Missing mission pose");
+                instruments(in);
+                break;
+            }
+            auto kind=in;
+            switch (kind.get<uint32_t>()) {
+            case 1: deploying=true; break;
+            case 2: results=true; break;
+            case 3: returnToMenu(); break;
+            case 4: break; // Escape dialog
+            case 5: scene.window->centerCursor(); in=kind; break;
+            default: throw std::runtime_error("Unknown mission dialog");
+            }
+            if (!in.remaining) break;
+            dialog.resize(in.remaining+4);
+            std::memcpy(dialog.data(),&prefix.bytes,4);
+            in.read(reinterpret_cast<char*>(dialog.data()+4),in.remaining);
+            break;
+        }
         case 0x31584653:                  // SFX1
         case 0x31504f4c: {                // LOP1
             bool loops=prefix.type==0x31504f4c;
@@ -335,7 +417,7 @@ struct Pilot {
                 packets++;
                 // Loading a material can put several poses in the pipe. Present the
                 // first sprite once before collapsing the remaining poses as usual.
-                if (clear && !sprites.empty()) break;
+                if (!dialog.empty() || (clear && !sprites.empty())) break;
             }
         }
         return true;
@@ -361,6 +443,8 @@ struct Pilot {
         }
         float sx=0,sy=0;
         if (following) {
+            // The RC10 command shuttle can be outside the world's registered entities.
+            if (missions) { offsetX=pilotX; offsetY=pilotY; }
             for (auto& s : state.ships) if (s.id==state.player) {
                 // Follow the displayed RC10 pivot, including its fractional tick.
                 // Turning in place must leave both the pivot and the aim point fixed.
@@ -379,7 +463,7 @@ struct Pilot {
             offsetY+=viewOffset.y;
         }
         state.cameraX=offsetX=PilotCamera::limit(offsetX,width*viewOffset.factor(),state.arena);
-        state.cameraY=offsetY=PilotCamera::limit(offsetY,zoom,state.arena);
+        state.cameraY=offsetY=PilotCamera::limit(offsetY,zoom,arenaHeight);
         sound.listener(state.cameraX,state.cameraY);
         state.span=zoom;
         state.help=input.help;
@@ -397,8 +481,34 @@ struct Pilot {
         input.scroll=0;
     }
 
+    void flush(bool closing=false) {
+        if (sending.empty()) return;
+        sent+=stream.write(sending.data()+sent,sending.size()-sent,closing);
+        if (sent==sending.size()) {
+            sending.clear();
+            sent=0;
+        }
+    }
+
+    // One writer for panel actions and flight controls. A short local write cannot split
+    // an action across two PIN3 packets or leave pointers into the next panel frame.
+    void forward() {
+        auto body=scene.layer->response();
+        if (body.empty()) return;
+        if (body.size()<4 || body.size()>65536) throw std::runtime_error("Invalid mission command");
+        std::array<uint32_t,8> header{0x314e534d,uint32_t(body.size())};
+        auto p=reinterpret_cast<const char*>(header.data());
+        sending.insert(sending.end(),p,p+sizeof header);
+        p=reinterpret_cast<const char*>(body.data());
+        sending.insert(sending.end(),p,p+body.size());
+    }
+
     void transmit(bool quit) {
-        if (sent==sizeof(command)) {
+        bool writable=sending.empty() || quit;
+        // A gesture can change pause and issue an order together. Flush both
+        // on this frame even if flight input alone wouldn't need a packet.
+        if (!quit && missions && input.route) forward();
+        if (writable) {
             auto now=Clock::now();
             // The RC10 device has 1024 x 768 logical pixels. The flight image
             // shows its middle 640 rows. Use the same pixel-to-world math as RC10.
@@ -410,13 +520,29 @@ struct Pilot {
                 command.left!=left || command.bottom!=bottom || command.scale!=scale);
             if (!quit && input.changes.empty() && input.held==command.held &&
                 input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(moved?8:100))
-                return;
+                return flush();
             command={0x334e4950,++sequence,0,0,0,x,y,(input.paused?1u:0u)|(quit?2u:0u),{},left,bottom,scale};
             input.drain(command);
-            sent=0;
+            auto p=reinterpret_cast<const char*>(&command);
+            sending.insert(sending.end(),p,p+sizeof command);
             lastSend=now;
         }
-        sent+=stream.write(reinterpret_cast<char*>(&command)+sent,sizeof(command)-sent,quit);
+        flush(quit);
+    }
+
+    void finish() {
+        transmit(true);
+        stream.finish();
+        if (!missions || received) logFlight();
+    }
+
+    void checkMissionDisplay() {
+        // running() can detach between frames, and draw() can lose its reply.
+        // Mission controls require the panel. Send QUIT so the host closes the journal.
+        if (missions && !scene.layer->active()) {
+            finish();
+            throw std::runtime_error("Mission display unavailable");
+        }
     }
 
     void prepare() {
@@ -426,34 +552,22 @@ struct Pilot {
         overlay.clear();
         if (!input.route) {
             auto now=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch());
-            hud.loading(overlay,fitting,int(now.count()/80%24));
+            hud.loading(overlay,missions,int(now.count()/80%24));
         }
         scene.snapshot({});
         scene.overlay(overlay,0,0,zoom);
-        if (fitting && input.route) submitLayer(0);
+        if (missions && input.route) submitLayer(0);
         scene.draw(0,0,zoom);
-        if (fitting && !scene.layer->active()) throw std::runtime_error("Refit display unavailable");
+        checkMissionDisplay();
         if (!input.route) {
             stream.wait(*scene.window,false,40);
             return;
         }
         auto mask=scene.layer->reply();
         input.resume(mask & ((1ull<<56)-1));
-        auto action=mask>>56;
-        if (action==255) input.quit=true;
-        else if (action==1) {
-            auto result=scene.layer->response();
-            if (result.size()<=8) throw std::runtime_error("Empty refit");
-            std::array<uint32_t,8> header{0x31524156,uint32_t(result.size())};
-            if (stream.write(reinterpret_cast<const char*>(header.data()),sizeof(header),false)!=sizeof(header)
-                || stream.write(reinterpret_cast<const char*>(result.data()),result.size(),false)!=result.size())
-                throw std::runtime_error("Incomplete refit");
-            fitting=false;
-            input.stopRouting();
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-            SetWindowTextW(scene.window->id,L"Prepatcher | Loading");
-#endif
-        }
+        if (mask>>56==255) input.quit=true;
+        forward();
+        flush();
     }
 
     int run(const char* path,const std::filesystem::path& shaders) {
@@ -466,17 +580,18 @@ struct Pilot {
         scene.resources(capacity);
         scene.graphics(shaders);
         const auto* legacy=std::getenv("SSP_LEGACY_HUD");
-        bool panels=!nativeHud || (legacy && std::strcmp(legacy,"1")==0);
+        bool panels=missions || !nativeHud || (legacy && std::strcmp(legacy,"1")==0);
         std::cerr<<"Flight audio="<<sound.available()<<"\n";
         try {
             while (!input.quit) {
                 auto start=Clock::now();
                 bool ready=scene.layer->running();
-                if (fitting && ready && !input.route) {
+                checkMissionDisplay();
+                if (missions && views.tick()<0 && ready && !input.route) {
                     input.route=true;
                     input.blur();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-                    SetWindowTextW(scene.window->id,L"Prepatcher | Refit");
+                    SetWindowTextW(scene.window->id,L"Prepatcher | Missions");
 #endif
                 }
                 // Events collected by wait() or still pending belong to the last displayed panel.
@@ -490,8 +605,10 @@ struct Pilot {
                     continue;
                 }
                 if (!frames) {
-                    input.blur();
-                    input.help=input.tactical=false;
+                    if (!missions) input.blur();
+                    input.help=false;
+                    input.tactical=missions && deploying;
+                    input.paused=!missions || deploying;
                     input.scroll=input.dragX=input.dragY=0;
 #ifdef VK_USE_PLATFORM_WIN32_KHR
                     SetWindowTextW(scene.window->id,L"Prepatcher | Flight");
@@ -513,10 +630,11 @@ struct Pilot {
                 if (!stock) hud.draw(state,overlay,interpolate ? 1-t : 0);
                 auto foreground=std::span(sprites);
                 if (state.tactical || state.help) foreground={};
-                scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground);
+                scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain);
                 if (stock || input.route)
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);
+                checkMissionDisplay();
                 if (input.route) {
                     if (scene.layer->active()) input.resume(scene.layer->reply());
                     else input.stopRouting();
@@ -525,17 +643,15 @@ struct Pilot {
                 ++frames;
                 // Wake early for controls or an arriving state. Paused windows only need
                 // to repaint on demand and keep the host informed that the pilot is here.
-                int idle=state.paused && (!viewOffset.active() || input.tactical || input.help) ? 80 : 8;
+                bool scrolling=missions && input.tactical && !input.help && input.focused;
+                int idle=state.paused && !scrolling && (!viewOffset.active() || input.tactical || input.help) ? 80 : 8;
                 int spent=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
                 if (spent<idle) {
-                    stream.wait(*scene.window,sent<sizeof(command),idle-spent);
+                    stream.wait(*scene.window,!sending.empty(),idle-spent);
                 }
             }
         } catch (const Window::Closed&) {}
-        transmit(true);
-        stream.finish();
-        std::cerr<<"Flight tick="<<state.tick<<" snapshots="<<received<<" presents="<<frames
-                 <<" inputs="<<sequence<<" ack="<<acknowledged<<"\n";
+        finish();
         return 0;
     }
 };

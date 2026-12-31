@@ -3,30 +3,17 @@ package com.starsector.prepatcher.headless.core;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.starfarer.api.*;
-import com.fs.starfarer.api.combat.ShipHullSpecAPI.ShipTypeHints;
-import com.fs.starfarer.api.combat.ShipVariantAPI;
 import com.fs.starfarer.api.ui.FocusManagerAPI;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.loading.ResourceLoaderState;
 import com.fs.state.AppDriver;
 import com.fs.state.AppState;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
 /** RC10 process bootstrap shared by combat and campaign. Run from the isolated core directory. */
 public final class GameResources {
-  /** Stock single-hull ship builds from the installed game, shared by selection and deployment. */
-  public static boolean stockCombatShip(ShipVariantAPI v) {
-    return v != null && v.isStockVariant() && !v.isFighter() && !v.isStation()
-        && v.getModuleSlots().isEmpty() && v.getStationModules().isEmpty()
-        && !v.getHullSpec().getHints().contains(ShipTypeHints.MODULE)
-        && (!v.isCivilian() || v.isCarrier() || v.isCombat())
-        && v.getHullSpec().getSourceMod() == null && v.getVariantFilePath() != null
-        && Path.of(v.getVariantFilePath()).normalize().startsWith(Path.of("data", "variants").toAbsolutePath());
-  }
-
   /** Install script resolution after mounting all roots, before any mod code is loaded. */
   @FunctionalInterface
   public interface Scripts {

@@ -5,13 +5,17 @@ import com.fs.starfarer.api.combat.ShipSystemAPI.SystemState;
 import com.fs.starfarer.api.combat.StatBonus;
 import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatEngine;
+import com.fs.starfarer.combat.CombatFleetManager;
 import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.combat.entities.ship.E;
+import com.fs.starfarer.combat.entities.terrain.Asteroid;
 import com.fs.starfarer.combat.systems.F;
 import com.fs.starfarer.combat.systems.Q;
 import com.fs.starfarer.combat.systems.WeaponGroup;
 import com.fs.starfarer.renderers.P;
+import com.starsector.prepatcher.headless.client.MissionProtocol;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
+import com.starsector.prepatcher.headless.core.FleetOrders;
 import com.starsector.prepatcher.headless.core.HudCommands.Ripple;
 import java.awt.Color;
 import java.lang.invoke.MethodHandles;
@@ -25,7 +29,7 @@ import java.util.Arrays;
 import java.util.List;
 import org.lwjgl.util.vector.Vector2f;
 
-/** Pilot-only readout for the two RC10 ship widgets. Never select a weapon on the observer's behalf. */
+/** Readout for RC10 ship widgets and the command map. Never select a weapon on the observer's behalf. */
 final class HudSnapshot {
   private static final VarHandle ACTIVE, LABELS;
   private static final Method COLOR;
@@ -46,11 +50,16 @@ final class HudSnapshot {
   private record Wave(float start, Ripple r) {}
   private final ArrayDeque<Wave> waves = new ArrayDeque<>();
 
+  private final boolean fleet;
+
+  HudSnapshot(boolean fleet) { this.fleet = fleet; }
+
   byte[] capture(float elapsed, ShipAPI pilot, ShipAPI enemy, int target, List<Ripple> arrivals) {
     b.clear().limit(PANEL).putInt(0x31445548).putInt(0).putFloat(elapsed);
     var player = (Ship) pilot;
     // A wreck may split into smaller armor grids and lose its weapon groups in place.
-    boolean controlled = player.isAlive();
+    boolean controlled = player.isAlive() || fleet && player.isShuttlePod();
+    if (fleet) fleet(player);
     b.putInt(controlled ? 1 : 0);
     if (controlled) {
       ship(player);
@@ -64,10 +73,10 @@ final class HudSnapshot {
       b.putInt(player.areSignificantEnemiesInRange() ? 1 : 0);
       b.putFloat(player.getTimeDeployedForCRReduction());
       b.putInt(enemy != null && enemy.getShipTarget() == player ? 1 : 0);
-      points();
-      fighters(player, target);
-      wings(player);
+      if (!fleet) points();
     }
+    if (controlled || fleet) fighters(player, target);
+    if (controlled) wings(player);
     labels();
     b.putInt(4, b.position() - 8);
     if (!waves.isEmpty() || !arrivals.isEmpty()) ripples(elapsed, arrivals);
@@ -112,6 +121,25 @@ final class HudSnapshot {
 
   private static final VarHandle DIRTY = read(MutableStat.class, "needsRecompute"),
       DIRTY_BONUS = read(StatBonus.class, "needsRecompute"), STATS = read(FleetMember.class, "stats");
+  private static final VarHandle[] MODIFIERS = {read(MutableStat.class, "flatMods"),
+      read(MutableStat.class, "percentMods"), read(MutableStat.class, "multMods")};
+
+  // RC10 can leave the mission bonus dirty until the player spends a point. Recompute on a
+  // detached stat. Even MutableStat.createCopy() initializes missing maps on its source.
+  private static int value(MutableStat stat) {
+    if (!(boolean) DIRTY.get(stat)) return (int) stat.getModifiedValue();
+    var copy = new MutableStat(stat.getBaseValue());
+    for (var field : MODIFIERS) field.set(copy, field.get(stat));
+    DIRTY.set(copy, true);
+    return (int) copy.getModifiedValue();
+  }
+
+  static void fleetPoints(ByteBuffer dst) {
+    var engine = CombatEngine.getInstance();
+    var tasks = engine.getPlayerTaskManager();
+    dst.putInt(value(engine.getPlayerFleetManager().getMaxFleetPoints()));
+    dst.putInt(tasks.isInFullRetreat() ? 0 : value(tasks.getCommandPointsStat()));
+  }
 
   private void points() {
     var engine = CombatEngine.getInstance();
@@ -129,46 +157,166 @@ final class HudSnapshot {
     b.putInt(0x31535450).putInt(fleet.getAvailableFleetPoints()).putInt(tasks.getCommandPointsLeft());
   }
 
+  private static void string(ByteBuffer dst, String text) {
+    byte[] data = text.getBytes(StandardCharsets.UTF_8);
+    dst.putInt(data.length).put(data);
+  }
+
+  /** RC10's final reports include ships that never became visible to the other side. */
+  static ByteBuffer results() {
+    var engine = CombatEngine.getInstance();
+    engine.doEndOfCombatProcessing();
+    var result = engine.getResults();
+    var out = MissionProtocol.packet(MissionProtocol.RESULTS, 64000 - 4);
+    out.putInt(result.Ó00000().getOwner()).putFloat(result.ö00000());
+    string(out, result.õ00000());
+    string(out, result.Ø00000());
+    var scores = new java.util.IdentityHashMap<FleetMember, Integer>();
+    for (var entry : result.OO0000()) scores.put(entry.o00000(), entry.Ò00000());
+    for (var manager : List.of(result.Ó00000(), result.Ô00000())) {
+      var members = manager.getFleet().Ó00000();
+      out.putInt(members.size());
+      for (var member : members) {
+        string(out, manager.getFinalStatus(member));
+        out.putInt(scores.getOrDefault(member, Integer.MIN_VALUE));
+      }
+    }
+    return out.flip();
+  }
+
+  // Ship.getFleetMember() caches the live member and changes what RC10 sees when
+  // command is transferred after a loss. Look up the existing deployment by identity.
+  private static int slot(CombatFleetManager manager, ShipAPI ship) {
+    var deployed = manager.getDeployedFleetMemberEvenIfDisabled(ship);
+    return deployed == null ? -1 : manager.getFleet().Ó00000().indexOf(deployed.getMember());
+  }
+
+  static void terrain(ByteBuffer b) {
+    var ce = CombatEngine.getInstance();
+    var objectives = ce.getObjectives();
+    b.putInt(objectives.size());
+    for (var objective : objectives) {
+      var key = objective.getType().getBytes(StandardCharsets.UTF_8);
+      b.putInt(key.length).put(key).putFloat(objective.getLocation().x).putFloat(objective.getLocation().y)
+          .putInt(objective.getImportance().ordinal()).putInt(objective.getOwner());
+    }
+    // The command map ignores ring debris. Its asteroid icon takes position, radius and owner.
+    int rocks = b.position();
+    b.putInt(0);
+    for (var entity : ce.getAsteroids()) {
+      if (((Asteroid) entity).isFromRing()) continue;
+      b.putFloat(entity.getLocation().x).putFloat(entity.getLocation().y)
+          .putFloat(entity.getCollisionRadius()).putInt(entity.getOwner());
+    }
+    b.putInt(rocks, (b.position() - rocks - 4) / 16);
+  }
+
+  private void fleet(Ship player) {
+    var ce = CombatEngine.getInstance();
+    var own = ce.getPlayerFleetManager();
+    var tasks = ce.getPlayerTaskManager();
+    var members = own.getFleet().Ó00000();
+    b.putInt(0x31544c46).putInt(CombatRegistry.registeredId(player)).putInt(slot(own, player));
+    fleetPoints(b);
+    var disabled = own.getDisabledCopy();
+    b.putInt(members.size());
+    int roster = b.position();
+    for (var member : members) {
+      b.putInt(own.getReserves().contains(member) ? 1 : own.getDestroyed().contains(member) ? 2
+          : disabled.contains(member) ? 3 : own.getRetreated().contains(member) ? 4 : 0);
+    }
+    terrain(b);
+    int start = b.position();
+    b.putInt(0).putInt((tasks.isFullAssault() ? 1 : 0) | (tasks.isInFullRetreat() ? 2 : 0)
+        | (tasks.isOrderedSND() ? 4 : 0) | (ce.getCombatUI().isAutopilotOn() ? 8 : 0));
+    var transfer = own.getTransferManager();
+    var from = transfer.ØÔO000();
+    var last = transfer.ÖÔO000();
+    b.putInt(transfer.ÓÔO000().ordinal()).putInt(slot(own, from)).putInt(slot(own, last));
+    b.putFloat(tasks.getCommChannelRemainingDuration()).putFloat(tasks.getSecondsUntilNextPoint());
+    var all = tasks.getAllTasks();
+    b.putInt(all.size());
+    for (var task : all) {
+      FleetOrders.task(b, task);
+      var units = task.Ó00000();
+      b.putInt(units.size());
+      for (var unit : units) b.putInt(FleetOrders.slot(unit));
+    }
+    int count = 0, pos = b.position();
+    b.putInt(0);
+    for (var unit : own.getDeployed()) {
+      if (unit.isFighterWing()) continue;
+      // The command panel can leave the member marked for direct retreat
+      // even after the ship and the order have both stopped retreating.
+      var ship = unit.getShip();
+      int status = (unit.isDirectRetreat() ? 8 : 0) | (ship.isRetreating() ? 16 : 0) | (ship.isDirectRetreat() ? 32 : 0);
+      // getOrdersForFleetMember() would create idle orders on the observer thread.
+      var order = tasks.getDirectOrders(unit);
+      if (status == 0 && order == null) continue;
+      int slot = FleetOrders.slot(unit);
+      if (slot < 0) continue;
+      if (status != 0) {
+        int posInRoster = roster + slot * 4;
+        b.putInt(posInRoster, b.getInt(posInRoster) | status);
+      }
+      if (order == null) continue;
+      b.putInt(slot).putInt(order.o00000().ordinal()).putInt(all.indexOf(FleetOrders.assigned(order)))
+          .putInt(order.Ø00000() ? 1 : 0);
+      count++;
+    }
+    b.putInt(pos, count).putInt(start, b.position() - start - 4);
+  }
+
   // Optional FTR1 follows PTS1. WNG1 and the damage labels come after the contacts.
   // Rows carry a length, registered ID, owner, flags, variant, pose and (lock only) weapon groups.
   private void fighters(Ship player, int target) {
     if (b.remaining() < 8) return;
     var engine = CombatEngine.getInstance();
-    var fog = engine.getFogOfWar(player.getOriginalOwner());
+    var fog = engine.getFogOfWar(fleet ? 0 : player.getOriginalOwner());
     int start = b.position(), count = 0;
     b.putInt(0x31525446).putInt(0);
     // Keep room for the lock even when a carrier has more than 32 visible fighters.
     var lock = player.getShipTarget();
-    if (target > 0 && lock != null && lock.getClass() == Ship.class && lock.isFighter() && CombatRegistry.registeredId(lock) == target
-        && engine.isEntityInPlay(lock) && (fog == null || fog.isVisible(lock)) && fighter(lock, true, player)) count++;
+    if (target > 0 && lock != null && lock.getClass() == Ship.class && (fleet || lock.isFighter())
+        && CombatRegistry.registeredId(lock) == target && engine.isEntityInPlay(lock)
+        && (fog == null || fog.isVisible(lock)) && contact(lock, true, player)) count++;
+    if (fleet) for (var entry : engine.getShips()) {
+      if (entry == player || entry == lock || entry.getClass() != Ship.class || entry.isFighter()
+          || (entry.getOwner() != 0 && fog != null && !fog.isVisible(entry))) continue;
+      if (contact((Ship) entry, false, player)) count++;
+    }
+    int fighters = lock != null && lock.isFighter() && count > 0 ? 1 : 0;
     for (var entry : engine.getShips()) {
-      if (count == 32) break;
+      if (fighters == 32) break;
       if (entry == lock || entry.getClass() != Ship.class || !entry.isFighter()
           || (fog != null && !fog.isVisible(entry))) continue;
-      if (fighter((Ship) entry, false, player)) count++;
+      if (contact((Ship) entry, false, player)) { count++; fighters++; }
     }
     if (count == 0) b.position(start);
     else b.putInt(start + 4, count);
   }
 
-  private boolean fighter(Ship ship, boolean lock, Ship player) {
+  private boolean contact(Ship ship, boolean lock, Ship player) {
     int id = CombatRegistry.registeredId(ship);
-    if (id <= 0 || !ship.isAlive() || ship.isDrone() || ship.getWing() == null
+    if (id <= 0 || !ship.isAlive() || ship.isDrone() || ship.isFighter() && ship.getWing() == null
         || ship.getOwner() < 0 || ship.getOwner() > 1) return false;
     if (ship.getSpec() == null || ship.getSpec().getClass() != com.fs.starfarer.loading.specs.HullVariantSpec.class)
       return false;
     String variant = ship.getSpec().getHullVariantId();
     if (variant == null || variant.isBlank() || variant.length() > 128) return false;
     byte[] name = variant.getBytes(StandardCharsets.UTF_8);
-    int size = 68 + name.length;
+    int slot = ship.isFighter() ? -1 : slot(CombatEngine.getInstance().getFleetManager(ship.getOwner()), ship);
+    if (!ship.isFighter() && slot < 0) return false;
+    int size = 68 + name.length + (slot < 0 ? 0 : 4);
     if (size + 4 > b.remaining()) return false;
     int extra = lock ? weaponsSize(ship) : 0;
     boolean details = extra > 0 && size + extra <= 4096 && size + extra + 4 <= b.remaining();
     if (details) size += extra;
     // Ship.isTargetable() reads MutableStat.getModifiedValue(), which can recompute in place.
     boolean hover = !(boolean) DIRTY.get(ship.getStats().getHullDamageTakenMult()) && ship.isTargetable();
-    int flags = (lock ? 1 : 0) | (hover ? 2 : 0) | (ship.getShipTarget() == player ? 4 : 0) | (details ? 8 : 0);
+    int flags = (lock ? 1 : 0) | (hover ? 2 : 0) | (ship.getShipTarget() == player ? 4 : 0) | (details ? 8 : 0) | (slot < 0 ? 0 : 16);
     b.putInt(size).putInt(id).putInt(ship.getOwner()).putInt(flags).putInt(name.length).put(name);
+    if (slot >= 0) b.putInt(slot);
     pose(ship);
     if (details) groups(ship);
     return true;

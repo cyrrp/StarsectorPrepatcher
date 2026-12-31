@@ -55,6 +55,16 @@ struct PlatformWindow : std::streambuf {
         std::cin.exceptions(std::ios::badbit);
     }
 
+    void centerCursor() {
+        auto focus=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
+        if (!focus) return;
+        if (focus->focus==id) {
+            xcb_warp_pointer(x,XCB_NONE,id,0,0,0,0,extent.width/2,extent.height/2);
+            xcb_flush(x);
+        }
+        std::free(focus);
+    }
+
     void events() {
         while (auto* e = xcb_poll_for_event(x)) {
             auto kind = e->response_type & 127;

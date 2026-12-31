@@ -64,6 +64,7 @@ public final class CombatSession {
     engine.getProjectiles();
     engine.getMissiles();
     engine.getBeams();
+    engine.getAsteroids();
     if (recording != null) events = recording.finishTick();
   }
 
@@ -123,7 +124,7 @@ public final class CombatSession {
     var jets = EngineJets.read(registry, pose);
     var shields = ShipShields.read(registry, pose);
     var shots = capture.shotSprites(engine, jets);
-    return new CombatView.Appearance(weapons, jets, shields, shots, overlays);
+    return new CombatView.Appearance(weapons, jets, shields, shots, overlays, CombatCapture.asteroids(engine));
   }
 
   /** Claim the initial player ship so RC10 gives its selected group manual aim and fire. */

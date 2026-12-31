@@ -1,9 +1,11 @@
 package com.starsector.prepatcher.headless.core;
 
+import com.fs.graphics.Sprite;
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.combat.DamagingProjectileAPI;
 import com.fs.starfarer.api.combat.MissileAPI;
 import com.fs.starfarer.api.combat.ShipAPI;
+import com.fs.starfarer.combat.entities.terrain.Asteroid;
 import com.starsector.prepatcher.headless.CombatView.*;
 import com.starsector.prepatcher.headless.CombatView;
 import java.util.ArrayList;
@@ -80,6 +82,32 @@ final class CombatCapture {
 
   List<ShotSprite> shotSprites(com.fs.starfarer.combat.CombatEngine engine, List<EngineJet> jets) {
     return ShotSprites.read(engine, latest, previous, registry, jets);
+  }
+
+  // Asteroid.render sets the sprite angle just before renderAtCenter. Read the
+  // entity's facing without changing the sprite or culling against the host camera.
+  static List<OverlaySprite> asteroids(CombatEngineAPI engine) {
+    var rocks = engine.getAsteroids();
+    if (rocks.isEmpty()) return List.of();
+    var result = new ArrayList<OverlaySprite>(rocks.size());
+    for (var entity : rocks) {
+      if (entity.getClass() != Asteroid.class) continue;
+      var sprite = ((Asteroid) entity).getSprite();
+      if (sprite == null || sprite.getClass() != Sprite.class || sprite.getTexture() == null) continue;
+      int id = sprite.getTexture().getTextureID(), blend = sprite.getBlendDest();
+      if (id <= 0 || sprite.getBlendSrc() != 770 || (blend != 1 && blend != 771)) continue;
+      float w = sprite.getWidth(), h = sprite.getHeight();
+      var color = sprite.getColor();
+      if (!(w > 0 && h > 0) || color == null || color.getClass() != java.awt.Color.class) continue;
+      int alpha = (int) (color.getAlpha() * Math.clamp(sprite.getAlphaMult(), 0, 1));
+      if (alpha == 0) continue;
+      var surface = new Surface(id, w, h, w * .5f, h * .5f,
+          sprite.getTexX(), sprite.getTexY(), sprite.getTexWidth(), sprite.getTexHeight());
+      var p = entity.getLocation();
+      result.add(new OverlaySprite(alpha << 24 | color.getRGB() & 0xffffff,
+          blend == 1, p.x, p.y, entity.getFacing(), surface));
+    }
+    return result;
   }
 
   CombatView read(CombatEngineAPI engine, int tick) {

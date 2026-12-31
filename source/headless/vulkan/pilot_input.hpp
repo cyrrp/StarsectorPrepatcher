@@ -60,7 +60,7 @@ struct PilotInput {
     // Let old UI plugins consume input before applying it as a flight command. The first
     // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
     struct LegacyEvent { int32_t type, code, x, y, modifiers; };
-    bool route{}, stock{}, cancelPanel{};
+    bool route{}, stock{}, cancelPanel{}, focused=true;
     std::deque<Event> queue;
     size_t routed{};
     size_t collect(LegacyEvent* dst) {
@@ -78,14 +78,23 @@ struct PilotInput {
     }
 
     void resume(uint64_t mask) {
-        if (!routed) return;
+        // Mission surfaces return RC10's resulting pause and map state, even for
+        // changes initiated by a dialog or a widget with no new physical event.
+        bool mission=mask & (1ull<<62);
+        if (!routed && !mission) return;
         for (size_t i=0;i<routed;i++) {
             auto kind=queue.front().kind;
-            if (!(mask & (1ull<<i)) || kind==keyUp || kind==buttonUp)
+            if (!(mask & (1ull<<i)) || kind==keyUp || kind==buttonUp || (mission && kind==motion))
                 event(queue.front(),true);
             queue.pop_front();
         }
         routed=0;
+        if (mission) {
+            if (mask & (1ull<<58)) help=!help;
+            if (tactical != bool(mask & (1ull<<57))) toggle(false);
+            if (paused != bool(mask & (1ull<<56))) toggle(true);
+            return;
+        }
         if (mask & (1ull<<56)) help=!help;
         if (mask & (1ull<<57)) toggle(true);
         if (mask & (1ull<<58)) toggle(false);
@@ -116,6 +125,7 @@ struct PilotInput {
             if (size.window == id) resize(size.width, size.height);
         } else if (kind == XCB_FOCUS_IN) {
             syncKeys = reinterpret_cast<const xcb_focus_in_event_t&>(e).event == id;
+            if (syncKeys) focused=true;
         } else if (kind == XCB_KEYMAP_NOTIFY && syncKeys) {
             // Held on focus return, including Space, must be released before use.
             syncKeys = false;
@@ -123,6 +133,7 @@ struct PilotInput {
             for (int k = 8; k < 256; ++k) down[k] = (m.keys[k/8-1] >> (k%8)) & 1;
         } else if (kind == XCB_FOCUS_OUT) {
             if (reinterpret_cast<const xcb_focus_out_event_t&>(e).event != id) return;
+            focused=false;
             blur();
         }
     }
