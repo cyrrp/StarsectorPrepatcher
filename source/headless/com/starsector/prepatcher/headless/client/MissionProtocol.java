@@ -12,7 +12,8 @@ public final class MissionProtocol {
   public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, CONTINUE = 6, DISMISS = 7;
 
   // MUI1 also carries a complete HUD1 update when a command changes the paused world.
-  public static final int RESERVE = 1, RESULTS = 2, MENU = 3, EXIT_DIALOG = 4, CENTER_CURSOR = 5, MESSAGES = 6;
+  public static final int RESERVE = 1, RESULTS = 2, MENU = 3, EXIT_DIALOG = 4, CENTER_CURSOR = 5, MESSAGES = 6,
+      NEBULA = 7;
 
   public enum Part { TEXT, COLOR, MEMBER, UNIT, OBJECTIVE }
 

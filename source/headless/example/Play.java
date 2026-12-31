@@ -364,6 +364,7 @@ public final class Play {
           if (plan != null) {
             PilotMessages.listen(hud::message);
             mission = scope.mission(seed, plan);
+            window.nebula(CombatBackground.nebula());
             var own = CombatEngine.getInstance().getPlayerFleetManager();
             System.out.printf("Mission ready id=%s player=%d enemy=%d deploy=%b%n",
                 plan.id(), plan.player().size(), plan.enemy().size(), mission.awaitingDeployment());

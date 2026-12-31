@@ -15,6 +15,7 @@ import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.starfarer.combat.entities.Ship;
 import com.fs.starfarer.combat.entities.terrain.Asteroid;
+import com.fs.starfarer.combat.entities.terrain.Cloud;
 import com.fs.starfarer.combat.systems.WeaponGroup;
 import com.fs.starfarer.renderers.A;
 import com.fs.starfarer.renderers.P;
@@ -162,6 +163,22 @@ final class CombatHud {
     }
     require(unit.getMember() == member);
     return unit.getShip();
+  }
+
+  /** Fill only the display grid. RC10 renders this grid itself, with its low-resolution map atlas. */
+  void nebula(ByteBuffer b) throws ReflectiveOperationException {
+    var grid = engine.getCloudSystem();
+    require(b.getInt() > 0 && b.getInt() == grid.getLeftOf() && b.getInt() == grid.getBelow()
+        && b.getInt() == grid.getTilesHigh() && number(b) == grid.getTileSizeInPixels() && b.remaining() % 8 == 0);
+    var tile = field(Cloud.class, "ô00000");
+    while (b.hasRemaining()) {
+      int packed = b.getInt(), index = packed >>> 4;
+      int x = index / grid.getTilesHigh(), y = index % grid.getTilesHigh();
+      float thickness = number(b);
+      require(x < grid.getTilesWide() && thickness > 0);
+      grid.setHasNebula(x, y, thickness);
+      tile.set(grid.getCloud(x, y), new Cloud.o(packed & 3, packed >> 2 & 3));
+    }
   }
 
   void terrain(ByteBuffer b) throws java.nio.charset.CharacterCodingException {

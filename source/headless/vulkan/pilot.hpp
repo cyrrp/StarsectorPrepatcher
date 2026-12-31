@@ -46,7 +46,7 @@ struct Pilot {
     std::vector<std::byte> hudData, layerBytes;
     size_t hudBytes{};
     std::vector<PilotHUD::Line> lines;
-    std::vector<Views::OverlaySprite> sprites, terrain;
+    std::vector<Views::OverlaySprite> sprites, terrain, nebula;
     float mapInput[4]{};
     bool cockpitShown{}, mapShown{};
     struct LayerFrame {
@@ -195,6 +195,25 @@ struct Pilot {
         }
     }
 
+    // The opening deployment already needs the grid. Flight receives the texture before POS2.
+    void cloudPage(Bytes& in) {
+        auto id=in.get<uint32_t>(), left=in.get<uint32_t>(), below=in.get<uint32_t>(), rows=in.get<uint32_t>();
+        float size=in.number();
+        if (views.tick()>=0 || !id || (id & Shields::mip) || !rows || size<=0 || !in.remaining || in.remaining%8 ||
+            (!nebula.empty() && id!=nebula.front().id))
+            throw std::runtime_error("Invalid mission nebula");
+        // RC10's default smallClouds draws each 125-unit cell as a centered 312.5-unit quad.
+        float side=size*2.5f;
+        while (in.remaining) {
+            auto packed=in.get<uint32_t>(), index=packed>>4;
+            float thickness=in.number();
+            if (thickness<=0 || thickness>1) throw std::runtime_error("Invalid cloud thickness");
+            auto argb=(uint32_t(255.f*thickness)<<24) | 0xffffffu;
+            float x=(float(index/rows)+.5f-left)*size, y=(float(index%rows)+.5f-below)*size;
+            nebula.push_back({id,argb,0,x,y,0,side,side,.25f*(packed&3),.25f*((packed>>2)&3),.25f,.25f});
+        }
+    }
+
     void frame(Bytes& in) {
         acknowledged=in.get<int32_t>();
         state.player=in.get<uint32_t>();
@@ -271,6 +290,8 @@ struct Pilot {
             if (src.startsWith("HUD1")) instruments(src);
         });
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
+        if (before<0 && !nebula.empty() && !views.material(nebula.front().id))
+            throw std::runtime_error("Missing nebula texture");
         views.shieldImages([this](uint32_t id) { mipImage(id); });
         for (auto& s : terrain) if (s.full()) mipImage(s.id);
         for (auto& s : sprites) if (s.full()) mipImage(s.id);
@@ -326,6 +347,7 @@ struct Pilot {
         lines.clear();
         sprites.clear();
         terrain.clear();
+        nebula.clear();
         input.blur();
         input.stock=input.help=input.tactical=false;
         input.scroll=input.dragX=input.dragY=0;
@@ -357,6 +379,7 @@ struct Pilot {
             case 4: break; // Escape dialog
             case 5: scene.window->centerCursor(); in=kind; break;
             case 6: break; // RC10 message widget
+            case 7: cloudPage(kind); break;
             default: throw std::runtime_error("Unknown mission dialog");
             }
             if (!in.remaining) break;
@@ -634,7 +657,7 @@ struct Pilot {
                 if (!stock) hud.draw(state,overlay,interpolate ? 1-t : 0);
                 auto foreground=std::span(sprites);
                 if (state.tactical || state.help) foreground={};
-                scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain);
+                scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
                 if (stock || input.route)
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);

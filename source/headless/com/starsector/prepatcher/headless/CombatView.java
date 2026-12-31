@@ -91,6 +91,12 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
   public record Beam(long id, float x, float y, float toX, float toY, float width, float brightness) {
   }
 
+  /** Mission nebula in RC10's column-major order. Both views use the same cell of the 4x4 atlas. */
+  public record Cloud(int index, int u, int v, float thickness) {}
+  public record Nebula(int texture, int left, int below, int rows, float tileSize, List<Cloud> clouds) {
+    public Nebula { clouds = List.copyOf(clouds); }
+  }
+
   /** Pilot-only, once per mission. Sprite positions are in the RC10 background projection. */
   public record Star(int id, int argb, float x, float y, float size, float parallax) {}
   public record Background(int id, int argb, float screenWidth, float screenHeight, float width, float height,

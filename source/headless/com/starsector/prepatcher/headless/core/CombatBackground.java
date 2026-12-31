@@ -6,8 +6,11 @@ import com.fs.graphics.particle.SmoothParticle;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.CombatView.Background;
+import com.starsector.prepatcher.headless.CombatView.Cloud;
+import com.starsector.prepatcher.headless.CombatView.Nebula;
 import com.starsector.prepatcher.headless.CombatView.Star;
 import java.awt.Color;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import org.lwjgl.util.vector.Vector2f;
 
@@ -15,10 +18,36 @@ import org.lwjgl.util.vector.Vector2f;
 public final class CombatBackground {
   private CombatBackground() {}
 
-  private static Object field(Object owner, String name) throws ReflectiveOperationException {
-    var f = owner.getClass().getDeclaredField(name);
+  private static Field access(Class<?> type, String name) throws ReflectiveOperationException {
+    var f = type.getDeclaredField(name);
     f.setAccessible(true);
-    return f.get(owner);
+    return f;
+  }
+
+  private static Object field(Object owner, String name) throws ReflectiveOperationException {
+    return access(owner.getClass(), name).get(owner);
+  }
+
+  /** The cloud system already chose each image during mission initialization. Never reroll it here. */
+  public static Nebula nebula() throws ReflectiveOperationException {
+    var grid = CombatEngine.getInstance().getCloudSystem();
+    var tile = access(com.fs.starfarer.combat.entities.terrain.Cloud.class, "ô00000");
+    var u = access(tile.getType(), "o00000");
+    var v = access(tile.getType(), "new");
+    int rows = grid.getTilesHigh();
+    var clouds = new ArrayList<Cloud>();
+    for (int x = 0; x < grid.getTilesWide(); ++x) {
+      for (int y = 0; y < rows; ++y) {
+        var cloud = grid.getCloud(x, y);
+        if (cloud == null) continue;
+        var cell = tile.get(cloud);
+        clouds.add(new Cloud(x * rows + y, u.getInt(cell), v.getInt(cell), cloud.getThickness()));
+      }
+    }
+    if (clouds.isEmpty()) return null;
+    var texture = (Texture) field(grid, "do");
+    return new Nebula(texture.getTextureID(), grid.getLeftOf(), grid.getBelow(), rows,
+        grid.getTileSizeInPixels(), clouds);
   }
 
   public static Background snapshot() throws ReflectiveOperationException {

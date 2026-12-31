@@ -533,9 +533,10 @@ struct Scene {
 
     // The cockpit has its own screen-space camera, even at maximum scene capacity.
     void overlay(std::span<const Instance> hud, float x, float y, float span, const Views* views=nullptr,
-                 std::span<const Views::OverlaySprite> sprites={}, std::span<const Views::OverlaySprite> terrain={}) {
+                 std::span<const Views::OverlaySprite> sprites={}, std::span<const Views::OverlaySprite> terrain={},
+                 std::span<const Views::OverlaySprite> nebula={}) {
         if (!overlayLimit || hud.size()+sprites.size()+terrain.size()>overlayLimit ||
-            ((!sprites.empty() || !terrain.empty()) && (!views || !atlas)))
+            ((!sprites.empty() || !terrain.empty() || !nebula.empty()) && (!views || !atlas)))
             throw std::runtime_error("Invalid HUD batch");
         overlayCount = hud.size();
         foreground.clear();
@@ -556,12 +557,17 @@ struct Scene {
             ++start;
         };
         for (auto& s : sprites) append(s,foreground,0);
-        if (!terrain.empty()) {
-            // ASTEROIDS_LAYER is behind the ships but in front of the background.
+        if (!nebula.empty() || !terrain.empty()) {
+            // RC10 puts CLOUD_LAYER behind ASTEROIDS_LAYER and both behind ships.
             auto split=runs.size();
             // span is the visible height in world units. The sum of half-sizes
             // bounds either axis of a rotated sprite even while panning on pause.
             float halfY=span*.5f, halfX=halfY*width/height;
+            for (auto& s : nebula) {
+                if (std::abs(s.x-x)>halfX+s.width*.5f || std::abs(s.y-y)>halfY+s.height*.5f) continue;
+                if (start+terrain.size()>=capacity+overlayLimit) throw std::runtime_error("Cloud batch too large");
+                append(s,runs,split);
+            }
             for (auto& s : terrain) {
                 float extent=(s.width+s.height)*.5f;
                 if (std::abs(s.x-x)>halfX+extent || std::abs(s.y-y)>halfY+extent) continue;

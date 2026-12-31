@@ -25,6 +25,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.List;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -40,6 +41,7 @@ final class MissionUI {
   private Title title;
   private CombatState ui;
   private CombatHud hud;
+  private final List<ByteBuffer> nebula = new ArrayList<>();
   private OrderInput orders;
   private ByteBuffer reply;
   private boolean done, exiting, beforeExit, opening;
@@ -106,6 +108,8 @@ final class MissionUI {
     managers.set(managers.indexOf(own), new DisplayFleet(own));
     ui = new DisplayState();
     hud = new CombatHud(ui, 1024, 640);
+    for (var page : nebula) hud.nebula(page);
+    nebula.clear();
     var room = CombatState.class.getDeclaredField("warroom");
     room.setAccessible(true);
     room.set(ui, room.getType().getConstructor(CombatState.class, interfacenew.class)
@@ -362,10 +366,22 @@ final class MissionUI {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     boolean waiting = (flags & 8) != 0;
+    ByteBuffer command = null;
+    if ((flags & 64) != 0) {
+      int size = frame.getInt();
+      command = frame.slice(frame.position(), size).order(ByteOrder.LITTLE_ENDIAN);
+      frame.position(frame.position() + size);
+      // These pages precede the opening dialog or first pose. Keep displaying the briefing.
+      if (waiting && command.getInt(0) == NEBULA) {
+        command.getInt();
+        nebula.add(ByteBuffer.allocate(command.remaining()).order(ByteOrder.LITTLE_ENDIAN).put(command).flip());
+        command = null;
+      }
+    }
     // Loading the simulation can outlast the title JVM. Keep the accepted
     // briefing visible until there is a deployment dialog or a first pose.
     if (title != null && accepted.get(title) != null) {
-      if (waiting && (flags & 64) == 0) {
+      if (waiting && command == null) {
         title.render(1f);
         pointer();
         GLListManager.nextFrame();
@@ -373,11 +389,7 @@ final class MissionUI {
       }
       enterCombat();
     }
-    if ((flags & 64) != 0) {
-      int size = frame.getInt();
-      dialog(frame.slice(frame.position(), size).order(ByteOrder.LITTLE_ENDIAN));
-      frame.position(frame.position() + size);
-    }
+    if (command != null) dialog(command);
     if (title != null) {
       menu(events, dt);
       pointer();

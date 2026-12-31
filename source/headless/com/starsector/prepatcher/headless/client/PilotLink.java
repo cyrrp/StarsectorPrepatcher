@@ -183,11 +183,30 @@ public final class PilotLink implements AutoCloseable {
   private long signals;
   private int nextTick;
   private CombatView.Background background;
+  private int nebulaTexture;
   private SkyMaterials skyMaterials;
 
   @FunctionalInterface
   public interface SkyMaterials {
-    void publish(CombatView.Background sky) throws IOException;
+    void publish(CombatView.Background sky, int nebulaTexture) throws IOException;
+  }
+
+  /** Send all map cells before deployment. The flight atlas follows with the first pose. */
+  public void nebula(CombatView.Nebula grid) {
+    if (grid == null) return;
+    var clouds = grid.clouds();
+    int perPage = (64000 - 24) / 8;
+    nebulaTexture = grid.texture();
+    for (int first = 0; first < clouds.size(); first += perPage) {
+      int end = Math.min(first + perPage, clouds.size());
+      var b = MissionProtocol.packet(MissionProtocol.NEBULA, 20 + 8 * (end - first));
+      b.putInt(nebulaTexture).putInt(grid.left()).putInt(grid.below()).putInt(grid.rows()).putFloat(grid.tileSize());
+      for (int i = first; i < end; ++i) {
+        var cell = clouds.get(i);
+        b.putInt(cell.index() << 4 | cell.v() << 2 | cell.u()).putFloat(cell.thickness());
+      }
+      dialog(b.flip());
+    }
   }
 
   /** Publish through the first queued sample, even if the sampler coalesces tick zero. */
@@ -410,6 +429,7 @@ public final class PilotLink implements AutoCloseable {
     elapsed = 0;
     signals = 0;
     background = null;
+    nebulaTexture = 0;
     skyMaterials = null;
     sounds.clear();
     loops.clear();
@@ -534,14 +554,18 @@ public final class PilotLink implements AutoCloseable {
 
   private ByteBuffer backgroundPacket() throws IOException {
     var sky = background;
-    if (sky == null) return null;
-    if (sky.stars().size() > 256) throw new IOException("Too many background stars");
-    skyMaterials.publish(sky);
+    if (sky == null && nebulaTexture == 0) return null;
+    skyMaterials.publish(sky, nebulaTexture);
     if (directory != null) {
-      supplied.add(sky.id());
-      for (var star : sky.stars()) supplied.add(star.id());
+      if (nebulaTexture != 0) supplied.add(nebulaTexture);
+      if (sky != null) {
+        supplied.add(sky.id());
+        for (var star : sky.stars()) supplied.add(star.id());
+      }
       files();
     }
+    if (sky == null) return null;
+    if (sky.stars().size() > 256) throw new IOException("Too many background stars");
     // A material without a backing file cannot be referenced. Keep a clean HUD in that case.
     if (!available(sky.id())) {
       System.err.println("Pilot background unavailable for texture " + sky.id());

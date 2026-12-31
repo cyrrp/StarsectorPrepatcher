@@ -111,11 +111,14 @@ public final class ShipMaterials {
     TextureCapture.publishPending();
   }
 
-  public static void publish(CombatView.Background sky) throws IOException {
+  public static void publish(CombatView.Background sky, int nebulaTexture) throws IOException {
     var entries = sources;
     if (entries == null) throw new IllegalStateException("Select materials before publishing");
-    supply(entries, sky.id());
-    for (var star : sky.stars()) supply(entries, star.id());
+    if (nebulaTexture != 0) supply(entries, nebulaTexture);
+    if (sky != null) {
+      supply(entries, sky.id());
+      for (var star : sky.stars()) supply(entries, star.id());
+    }
     TextureCapture.publishPending();
   }
 
