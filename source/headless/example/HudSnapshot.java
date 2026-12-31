@@ -21,6 +21,7 @@ import com.starsector.prepatcher.headless.client.PilotLink;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.FleetOrders;
 import com.starsector.prepatcher.headless.core.HudCommands.Ripple;
+import com.starsector.prepatcher.headless.core.PilotStatuses.Row;
 import com.starsector.prepatcher.headless.core.PilotVisibility;
 import java.awt.Color;
 import java.lang.invoke.MethodHandles;
@@ -31,8 +32,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import org.lwjgl.util.vector.Vector2f;
@@ -67,7 +68,8 @@ final class HudSnapshot {
   private final ByteBuffer b = ByteBuffer.allocate(PANEL + 8 + RINGS * 64).order(ByteOrder.LITTLE_ENDIAN);
   private record Wave(float start, Ripple r) {}
   private final ArrayDeque<Wave> waves = new ArrayDeque<>();
-  private final IdentityHashMap<Object, Integer> statusIds = new IdentityHashMap<>();
+  private final ArrayList<Object> statusKeys = new ArrayList<>();
+  private final ArrayList<Row> maintained = new ArrayList<>();
 
   private final boolean fleet;
   private ByteBuffer messages;
@@ -102,6 +104,7 @@ final class HudSnapshot {
       statuses(player);
       wings(player);
     }
+    maintained.clear();
     labels();
     b.putInt(4, b.position() - 8);
     if (!waves.isEmpty() || !arrivals.isEmpty()) ripples(elapsed, arrivals);
@@ -442,6 +445,8 @@ final class HudSnapshot {
     return size;
   }
 
+  void maintain(Row row) { maintained.add(row); }
+
   private void statuses(Ship player) {
     if (b.remaining() < 16) return;
     // getFlatStatMod creates the map if absent. ShipInfo needs only this one existing modifier.
@@ -452,7 +457,9 @@ final class HudSnapshot {
     if (boost != null) b.putFloat(boost.getValue());
     int size = b.position();
     b.putInt(0);
-    int count = statuses(player.getSystem());
+    int count = 0;
+    for (var row : maintained) count += status(row);
+    count += statuses(player.getSystem());
     var drive = player.getTravelDrive();
     if (drive != null && drive.isOn()) count += statuses(drive);
     if (count == 0 && boost == null) b.position(start);
@@ -463,17 +470,24 @@ final class HudSnapshot {
     if (system == null) return 0;
     int count = 0;
     for (var row : system.getStatusData()) {
-      byte[] icon = ((String) STATUS_ICON.get(row)).getBytes(StandardCharsets.UTF_8);
-      byte[] name = ((String) STATUS_NAME.get(row)).getBytes(StandardCharsets.UTF_8);
-      byte[] text = ((String) STATUS_TEXT.get(row)).getBytes(StandardCharsets.UTF_8);
-      if (20L + icon.length + name.length + text.length > b.remaining()) continue;
-      // The widget tracks the same status across changes to its text and order.
-      b.putInt(statusIds.computeIfAbsent(STATUS_KEY.get(row), key -> statusIds.size()));
-      b.putInt((boolean) STATUS_DEBUFF.get(row) ? 1 : 0);
-      b.putInt(icon.length).put(icon).putInt(name.length).put(name).putInt(text.length).put(text);
-      count++;
+      count += status(new Row(STATUS_KEY.get(row), (String) STATUS_ICON.get(row), (String) STATUS_NAME.get(row),
+          (String) STATUS_TEXT.get(row), (boolean) STATUS_DEBUFF.get(row), true));
     }
     return count;
+  }
+
+  private int status(Row row) {
+    byte[] icon = row.icon().getBytes(StandardCharsets.UTF_8);
+    byte[] name = row.name().getBytes(StandardCharsets.UTF_8);
+    byte[] text = row.text().getBytes(StandardCharsets.UTF_8);
+    if (20L + icon.length + name.length + text.length > b.remaining()) return 0;
+    // ShipInfo compares keys by identity or value. A plugin may recreate its key on every frame.
+    int id = 0;
+    while (id < statusKeys.size() && !java.util.Objects.equals(statusKeys.get(id), row.key())) ++id;
+    if (id == statusKeys.size()) statusKeys.add(row.key());
+    b.putInt(id).putInt((row.debuff() ? 1 : 0) | (row.reorder() ? 0 : 2));
+    b.putInt(icon.length).put(icon).putInt(name.length).put(name).putInt(text.length).put(text);
+    return 1;
   }
 
   private void wings(Ship player) {

@@ -350,9 +350,10 @@ final class CombatHud {
     int count = b.getInt();
     require(count >= 0 && count <= b.remaining() / 20);
     for (int i = 0; i < count; ++i) {
-      int key = b.getInt();
-      boolean debuff = flag(b);
-      list.maintainStatusFor(key, text(b), text(b), text(b), debuff, true);
+      int key = b.getInt(), flags = b.getInt();
+      require(key >= 0 && (flags & ~3) == 0);
+      // API rows keep their position. RC10 moves system and travel drive rows to the end.
+      list.maintainStatusFor(key, text(b), text(b), text(b), (flags & 1) != 0, (flags & 2) == 0);
     }
   }
 

@@ -22,6 +22,7 @@ import com.starsector.prepatcher.headless.core.Instruments;
 import com.starsector.prepatcher.headless.core.PilotControls;
 import com.starsector.prepatcher.headless.core.PilotMessages;
 import com.starsector.prepatcher.headless.core.PilotSounds;
+import com.starsector.prepatcher.headless.core.PilotStatuses;
 import com.starsector.prepatcher.headless.core.PilotVisibility;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
@@ -386,6 +387,7 @@ public final class Play {
         }
         try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
           var hud = refit || mode.equals("--hud") ? new HudSnapshot(refit) : null;
+          if (hud != null) PilotStatuses.listen(hud::maintain);
           FleetMission mission = null;
           CombatSession session;
           List<Integer> ids = List.of();
@@ -434,6 +436,7 @@ public final class Play {
             }
           }
         } finally {
+          PilotStatuses.listen(null);
           if (refit) {
             PilotVisibility.end();
             PilotMessages.listen(null);

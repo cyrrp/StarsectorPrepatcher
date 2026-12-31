@@ -92,6 +92,7 @@ public final class MissionReplayCheck {
       var session = mission.start(false);
       var pilot = Play.replay(mission, session, log);
       var hud = new HudSnapshot(true);
+      PilotStatuses.listen(hud::maintain);
       while (!pilot.finished() && session.tick() < LIMIT) {
         int tick = session.tick();
         if (tick > 0 && tick % 600 == 0 && !engine.getPlayerTaskManager().isInFullRetreat()) {
@@ -119,6 +120,7 @@ public final class MissionReplayCheck {
       compare(stock, new MissionResult(data));
       System.out.printf("Mission %s natural=%b winner=%d score=%s%n", id, natural, stock.Ó00000().getOwner(), stock.ö00000());
     } finally {
+      PilotStatuses.listen(null);
       PilotVisibility.end();
     }
   }
