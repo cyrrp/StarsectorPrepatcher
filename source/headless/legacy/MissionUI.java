@@ -39,7 +39,7 @@ final class MissionUI {
   private final Method process = TitleScreenState.class.getDeclaredMethod("processInput", input.type(), float.class);
   private final Sprite cursor = new Sprite("graphics/cursors/cursor_green.png");
   private Title title;
-  private CombatState ui;
+  private DisplayState ui;
   private CombatHud hud;
   private final List<ByteBuffer> nebula = new ArrayList<>();
   private OrderInput orders;
@@ -119,6 +119,8 @@ final class MissionUI {
   }
 
   private final class DisplayState extends CombatState {
+    private boolean hidden;
+    @Override public boolean isHideHud() { return hidden; }
     @Override public boolean isShowingDialog() { return exiting || result != null || super.isShowingDialog(); }
     @Override public void setAutopilot(boolean on) { orders.autopilot(on); }
     @Override public boolean isAutopilotOn() { return orders.autopilot(); }
@@ -264,8 +266,10 @@ final class MissionUI {
     GL14.glBlendEquation(GL14.GL_FUNC_ADD);
     ui.getWarroom().renderBelowCombatWidgets();
     hud.messages(768, dt);
-    ui.getWarroom().renderAboveCombatWidgets();
-    ui.getWidgetPanel().render(1f);
+    if (!ui.isHideHud() || ui.isShowingDialog()) {
+      ui.getWarroom().renderAboveCombatWidgets();
+      ui.getWidgetPanel().render(1f);
+    }
     // The map uses destination alpha as a temporary fog mask.
     glDisable(GL_SCISSOR_TEST);
     glColorMask(false, false, false, true);
@@ -290,7 +294,7 @@ final class MissionUI {
   }
 
   boolean hasFlightPanel(int flags) {
-    return (flags & (8 | 128)) == 0 && ui != null && !ui.isShowingDialog();
+    return (flags & (8 | 128)) == 0 && ui != null && !ui.isShowingDialog() && !ui.isHideHud();
   }
 
   long panel(long mask, long buttons) {
@@ -308,7 +312,10 @@ final class MissionUI {
     for (int i = 0; i < events.size(); ++i) {
       var e = events.get(i);
       if (!dialog && !ui.isShowingDialog() && !e.isConsumed() && e.isKeyDownEvent()) {
-        if (e.isControlDownEvent("C2_SHOW_REINFORCEMENTS")) {
+        if (e.isControlDownEvent("GENERAL_TOGGLE_UI")) {
+          ui.hidden = !ui.hidden;
+          e.consume();
+        } else if (e.isControlDownEvent("C2_SHOW_REINFORCEMENTS")) {
           if (!waiting && !orders.isInFullRetreat()) ui.showDeployDialog();
           e.consume();
         } else if (e.isControlDownEvent("SHIP_SHOW_WARROOM")) {
@@ -321,8 +328,13 @@ final class MissionUI {
           e.consume();
         } else if (e.isControlDownEvent("GENERAL_PAUSE")) {
           if (!waiting) {
+            var buttons = ui.getWarroom().getPausePlayWidget();
+            if (engine.isPaused()) buttons.getPlayButton().flash();
+            else {
+              ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
+              buttons.getPauseButton().flash();
+            }
             engine.setPaused(!engine.isPaused());
-            if (engine.isPaused()) ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
           }
           e.consume();
         } else if (e.getEventValue() == Keyboard.KEY_ESCAPE && !waiting) {
@@ -418,7 +430,7 @@ final class MissionUI {
         ui.getWidgetPanel().advance(dt);
         ui.getWidgetPanel().render(1f);
       }
-      pointer();
+      if (!ui.isHideHud() || modal) pointer();
       GLListManager.nextFrame();
     }
     if (opening && (reply != null || !ui.isShowingDeploymentDialog())) {

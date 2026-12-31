@@ -336,7 +336,8 @@ final class CombatHud {
 
   void messages(int rows, float dt) throws ReflectiveOperationException {
     messageStep.invoke(ui.getMessageWidget(), dt);
-    messageDraw.invoke(ui.getMessageWidget(), 20f, rows - 20f, 1f);
+    if (!ui.isHideHud() || ui.isShowingDialog())
+      messageDraw.invoke(ui.getMessageWidget(), 20f, rows - 20f, 1f);
   }
 
   private void statuses(ByteBuffer b) {
@@ -811,8 +812,12 @@ final class CombatHud {
       for (var o : engine.getObjectives()) ((BattleObjective) o).render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
       for (var o : engine.getObjectives()) ((BattleObjective) o).render(CombatEngineLayers.JUST_BELOW_WIDGETS, view);
     }
-    labels(b);
+    if (!ui.isHideHud()) labels(b);
     if (instruments && !player.isHulk()) arc.String();
+    if (ui.isHideHud()) {
+      GLListManager.nextFrame();
+      return;
+    }
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(0, width, 0, height, -1000, 1000);
