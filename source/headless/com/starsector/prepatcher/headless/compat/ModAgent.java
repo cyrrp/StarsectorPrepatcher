@@ -137,6 +137,11 @@ public class ModAgent extends HeadlessAgent.Profile {
   }
 
   @Override
+  protected Class<? extends ModCampaignRandom> menuWorldType() {
+    return ModCampaignRandom.class;
+  }
+
+  @Override
   protected ModCampaignRandom worldRandom(long seed) {
     return new ModCampaignRandom(seed);
   }

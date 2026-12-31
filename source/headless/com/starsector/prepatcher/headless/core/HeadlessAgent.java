@@ -9,6 +9,7 @@ import java.security.ProtectionDomain;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
 /** Entry point for an isolated combat or campaign host. Install before Prepatcher in a fresh RC10 process. */
@@ -16,7 +17,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static SimulationHooks runtime;
   private static boolean campaignMode, encounters;
-  private static boolean pilotInput;
+  private static boolean pilotInput, menuReady;
   private static boolean checkpoints;
   private static NewCampaign campaign;
   private static int imageWorkers;
@@ -119,6 +120,9 @@ public final class HeadlessAgent implements ClassFileTransformer {
     protected final boolean campaign() {
       return campaignMode;
     }
+    protected Class<? extends CampaignRandom> menuWorldType() {
+      return CampaignRandom.class;
+    }
     protected CampaignRandom worldRandom(long seed) {
       return new CampaignRandom(seed);
     }
@@ -205,12 +209,12 @@ public final class HeadlessAgent implements ClassFileTransformer {
     profile.installQueries(inst);
   }
 
-  private static synchronized void start(CampaignRandom world, boolean pilot) {
+  private static synchronized void start(Class<? extends CampaignRandom> world, boolean pilot) {
     if (instrumentation == null) throw new IllegalStateException("Missing headless -javaagent");
     if (runtime != null) throw new IllegalStateException("Headless resources already started");
     if (campaignMode != (world != null)) throw new IllegalStateException("Wrong headless campaign option");
     runtime = new SimulationHooks(
-        campaignMode ? profile.worldCalls(world.getClass().describeConstable().orElseThrow()) : null,
+        campaignMode ? profile.worldCalls(world.describeConstable().orElseThrow()) : null,
         !campaignMode || encounters ? profile.calls() : null);
     runtime.register(instrumentation, runtime.battle() != null && events,
         new InputQueries(pilot ? PilotControls.class.describeConstable().orElseThrow() : null));
@@ -233,6 +237,24 @@ public final class HeadlessAgent implements ClassFileTransformer {
     load(expectedOrder, null, true);
   }
 
+  /** Bind the private title session once. Standalone missions precede the optional sector. */
+  public static void loadMenu(List<String> expectedOrder) throws Exception {
+    if (!encounters) throw new IllegalStateException("The menu requires campaign,encounters");
+    load(expectedOrder, profile.menuWorldType(), true);
+    NewCampaign.Rc10.prepareMenu();
+    menuReady = true;
+  }
+
+  /** Accept only RC10 character data delivered by this session's private display JVM. */
+  public static CampaignSession startPlayerCampaign(long seed, byte[] character, Path privateRoot) throws Exception {
+    Objects.requireNonNull(character);
+    Objects.requireNonNull(privateRoot);
+    if (!menuReady || CombatRandom.local() != null) throw new IllegalStateException("Expected an idle title session");
+    menuReady = false;
+    GameResources.registerShuttle();
+    return startCampaign(profile.worldRandom(seed), () -> NewCampaign.Rc10.read(seed, character), privateRoot);
+  }
+
   static boolean hasPilotInput() {
     return pilotInput;
   }
@@ -243,12 +265,18 @@ public final class HeadlessAgent implements ClassFileTransformer {
     Objects.requireNonNull(configure);
     Objects.requireNonNull(privateRoot);
     var world = profile.worldRandom(seed);
-    load(expectedOrder, world, false);
+    load(expectedOrder, world.getClass(), false);
+    return startCampaign(world, NewCampaign.configured(seed, configure), privateRoot);
+  }
+
+  private static CampaignSession startCampaign(CampaignRandom world, Callable<CharacterCreationData> character,
+      Path privateRoot) throws Exception {
     CampaignRandom.activate(world);
     try {
       if (profile.hostility) HostilitySums.start();
       var factory = profile.newCampaign();
-      var session = factory.create(seed, configure, privateRoot);
+      var session = factory.create(character, privateRoot);
+      if (pilotInput) session.interactive();
       CampaignRandom.enterSimulation();
       check();
       if (profile.codexLinks && !CodexLinks.installed()) throw new IllegalStateException("Missing Codex links hook");
@@ -284,16 +312,17 @@ public final class HeadlessAgent implements ClassFileTransformer {
     return imageWorkers != 0 || catalogInput != null || catalogOutput != null || TextureCatalog.selected();
   }
 
-  private static void load(List<String> expectedOrder, CampaignRandom world, boolean pilot) throws Exception {
+  private static void load(List<String> expectedOrder, Class<? extends CampaignRandom> world, boolean pilot)
+      throws Exception {
     try (var catalog = catalogInput != null ? TextureCatalog.reuse(catalogInput)
         : catalogOutput != null ? TextureCatalog.record() : null) {
       start(world, pilot);
-      loadResources(expectedOrder, world);
+      loadResources(expectedOrder);
       if (catalogOutput != null) catalog.save(catalogOutput);
     }
   }
 
-  private static void loadResources(List<String> expectedOrder, CampaignRandom world) throws Exception {
+  private static void loadResources(List<String> expectedOrder) throws Exception {
     try {
       if (campaignMode) CampaignMarkets.requireHooks();
       var resources = GameResources.configure(expectedOrder, (mods, jars) -> runtime.resources(jars));

@@ -12,11 +12,13 @@ import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.starfarer.title.TitleScreenState;
 import com.fs.state.AppDriver;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
 /** Create one fresh sector after loading campaign resources in a private RC10 process. */
@@ -67,8 +69,16 @@ public class NewCampaign {
   /** Apply character choices, then assign the authoritative seed before sector generation. */
   public final CampaignSession create(long seed, Consumer<CharacterCreationData> configure, Path privateRoot)
       throws Exception {
+    return create(configured(seed, configure), privateRoot);
+  }
+
+  static Callable<CharacterCreationData> configured(long seed, Consumer<CharacterCreationData> configure) {
     Objects.requireNonNull(configure);
     var world = new Seed(seed);
+    return () -> Rc10.character(world, configure);
+  }
+
+  final CampaignSession create(Callable<CharacterCreationData> character, Path privateRoot) throws Exception {
     Path stage = Objects.requireNonNull(privateRoot).toAbsolutePath().normalize();
     checkStage(stage);
     CampaignCreation.require(CampaignGameManager.class);
@@ -84,7 +94,7 @@ public class NewCampaign {
     @SuppressWarnings("unchecked") // RC10 declares a raw map even for the built-in string session keys.
     java.util.Map<Object, Object> session = driver.getSession();
     session.put("campaign state in session", state);
-    var cc = Rc10.character(world, configure);
+    var cc = character.call();
     generate(plugins, cc, state);
     attach(state);
     var engine = CampaignEngine.getInstance();
@@ -122,6 +132,25 @@ public class NewCampaign {
 
   // Keep the verifier from resolving RC10 hierarchy edges while the agent is being installed.
   static final class Rc10 {
+    static void prepareMenu() {
+      // CharacterStats.readResolve consults the title's listener manager. Set up the empty menu
+      // before activating a world stream, just as RC10 does before choosing a sector seed.
+      CampaignEngine.getInstance();
+    }
+
+    static CharacterCreationData read(long seed, byte[] character) throws ReflectiveOperationException {
+      var cc = new OOoO();
+      var serializer = CampaignGameManager.class.getMethod("new", String.class)
+          .invoke(null, CampaignGameManager.õ00000);
+      // Let the game resolve its own scripts and references, including the root captured by both callbacks.
+      Object loaded = serializer.getClass().getMethod("fromXML", String.class, Object.class)
+          .invoke(serializer, new String(character, StandardCharsets.UTF_8), cc);
+      if (loaded != cc || cc.getSeed() != seed || cc.getSeedString() == null)
+        throw new IllegalArgumentException("Invalid RC10 character or mismatched seed");
+      CampaignEngine.resetInstance();
+      return cc;
+    }
+
     static CharacterCreationData character(Seed seed, Consumer<CharacterCreationData> configure) {
       var cc = new OOoO();
       configure.accept(cc);

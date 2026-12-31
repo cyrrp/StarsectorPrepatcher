@@ -8,6 +8,9 @@ import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.loading.ResourceLoaderState;
 import com.fs.state.AppDriver;
 import com.fs.state.AppState;
+import com.fs.starfarer.loading.specs.HullVariantSpec;
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -78,6 +81,13 @@ public final class GameResources {
     sound.setAccessible(true);
     Global.setSoundPlayer((SoundPlayerAPI) sound.newInstance());
     return new GameResources(mods.size() > 1);
+  }
+
+  /** A detached refit preview can ask for the player ship before the first transfer manager exists. */
+  public static void registerShuttle() throws ReflectiveOperationException {
+    Arrays.stream(com.fs.starfarer.combat.B.class.getDeclaredMethods())
+        .filter(m -> Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0
+            && m.getReturnType() == HullVariantSpec.class).findFirst().orElseThrow().invoke(null);
   }
 
   // AppDriver.begin installs currState immediately before traverse. This worker runs no UI loop.

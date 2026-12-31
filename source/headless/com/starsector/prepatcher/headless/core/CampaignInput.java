@@ -1,0 +1,80 @@
+package com.starsector.prepatcher.headless.core;
+
+import static com.fs.starfarer.api.input.InputEventClass.*;
+import static com.fs.starfarer.api.input.InputEventType.*;
+
+import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.input.InputEventAPI;
+import com.fs.starfarer.api.input.InputEventClass;
+import com.fs.starfarer.api.input.InputEventType;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/** Rebuild the native events and the state RC10 polls between events, on the sector thread. */
+public final class CampaignInput implements AutoCloseable {
+  private final PilotControls.Device device = new PilotControls.Device();
+  private final List<InputEventAPI> events = new ArrayList<>();
+  private final Constructor<?> event;
+  private final Method modifiers, shift, ctrl, alt, dx, dy, doubleClick;
+
+  public CampaignInput() throws ReflectiveOperationException {
+    var type = Arrays.stream(com.fs.starfarer.ui.newui.String.class.getMethods())
+        .filter(m -> m.getName().equals("fleetMemberClicked")).findFirst().orElseThrow().getParameterTypes()[2];
+    event = type.getConstructor(InputEventClass.class, InputEventType.class, int.class, int.class, int.class, char.class);
+    String pkg = type.getPackageName();
+    modifiers = Class.forName(pkg + pkg.substring(pkg.lastIndexOf('.'))).getDeclaredMethod("o00000", type);
+    modifiers.setAccessible(true);
+    shift = type.getMethod("setShiftDown", boolean.class);
+    ctrl = type.getMethod("setCtrlDown", boolean.class);
+    alt = type.getMethod("setAltDown", boolean.class);
+    dx = type.getMethod("setDX", int.class);
+    dy = type.getMethod("setDY", int.class);
+    doubleClick = type.getMethod("setDoubleClick", boolean.class);
+    device.mouseX = Math.round(Global.getSettings().getScreenWidth() / 2);
+    device.mouseY = Math.round(Global.getSettings().getScreenHeight() / 2);
+  }
+
+  public void pointer(int x, int y, boolean reset) throws ReflectiveOperationException {
+    device.mouseX = x;
+    device.mouseY = y;
+    if (!reset) return;
+    events.clear();
+    Global.getFocusManager().clear();
+    for (int i = 0; i < device.keys.length; i++)
+      if (device.keys[i]) modifiers.invoke(null, event.newInstance(KEYBOARD_EVENT, KEY_UP, x, y, i, '\0'));
+    Arrays.fill(device.keys, false);
+    Arrays.fill(device.buttons, false);
+  }
+
+  public void add(InputEventType type, int x, int y, int value, char ch, int deltaX, int deltaY,
+      boolean shiftDown, boolean ctrlDown, boolean altDown, boolean twice) throws ReflectiveOperationException {
+    boolean key = type == KEY_DOWN || type == KEY_UP;
+    var e = (InputEventAPI) event.newInstance(key ? KEYBOARD_EVENT : MOUSE_EVENT, type, x, y, value, ch);
+    if (key) {
+      device.keys[value] = type == KEY_DOWN;
+      modifiers.invoke(null, e);
+    } else if (type == MOUSE_DOWN || type == MOUSE_UP) device.buttons[value] = type == MOUSE_DOWN;
+    shift.invoke(e, shiftDown);
+    ctrl.invoke(e, ctrlDown);
+    alt.invoke(e, altDown);
+    dx.invoke(e, deltaX);
+    dy.invoke(e, deltaY);
+    doubleClick.invoke(e, twice);
+    events.add(e);
+  }
+
+  /** Bind before input and retain through the screen pass. Combat subsequently owns its own device. */
+  public List<InputEventAPI> poll() {
+    device.bind();
+    var batch = List.copyOf(events);
+    events.clear();
+    return batch;
+  }
+
+  @Override public void close() {
+    device.release();
+  }
+}

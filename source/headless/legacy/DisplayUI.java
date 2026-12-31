@@ -8,14 +8,11 @@ import com.fs.starfarer.api.fleet.*;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.fleet.CrewComposition;
 import com.fs.starfarer.campaign.fleet.FleetMember;
-import com.fs.starfarer.loading.specs.HullVariantSpec;
 import com.starsector.prepatcher.headless.core.GameResources;
-import java.lang.reflect.*;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import java.nio.file.*;
-import java.util.Arrays;
 import java.util.List;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.*;
@@ -61,10 +58,7 @@ public final class DisplayUI implements AutoCloseable {
         flight = "1".equals(System.getenv("SSP_LEGACY_HUD")) ? new FlightLayer(true) : null;
         CampaignEngine.getInstance();
         GLListManager.suspend = true;
-        // Register the transfer shuttle required by the detached ship preview.
-        Arrays.stream(com.fs.starfarer.combat.B.class.getDeclaredMethods())
-            .filter(m -> Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0
-                && m.getReturnType() == HullVariantSpec.class).findFirst().orElseThrow().invoke(null);
+        GameResources.registerShuttle();
         missions = direct ? null : new MissionUI(flight != null, paste);
         hud = direct ? new CombatHud(ship(variants[0]), ship(variants[1]), WIDTH, HEIGHT) : null;
       }

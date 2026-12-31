@@ -6,6 +6,7 @@ import java.lang.reflect.Method;
 /** Entry points exist only in the temporary agent built by source/headless/campaign/build.sh. */
 final class CampaignMarkets {
   private final Method runGroup;
+  private long extraTicks;
   private final long token;
   private final Number groups, ticks, fast, nested, failures, capture, inputs, full;
   private final long initialGroups, initialTicks, initialInputs, initialFull, initialFast, initialNested;
@@ -64,9 +65,16 @@ final class CampaignMarkets {
     check(step);
   }
 
+  // RC10 closes its group on the last setFastForwardIteration(false) inside CampaignState.advance.
+  // Each additional engine call in that group is a fast iteration, even if the sector is paused.
+  void acceptFrame(int frame) {
+    extraTicks = fast.longValue() - initialFast;
+    check(frame);
+  }
+
   void check(int step) {
-    if (groups.longValue() - initialGroups != step || ticks.longValue() - initialTicks != step
-        || fast.longValue() != initialFast || nested.longValue() != initialNested || capture.longValue() != 0
+    if (groups.longValue() - initialGroups != step || ticks.longValue() - initialTicks != step + extraTicks
+        || fast.longValue() - initialFast != extraTicks || nested.longValue() != initialNested || capture.longValue() != 0
         || failures.longValue() != 0) {
       throw new IllegalStateException("Unexpected campaign counters after step " + step + " " + this + " nested="
           + (nested.longValue() - initialNested) + " captureFailures=" + capture + " advanceFailures=" + failures);

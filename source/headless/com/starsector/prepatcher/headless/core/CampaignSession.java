@@ -1,16 +1,20 @@
 package com.starsector.prepatcher.headless.core;
 
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.InteractionDialogAPI;
+import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
+import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.state.AppDriver;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 /**
- * One live RC10 sector and one explicit market group per engine tick. No screen traversal.
- * State transitions and dialogs suspend the clock until the caller supplies an applicable action.
+ * One RC10 sector. A scripted host steps the engine and responds to stops explicitly.
+ * The interactive host runs CampaignState, which owns dialog input, time and the market group.
  */
 public final class CampaignSession {
   public enum Stop {
@@ -118,6 +122,7 @@ public final class CampaignSession {
   private final long priorInputs, priorDeliveries;
   private int tick;
   private boolean busy;
+  private Interactive interactive;
 
   /** Claim the scheduler of a newly prepared, active sector. A second owner is rejected. */
   public CampaignSession(CampaignState state, CampaignEngine engine) throws ReflectiveOperationException {
@@ -193,6 +198,55 @@ public final class CampaignSession {
     return CampaignMessage.read(state);
   }
 
+  void interactive() throws ReflectiveOperationException {
+    interactive = new Interactive(input.getClass());
+    state.getFader().fadeIn();
+  }
+
+  /** One native campaign UI frame, including paused frames. In this mode tick counts UI frames,
+   * and elapsedMs follows the sector clock. Supply the game's own input events in order. */
+  public Snapshot frame(List<InputEventAPI> events) throws ReflectiveOperationException {
+    boundary();
+    if (interactive == null || stop() == Stop.TRANSITION)
+      throw new IllegalStateException("Expected an active interactive campaign");
+    int next = Math.incrementExact(tick);
+    busy = true;
+    long before = CampaignState.frame;
+    interactive.process(state, events);
+    if (CampaignState.frame != before + 1) throw new IllegalStateException("Unexpected RC10 campaign frame");
+    markets.acceptFrame(next - firstTick);
+    tick = next;
+    busy = false;
+    return snapshot();
+  }
+
+  private static final class Interactive {
+    private final java.lang.reflect.Constructor<?> inputs;
+    private final Method removeConsumed, process, advance;
+
+    Interactive(Class<?> type) throws ReflectiveOperationException {
+      inputs = type.getConstructor();
+      removeConsumed = type.getMethod("o00000");
+      process = CampaignState.class.getDeclaredMethod("processInput", type, float.class);
+      advance = CampaignState.class.getDeclaredMethod("advance", float.class, type);
+      process.setAccessible(true);
+      advance.setAccessible(true);
+      StarfarerSettings.class.getMethod("new", String.class, boolean.class)
+          .invoke(null, "doRAMandVRAMChecksWhenRunningWithMods", false);
+    }
+
+    @SuppressWarnings("unchecked")
+    void process(CampaignState state, List<InputEventAPI> events) throws ReflectiveOperationException {
+      var batch = (List<InputEventAPI>) inputs.newInstance();
+      batch.addAll(events);
+      removeConsumed.invoke(batch);
+      Global.getFocusManager().processInput(batch);
+      process.invoke(state, batch, 1f / 60);
+      advance.invoke(state, 1f / 60, batch);
+      state.getFader().advance(1f / 60);
+    }
+  }
+
   private void advance() {
     try {
       advance.invoke(engine, frame.begin(tick - firstTick + 1, 1f / 60), input);
@@ -208,6 +262,7 @@ public final class CampaignSession {
 
   public Snapshot step(Move order) throws Exception {
     boundary();
+    if (interactive != null) throw new IllegalStateException("Use frame for an interactive campaign");
     Stop current = stop();
     if (current != Stop.READY) throw new IllegalStateException("Cannot step at " + current);
     int next = Math.incrementExact(tick);
