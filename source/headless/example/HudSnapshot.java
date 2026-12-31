@@ -202,9 +202,11 @@ final class HudSnapshot {
     for (var part : parts) {
       if (part instanceof String text) string(out.putInt(Part.TEXT.ordinal()), text);
       else if (part instanceof Color color) out.putInt(Part.COLOR.ordinal()).putInt(color.getRGB());
-      else if (part instanceof BattleObjective objective)
-        out.putInt(Part.OBJECTIVE.ordinal()).putInt(engine.getObjectives().indexOf(objective));
-      else {
+      else if (part instanceof BattleObjective objective) {
+        int index = engine.getObjectives().indexOf(objective);
+        if (index < 0) continue;
+        out.putInt(Part.OBJECTIVE.ordinal()).putInt(index);
+      } else {
         // The native widget resolves Ship and DeployedFleetMember to the same icon.
         FleetMember member;
         if (part instanceof FleetMember m) member = m;

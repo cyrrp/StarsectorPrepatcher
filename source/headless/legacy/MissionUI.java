@@ -193,26 +193,26 @@ final class MissionUI {
     while (data.hasRemaining()) {
       int priority = data.getInt(), count = data.getInt();
       if (count < 0 || count > data.remaining() / 4) throw new IllegalArgumentException("Invalid combat message");
-      var args = new Object[count];
+      var args = new ArrayList<Object>(count);
       for (int i = 0; i < count; ++i) {
         var part = Part.values()[data.getInt()];
-        args[i] = switch (part) {
-          case TEXT -> text(data);
-          case COLOR -> new Color(data.getInt(), true);
-          case MEMBER, UNIT -> icon(part, data.getInt(), data.getInt());
-          case OBJECTIVE -> CombatEngine.getInstance().getObjectives().get(data.getInt());
-        };
+        switch (part) {
+          case TEXT -> args.add(text(data));
+          case COLOR -> args.add(new Color(data.getInt(), true));
+          case MEMBER, UNIT -> args.add(icon(part, data.getInt(), data.getInt()));
+          case OBJECTIVE -> {
+            int index = data.getInt();
+            var objectives = CombatEngine.getInstance().getObjectives();
+            if (index >= 0 && index < objectives.size()) args.add(objectives.get(index));
+          }
+        }
       }
-      ui.addMessage(priority, args);
+      ui.addMessage(priority, args.toArray());
     }
   }
 
   private void dialog(ByteBuffer data) throws Exception {
     int kind = data.getInt();
-    if (kind == MESSAGES) {
-      messages(data);
-      return;
-    }
     if (kind == MENU) {
       input.reset();
       ui = null;
@@ -388,7 +388,8 @@ final class MissionUI {
       }
       enterCombat();
     }
-    if (command != null) dialog(command);
+    boolean notification = command != null && command.getInt(0) == MESSAGES;
+    if (command != null && !notification) dialog(command);
     if (title != null) {
       menu(events, dt);
       pointer();
@@ -398,8 +399,15 @@ final class MissionUI {
     if ((flags & (16 | 128)) != 0) CombatEngine.getInstance().setPaused(true);
     boolean map = waiting || (flags & 2) != 0;
     boolean modal = ui.isShowingDialog();
-    if (legacy && (flags & 4) != 0 && !modal) return displayState();
-    if (!waiting && result == null) hud.draw(frame);
+    boolean help = legacy && (flags & 4) != 0 && !modal;
+    if (!waiting && !help && result == null) hud.draw(frame);
+    // An automatic deployment can send an objective icon with the first FLT1.
+    // Bind the map and roster before looking up the message's references.
+    if (notification) {
+      command.getInt();
+      messages(command);
+    }
+    if (help) return displayState();
     // Until the first snapshot only the opening deployment is actionable.
     // In particular a queued G cannot re-open the dialog after its reply.
     if ((flags & 128) != 0 || waiting && !opening) mask |= displayState();
