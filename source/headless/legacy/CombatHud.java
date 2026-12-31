@@ -37,6 +37,7 @@ final class CombatHud {
   private final CombatState ui;
   private final boolean fleet;
   private final CombatEngine engine = CombatEngine.getInstance();
+  private final boolean[][] visibility;
   private Ship player;
   private final Ship enemy;
   private int playerId;
@@ -113,6 +114,8 @@ final class CombatHud {
       indicator(enemy);
     }
     ui.setPlayerShip(player);
+    var fog = engine.getPlayerPOVFog();
+    visibility = fleet ? (boolean[][]) field(fog.getClass(), "Ó00000").get(fog) : null;
     selected = field(Ship.class, "selected");
     var flux = player.getFluxTracker();
     capacity = field(flux.getClass(), "ÔO0000");
@@ -216,9 +219,21 @@ final class CombatHud {
       asteroid.setCollisionRadius(number(b));
       asteroid.setOwner(b.getInt());
     }
+    // Let RC10 maintain its ship reveal sprites, then restore the authoritative
+    // visibility used by the ribbon and command UI before either widget advances.
+    engine.getPlayerPOVFog().updateVisibility();
+    require(b.getInt() == visibility.length && b.getInt() == visibility[0].length);
+    for (var column : visibility) {
+      int bits = 0;
+      for (int y = 0; y < column.length; ++y) {
+        if ((y & 7) == 0) bits = b.get();
+        column[y] = (bits & (1 << (y & 7))) != 0;
+      }
+    }
+    require(!b.hasRemaining());
   }
 
-  private record FleetFrame(ByteBuffer roster, ByteBuffer orders) {}
+  private record FleetFrame(ByteBuffer roster, ByteBuffer terrain, ByteBuffer orders) {}
 
   private FleetFrame fleet(ByteBuffer b) throws Exception {
     require(b.getInt() == 0x31544c46);
@@ -236,11 +251,13 @@ final class CombatHud {
     require(b.getInt() == members.size());
     var roster = b.slice(b.position(), members.size() * 4).order(ByteOrder.LITTLE_ENDIAN);
     b.position(b.position() + roster.remaining());
-    terrain(b);
     int bytes = b.getInt();
+    var terrain = b.slice(b.position(), bytes).order(ByteOrder.LITTLE_ENDIAN);
+    b.position(b.position() + bytes);
+    bytes = b.getInt();
     var assignments = b.slice(b.position(), bytes).order(ByteOrder.LITTLE_ENDIAN);
     b.position(b.position() + bytes);
-    return new FleetFrame(roster, assignments);
+    return new FleetFrame(roster, terrain, assignments);
   }
 
   void fleetPoints(ByteBuffer b) {
@@ -673,6 +690,7 @@ final class CombatHud {
     var target = fighters(b, controlled && (flags & 2) != 0, targeted ? enemy : null);
     if (fleet) {
       roster(snapshot.roster());
+      terrain(snapshot.terrain());
       ((OrderInput) engine.getPlayerTaskManager()).read(snapshot.orders());
     }
     if (fleet && ((flags & 2) != 0 || ui.isShowingDialog())) {
@@ -745,7 +763,8 @@ final class CombatHud {
       var at = lock == null ? null : (Vector2f) pivot.invoke(lock);
       ui.getShipInfo().setBrightness(at == null ? 1f : Math.clamp((at.length() - 200) / 400, .25f, 1f));
       ui.getWidgetPanel().render(1f);
-      reticle.o00000(scale, 1f, null);
+      var icon = !fleet || lock == null ? null : ui.getRibbon().getIconFor(lock.õ00000());
+      reticle.o00000(scale, 1f, icon == null ? null : icon.o00000());
     }
     Sprite pointer = hover != null && hover.getOwner() == player.getOwner()
         && distance(hover) / scale < hover.getCollisionRadius()

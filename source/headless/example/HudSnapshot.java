@@ -37,7 +37,7 @@ import org.lwjgl.util.vector.Vector2f;
 
 /** Readout for RC10 ship widgets and the command map. Never select a weapon on the observer's behalf. */
 final class HudSnapshot {
-  private static final VarHandle ACTIVE, LABELS;
+  private static final VarHandle ACTIVE, LABELS, VISIBILITY;
   private static final VarHandle STATUS_KEY, STATUS_ICON, STATUS_NAME, STATUS_TEXT, STATUS_DEBUFF;
   private static final Method COLOR;
   static {
@@ -46,6 +46,7 @@ final class HudSnapshot {
       ACTIVE = MethodHandles.privateLookupIn(WeaponGroup.class, MethodHandles.lookup())
           .findVarHandle(WeaponGroup.class, "active", Q.class);
       LABELS = read(CombatEngine.class.getMethod("getFloatingTextManager").getReturnType(), "super");
+      VISIBILITY = read(CombatEngine.class.getMethod("getPlayerPOVFog").getReturnType(), "Ó00000");
       COLOR = P.class.getMethod("return");
       // F.advance has already run the script. Its row type has no public key getter.
       var rows = (ParameterizedType) F.class.getMethod("getStatusData").getGenericReturnType();
@@ -272,6 +273,20 @@ final class HudSnapshot {
           .putFloat(entity.getCollisionRadius()).putInt(entity.getOwner());
     }
     b.putInt(rocks, (b.position() - rocks - 4) / 16);
+    // Ships alone cannot reproduce objective and mission reveals (e.g. Dire Straits).
+    // RC10's fog stores the exact cells used for map hits and radar, in column order.
+    var cells = (boolean[][]) VISIBILITY.get(ce.getPlayerPOVFog());
+    b.putInt(cells.length).putInt(cells[0].length);
+    for (var column : cells) {
+      int bits = 0;
+      for (int y = 0; y < column.length; ++y) {
+        if (column[y]) bits |= 1 << (y & 7);
+        if ((y & 7) == 7 || y + 1 == column.length) {
+          b.put((byte) bits);
+          bits = 0;
+        }
+      }
+    }
   }
 
   private void fleet(Ship player) {
@@ -288,7 +303,10 @@ final class HudSnapshot {
       b.putInt(own.getReserves().contains(member) ? 1 : own.getDestroyed().contains(member) ? 2
           : disabled.contains(member) ? 3 : own.getRetreated().contains(member) ? 4 : 0);
     }
+    int map = b.position();
+    b.putInt(0);
     terrain(b);
+    b.putInt(map, b.position() - map - 4);
     int start = b.position();
     b.putInt(0).putInt((tasks.isFullAssault() ? 1 : 0) | (tasks.isInFullRetreat() ? 2 : 0)
         | (tasks.isOrderedSND() ? 4 : 0) | (ce.getCombatUI().isAutopilotOn() ? 8 : 0));

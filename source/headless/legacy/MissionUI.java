@@ -261,7 +261,6 @@ final class MissionUI {
     engine.executeRemoves();
     engine.executeAdds();
     ui.getWidgetPanel().advance(dt);
-    engine.getPlayerPOVFog().updateVisibility();
     GL14.glBlendEquation(GL14.GL_FUNC_ADD);
     ui.getWarroom().renderBelowCombatWidgets();
     hud.messages(768, dt);
