@@ -62,8 +62,8 @@ public final class FleetMission {
   public boolean awaitingDeployment() { return pending; }
   public List<FleetMember> fleet() { return fleet; }
 
-  /** Dismissing the opening dialog leaves the command shuttle in control and every reserve available. */
-  public void cancelDeployment() {
+  /** Close after native deployment or cancellation. On cancellation the command shuttle stays in control. */
+  public void closeDeployment() {
     registry.requireActive();
     if (!pending) throw new IllegalStateException("No pending deployment");
     pending = false;

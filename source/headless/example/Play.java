@@ -356,7 +356,7 @@ public final class Play {
       };
       entries.add(new FleetMission.Entry(slot, edge));
     }
-    if (entries.isEmpty()) mission.cancelDeployment();
+    if (entries.isEmpty()) mission.closeDeployment();
     else mission.deploy(entries);
     System.out.printf("Deployed %s reserve=%d%n", entries, CombatEngine.getInstance().getPlayerFleetManager().getReserves().size());
   }

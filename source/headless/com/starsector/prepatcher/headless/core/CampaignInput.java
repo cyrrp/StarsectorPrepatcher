@@ -59,7 +59,17 @@ public final class CampaignInput implements AutoCloseable {
     device.mouseY = y;
     if (!reset) return;
     events.clear();
-    Global.getFocusManager().clear();
+    var focus = Global.getFocusManager();
+    if (com.fs.state.AppDriver.getInstance().getCurrentState() instanceof com.fs.starfarer.combat.CombatState ui) {
+      // The map's focusLost() is empty. Release outside the map before detaching its focus.
+      var pane = ui.getWarroom().getMapDisplay();
+      if (pane == focus.getAllEventsFocusOwner() && (pane.isDragging() || pane.isBoxSelecting())) {
+        var release = (InputEventAPI) event.newInstance(MOUSE_EVENT, MOUSE_UP, 1_000_000, 1_000_000,
+            pane.isDragging() ? 1 : 0, '\0');
+        focus.processInput(List.of(release));
+      }
+    }
+    focus.clear();
     for (int i = 0; i < device.keys.length; i++)
       if (device.keys[i]) modifiers.invoke(null, event.newInstance(KEYBOARD_EVENT, KEY_UP, x, y, i, '\0'));
     Arrays.fill(device.keys, false);

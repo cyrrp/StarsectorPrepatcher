@@ -207,7 +207,8 @@ public final class CampaignSession {
    * and elapsedMs follows the sector clock. Supply the game's own input events in order. */
   public Snapshot frame(List<InputEventAPI> events) throws ReflectiveOperationException {
     boundary();
-    if (interactive == null || stop() == Stop.TRANSITION)
+    if (interactive == null || stop() == Stop.TRANSITION
+        && (!(state instanceof PlayerCampaign player) || !player.fadingToBattle()))
       throw new IllegalStateException("Expected an active interactive campaign");
     int next = Math.incrementExact(tick);
     busy = true;
@@ -241,8 +242,10 @@ public final class CampaignSession {
       batch.addAll(events);
       CampaignInput.beginFrame();
       removeConsumed.invoke(batch);
-      Global.getFocusManager().processInput(batch);
-      process.invoke(state, batch, 1f / 60);
+      if (!state.isTransitioningToNextState()) {
+        Global.getFocusManager().processInput(batch);
+        process.invoke(state, batch, 1f / 60);
+      }
       advance.invoke(state, 1f / 60, batch);
       state.getFader().advance(1f / 60);
     }
@@ -331,6 +334,31 @@ public final class CampaignSession {
     return result;
   }
 
+  @FunctionalInterface
+  public interface Flight {
+    /** Deploy, call mission.start and fly until RC10 ends the fight. Throw to abort the session. */
+    void run(long seed, FleetMission mission) throws Exception;
+  }
+
+  public boolean battleReady() {
+    boundary();
+    return state instanceof PlayerCampaign player && player.ready();
+  }
+
+  /** Run one engagement requested by the current dialog. The dialog owns every subsequent choice. */
+  public Snapshot fight(Flight flight) throws Exception {
+    Objects.requireNonNull(flight);
+    var before = snapshot();
+    if (!(state instanceof PlayerCampaign player) || !player.ready())
+      throw new IllegalStateException("No campaign battle ready");
+    busy = true;
+    long campaignFrame = CampaignState.frame;
+    player.fight(flight);
+    verifyReturn(before, campaignFrame);
+    busy = false;
+    return snapshot();
+  }
+
   /** A battle changes fleets at this boundary, without opening a campaign tick. */
   public BattleResult engage(Encounter encounter) throws Exception {
     Objects.requireNonNull(encounter);
@@ -341,6 +369,12 @@ public final class CampaignSession {
     var result = encounter.run();
     if (result.ticks() < 1 || result.callbacks() != 1 || result.timestamp() != start + before.elapsedMs())
       throw new IllegalStateException("Incomplete campaign battle");
+    verifyReturn(before, campaignFrame);
+    busy = false;
+    return result;
+  }
+
+  private void verifyReturn(Snapshot before, long campaignFrame) throws ReflectiveOperationException {
     Stop returned = stop();
     if (returned == Stop.TRANSITION || CampaignState.frame != campaignFrame)
       throw new IllegalStateException("Battle did not return to the original campaign frame");
@@ -348,12 +382,10 @@ public final class CampaignSession {
     // movement order or market tick. This applies even when the sector is paused.
     resolveFleet(returned);
     markets.check(tick - firstTick);
-    if (engine.getClock().getTimestamp() != result.timestamp()
+    if (engine.getClock().getTimestamp() != start + before.elapsedMs()
         || markets.inputs() + priorInputs != before.marketInputs()
         || markets.deliveries() + priorDeliveries != before.marketDeliveries())
       throw new IllegalStateException("Campaign advanced during battle");
-    busy = false;
-    return result;
   }
 
   public String marketCounters() {

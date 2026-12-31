@@ -60,12 +60,14 @@ public final class PanelCommands {
               active.iload(1).invokestatic(SELF, "texture", MethodTypeDesc.of(CD_void, CD_int));
             int i = 0;
             for (var type : m.methodTypeSymbol().parameterList()) {
-              if (type.equals(CD_float))
+              if (type.equals(CD_double))
+                active.dload(i).invokevirtual(BUFFER, "putDouble", MethodTypeDesc.of(BUFFER, CD_double));
+              else if (type.equals(CD_float))
                 active.fload(i).invokevirtual(BUFFER, "putFloat", MethodTypeDesc.of(BUFFER, CD_float));
               else if (type.equals(CD_int))
                 active.iload(i).invokevirtual(BUFFER, "putInt", MethodTypeDesc.of(BUFFER, CD_int));
               else active.iload(i).invokevirtual(BUFFER, "put", MethodTypeDesc.of(BUFFER, CD_byte));
-              i++;
+              i += type.equals(CD_double) ? 2 : 1;
             }
             active.pop().return_();
           }, CodeBuilder::pop);

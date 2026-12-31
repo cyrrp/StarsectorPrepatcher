@@ -25,7 +25,7 @@ import java.util.function.Supplier;
 
 /** A single direct engagement. RC10 owns the fleet snapshots and applies the result on return. */
 public abstract class CampaignBattle {
-  private static final String RESULT = "campaign battle result";
+  static final String RESULT = "campaign battle result";
 
   @FunctionalInterface
   protected interface Fight {
@@ -184,22 +184,14 @@ public abstract class CampaignBattle {
       try {
         // This action creates the map and all combat plugins synchronously.
         select(dialog, OptionId.CONTINUE_INTO_BATTLE);
-        if (!Objects.equals(state.getNextState(), CombatState.STATE_ID))
-          throw new IllegalStateException("Missing native battle request, next=" + state.getNextState());
-        var next = BaseGameState.class.getDeclaredField("nextState");
-        next.setAccessible(true);
-        next.set(state, null);
-        // BaseGameState.traverse consumes nextState and releases focus.
-        CombatMission.releaseFocus();
+        enterCombat(state);
         return fight(CombatEngine.getInstance(), seed, limit, contact);
       } finally {
         InputClock.end();
       }
     });
-    if (!driver.getSession().containsKey(RESULT)) throw new IllegalStateException("No engagement results");
-    CombatMission.releaseFocus();
-    NewCampaign.Rc10.prepare(state);
-    if (contact.committed != 1 || driver.getSession().containsKey(RESULT))
+    returnToCampaign(state);
+    if (contact.committed != 1)
       throw new IllegalStateException("Uncommitted campaign result");
     if (state.getCurrentInteractionDialog() == dialog) {
       for (var option : List.of(OptionId.RECOVERY_CONTINUE, OptionId.LEAVE, OptionId.CONTINUE_LEAVE)) {
@@ -248,12 +240,34 @@ public abstract class CampaignBattle {
       }
       if (!ce.isCombatOver()) throw new IllegalStateException("Encounter timed out at " + battle.tick());
       finish(battle, ce);
-      var end = Arrays.stream(CombatState.class.getDeclaredMethods())
-          .filter(m -> m.getName().equals("endCombatAndShowDialogIfMission") && m.getParameterCount() == 1).findFirst()
-          .orElseThrow();
-      end.setAccessible(true);
-      end.invoke(ui, new Object[]{null});
+      endCombat(ui);
       return battle.tick();
     });
+  }
+
+  static void enterCombat(CampaignState state) throws ReflectiveOperationException {
+    if (!Objects.equals(state.getNextState(), CombatState.STATE_ID))
+      throw new IllegalStateException("Missing native battle request, next=" + state.getNextState());
+    // BaseGameState.traverse consumes nextState and releases focus.
+    var next = BaseGameState.class.getDeclaredField("nextState");
+    next.setAccessible(true);
+    next.set(state, null);
+    CombatMission.releaseFocus();
+  }
+
+  static void endCombat(CombatState ui) throws ReflectiveOperationException {
+    var end = Arrays.stream(CombatState.class.getDeclaredMethods())
+        .filter(m -> m.getName().equals("endCombatAndShowDialogIfMission") && m.getParameterCount() == 1).findFirst()
+        .orElseThrow();
+    end.setAccessible(true);
+    end.invoke(ui, new Object[]{null});
+  }
+
+  static void returnToCampaign(CampaignState state) throws Exception {
+    var session = AppDriver.getInstance().getSession();
+    if (!session.containsKey(RESULT)) throw new IllegalStateException("No engagement results");
+    CombatMission.releaseFocus();
+    NewCampaign.Rc10.prepare(state);
+    if (session.containsKey(RESULT)) throw new IllegalStateException("Uncommitted campaign result");
   }
 }

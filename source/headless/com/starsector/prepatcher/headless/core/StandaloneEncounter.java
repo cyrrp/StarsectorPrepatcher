@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.combat.CombatEngine;
+import com.fs.state.AppDriver;
 import java.util.concurrent.Callable;
 
 /**
@@ -22,9 +23,13 @@ public class StandaloneEncounter extends CampaignBattle {
 
   @Override
   protected final int withCombat(long seed, Callable<Integer> action) throws Exception {
+    return combat(() -> HeadlessAgent.profile().startRandom(seed), action);
+  }
+
+  static <T> T combat(Runnable start, Callable<T> action) throws Exception {
     CampaignRandom.enterEncounter();
     try {
-      HeadlessAgent.profile().startRandom(seed);
+      start.run();
       try {
         return action.call();
       } finally {
@@ -61,6 +66,16 @@ public class StandaloneEncounter extends CampaignBattle {
         CollisionQueries.mission(null);
       }
     }
+  }
+
+  void fly(CombatEngine engine, long seed, CampaignSession.Flight flight) throws Exception {
+    withRegistry(engine, seed, registry -> {
+      var ui = initialize(engine);
+      flight.run(seed, new FleetMission(engine, registry, recording));
+      // Claim Victory may already have handed this engagement to the campaign.
+      if (!AppDriver.getInstance().getSession().containsKey(RESULT)) endCombat(ui);
+      return 0;
+    });
   }
 
   @Override

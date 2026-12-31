@@ -81,6 +81,8 @@ final class CampaignPanel {
           glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
         }
         case popView -> com.fs.graphics.util.B.Õ00000();
+        case glVertex3d -> glVertex3d(b.getDouble(), b.getDouble(), b.getDouble());
+        case glColor3d -> glColor3d(b.getDouble(), b.getDouble(), b.getDouble());
         case glBegin -> glBegin(b.getInt());
         case glEnd -> glEnd();
         case glBindTexture -> glBindTexture(b.getInt(), ids[b.getInt()]);

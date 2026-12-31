@@ -83,7 +83,7 @@ public final class MissionCheck {
       var mission = scope.mission(42, random);
       var ce = CombatEngine.getInstance();
       require(ce.getFleetManagers().stream().allMatch(m -> m.getDeployed().isEmpty()), "Expected both fleets in reserve");
-      mission.cancelDeployment();
+      mission.closeDeployment();
       var flight = mission.start(false);
       require(ce.getPlayerShip().isShuttlePod(), "Expected the command shuttle");
       mission.deploy(List.of(new FleetMission.Entry(0, "")));

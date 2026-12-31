@@ -89,8 +89,9 @@ public class NewCampaign {
     var plugins = ModManager.getInstance().getEnabledModPlugins();
     initialize(plugins);
     if (CampaignCreation.checkpoints() && title == null) title = new TitleScreenState();
-    var state = new CampaignState();
+    CampaignState state = HeadlessAgent.hasPilotInput() ? new PlayerCampaign() : new CampaignState();
     state.init(driver.getSession());
+    if (state instanceof PlayerCampaign) driver.addState(state);
     @SuppressWarnings("unchecked") // RC10 declares a raw map even for the built-in string session keys.
     java.util.Map<Object, Object> session = driver.getSession();
     session.put("campaign state in session", state);
@@ -127,7 +128,7 @@ public class NewCampaign {
 
   protected void prepare(CampaignState state, CampaignEngine engine) throws Exception {
     Rc10.prepare(state);
-    requireDevice(state.getClass());
+    requireDevice(state instanceof PlayerCampaign ? CampaignState.class : state.getClass());
   }
 
   // Keep the verifier from resolving RC10 hierarchy edges while the agent is being installed.
