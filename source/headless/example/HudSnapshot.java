@@ -76,11 +76,13 @@ final class HudSnapshot {
   byte[] capture(float elapsed, ShipAPI pilot, ShipAPI enemy, int target, List<Ripple> arrivals) {
     b.clear().limit(PANEL).putInt(0x31445548).putInt(0).putFloat(elapsed);
     var player = (Ship) pilot;
-    // A wreck may split into smaller armor grids and lose its weapon groups in place.
-    boolean controlled = player.isAlive() || fleet && player.isShuttlePod();
+    // Fleet command and target selection remain available from the wreck.
+    boolean hulk = fleet && player.isHulk();
+    boolean instruments = hulk || player.isAlive() || fleet && player.isShuttlePod();
     if (fleet) fleet(player);
-    b.putInt(controlled ? 1 : 0);
-    if (controlled) {
+    b.putInt(hulk ? 2 : instruments ? 1 : 0);
+    if (instruments) {
+      if (hulk) b.putInt(player.getOwner());
       ship(player);
       b.putInt(player.isHoldFire() ? 1 : 0);
       b.putInt(enemy != null ? 1 : 0);
@@ -94,8 +96,8 @@ final class HudSnapshot {
       b.putInt(enemy != null && enemy.getShipTarget() == player ? 1 : 0);
       if (!fleet) points();
     }
-    if (controlled || fleet) fighters(player, target);
-    if (controlled) {
+    if (instruments || fleet) fighters(player, target);
+    if (instruments) {
       statuses(player);
       wings(player);
     }
@@ -524,8 +526,11 @@ final class HudSnapshot {
     pose(s);
     system(s.getSystem());
     system(s.getPhaseCloak());
-    float[][] grid = s.getArmorGrid().getGrid();
+    var armor = s.getArmorGrid();
+    float[][] grid = armor.getGrid();
     b.putInt(grid.length).putInt(grid[0].length);
+    // A wreck can split repeatedly, changing the dimensions and origin of the grid.
+    if (fleet && s.isHulk()) b.putFloat(armor.getCellSize()).putInt(armor.getLeftOf()).putInt(armor.getBelow());
     for (var column : grid) for (float cell : column) b.putFloat(cell);
     groups(s);
   }

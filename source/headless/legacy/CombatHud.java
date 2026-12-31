@@ -15,6 +15,7 @@ import com.fs.starfarer.campaign.fleet.FleetMember;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.starfarer.combat.entities.Ship;
+import com.fs.starfarer.combat.entities.ship.OoOO;
 import com.fs.starfarer.combat.entities.terrain.Asteroid;
 import com.fs.starfarer.combat.entities.terrain.Cloud;
 import com.fs.starfarer.combat.systems.WeaponGroup;
@@ -164,6 +165,9 @@ final class CombatHud {
       manager.getAllEverDeployed().add(unit);
       manager.removeFromReserves(member);
       engine.getObjects().add(ship);
+      // Direct membership skips RC10's combat callbacks. Mirror the flag
+      // CombatEngine.isShipAlive reads for the war room's retreat prompt.
+      ship.setWasRemoved(false);
     }
     require(unit.getMember() == member);
     return unit.getShip();
@@ -291,6 +295,7 @@ final class CombatHud {
       }
       own.getDeployed().remove(unit);
       engine.getObjects().remove(unit.getShip());
+      unit.getShip().setWasRemoved(true);
       if (status == 2) own.getDestroyed().add(member);
       if (status == 3) own.getDisabled().add(unit);
       if (status == 4) own.getRetreated().add(member);
@@ -418,17 +423,39 @@ final class CombatHud {
     pose(b, ship);
     system(b, ship.getSystem());
     system(b, ship.getPhaseCloak());
-    float[][] grid = ship.getArmorGrid().getGrid();
-    require(b.getInt() == grid.length && b.getInt() == grid[0].length);
+    int width = b.getInt(), height = b.getInt();
+    var armor = ship.getArmorGrid();
+    if (ship.isHulk()) {
+      float cell = number(b);
+      int left = b.getInt(), below = b.getInt();
+      require(cell > 0 && width >= 4 && height >= 4 && width <= b.remaining() / 4 / height
+          && left >= 2 && left <= width - 2 && below >= 2 && below <= height - 2);
+      if (armor.getGridWidth() != width || armor.getGridHeight() != height || armor.getLeftOf() != left
+          || armor.getBelow() != below || armor.getCellSize() != cell) {
+        // The RC10 constructor rounds each extent up, then adds a two-cell
+        // border. Choose a length inside the corresponding cell.
+        armor = new OoOO(ship, ship.getHullSpec(), cell,
+            (left - 2.5f) * cell, (width - left - 2.5f) * cell,
+            (height - below - 2.5f) * cell, (below - 2.5f) * cell);
+        field(Ship.class, "armorGrid").set(ship, armor);
+      }
+    }
+    float[][] grid = armor.getGrid();
+    require(width == grid.length && height == grid[0].length);
     for (var col : grid) for (int y = 0; y < col.length; ++y) col[y] = number(b);
     groups(b, ship);
   }
 
   private void groups(ByteBuffer b, Ship ship) throws ReflectiveOperationException {
     var groups = ship.getGroups();
-    require(b.getInt() == groups.size());
-    int index = b.getInt();
-    require(index >= -1 && index < groups.size());
+    int count = b.getInt(), index = b.getInt();
+    if (ship.isHulk() && count == 0) {
+      // RC10 clears the list when the hull splits but keeps the selected group for the range readout.
+      require(index == -1);
+      groups.clear();
+      return;
+    }
+    require(count == groups.size() && index >= -1 && index < count);
     selected.set(ship, index == -1 ? null : groups.get(index));
     for (var group : groups) {
       boolean auto = flag(b);
@@ -653,8 +680,14 @@ final class CombatHud {
     float dt = first ? .25f : Math.clamp((now - lastFrame) * 1e-9f, 0f, .1f);
     lastFrame = now;
     var snapshot = fleet ? fleet(b) : null;
-    boolean controlled = flag(b), visible = false, targeted = false;
-    if (controlled) {
+    int state = b.getInt();
+    require(state == 0 || state == 1 || fleet && state == 2);
+    boolean instruments = state != 0, visible = false, targeted = false;
+    if (state == 2) {
+      player.setHulk(true);
+      player.setOwner(b.getInt());
+    }
+    if (instruments) {
       apply(b, player);
       player.setHoldFire(flag(b));
       visible = flag(b);
@@ -686,8 +719,8 @@ final class CombatHud {
     // RC10 posts this on a pause command. The first, frozen pilot frame is not one.
     if (!first && pause && !paused && !fleet) ui.getMessageWidget().o00000("Paused. Press Space again to unpause.");
     paused = pause;
-    boolean showPoints = controlled && points(b, dt);
-    var target = fighters(b, controlled && (flags & 2) != 0, targeted ? enemy : null);
+    boolean showPoints = instruments && points(b, dt);
+    var target = fighters(b, instruments && (flags & 2) != 0, targeted ? enemy : null);
     if (fleet) {
       roster(snapshot.roster());
       terrain(snapshot.terrain());
@@ -697,10 +730,10 @@ final class CombatHud {
       player.setShipTarget(target);
       return;
     }
-    var hover = controlled ? hover(visible, scale) : null;
+    var hover = instruments ? hover(visible, scale) : null;
     var reticle = ui.getTargetReticleRenderer();
     player.setShipTarget(target);
-    if (!controlled) {
+    if (!instruments) {
       lastHover = lastTarget = null;
       reticle.o00000(0f);
       reticle.o00000(.25f);
@@ -727,7 +760,7 @@ final class CombatHud {
     }
     if ((flags & 2) != 0) {
       packet.position(packet.position() + size);
-      if (controlled) map(packet, visible, mx, my);
+      if (instruments) map(packet, visible, mx, my);
       GLListManager.nextFrame();
       return;
     }
@@ -744,7 +777,7 @@ final class CombatHud {
     if (visible) enemy.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
     for (var c : contacts.values())
       if (c.ship != null) c.ship.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
-    if (controlled) arc.String();
+    if (instruments && !player.isHulk()) arc.String();
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(0, width, 0, height, -1000, 1000);
@@ -757,7 +790,7 @@ final class CombatHud {
       ui.getWarroom().getObjectiveWidget().renderJustFP(1f);
       glPopMatrix();
     }
-    if (controlled) {
+    if (instruments) {
       if (showPoints) objective.renderJustFP(1f);
       // CombatState dims the bottom-left panel as the target approaches it.
       var lock = reticle.o00000();
@@ -767,7 +800,7 @@ final class CombatHud {
       var icon = !fleet || lock == null ? null : ui.getRibbon().getIconFor(lock.õ00000());
       reticle.o00000(scale, 1f, icon == null ? null : icon.o00000());
     }
-    Sprite pointer = hover != null && hover.getOwner() == player.getOwner()
+    Sprite pointer = hover != null && hover.getOwner() == engine.getPlayerId()
         && distance(hover) / scale < hover.getCollisionRadius()
         ? allyCursor : cursor;
     pointer.setNormalBlend();
