@@ -19,6 +19,9 @@ OUT=$(mktemp -d)
 bash source/headless/build.sh "$GAME" "$OUT/StarsectorPrepatcherHeadless.jar"
 bash source/headless/campaign/build.sh "$GAME" "$OUT/CampaignAgent.jar"
 python3 -B source/headless/launch.py "$GAME" -- 42 99 42
+python3 -B source/headless/launch.py "$GAME" "$H/tests/MissionCheck.java" --profile mini \
+  --options indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \
+  -- turningthetables thewolfpack direstraits forlornhope randombattle1
 bash "$H/tests/check.sh" "$GAME"
 python3 -B "$H/tests/smoke.py" "$GAME" --out "$OUT/smoke"
 python3 -B "$H/run.py" "$GAME" --profile pack --scenario mixed --steps 900 \
@@ -37,6 +40,13 @@ bash "$H/tests/monitor/pack.sh" "$GAME" "$OUT/mixed"
   В обоих случаях должны совпасть все три итоговых отпечатка RNG. При несовпадении профиля
   и точки входа агента запуск должен завершиться до создания каталога вывода.
   При `--out` проверить запись в `../output` и отказ для существующего каталога или пути внутри игры.
+- [Миссии из меню](../experiments/headless/tests/MissionCheck.java) проверять также с `--profile core`.
+  Для A Fistful of Credits сверить с RC10 один вышедший вражеский корабль и два корабля
+  игрока в резерве. Вывести флагман и подкрепление по очереди. Сравнить победителя, такт
+  окончания, прочность и RNG с повтором в той же JVM при подключённых приборах и снимках.
+  В отдельном бою уничтожить Stranger II при живом Milk Run и проверить поражение.
+  Для остальных переданных ID сверить обе стороны с принятым брифингом, стоимость выхода
+  и первые 240 тактов. Включить преследование, прорыв и случайный состав.
 - Для быстрой проверки автономного ядра выполнить
   `python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --out "$OUT/host"`.
   Из кода стенда доступны только пример хоста и читатель состояния. Агент берётся из

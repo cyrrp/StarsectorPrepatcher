@@ -74,6 +74,16 @@ public final class StandaloneBattle implements AutoCloseable {
   /** Optional RC10 variant JSON for the first player ship. The buffer position is preserved. */
   public Deployment start(long seed, int size, List<CombatMission.Placement> placements, boolean textureBindings,
       ByteBuffer refit) throws ReflectiveOperationException {
+    var events = begin(seed);
+    var mission = prepare(size, placements, refit);
+    var ships = mission.deploy();
+    HeadlessAgent.checkDeployment();
+    // Look up IDs before constructing the session. Its initial scan must not hide a missing registration hook.
+    var ids = ships.stream().map(registry::id).toList();
+    return new Deployment(new CombatSession(mission.engine(), registry, textureBindings, events), ids);
+  }
+
+  private BattleEvents begin(long seed) {
     requireOwner();
     if (prepared || seeded || !input) throw new IllegalStateException("Mission already started or stopped");
     HeadlessAgent.profile().startRandom(seed);
@@ -81,12 +91,27 @@ public final class StandaloneBattle implements AutoCloseable {
     registry = HeadlessAgent.profile().openRegistry(seed);
     var events = HeadlessAgent.recording() ? new BattleEvents(registry) : null;
     trails = HeadlessAgent.beginGeometry();
-    var mission = prepare(size, placements, refit);
-    var ships = mission.deploy();
-    HeadlessAgent.checkDeployment();
-    // Look up IDs before constructing the session. Its initial scan must not hide a missing registration hook.
-    var ids = ships.stream().map(registry::id).toList();
-    return new Deployment(new CombatSession(mission.engine(), registry, textureBindings, events), ids);
+    return events;
+  }
+
+  /** Accept the installed title screen's mission. Its opening deployment may still need player input. */
+  public FleetMission mission(long seed, MissionSelection selection) throws ReflectiveOperationException {
+    var events = begin(seed);
+    prepared = true;
+    busy = true;
+    try {
+      var engine = selection.load();
+      initialize(engine);
+      return new FleetMission(engine, registry, events);
+    } finally {
+      busy = false;
+    }
+  }
+
+  private void initialize(CombatEngine engine) throws ReflectiveOperationException {
+    HeadlessAgent.profile().beforeInit(engine);
+    beforeInit.accept(engine);
+    CombatMission.initialize(engine);
   }
 
   /** Load once and initialize the logical UI. Call deploy on the returned mission before stepping. */
@@ -102,9 +127,7 @@ public final class StandaloneBattle implements AutoCloseable {
     busy = true;
     try {
       var mission = CombatMission.load(size, placements, refit);
-      HeadlessAgent.profile().beforeInit(mission.engine());
-      beforeInit.accept(mission.engine());
-      CombatMission.initialize(mission.engine());
+      initialize(mission.engine());
       return mission;
     } finally {
       busy = false;
