@@ -47,21 +47,25 @@ struct Planets {
             throw std::runtime_error("Invalid PLN1 length");
         mapW=in.number(); mapH=in.number(); bgW=in.number(); bgH=in.number();
         if (mapW<=0 || mapH<=0) throw std::runtime_error("Invalid PLN1 map");
+        current.resize((size-16)/140);
+        for (auto& p : current) p=body(in,views);
+    }
+
+    template<class Reader>
+    static Body body(Reader& in,const Views& views) {
         auto light=[&] { return Light{in.number(),in.number(),in.number(),in.template get<uint32_t>()}; };
         auto image=[&] {
             auto id=in.template get<uint32_t>();
             if ((id&mip::flag) || (id && !views.material(id))) throw std::runtime_error("Missing PLN1 texture");
             return Material{id,in.template get<uint32_t>()};
         };
-        current.resize((size-16)/140);
-        for (auto& p : current) {
-            p={in.template get<uint32_t>(),in.template get<uint32_t>(),
-               in.number(),in.number(),in.number(),in.number(),in.number(),in.number(),in.number(),
-               light(),light(),image(),image(),image(),image(),image(),in.number(),in.number(),
-               {{image(),in.number()},{image(),in.number()}}};
-            if ((p.flags&128) || !p.ground.id || p.r<=0 || p.detail<3 || p.detail>1024 || p.ring<0 || p.corona<0)
-                throw std::runtime_error("Invalid PLN1 body");
-        }
+        Body p{in.template get<uint32_t>(),in.template get<uint32_t>(),
+           in.number(),in.number(),in.number(),in.number(),in.number(),in.number(),in.number(),
+           light(),light(),image(),image(),image(),image(),image(),in.number(),in.number(),
+           {{image(),in.number()},{image(),in.number()}}};
+        if ((p.flags&128) || !p.ground.id || p.r<=0 || p.detail<3 || p.detail>1024 || p.ring<0 || p.corona<0)
+            throw std::runtime_error("Invalid PLN1 body");
+        return p;
     }
 
     template<class Load>

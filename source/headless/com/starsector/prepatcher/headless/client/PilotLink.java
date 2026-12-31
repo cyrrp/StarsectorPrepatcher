@@ -425,16 +425,25 @@ public final class PilotLink implements AutoCloseable {
   private static final ByteBuffer EMPTY = ByteBuffer.allocate(0).asReadOnlyBuffer();
 
   /** Optional, length-delimited layer. Skip sprites whose texture could not be exported. */
+  private static void sprite(ByteBuffer b, CombatView.OverlaySprite sprite) {
+    var s = sprite.surface();
+    b.putInt(s.id()).putInt(sprite.argb()).putInt(sprite.additive() ? 1 : 0)
+        .putFloat(sprite.x()).putFloat(sprite.y()).putFloat(sprite.angle()).putFloat(s.width()).putFloat(s.height())
+        .putFloat(s.u()).putFloat(s.v()).putFloat(s.du()).putFloat(s.dv());
+  }
+
   private ByteBuffer sprites(int tag, List<CombatView.OverlaySprite> sprites) {
+    return sprites(tag, sprites, null);
+  }
+
+  private ByteBuffer sprites(int tag, List<CombatView.OverlaySprite> sprites, int[] starts) {
     if (sprites.isEmpty()) return EMPTY;
     if (sprites.size() > 65536) throw new IllegalArgumentException("Too many overlay sprites");
     var b = buffer(8 + sprites.size() * 48).putInt(tag).putInt(0);
-    for (var sprite : sprites) {
-      var s = sprite.surface();
-      if (!available(s.id())) continue;
-      b.putInt(s.id()).putInt(sprite.argb()).putInt(sprite.additive() ? 1 : 0)
-          .putFloat(sprite.x()).putFloat(sprite.y()).putFloat(sprite.angle()).putFloat(s.width()).putFloat(s.height())
-          .putFloat(s.u()).putFloat(s.v()).putFloat(s.du()).putFloat(s.dv());
+    int index = 0;
+    for (var s : sprites) {
+      if (available(s.surface().id())) sprite(b, s);
+      if (starts != null) starts[++index] = (b.position() - 8) / 48;
     }
     return b.position() == 8 ? EMPTY : b.putInt(4, b.position() - 8).flip();
   }
@@ -453,6 +462,22 @@ public final class PilotLink implements AutoCloseable {
     b.putFloat(available(shield.material().id()) ? shield.thickness() : 0);
   }
 
+  private void planet(ByteBuffer b, CombatView.PlanetBody p) {
+    b.putInt(p.flags()).putInt(p.detail()).putFloat(p.x()).putFloat(p.y()).putFloat(p.radius())
+        .putFloat(p.tilt()).putFloat(p.pitch()).putFloat(p.angle()).putFloat(p.cloudAngle());
+    light(b, p.primary());
+    light(b, p.secondary());
+    planetLayer(b, p.ground());
+    planetLayer(b, p.clouds());
+    planetLayer(b, p.glow());
+    planetLayer(b, p.atmosphere());
+    planetLayer(b, p.halo());
+    b.putFloat(available(p.atmosphere().id()) ? p.atmosphereWidth() : 0)
+        .putFloat(available(p.halo().id()) ? p.haloRadius() : 0);
+    planetShield(b, p.shield());
+    planetShield(b, p.shield2());
+  }
+
   /** PLN1 carries a complete scene so dropped frames never separate a rotation from its material. */
   private ByteBuffer planets(CombatView.PlanetScene scene) {
     if (scene.bodies().isEmpty()) return EMPTY;
@@ -460,19 +485,7 @@ public final class PilotLink implements AutoCloseable {
         .putFloat(scene.mapWidth()).putFloat(scene.mapHeight()).putFloat(scene.bgWidth()).putFloat(scene.bgHeight());
     for (var p : scene.bodies()) {
       if (!available(p.ground().id())) continue;
-      b.putInt(p.flags()).putInt(p.detail()).putFloat(p.x()).putFloat(p.y()).putFloat(p.radius())
-          .putFloat(p.tilt()).putFloat(p.pitch()).putFloat(p.angle()).putFloat(p.cloudAngle());
-      light(b, p.primary());
-      light(b, p.secondary());
-      planetLayer(b, p.ground());
-      planetLayer(b, p.clouds());
-      planetLayer(b, p.glow());
-      planetLayer(b, p.atmosphere());
-      planetLayer(b, p.halo());
-      b.putFloat(available(p.atmosphere().id()) ? p.atmosphereWidth() : 0)
-          .putFloat(available(p.halo().id()) ? p.haloRadius() : 0);
-      planetShield(b, p.shield());
-      planetShield(b, p.shield2());
+      planet(b, p);
     }
     return b.position() == 24 ? EMPTY : b.putInt(4, b.position() - 8).flip();
   }
@@ -698,6 +711,69 @@ public final class PilotLink implements AutoCloseable {
     b.putInt(count, (b.position() - count - 4) / 24);
   }
 
+  private static void strip(ByteBuffer b, CampaignScene.Band band) {
+    b.putInt(band.id()).putInt(band.argb()).putInt(band.additive() ? 1 : 0).putInt(band.count())
+        .putFloat(band.radius()).putFloat(band.width()).putFloat(band.angle())
+        .putFloat(band.u0()).putFloat(band.u1()).putFloat(band.dv());
+  }
+
+  // JMP1 inserts artwork at two TER1 boundaries: the portal centre and the animated bands.
+  private ByteBuffer jumps(List<CampaignScene.Jump> jumps, int[] starts) {
+    if (jumps.isEmpty()) return EMPTY;
+    int bytes = 8;
+    for (var jump : jumps) {
+      bytes += 32 + (jump.mask() == null ? 0 : 96) + (jump.icon() == null ? 0 : 140);
+      for (var band : jump.bands()) bytes += 40 + 4 * band.count();
+    }
+    var b = buffer(bytes).putInt(0x31504d4a).putInt(0);
+    for (var jump : jumps) {
+      boolean mask = jump.mask() != null && (jump.mask().argb() >>> 24) != 0 && available(jump.mask().surface().id())
+          && available(jump.destination().surface().id());
+      boolean icon = jump.icon() != null && available(jump.icon().ground().id());
+      b.putInt(starts[jump.first()]).putInt(starts[jump.bandsAt()]).putInt((mask ? 1 : 0) | (icon ? 2 : 0));
+      b.putFloat(jump.x()).putFloat(jump.y()).putFloat(jump.scale()).putFloat(jump.iconAlpha());
+      int count = b.position();
+      b.putInt(0);
+      if (mask) {
+        sprite(b, jump.mask());
+        sprite(b, jump.destination());
+      }
+      if (icon) planet(b, jump.icon());
+      int n = 0;
+      for (var band : jump.bands()) {
+        if (!available(band.id()) || (band.argb() >>> 24) == 0) continue;
+        strip(b, band);
+        for (int i = 0; i < band.count(); i++) b.putFloat(band.offset(i));
+        n++;
+      }
+      b.putInt(count, n);
+    }
+    return b.putInt(4, b.position() - 8).flip();
+  }
+
+  // DEC1 inserts rings, shadow masks and debris brackets at the chosen TER1 boundaries.
+  private ByteBuffer details(List<CampaignScene.Detail> details, int[] starts) {
+    if (details.isEmpty()) return EMPTY;
+    var b = buffer(8 + 56 * details.size()).putInt(0x31434544).putInt(0);
+    for (var detail : details) {
+      int i = detail.after();
+      if (detail instanceof CampaignScene.Shadow s) {
+        if (starts[i] == starts[i-1] || !available(s.mask().surface().id())) continue;
+        b.putInt(starts[i]).putInt(1);
+        sprite(b, s.mask());
+      } else if (detail instanceof CampaignScene.Ring ring) {
+        if (!available(ring.band().id()) || (ring.band().argb() >>> 24) == 0) continue;
+        b.putInt(starts[i]).putInt(3).putFloat(ring.x()).putFloat(ring.y());
+        strip(b, ring.band());
+      } else if (detail instanceof CampaignScene.PlanetLayer) {
+        if (starts[i] > 0) b.putInt(starts[i]).putInt(4);
+      } else if (detail instanceof CampaignScene.Brackets m) {
+        b.putInt(starts[i]).putInt(2).putFloat(m.x()).putFloat(m.y()).putFloat(m.size()).putInt(m.argb()).putInt(m.glow());
+      }
+    }
+    return b.position() == 8 ? EMPTY : b.putInt(4, b.position() - 8).flip();
+  }
+
   private void sendSector(Sector sector) throws IOException {
     var scene = sector.scene();
     sector.images().publish(scene);
@@ -709,13 +785,16 @@ public final class PilotLink implements AutoCloseable {
     else putSky(world, sky);
     world.putInt(scene.warp().size());
     for (var v : scene.warp()) world.putFloat(v.dx()).putFloat(v.dy());
-    var objects = sprites(0x31524554, scene.objects());
+    var starts = scene.jumps().isEmpty() && scene.details().isEmpty() ? null : new int[scene.objects().size() + 1];
+    var objects = sprites(0x31524554, scene.objects(), starts);
+    var jumps = jumps(scene.jumps(), starts);
+    var details = details(scene.details(), starts);
     var bodies = planets(scene.planets());
     var indicators = sprites(0x31525053, scene.indicators());
     var panel = sector.panel();
-    world.putInt(4, world.position() - 8 + objects.remaining() + bodies.remaining() + indicators.remaining()
+    world.putInt(4, world.position() - 8 + objects.remaining() + jumps.remaining() + details.remaining() + bodies.remaining() + indicators.remaining()
         + panel.remaining());
-    write(world.flip(), objects, bodies, indicators, panel);
+    write(world.flip(), objects, jumps, details, bodies, indicators, panel);
   }
 
   private void textures(Sample sample) throws IOException {

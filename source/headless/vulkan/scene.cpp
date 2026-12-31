@@ -56,7 +56,8 @@ static void check(VkResult r) {
 #endif
 
 #include "background.hpp"
-#include "planets.hpp"
+#include "jumps.hpp"
+#include "campaign_details.hpp"
 #include "mapped_layer.hpp"
 
 struct Scene {
@@ -87,7 +88,7 @@ struct Scene {
     VkPipelineLayout layout{};
     VkPipeline pipeline{}, additive{};
     VkShaderModule vert{}, frag{};
-    VkPipeline globe{}, glow{};
+    VkPipeline globe{}, glow{}, alphaMask{}, copyAlpha{}, multiplyAlpha{}, destination{};
     VkShaderModule planetVert{}, planetFrag{};
     VkExtent2D renderExtent{width,height};
     VkImage image{};
@@ -108,7 +109,11 @@ struct Scene {
     VkDescriptorSet set{};
     uint32_t stride = sizeof(Instance);
     std::vector<char> packed;
-    struct Run { uint32_t first, count; bool additive; };
+    struct Run {
+        uint32_t first,count;
+        bool additive;
+        enum Kind { sprite,mask,copy,multiply,dest,icon,strip } kind=sprite;
+    };
     std::vector<Run> runs;
 
     ~Scene() {
@@ -130,6 +135,10 @@ struct Scene {
             vkDestroyPipeline(device, additive, nullptr);
             vkDestroyPipeline(device, globe, nullptr);
             vkDestroyPipeline(device, glow, nullptr);
+            vkDestroyPipeline(device, alphaMask, nullptr);
+            vkDestroyPipeline(device, copyAlpha, nullptr);
+            vkDestroyPipeline(device, multiplyAlpha, nullptr);
+            vkDestroyPipeline(device, destination, nullptr);
             vkDestroyShaderModule(device, planetVert, nullptr);
             vkDestroyShaderModule(device, planetFrag, nullptr);
             vkDestroyPipelineLayout(device, layout, nullptr);
@@ -466,6 +475,9 @@ struct Scene {
     std::vector<Run> foreground;
     FlightBackground sky;
     Planets planets;
+    CampaignJumps jumps;
+    CampaignDetails details;
+    size_t beforePlanets{};
     unsigned skyRuns{}, indicatorRuns{};
     bool liveAtlas{};
     void resources(uint32_t extra = 0) {
@@ -474,8 +486,8 @@ struct Scene {
         buffer(instances, upload, stride * (capacity + extra + (extra ? FlightBackground::slots : 0)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
                (atlas ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0));
         if (atlas) {
-            // Damage tiles reference the already positioned hull for clipping. No second upload.
-            VkDescriptorBufferInfo source{instances,0,stride*capacity};
+            // Damage tiles read hulls. Each campaign strip segment reads the next radial pair.
+            VkDescriptorBufferInfo source{instances,0,stride*(capacity+extra)};
             VkWriteDescriptorSet write{.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet=set,
                 .dstBinding=1,.descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&source};
             vkUpdateDescriptorSets(device,1,&write,0,nullptr);
@@ -547,10 +559,11 @@ struct Scene {
                  std::span<const Views::OverlaySprite> sprites={}, std::span<const Views::OverlaySprite> terrain={},
                  std::span<const Views::OverlaySprite> nebula={},
                  std::span<const Views::OverlaySprite> indicators={}) {
-        if (!overlayLimit || hud.size()+sprites.size()+terrain.size()+indicators.size()>overlayLimit ||
-            ((!sprites.empty() || !terrain.empty() || !nebula.empty() || !indicators.empty()) && (!views || !atlas)))
+        if (!overlayLimit || hud.size()+sprites.size()+terrain.size()+indicators.size()+jumps.slots+details.slots>overlayLimit ||
+            ((!sprites.empty() || !terrain.empty() || !nebula.empty() || !indicators.empty() || !jumps.points.empty() || !details.items.empty()) && (!views || !atlas)))
             throw std::runtime_error("Invalid HUD batch");
         overlayCount = hud.size();
+        beforePlanets=0;
         foreground.clear();
         auto* dst = static_cast<std::byte*>(vertices) + stride * capacity;
         for (auto& item : hud) {
@@ -559,17 +572,19 @@ struct Scene {
             dst += stride;
         }
         uint32_t start=capacity+overlayCount;
-        auto append=[&](const auto& s, auto& batches, size_t prior) {
-            auto sprite=views->overlay(s);
+        auto tile=[&](const Views::Textured& sprite) {
             std::memcpy(dst,&sprite,sizeof(sprite));
             dst+=stride;
-            if (batches.size()==prior || batches.back().additive!=bool(s.additive))
-                batches.push_back({start,0,bool(s.additive)});
-            ++batches.back().count;
             ++start;
         };
+        auto append=[&](const auto& s, auto& batches, size_t prior) {
+            if (batches.size()==prior || batches.back().kind!=Run::sprite || batches.back().additive!=bool(s.additive))
+                batches.push_back({start,0,bool(s.additive)});
+            ++batches.back().count;
+            tile(views->overlay(s));
+        };
         for (auto& s : sprites) append(s,foreground,0);
-        if (!nebula.empty() || !terrain.empty()) {
+        if (!nebula.empty() || !terrain.empty() || !jumps.points.empty() || !details.items.empty()) {
             // RC10 puts CLOUD_LAYER behind ASTEROIDS_LAYER and both behind ships.
             auto split=runs.size();
             // span is the visible height in world units. The sum of half-sizes
@@ -577,14 +592,72 @@ struct Scene {
             float halfY=span*.5f, halfX=halfY*width/height;
             for (auto& s : nebula) {
                 if (std::abs(s.x-x)>halfX+s.width*.5f || std::abs(s.y-y)>halfY+s.height*.5f) continue;
-                if (start+terrain.size()+indicators.size()>=capacity+overlayLimit) throw std::runtime_error("Cloud batch too large");
+                if (start+terrain.size()+indicators.size()+jumps.slots+details.slots>=capacity+overlayLimit) throw std::runtime_error("Cloud batch too large");
                 append(s,runs,split);
             }
-            for (auto& s : terrain) {
-                float extent=(s.width+s.height)*.5f;
-                if (std::abs(s.x-x)>halfX+extent || std::abs(s.y-y)>halfY+extent) continue;
-                append(s,runs,split);
+            auto strip=[&](const CampaignBand& b,float cx,float cy,float scale) {
+                runs.push_back({start,b.count,bool(b.additive),Run::strip});
+                b.draw(*views,cx,cy,scale,tile);
+            };
+            auto detail=details.items.begin();
+            auto drawDetail=[&](const CampaignDetails::Item& d) {
+                if (d.planets) {
+                    beforePlanets=runs.size()-split;
+                } else if (d.mask.id) {
+                    const auto& s=terrain[d.after-1];
+                    float w=d.mask.width*1.41f+2;
+                    if (std::abs(s.x-x)>halfX+w*.5f || std::abs(s.y-y)>halfY+w*.5f) return;
+                    // Isolate the source alpha, multiply it by the light mask, then blend RGB.
+                    runs.push_back({start,2,false,Run::copy});
+                    tile({{{s.x,s.y,w,w},{1,0,0,1},{0,0,0,0}},{}});
+                    tile(views->overlay(s));
+                    runs.push_back({start,1,false,Run::multiply});
+                    runs.push_back({start,1,false,Run::dest});
+                    tile(views->overlay(d.mask));
+                } else if (d.ring.id) {
+                    strip(d.ring,d.x,d.y,1);
+                } else {
+                    auto brackets=[&](uint32_t color,bool glow) {
+                        auto tint=Planets::color(color);
+                        runs.push_back({start,1,glow});
+                        tile({{{d.x,d.y,d.size,d.size},{1,0,glow?25.5f:25.f,0},{tint[0],tint[1],tint[2],tint[3]}},{}});
+                    };
+                    brackets(d.color,false);
+                    if (d.glow>>24) brackets(d.glow,true);
+                }
+            };
+            size_t cursor=0;
+            auto until=[&](size_t end) {
+                for (;;) {
+                    while (detail!=details.items.end() && detail->after==cursor) drawDetail(*detail++);
+                    if (cursor==end) break;
+                    auto& s=terrain[cursor++];
+                    float extent=(s.width+s.height)*.5f;
+                    if (std::abs(s.x-x)>halfX+extent || std::abs(s.y-y)>halfY+extent) continue;
+                    append(s,runs,split+beforePlanets);
+                }
+            };
+            for (uint32_t i=0;i<jumps.points.size();++i) {
+                auto& p=jumps.points[i];
+                until(p.first);
+                if (p.mask.id) {
+                    float d=2*std::max(p.destination.width,p.destination.height);
+                    runs.push_back({start,2,false,Run::mask});
+                    tile({{{p.x,p.y,d,d},{1,0,0,1},{0,0,0,0}},{}});
+                    tile(views->overlay(p.mask));
+                    runs.push_back({start,1,false,Run::dest});
+                    tile(views->overlay(p.destination));
+                }
+                if (!p.icon.current.empty()) {
+                    p.icon.prepare(*views,(x-p.x)/p.scale,(y-p.y)/p.scale,span/p.scale,1);
+                    for (auto& pass:p.icon.world) pass.push.tint[3]*=p.alpha;
+                    for (auto& pass:p.icon.above) pass.push.tint[3]*=p.alpha;
+                    runs.push_back({i,0,false,Run::icon});
+                }
+                until(p.bandsAt);
+                for (auto& band:p.bands) strip(band,p.x,p.y,p.scale);
             }
+            until(terrain.size());
             std::rotate(runs.begin(),runs.begin()+split,runs.end());
         }
         auto afterWorld=runs.size();
@@ -660,6 +733,24 @@ struct Scene {
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &additive));
+        if (overlayLimit) {
+            // JumpPoint.render first replaces only alpha, then blends destination RGB by that alpha.
+            auto saved=blend;
+            blend.colorWriteMask=VK_COLOR_COMPONENT_A_BIT;
+            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+            blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&alphaMask));
+            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&copyAlpha));
+            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+            blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&multiplyAlpha));
+            blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+            blend.srcColorBlendFactor=VK_BLEND_FACTOR_DST_ALPHA;
+            blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&destination));
+            blend=saved;
+        }
         if (layer->active()) {
             shader(dir / "gl_layer.vert.spv", layer->vert);
             shader(dir / (layer==&panels ? "panel.frag.spv" : "gl_layer.frag.spv"), layer->frag);
@@ -774,21 +865,31 @@ struct Scene {
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &instances, &offset);
         Camera camera{x, y, 2 * height / (span * width), -2 / span, span / height};
+        auto spheres=[&](const std::vector<Planets::Pass>& passes) {
+            for (auto& pass : passes) {
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pass.add ? glow : globe);
+                vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(pass.push),&pass.push);
+                vkCmdDraw(cmd,pass.vertices,1,0,0);
+            }
+        };
         size_t firstRun=0;
         auto sprites=[&](size_t end) {
             if (firstRun==end) return;
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
             while (firstRun<end) {
                 auto run=runs[firstRun++];
-                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,run.additive ? additive : pipeline);
+                if (run.kind==Run::icon) {
+                    auto& icon=jumps.points[run.first].icon;
+                    spheres(icon.world);
+                    spheres(icon.above);
+                    vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
+                    continue;
+                }
+                auto pipe=run.kind==Run::mask ? alphaMask : run.kind==Run::dest ? destination :
+                          run.kind==Run::copy ? copyAlpha : run.kind==Run::multiply ? multiplyAlpha :
+                          run.additive ? additive : pipeline;
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
                 vkCmdDraw(cmd,6,run.count,0,run.first);
-            }
-        };
-        auto spheres=[&](const std::vector<Planets::Pass>& passes) {
-            for (auto& pass : passes) {
-                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pass.add ? glow : globe);
-                vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(pass.push),&pass.push);
-                vkCmdDraw(cmd,pass.vertices,1,0,0);
             }
         };
         // Background bodies precede the starfield. World halos are above the ships.
@@ -797,7 +898,7 @@ struct Scene {
             spheres(planets.backdrop);
         }
         if (!planets.world.empty()) {
-            sprites(skyRuns);
+            sprites(skyRuns+beforePlanets);
             spheres(planets.world);
         }
         sprites(runs.size()-indicatorRuns);

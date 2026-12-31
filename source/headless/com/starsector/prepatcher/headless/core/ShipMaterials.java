@@ -149,6 +149,19 @@ public final class ShipMaterials {
     var entries = sources;
     planets(entries, scene.planets());
     for (var sprite : scene.objects()) supply(entries, sprite.surface().id());
+    for (var detail : scene.details()) {
+      if (detail instanceof CampaignScene.Shadow shade) supply(entries, shade.mask().surface().id());
+      else if (detail instanceof CampaignScene.Ring ring) supply(entries, ring.band().id());
+    }
+    for (var jump : scene.jumps()) {
+      if (jump.mask() != null) {
+        supply(entries, jump.mask().surface().id());
+        supply(entries, jump.destination().surface().id());
+      }
+      if (jump.icon() != null)
+        for (var layer : jump.icon().materials()) if (layer.id() > 0) supply(entries, layer.id());
+      for (var band : jump.bands()) supply(entries, band.id());
+    }
     for (var sprite : scene.indicators()) supply(entries, sprite.surface().id());
     TextureCapture.publishPending();
   }

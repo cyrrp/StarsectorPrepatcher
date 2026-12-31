@@ -6,15 +6,27 @@ import com.fs.graphics.util.Fader;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.CampaignEngineLayers;
 import com.fs.starfarer.api.campaign.SectorEntityToken.VisibilityLevel;
+import com.fs.starfarer.api.impl.campaign.terrain.DebrisFieldTerrainPlugin;
+import com.fs.starfarer.api.impl.campaign.terrain.NebulaTerrainPlugin;
+import com.fs.starfarer.api.util.Misc;
 import com.fs.starfarer.campaign.BaseCampaignEntity;
+import com.fs.starfarer.campaign.CampaignAsteroid;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignEntity;
 import com.fs.starfarer.campaign.CampaignOrbitalStation;
+import com.fs.starfarer.campaign.CampaignTerrain;
 import com.fs.starfarer.campaign.CustomCampaignEntity;
+import com.fs.starfarer.campaign.JumpPoint;
+import com.fs.starfarer.campaign.NascentGravityWell;
+import com.fs.starfarer.campaign.RingBand;
 import com.fs.starfarer.campaign.SensorContactIndicatorManager;
 import com.fs.starfarer.campaign.fleet.CampaignFleet;
 import com.fs.starfarer.campaign.fleet.CampaignFleetMemberView;
 import com.fs.starfarer.combat.CombatViewport;
+import com.starsector.prepatcher.headless.CampaignScene.Detail;
+import com.starsector.prepatcher.headless.CampaignScene.Jump;
+import com.starsector.prepatcher.headless.CampaignScene.PlanetLayer;
+import com.starsector.prepatcher.headless.CampaignScene.Shadow;
 import com.starsector.prepatcher.headless.CombatView.OverlaySprite;
 import com.starsector.prepatcher.headless.CombatView.Surface;
 import java.awt.Color;
@@ -27,15 +39,17 @@ import org.lwjgl.util.vector.Vector2f;
 
 /** Player-facing RC10 artwork. Construct once per sector and sample only on the campaign owner thread. */
 public final class CampaignContacts {
-  public record Scene(List<OverlaySprite> entities, List<OverlaySprite> fleets, List<OverlaySprite> indicators) {
+  public record Scene(List<OverlaySprite> objects, List<Jump> jumps,
+      List<Detail> details, List<OverlaySprite> indicators) {
     public Scene {
-      entities = List.copyOf(entities);
-      fleets = List.copyOf(fleets);
+      objects = List.copyOf(objects);
+      jumps = List.copyOf(jumps);
+      details = List.copyOf(details);
       indicators = List.copyOf(indicators);
     }
   }
 
-  private static VarHandle field(Class<?> owner, String name) {
+  static VarHandle field(Class<?> owner, String name) {
     try {
       return MethodHandles.privateLookupIn(owner, MethodHandles.lookup()).unreflectVarHandle(owner.getDeclaredField(name));
     } catch (ReflectiveOperationException e) {
@@ -52,6 +66,7 @@ public final class CampaignContacts {
       FADE = field(SensorContactIndicatorManager.SensorContactIndicator.class, "fader"),
       SHIP = field(CampaignFleetMemberView.class, "sprite"), FACING = field(CampaignFleetMemberView.class, "facing"),
       SHIP_FADE = field(CampaignFleetMemberView.class, "fader"), JITTER = field(CampaignFleetMemberView.class, "jitterFader"),
+      ROCK = field(CampaignAsteroid.class, "sprite"), ROCK_MASK = field(CampaignAsteroid.class, "shadowMask"),
       ARROW = field(CampaignFleet.class, "arrow");
 
   private final Surface marker;
@@ -68,19 +83,33 @@ public final class CampaignContacts {
     return fader != null ? fader.getBrightness() : entity.hasSensorProfile() ? 0 : 1;
   }
 
-  private static boolean identified(BaseCampaignEntity entity) {
+  static float sensor(BaseCampaignEntity entity) {
+    return entity.hasSensorProfile() ? alpha(entity, SENSOR) : 1;
+  }
+
+  static Map<?, ?> layers(CampaignEngine engine) {
+    return (Map<?, ?>) LAYERS.get(engine.getCurrentLocation().getRenderer());
+  }
+
+  static boolean identified(BaseCampaignEntity entity) {
     if (entity.isHidden() || !entity.isVisibleToPlayerFleet()) return false;
     var level = entity.getVisibilityLevelToPlayerFleet();
     return level == VisibilityLevel.COMPOSITION_DETAILS || level == VisibilityLevel.COMPOSITION_AND_FACTION_DETAILS;
   }
 
-  private static int tint(Color color, float alpha) {
+  static int tint(Color color, float alpha) {
     return (int) (color.getAlpha() * Math.clamp(alpha, 0f, 1f)) << 24 | color.getRGB() & 0xffffff;
+  }
+
+  static OverlaySprite image(Sprite s, float x, float y, float w, float h, float angle, float alpha) {
+    var surface = new Surface(s.getTexture().getTextureID(), w, h, w / 2, h / 2,
+        s.getTexX(), s.getTexY(), s.getTexWidth(), s.getTexHeight());
+    return new OverlaySprite(tint(s.getColor(), alpha), false, x, y, angle, surface);
   }
 
   // Sprite.renderAtCenter translates to its pivot, rotates, then subtracts the source centre.
   // Overlay sprites on the wire rotate about the rectangle centre.
-  private static void sprite(List<OverlaySprite> out, Sprite s, float x, float y, float w, float h,
+  static void sprite(List<OverlaySprite> out, Sprite s, float x, float y, float w, float h,
       float angle, Color color, float alpha, boolean additive) {
     int argb = tint(color, alpha);
     if ((argb >>> 24) == 0 || s.getTexture() == null || s.getTexture().getTextureID() <= 0) return;
@@ -119,6 +148,22 @@ public final class CampaignContacts {
       float x = pos.x + (float) Math.cos(Math.toRadians(degrees)) * distance;
       float y = pos.y + (float) Math.sin(Math.toRadians(degrees)) * distance;
       sprite(out, (Sprite) ARROW.get(fleet), x, y, 10, 10, degrees - 90, fleet.getIndicatorColor(), alpha * .5f, false);
+    }
+  }
+
+  private static void asteroid(List<OverlaySprite> out, List<Detail> details, CampaignAsteroid rock, CombatViewport camera) {
+    var p = rock.getLocation();
+    if (!camera.isNearViewport(p, rock.getRadius() + 100)) return;
+    float a = camera.getAlphaMult() * alpha(rock, SENSOR);
+    var source = rock.getLightSource();
+    var color = source != null ? rock.getLightColor() : null;
+    var s = (Sprite) ROCK.get(rock);
+    int before = out.size();
+    sprite(out, s, p.x, p.y, s.getWidth(), s.getHeight(), rock.getFacing(), color != null ? color : Color.WHITE, a, false);
+    if (out.size() > before && color != null && !source.hasTag("ambient_ls")) {
+      var m = (Sprite) ROCK_MASK.get(rock);
+      float angle = Misc.getAngleInDegreesStrict(p, source.getLocation());
+      details.add(new Shadow(out.size(), image(m, p.x, p.y, m.getWidth(), m.getHeight(), angle, a)));
     }
   }
 
@@ -173,19 +218,31 @@ public final class CampaignContacts {
   public Scene snapshot(CampaignEngine engine) {
     var camera = engine.getViewport();
     var location = engine.getCurrentLocation();
-    var entities = new ArrayList<OverlaySprite>();
-    var fleets = new ArrayList<OverlaySprite>();
+    var out = new ArrayList<OverlaySprite>();
+    var jumps = new ArrayList<Jump>();
+    var details = new ArrayList<Detail>();
     var indicators = new ArrayList<OverlaySprite>();
     // LayeredRenderer visits each layer in enum order and each member in insertion order.
-    var layers = (Map<?, ?>) LAYERS.get(location.getRenderer());
+    var layers = layers(engine);
     for (var layer : ORDER) {
+      if (layer == CampaignEngineLayers.PLANETS && !out.isEmpty()) details.add(new PlanetLayer(out.size()));
       if (!(layers.get(layer) instanceof Iterable<?> entries)) continue;
-      var out = layer.compareTo(CampaignEngineLayers.FLEETS) < 0 ? entities : fleets;
-      for (var item : entries) if (item instanceof BaseCampaignEntity e) entity(out, layer, e, camera);
+      for (var item : entries) {
+        if (item instanceof JumpPoint point) CampaignJumps.point(out, jumps, point, camera);
+        else if (item instanceof NascentGravityWell well) CampaignJumps.well(out, well, camera);
+        else if (item instanceof RingBand band) CampaignRings.ring(details, out.size(), band, camera);
+        else if (item instanceof CampaignAsteroid rock && layer == CampaignEngineLayers.ASTEROIDS)
+          asteroid(out, details, rock, camera);
+        else if (item instanceof CampaignTerrain t && t.getPlugin() instanceof DebrisFieldTerrainPlugin debris)
+          CampaignDebris.sample(out, details, t, debris, camera, camera.getAlphaMult() * alpha(t, SENSOR) * alpha(t, CONTACT));
+        else if (item instanceof CampaignTerrain t && t.getPlugin() instanceof NebulaTerrainPlugin nebula)
+          CampaignNebula.sample(out, nebula, layer, camera);
+        else if (item instanceof BaseCampaignEntity e) entity(out, layer, e, camera);
+      }
     }
     var color = engine.getFaction("player").getColor();
     for (var item : location.getEntities(CampaignEntity.class))
       if (item instanceof BaseCampaignEntity e) marks(indicators, e, camera, color);
-    return new Scene(entities, fleets, indicators);
+    return new Scene(out, jumps, details, indicators);
   }
 }

@@ -191,6 +191,16 @@ struct Pilot {
         std::memcpy(hudData.data(),start,hudData.size());
     }
 
+    Views::OverlaySprite sprite(Bytes& src, const char (&tag)[5]) {
+        Views::OverlaySprite s{src.get<uint32_t>(),src.get<uint32_t>(),src.get<uint32_t>(),
+           src.number(),src.number(),src.number(),src.number(),src.number(),
+           src.number(),src.number(),src.number(),src.number()};
+        if (!s.id || (s.id & mip::flag) || !views.material(s.id) || s.additive>1 ||
+            !(s.argb>>24) || s.width<=0 || s.height<=0 || !s.du || !s.dv)
+            throw std::runtime_error(std::string("Invalid sprite in ")+tag);
+        return s;
+    }
+
     void spriteLayer(Bytes& src, const char (&tag)[5], std::vector<Views::OverlaySprite>& layer) {
         layer.clear();
         if (!src.startsWith(tag)) return;
@@ -199,14 +209,7 @@ struct Pilot {
         if (!size || size%48 || size>src.remaining || size/48>capacity)
             throw std::runtime_error(std::string("Invalid sprite layer length: ")+tag);
         layer.resize(size/48);
-        for (auto& s : layer) {
-            s={src.get<uint32_t>(),src.get<uint32_t>(),src.get<uint32_t>(),
-               src.number(),src.number(),src.number(),src.number(),src.number(),
-               src.number(),src.number(),src.number(),src.number()};
-            if (!s.id || (s.id & mip::flag) || !views.material(s.id) || s.additive>1 ||
-                !(s.argb>>24) || s.width<=0 || s.height<=0 || !s.du || !s.dv)
-                throw std::runtime_error(std::string("Invalid sprite in ")+tag);
-        }
+        for (auto& s : layer) s=sprite(src,tag);
     }
 
     // The opening deployment already needs the grid. Flight receives the texture before POS2.
@@ -358,6 +361,8 @@ struct Pilot {
         previous=Views{};
         scene.sky={};
         scene.planets={};
+        scene.jumps={};
+        scene.details={};
         scene.cursorX=scene.cursorY=scene.rowHeight=0;
         sprites.clear();
         terrain.clear();
@@ -393,10 +398,17 @@ struct Pilot {
         scene.sky.campaign(in,views);
         for (const auto& star:scene.sky.stars) mipImage(star.id,true);
         spriteLayer(in,"TER1",terrain);
+        scene.jumps.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"JMP1"); });
+        scene.jumps.materials([&](uint32_t id) { mipImage(id); });
+        scene.details.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"DEC1"); });
+        for (auto& d:scene.details.items) {
+            if (d.mask.id && d.mask.full()) mipImage(d.mask.id);
+            if (d.ring.id) mipImage(d.ring.id);
+        }
         scene.planets.read(in,views);
         spriteLayer(in,"SPR1",sprites);
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
-        for (auto& s:terrain) if (s.full()) mipImage(s.id);
+        for (auto& s:terrain) mipImage(s.id,true);
         for (auto& s:sprites) if (s.full()) mipImage(s.id);
         if (in.remaining<4 || in.remaining>4u<<20) throw std::runtime_error("Invalid campaign panel");
         campaignUI.resize(in.remaining);

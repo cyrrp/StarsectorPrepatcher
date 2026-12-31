@@ -37,6 +37,35 @@ void main() {
         gl_Position = vec4((p - camera.center) * camera.scale, 0, 1);
         return;
     }
+    if (style.x == 26.0) {
+        vec2 dir = vec2(cos(axis.x), sin(axis.x));
+        vec2 p = rect.xy + mat2(dir, vec2(-dir.y,dir.x)) * (0.5 * local * rect.zw);
+        uv = vec2(axis.y,style.y) + (0.5 + 0.5 * local) * color.xy;
+        style.x = 24.0;
+        bounds = region;
+        tint = vec4(unpackUnorm4x8(uint(color.z)).bgr,color.w);
+        gl_Position = vec4((p - camera.center) * camera.scale, 0, 1);
+        return;
+    }
+    if (int(style.x) == 25) {
+        // DebrisPiece uses a world-sized square and a constant 1.5 pixel line.
+        style.y = 0.5 * rect.z / camera.pixel;
+        local *= style.y + 1.5;
+        tint = color;
+        gl_Position = vec4((rect.xy - camera.center + local * camera.pixel) * camera.scale, 0, 1);
+        return;
+    }
+    if (style.x == 24.0) {
+        // GL_QUAD_STRIP uses the diagonal from the current inner vertex to the next outer one.
+        Tile next = sprites[gl_InstanceIndex + 1];
+        vec4 pair = local.y < 0.0 ? rect : next.rect;
+        vec2 p = local.x < 0.0 ? pair.xy : pair.zw;
+        uv = vec2(local.x < 0.0 ? axis.x : axis.y,local.y < 0.0 ? style.y : next.axis.w);
+        tint = color;
+        bounds = region;
+        gl_Position = vec4((p - camera.center) * camera.scale, 0, 1);
+        return;
+    }
     if (style.x == 21.0 || style.x == 22.0) {
         // SHD1 stores two endpoint alphas and RGB as exactly representable integers.
         const int corner[6] = int[](0,1,2,0,2,3);

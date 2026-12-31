@@ -5,7 +5,6 @@ import com.fs.starfarer.campaign.CampaignState;
 import com.starsector.prepatcher.headless.CampaignScene;
 import com.starsector.prepatcher.headless.CombatView.PlanetScene;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
 import java.util.List;
 import org.lwjgl.util.vector.Vector2f;
 
@@ -45,19 +44,18 @@ public final class CampaignCapture {
     }
     // Market info can suppress one world pass. CampaignEngine.render consumes this request.
     if (skip) engine.setSkipNextRender(false);
+    else CampaignJumps.advance(engine);
   }
 
   public CampaignScene snapshot(CampaignEngine engine, int frame) {
     var viewport = engine.getViewport();
     var position = viewport.getCenter();
     if (skip) return new CampaignScene(frame, position.x, position.y, viewport.getVisibleHeight(),
-        null, List.of(), PlanetScene.EMPTY, List.of(), List.of());
+        null, List.of(), PlanetScene.EMPTY, List.of(), List.of(), List.of(), List.of());
     var sky = CampaignBackground.snapshot(engine);
     var bodies = PlanetCapture.snapshot(engine);
     var scene = contacts.snapshot(engine);
-    var objects = new ArrayList<>(scene.entities());
-    objects.addAll(scene.fleets());
     return new CampaignScene(frame, position.x, position.y, viewport.getVisibleHeight(), sky.sky(), sky.warp(),
-        bodies, objects, scene.indicators());
+        bodies, scene.objects(), scene.jumps(), scene.details(), scene.indicators());
   }
 }

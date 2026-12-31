@@ -627,7 +627,12 @@ public:
     Textured overlay(const OverlaySprite& s) const {
         UV uv;
         float glyph=5;
-        if (s.full() && material(s.id | mip::flag)) {
+        if (material(s.id | mip::flag)) {
+            if (!s.full()) {
+                // A cropped sheet still minifies over the complete texture.
+                return {{{s.x,s.y,s.width,s.height}, {float(s.angle*radians),s.u,26,s.v},
+                         {s.du,s.dv,float(s.argb&0xffffff),(s.argb>>24)/255.f}},mipRegion(s.id)};
+            }
             glyph=23;
             uv=mipRegion(s.id);
         } else if (!region({s.id,s.u,s.v,s.du,s.dv},uv))

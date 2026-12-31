@@ -44,6 +44,15 @@ void main() {
     pixel = tint;
 #ifdef FLIGHT
     if (kind == 0 && style.y == 1.0) return; // Flat HUD quad, straight RGBA.
+    if (kind == 25) {
+        // Four smoothed corner strips, each arm one quarter of the square.
+        vec2 along = clamp(0.5 - max(0.5 * style.y - abs(local), abs(local) - style.y),0.0,1.0);
+        vec2 width = clamp(1.25 - abs(abs(local) - style.y),0.0,1.0);
+        vec2 coverage = tint.a * along * width.yx;
+        pixel.a = coverage.x + coverage.y;
+        if (style.x == 25.0) pixel.a -= coverage.x * coverage.y;
+        return;
+    }
     if (kind == 18 || kind == 19) {
         if (!weaponPixel()) discard;
         pixel *= livePixel(uv);
@@ -89,6 +98,10 @@ void main() {
     }
 #endif
 #ifdef SAMPLED
+    if (kind == 24) {
+        pixel *= mipPixel(vec2(uv.x,1.0-uv.y),bounds);
+        return;
+    }
     if (kind == 21 || kind == 22 || kind == 23) {
         // Full SPR1 sprites use the same local mip layout as the shield sheets.
         bool sprite = kind == 23;
