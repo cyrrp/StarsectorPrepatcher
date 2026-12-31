@@ -362,6 +362,9 @@ public final class RandomChecks {
         require(cf.verify(adapted).isEmpty());
         require(sites.equals(routes(cf.parse(adapted), CombatRandom.class, CombatRandom.Domain.values())));
       }
+      if (name.endsWith("/DroneStrikeStats$DroneMissileScript"))
+        require(sites.stream().filter(s -> s.endsWith("/DRONE_IMPACT")).toList()
+            .equals(List.of("advance(F)V/stream/DRONE_IMPACT", "advance(F)V/stream/DRONE_IMPACT")));
       if (name.equals("com/fs/starfarer/renderers/damage/G")) {
         require(sites.stream().filter(s -> s.endsWith("/DAMAGE_LIGHT")).toList()
             .equals(List.of("o00000(FF)V/draw/DAMAGE_LIGHT", "o00000(FF)V/draw/DAMAGE_LIGHT")));
@@ -506,6 +509,7 @@ public final class RandomChecks {
     require(inspect("com/fs/starfarer/loading/specs/ifsuper", "draw") == 1);
     inspect("com/fs/starfarer/api/impl/combat/RiftBeamEffect", "draw", "stream");
     inspect("com/fs/starfarer/api/impl/combat/ShockRepeaterOnFireEffect", "stream");
+    inspect("com/fs/starfarer/api/impl/combat/DroneStrikeStats$DroneMissileScript", "stream");
     inspect("com/fs/starfarer/api/impl/combat/RealityDisruptorChargeGlow", "draw", "stream");
     inspect("com/fs/starfarer/util/Tesselator", "splitSource");
     inspect("data/scripts/weapons/AL_OverloadCannonEveryFrameEffect", "lazy",

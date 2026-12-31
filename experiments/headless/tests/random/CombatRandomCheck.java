@@ -37,7 +37,7 @@ public final class CombatRandomCheck {
       CombatRandom.gameId();
       CombatRandom.splitSource(null).nextFloat();
       for (var domain : Domain.values()) {
-        if (domain == Domain.DAMAGE_LIGHT) continue; // Preserve the v16 test vector.
+        if (domain.ordinal() > Domain.ENGINE_GLOW.ordinal()) continue; // Preserve the v16 test vector.
         int slot = domain.ordinal();
         CombatRandom.draw(slot);
         CombatRandom.nextSeed(slot);

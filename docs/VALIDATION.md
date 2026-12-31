@@ -924,7 +924,9 @@ R и T по союзнику, подкрепления из доступного
 Сравнить штатную сводку и восстановленную из пакета панель по победителю, точному
 значению оценки, обеим строкам, статусам и очкам обеих ведомостей. Запущенные
 истребители без строк в ведомости не входят в сравнение. Затем `ReplayPilot`
-воспроизводит полученный журнал без чтения панели.
+воспроизводит полученный журнал без чтения панели. В For the Greater Ludd сверить
+повтор после ударов дронов Tempest. В обоих вариантах агента проверять ровно
+два обращения к `DRONE_IMPACT` в `DroneStrikeStats$DroneMissileScript.advance(F)V`.
 
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/MissionReplayCheck.java \
@@ -932,7 +934,7 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/MissionR
     --source source/headless/example/HudSnapshot.java --source source/headless/legacy/MissionResult.java \
     --profile core --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \
-    -- afistfulofcredits predatororprey direstraits
+    -- afistfulofcredits predatororprey direstraits forthegreaterlud
 ```
 
 Для разделённого запуска на машине с игрой выполнить

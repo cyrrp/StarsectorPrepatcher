@@ -26,6 +26,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
   private static final String SHARDS = "com/fs/starfarer/api/impl/hullmods/ShardSpawner";
   private static final String TESSELATOR = "com/fs/starfarer/util/Tesselator";
+  private static final String DRONE = "com/fs/starfarer/api/impl/combat/DroneStrikeStats$DroneMissileScript";
   private static final String RIFT = "com/fs/starfarer/api/impl/combat/RiftBeamEffect";
   private static final String SHOCK = "com/fs/starfarer/api/impl/combat/ShockRepeaterOnFireEffect";
   private static final String DISRUPTOR = "com/fs/starfarer/api/impl/combat/RealityDisruptorChargeGlow";
@@ -155,19 +156,6 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     String target = i.owner().asInternalName();
     if (i.opcode() == Opcode.INVOKESTATIC) {
       if (target.equals(campaign)) return shared(b, i, slot, owner, method);
-      // These points feed spawnMine (Rift) or spawnEmpArcVisual (Shock, Disruptor).
-      // Select RC10's explicit-Random overload, leaving the shared Misc.random alone.
-      if ((owner.equals(RIFT) || owner.equals(SHOCK) || owner.equals(DISRUPTOR)) && method.equals("pickNoTargetDest")
-          && target.equals(MISC) && i.name().equalsString("getPointWithinRadius")
-          && i.type().equalsString("(Lorg/lwjgl/util/vector/Vector2f;F)Lorg/lwjgl/util/vector/Vector2f;")) {
-        var which = owner.equals(RIFT) ? Domain.RIFT_OFFSET : Domain.ARC_ENDPOINT;
-        b.invokestatic(runtime, "active", sig("()Z")).ifThenElse(
-            yes -> yes.ldc(slots[which.ordinal()]).invokestatic(runtime, "stream", sig("(I)Ljava/util/Random;"))
-                .invokestatic(ClassDesc.ofInternalName(MISC), "getPointWithinRadius",
-                    i.typeSymbol().insertParameterTypes(2, RANDOM)),
-            no -> no.with(i));
-        return true;
-      }
       if (target.equals(MISC) && i.name().equalsString("genRandomSeed") && i.type().equalsString("()J")) {
         b.with(i);
         beforeSeed(b, slot, owner, method, "genRandomSeed");
@@ -197,6 +185,17 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       return true;
     }
     return false;
+  }
+
+  private static Domain pointSource(String owner, String method, MethodModel declaration) {
+    if (owner.equals(DRONE) && method.equals("advance") && declaration.methodType().equalsString("(F)V"))
+      return Domain.DRONE_IMPACT;
+    if (!method.equals("pickNoTargetDest")) return null;
+    return switch (owner) {
+      case RIFT -> Domain.RIFT_OFFSET;
+      case SHOCK, DISRUPTOR -> Domain.ARC_ENDPOINT;
+      default -> null;
+    };
   }
 
   private static boolean calls(CodeElement e, String owner, String name, String descriptor) {
@@ -241,7 +240,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     if (domain == null && mission.isEmpty()) return null;
     var cf = ScriptHierarchy.reader(loader);
     var model = cf.parse(input);
-    boolean found = SHOCK.equals(name);
+    boolean found = SHOCK.equals(name) || DRONE.equals(name);
     for (var entry : model.constantPool()) {
       if (entry instanceof Utf8Entry u && relevant(u)) {
         found = true;
@@ -252,6 +251,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     boolean[] edited = {false};
     int[] glow = name.equals("com/fs/starfarer/combat/entities/G$Oo") ? new int[1] : null;
     int[] splitReads = {0};
+    int[] impacts = {0};
     var plan = ClassTransform.transformingMethods((mb, element) -> {
       if (!(element instanceof CodeModel body)) {
         mb.with(element);
@@ -268,7 +268,21 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       int slot = slots[methodDomain(name, method, body, selected).ordinal()];
       boolean engineGlow = glow != null && method.equals("<init>")
           && body.parent().orElseThrow().methodType().equalsString("(Lcom/fs/starfarer/combat/entities/G;)V");
+      Domain point = pointSource(name, method, declaration);
       var transform = wrap(name, body, (b, e) -> {
+        // Only change the selected destinations and drone damage locations.
+        // RC10's overload keeps the original sampling algorithm and leaves Misc.random alone.
+        if (point != null && e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+            && calls(i, MISC, "getPointWithinRadius", "(Lorg/lwjgl/util/vector/Vector2f;F)Lorg/lwjgl/util/vector/Vector2f;")) {
+          b.invokestatic(runtime, "active", sig("()Z")).ifThenElse(
+              yes -> yes.ldc(slots[point.ordinal()]).invokestatic(runtime, "stream", sig("(I)Ljava/util/Random;"))
+                  .invokestatic(ClassDesc.ofInternalName(MISC), "getPointWithinRadius",
+                      i.typeSymbol().insertParameterTypes(2, RANDOM)),
+              no -> no.with(i));
+          if (point == Domain.DRONE_IMPACT) impacts[0]++;
+          edited[0] = true;
+          return;
+        }
         if (engineGlow && calls(e, "java/lang/Math", "random", "()D")) {
           glow[0]++;
           b.invokestatic(runtime, "engineGlowPhase", sig("()D"));
@@ -297,6 +311,8 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     byte[] result = cf.transformClass(model, plan);
     if (MISSILE_FACTORY.equals(name) && draws(cf.parse(result), "super", MAKE_MISSILE) != 1)
       throw new IllegalStateException("Expected one RC10 bomb launch direction");
+    if (DRONE.equals(name) && impacts[0] != 2)
+      throw new IllegalStateException("Expected two RC10 drone damage locations, got " + impacts[0]);
     if (glow != null && glow[0] != 1) throw new IllegalStateException("Expected one RC10 engine glow phase");
     if (TESSELATOR.equals(name) && splitReads[0] != 3)
       throw new IllegalStateException("Expected three RC10 Tesselator random reads, got " + splitReads[0]);
