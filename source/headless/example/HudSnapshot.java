@@ -24,17 +24,21 @@ import java.awt.Color;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.reflect.Method;
+import java.lang.reflect.ParameterizedType;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import org.lwjgl.util.vector.Vector2f;
 
 /** Readout for RC10 ship widgets and the command map. Never select a weapon on the observer's behalf. */
 final class HudSnapshot {
   private static final VarHandle ACTIVE, LABELS;
+  private static final VarHandle STATUS_KEY, STATUS_ICON, STATUS_NAME, STATUS_TEXT, STATUS_DEBUFF;
   private static final Method COLOR;
   static {
     try {
@@ -43,6 +47,14 @@ final class HudSnapshot {
           .findVarHandle(WeaponGroup.class, "active", Q.class);
       LABELS = read(CombatEngine.class.getMethod("getFloatingTextManager").getReturnType(), "super");
       COLOR = P.class.getMethod("return");
+      // F.advance has already run the script. Its row type has no public key getter.
+      var rows = (ParameterizedType) F.class.getMethod("getStatusData").getGenericReturnType();
+      var row = (Class<?>) rows.getActualTypeArguments()[0];
+      STATUS_KEY = read(row, "Ò00000");
+      STATUS_ICON = read(row, "super");
+      STATUS_NAME = read(row, "Õ00000");
+      STATUS_TEXT = read(row, "Ó00000");
+      STATUS_DEBUFF = read(row, "String");
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -52,6 +64,7 @@ final class HudSnapshot {
   private final ByteBuffer b = ByteBuffer.allocate(PANEL + 8 + RINGS * 64).order(ByteOrder.LITTLE_ENDIAN);
   private record Wave(float start, Ripple r) {}
   private final ArrayDeque<Wave> waves = new ArrayDeque<>();
+  private final IdentityHashMap<Object, Integer> statusIds = new IdentityHashMap<>();
 
   private final boolean fleet;
   private ByteBuffer messages;
@@ -80,7 +93,10 @@ final class HudSnapshot {
       if (!fleet) points();
     }
     if (controlled || fleet) fighters(player, target);
-    if (controlled) wings(player);
+    if (controlled) {
+      statuses(player);
+      wings(player);
+    }
     labels();
     b.putInt(4, b.position() - 8);
     if (!waves.isEmpty() || !arrivals.isEmpty()) ripples(elapsed, arrivals);
@@ -314,7 +330,7 @@ final class HudSnapshot {
     b.putInt(pos, count).putInt(start, b.position() - start - 4);
   }
 
-  // Optional FTR1 follows PTS1. WNG1 and the damage labels come after the contacts.
+  // Optional FTR1 follows PTS1. STS1, WNG1 and the damage labels come after the contacts.
   // Rows carry a length, registered ID, owner, flags, variant, pose and (lock only) weapon groups.
   private void fighters(Ship player, int target) {
     if (b.remaining() < 8) return;
@@ -383,6 +399,40 @@ final class HudSnapshot {
       if (size > 4096) return 0;
     }
     return size;
+  }
+
+  private void statuses(Ship player) {
+    if (b.remaining() < 16) return;
+    // getFlatStatMod creates the map if absent. ShipInfo needs only this one existing modifier.
+    var flat = (Map<?, ?>) MODIFIERS[0].get(player.getStats().getMaxSpeed());
+    var boost = flat == null ? null : (MutableStat.StatMod) flat.get("zero_flux_boost");
+    int start = b.position();
+    b.putInt(0x31535453).putInt(boost == null ? 0 : 1);
+    if (boost != null) b.putFloat(boost.getValue());
+    int size = b.position();
+    b.putInt(0);
+    int count = statuses(player.getSystem());
+    var drive = player.getTravelDrive();
+    if (drive != null && drive.isOn()) count += statuses(drive);
+    if (count == 0 && boost == null) b.position(start);
+    else b.putInt(size, count);
+  }
+
+  private int statuses(F system) {
+    if (system == null) return 0;
+    int count = 0;
+    for (var row : system.getStatusData()) {
+      byte[] icon = ((String) STATUS_ICON.get(row)).getBytes(StandardCharsets.UTF_8);
+      byte[] name = ((String) STATUS_NAME.get(row)).getBytes(StandardCharsets.UTF_8);
+      byte[] text = ((String) STATUS_TEXT.get(row)).getBytes(StandardCharsets.UTF_8);
+      if (20L + icon.length + name.length + text.length > b.remaining()) continue;
+      // The widget tracks the same status across changes to its text and order.
+      b.putInt(statusIds.computeIfAbsent(STATUS_KEY.get(row), key -> statusIds.size()));
+      b.putInt((boolean) STATUS_DEBUFF.get(row) ? 1 : 0);
+      b.putInt(icon.length).put(icon).putInt(name.length).put(name).putInt(text.length).put(text);
+      count++;
+    }
+    return count;
   }
 
   private void wings(Ship player) {

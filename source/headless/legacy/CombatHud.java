@@ -1,3 +1,4 @@
+import static com.starsector.prepatcher.headless.client.MissionProtocol.text;
 import static org.lwjgl.opengl.GL11.*;
 
 import com.fs.graphics.Sprite;
@@ -284,6 +285,23 @@ final class CombatHud {
   void messages(int rows, float dt) throws ReflectiveOperationException {
     messageStep.invoke(ui.getMessageWidget(), dt);
     messageDraw.invoke(ui.getMessageWidget(), 20f, rows - 20f, 1f);
+  }
+
+  private void statuses(ByteBuffer b) {
+    boolean present = b.remaining() >= 4 && b.getInt(b.position()) == 0x31535453;
+    if (present) b.getInt();
+    var speed = player.getStats().getMaxSpeed();
+    if (present && flag(b)) speed.modifyFlat("zero_flux_boost", number(b));
+    else speed.unmodifyFlat("zero_flux_boost");
+    if (!present) return;
+    var list = ui.getShipInfo().getStatusList();
+    int count = b.getInt();
+    require(count >= 0 && count <= b.remaining() / 20);
+    for (int i = 0; i < count; ++i) {
+      int key = b.getInt();
+      boolean debuff = flag(b);
+      list.maintainStatusFor(key, text(b), text(b), text(b), debuff, true);
+    }
   }
 
   private void wings(ByteBuffer b) {
@@ -681,6 +699,7 @@ final class CombatHud {
       lastHover = hover;
       // The pending ShipInfo widget only binds its ship at the end of its first advance.
       if (first) ui.getWidgetPanel().advance(0);
+      statuses(b);
       ui.getWidgetPanel().advance(dt);
       wings(b);
       reticle.o00000(settle ? .25f : dt);
