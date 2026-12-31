@@ -81,6 +81,7 @@ public final class MissionReplayCheck {
     var selection = packet(SELECT, preview.remaining()).put(preview).flip();
     log.write(Play.journal(0, "M", selection));
     try (var scope = StandaloneBattle.open()) {
+      PilotVisibility.begin();
       var mission = scope.mission(SEED, Play.selection(selection));
       var engine = CombatEngine.getInstance();
       if (mission.awaitingDeployment()) {
@@ -117,6 +118,8 @@ public final class MissionReplayCheck {
       var stock = engine.getResults();
       compare(stock, new MissionResult(data));
       System.out.printf("Mission %s natural=%b winner=%d score=%s%n", id, natural, stock.Ó00000().getOwner(), stock.ö00000());
+    } finally {
+      PilotVisibility.end();
     }
   }
 

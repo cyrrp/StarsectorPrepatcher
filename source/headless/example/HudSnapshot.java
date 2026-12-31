@@ -21,6 +21,7 @@ import com.starsector.prepatcher.headless.client.PilotLink;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.FleetOrders;
 import com.starsector.prepatcher.headless.core.HudCommands.Ripple;
+import com.starsector.prepatcher.headless.core.PilotVisibility;
 import java.awt.Color;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -290,7 +291,11 @@ final class HudSnapshot {
     b.putInt(rocks, (b.position() - rocks - 4) / 16);
     // Ships alone cannot reproduce objective and mission reveals (e.g. Dire Straits).
     // RC10's fog stores the exact cells used for map hits and radar, in column order.
-    var cells = (boolean[][]) VISIBILITY.get(ce.getPlayerPOVFog());
+    var fog = ce.getPlayerPOVFog();
+    var circles = PilotVisibility.circles(fog);
+    b.putInt(circles.size());
+    for (var c : circles) b.putInt(c.id()).putFloat(c.x()).putFloat(c.y()).putFloat(c.radius());
+    var cells = (boolean[][]) VISIBILITY.get(fog);
     b.putInt(cells.length).putInt(cells[0].length);
     for (var column : cells) {
       int bits = 0;

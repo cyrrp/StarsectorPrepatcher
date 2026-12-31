@@ -249,9 +249,13 @@ final class CombatHud {
       asteroid.setCollisionRadius(number(b));
       asteroid.setOwner(b.getInt());
     }
-    // Let RC10 maintain its ship reveal sprites, then restore the authoritative
-    // visibility used by the ribbon and command UI before either widget advances.
-    engine.getPlayerPOVFog().updateVisibility();
+    // RC10 owns the reveal sprites and their fades. Replay only this pass, then
+    // restore the owner's exact grid for radar and command input before UI advance.
+    var fog = engine.getPlayerPOVFog();
+    int circles = b.getInt();
+    require(circles >= 0 && circles <= b.remaining() / 16);
+    for (int i = 0; i < circles; ++i)
+      fog.revealAroundPoint(b.getInt(), number(b), number(b), number(b));
     require(b.getInt() == visibility.length && b.getInt() == visibility[0].length);
     for (var column : visibility) {
       int bits = 0;

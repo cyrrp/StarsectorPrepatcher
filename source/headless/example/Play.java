@@ -22,6 +22,7 @@ import com.starsector.prepatcher.headless.core.Instruments;
 import com.starsector.prepatcher.headless.core.PilotControls;
 import com.starsector.prepatcher.headless.core.PilotMessages;
 import com.starsector.prepatcher.headless.core.PilotSounds;
+import com.starsector.prepatcher.headless.core.PilotVisibility;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import com.starsector.prepatcher.headless.core.TextureCapture;
@@ -390,6 +391,7 @@ public final class Play {
           List<Integer> ids = List.of();
           if (plan != null) {
             PilotMessages.listen(hud::message);
+            PilotVisibility.begin();
             mission = scope.mission(seed, plan);
             window.nebula(CombatBackground.nebula());
             var own = CombatEngine.getInstance().getPlayerFleetManager();
@@ -432,7 +434,10 @@ public final class Play {
             }
           }
         } finally {
-          if (refit) PilotMessages.listen(null);
+          if (refit) {
+            PilotVisibility.end();
+            PilotMessages.listen(null);
+          }
         }
         ShipMaterials.nextMission();
         window.returnToMenu();

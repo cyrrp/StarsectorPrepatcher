@@ -217,6 +217,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (pilot) {
       instrumentation.addTransformer(new HeadlessAgent(PilotSounds::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotMessages::apply), true);
+      instrumentation.addTransformer(new HeadlessAgent(PilotVisibility::apply), true);
     }
     pilotInput = pilot;
   }
