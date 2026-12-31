@@ -321,7 +321,11 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (runtime != null) runtime.check();
   }
 
-  static void checkDeployment() {
+  static void checkDeployment() throws ClassNotFoundException {
+    // Both fleets can still be in reserve. Verify the same hook without
+    // requiring an armed ship to have queried its range on the first frame.
+    if (queries && !WeaponListeners.installed())
+      Class.forName(WeaponListeners.UTIL.replace('/', '.'), false, HeadlessAgent.class.getClassLoader());
     check();
     FacingGuard.check(true);
     DebrisEvents.requireInstalled();

@@ -77,6 +77,19 @@ public final class MissionCheck {
 
   private static void check(String[] args) throws Exception {
     HeadlessAgent.loadPilot(Files.readAllLines(Path.of("../order.txt")));
+    // Must run in a fresh JVM. No previous battle has loaded weapon listeners.
+    var random = MissionSelection.preview(MissionSelection.definition("randombattle1"));
+    try (var scope = StandaloneBattle.open()) {
+      var mission = scope.mission(42, random);
+      var ce = CombatEngine.getInstance();
+      require(ce.getFleetManagers().stream().allMatch(m -> m.getDeployed().isEmpty()), "Expected both fleets in reserve");
+      mission.cancelDeployment();
+      var flight = mission.start(false);
+      require(ce.getPlayerShip().isShuttlePod(), "Expected the command shuttle");
+      mission.deploy(List.of(new FleetMission.Entry(0, "")));
+      flight.followFlagship();
+      require(ce.getPlayerFleetManager().getReserves().size() == random.player().size() - 1, "Late deployment");
+    }
     var first = MissionSelection.preview(MissionSelection.definition("afistfulofcredits"));
     var result = run(first, 20000, false, false);
     require(result.winner >= 0, "Opening mission did not finish");

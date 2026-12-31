@@ -62,6 +62,13 @@ public final class FleetMission {
   public boolean awaitingDeployment() { return pending; }
   public List<FleetMember> fleet() { return fleet; }
 
+  /** Dismissing the opening dialog leaves the command shuttle in control and every reserve available. */
+  public void cancelDeployment() {
+    registry.requireActive();
+    if (!pending) throw new IllegalStateException("No pending deployment");
+    pending = false;
+  }
+
   /** A deployment references the accepted roster, never the transient order of a UI grid or a set. */
   public record Entry(int slot, String location) {}
 

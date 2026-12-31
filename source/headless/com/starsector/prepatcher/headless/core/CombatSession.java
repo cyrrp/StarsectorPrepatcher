@@ -30,6 +30,7 @@ public final class CombatSession {
   private final BitSet controlled = new BitSet();
   private CombatCapture capture;
   private PilotControls pilot;
+  private ShipAPI flagship;
   private int tick;
   private boolean stepping;
 
@@ -137,6 +138,23 @@ public final class CombatSession {
     control(id);
   }
 
+  /** Follow the ship chosen by RC10. Its transfer manager also owns the shuttle and the outgoing AI. */
+  public int followFlagship() {
+    checkBoundary();
+    var next = engine.getPlayerShip();
+    if (flagship != next) {
+      flagship = next;
+      pilot = null;
+    }
+    return registry.knownId(next);
+  }
+
+  public Instruments flagshipInstruments() {
+    checkBoundary();
+    if (flagship == null || flagship != engine.getPlayerShip()) throw new IllegalStateException("Refresh flagship first");
+    return readInstruments(flagship);
+  }
+
   /** Take control once, between steps. Ships that have not been claimed keep their existing AI. */
   public void control(int id) {
     checkBoundary();
@@ -151,13 +169,16 @@ public final class CombatSession {
   public Instruments instruments(int id) {
     checkBoundary();
     if (id <= 0 || !controlled.get(id)) throw new IllegalArgumentException("Uncontrolled ship " + id);
-    var ship = registry.ship(id);
+    return readInstruments(registry.ship(id));
+  }
+
+  private Instruments readInstruments(ShipAPI ship) {
     var target = ship.getShipTarget();
     // The tactical selector also accepts friendly ships, including our own fighters.
     boolean visible = target != null && ship.isAlive() && target != ship && (pilot != null
         ? target.isAlive() && target.isTargetable() && engine.isEntityInPlay(target) : enemy(ship, target));
     int targetId = visible ? registry.knownId(target) : 0;
-    var ui = pilot != null && ship == engine.getPlayerShip() ? engine.getCombatUI() : null;
+    var ui = (pilot != null || flagship != null) && ship == engine.getPlayerShip() ? engine.getCombatUI() : null;
     return Instruments.read(ship, targetId, (com.fs.starfarer.combat.CombatState) ui);
   }
 
@@ -205,7 +226,7 @@ public final class CombatSession {
     for (byte edge : edges) if ((edge & 127) > 33) throw new IllegalArgumentException("Invalid pilot key");
     if (pilot == null) {
       if (!HeadlessAgent.hasPilotInput()) throw new IllegalStateException("Start with HeadlessAgent.loadPilot");
-      if (tick != 0 || !controlled.get(registry.knownId(engine.getPlayerShip())))
+      if (flagship == null && (tick != 0 || !controlled.get(registry.knownId(engine.getPlayerShip()))))
         throw new IllegalStateException("Select the pilot before flying");
       pilot = new PilotControls(engine, inputs.getDeclaringClass());
     }
