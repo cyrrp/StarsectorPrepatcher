@@ -20,14 +20,16 @@ namespace glbridge {
 // One local mapping shared by the Vulkan process and the LWJGL display JVM.
 // Reuse the slot only after its reply. The receiver can use a different physical GPU.
 class MappedLayer final : public Overlay {
-    static constexpr size_t header=64, limit=65536, pixels=1024*640*4, baseBytes=header+limit+pixels;
+    static constexpr size_t header=64, limit=4<<20, pixels=1280*800*4, fieldBytes=1024*640*4,
+                            baseBytes=header+limit+pixels;
+    VkExtent2D panel{1024,640};
     size_t bytes{};
     WarpPass field;
 #ifdef VK_USE_PLATFORM_XCB_KHR
     xcb_window_t window{};
 #endif
     bool layoutSize(int64_t length) {
-        if (length!=baseBytes && length!=baseBytes+pixels) return false;
+        if (length!=baseBytes && length!=baseBytes+fieldBytes) return false;
         bytes=size_t(length);
         return true;
     }
@@ -90,7 +92,7 @@ class MappedLayer final : public Overlay {
 #ifdef VK_USE_PLATFORM_XCB_KHR
             if (read(48)==-1) {
                 // The panel has yielded only the unused tail of this message, until the length is published.
-                int32_t size=clipboardText(window,{slot+header+n,limit-n});
+                int32_t size=clipboardText(window,{slot+header+n,std::min<size_t>(65536,limit-n)});
                 publish(48,size);
             }
 #endif
@@ -98,10 +100,10 @@ class MappedLayer final : public Overlay {
         }
 #endif
         std::memcpy(&n,slot+16,4);
-        if (n<0 || size_t(n)>limit) throw std::runtime_error("Invalid panel response");
+        if (n<0 || n>65536) throw std::runtime_error("Invalid panel response");
         answer={slot+header,size_t(n)};
         std::memcpy(&mask,slot+24,8);
-        std::memcpy(cpu,slot+header+limit,pixels);
+        std::memcpy(cpu,slot+header+limit,panel.width*panel.height*4);
         return true;
     }
 public:
@@ -155,6 +157,9 @@ public:
     std::span<const std::byte> response() const override { return answer; }
     void frame(std::span<const std::byte> bytesIn, bool startup=false) override {
         if (bytesIn.size()>limit) throw std::runtime_error("Oversized panel input");
+        uint32_t flags{};
+        if (bytesIn.size()>=36) std::memcpy(&flags,bytesIn.data()+32,4);
+        panel=flags&256 ? VkExtent2D{1280,800} : VkExtent2D{1024,640};
         loading=startup;
         packet=bytesIn;
     }
@@ -166,7 +171,7 @@ public:
         window=scene.window->id;
 #endif
         premultiplied=true;
-        scene.makeImage({1024,640,1},VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,image,memory,view);
+        scene.makeImage({1280,800,1},VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,image,memory,view);
         scene.buffer(stage,upload,pixels,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         checkVk(vkMapMemory(dev,upload,0,VK_WHOLE_SIZE,0,&cpu));
     }
@@ -187,7 +192,7 @@ public:
         if (bytes==baseBytes) return false;
         float scale;
         std::memcpy(&scale,slot+44,4);
-        return field.draw(cmd,source,rendering,scale,{slot+baseBytes,pixels});
+        return field.draw(cmd,source,rendering,scale,{slot+baseBytes,fieldBytes});
     }
     void draw(VkQueue,VkCommandPool,VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) override {
         constexpr auto ignored=VK_QUEUE_FAMILY_IGNORED;
@@ -199,7 +204,7 @@ public:
             initialized ? to : VK_IMAGE_LAYOUT_UNDEFINED,from,ignored,ignored,image,range};
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
                              0,0,nullptr,0,nullptr,1,&copy);
-        VkBufferImageCopy region{.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={1024,640,1}};
+        VkBufferImageCopy region{.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={panel.width,panel.height,1}};
         vkCmdCopyBufferToImage(cmd,stage,image,from,1,&region);
         VkImageMemoryBarrier ready[]={
             {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,
@@ -210,7 +215,7 @@ public:
         auto attachment=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT|attachment,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|attachment,
                              0,0,nullptr,0,nullptr,2,ready);
-        compose(cmd,rendering);
+        compose(cmd,rendering,false,panel);
         initialized=true;
     }
     void sync(VkSubmitInfo&) override {}

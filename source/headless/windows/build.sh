@@ -17,6 +17,7 @@ trap 'rm -rf -- "$work"' EXIT
 for kind in core all client; do
     bash "$src/build.sh" "$game" "$out/$kind.jar" "$kind"
 done
+bash "$src/campaign/build.sh" "$game" "$out/CampaignAgent.jar"
 compile() {
     local name=$1 cp=$2
     shift 2
@@ -27,12 +28,12 @@ compile() {
 }
 base="$game/starsector-core"
 compile host "$out/all.jar:$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$game/mikohime/lwjgl_util.jar" \
-    "$src/example/"{Play,HudSnapshot}.java
+    "$src/example/"{Play,HudSnapshot,CampaignPlay}.java
 ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$base/json.jar"
 ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
 compile display "$out/core.jar:$ui:$game/mods/MagicLib/jars/MagicLib.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar" \
     "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
-    "$src/legacy/"{LegacyLayer,FlightLayer,DisplayUI,PanelInput,MissionUI,MissionResult,OrderInput,Panel,CombatHud,RippleField}.java
+    "$src/legacy/"{LegacyLayer,FlightLayer,DisplayUI,PanelInput,NewGameTitle,CampaignPanel,MissionUI,MissionResult,OrderInput,Panel,CombatHud,RippleField}.java
 mkdir "$work/WindowsHost"
 cp "$src/quiet.properties" "$work/WindowsHost/"
 compile WindowsHost "$base/json.jar" "$src/windows/WindowsHost.java"

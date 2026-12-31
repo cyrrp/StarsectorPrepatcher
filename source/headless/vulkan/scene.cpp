@@ -466,7 +466,7 @@ struct Scene {
     std::vector<Run> foreground;
     FlightBackground sky;
     Planets planets;
-    unsigned skyRuns{};
+    unsigned skyRuns{}, indicatorRuns{};
     bool liveAtlas{};
     void resources(uint32_t extra = 0) {
         overlayLimit = extra;
@@ -545,9 +545,10 @@ struct Scene {
     // The cockpit has its own screen-space camera, even at maximum scene capacity.
     void overlay(std::span<const Instance> hud, float x, float y, float span, const Views* views=nullptr,
                  std::span<const Views::OverlaySprite> sprites={}, std::span<const Views::OverlaySprite> terrain={},
-                 std::span<const Views::OverlaySprite> nebula={}) {
-        if (!overlayLimit || hud.size()+sprites.size()+terrain.size()>overlayLimit ||
-            ((!sprites.empty() || !terrain.empty() || !nebula.empty()) && (!views || !atlas)))
+                 std::span<const Views::OverlaySprite> nebula={},
+                 std::span<const Views::OverlaySprite> indicators={}) {
+        if (!overlayLimit || hud.size()+sprites.size()+terrain.size()+indicators.size()>overlayLimit ||
+            ((!sprites.empty() || !terrain.empty() || !nebula.empty() || !indicators.empty()) && (!views || !atlas)))
             throw std::runtime_error("Invalid HUD batch");
         overlayCount = hud.size();
         foreground.clear();
@@ -576,7 +577,7 @@ struct Scene {
             float halfY=span*.5f, halfX=halfY*width/height;
             for (auto& s : nebula) {
                 if (std::abs(s.x-x)>halfX+s.width*.5f || std::abs(s.y-y)>halfY+s.height*.5f) continue;
-                if (start+terrain.size()>=capacity+overlayLimit) throw std::runtime_error("Cloud batch too large");
+                if (start+terrain.size()+indicators.size()>=capacity+overlayLimit) throw std::runtime_error("Cloud batch too large");
                 append(s,runs,split);
             }
             for (auto& s : terrain) {
@@ -586,12 +587,16 @@ struct Scene {
             }
             std::rotate(runs.begin(),runs.begin()+split,runs.end());
         }
+        auto afterWorld=runs.size();
+        for (auto& marker:indicators) append(marker,runs,afterWorld);
+        indicatorRuns=runs.size()-afterWorld;
         skyRuns=0;
         if (!views || !sky.id) return;
         auto n=sky.draw(dst,*views,atlasSize.width,atlasSize.height,x,y,span);
-        skyRuns=n>1 ? 2 : 1;
-        runs.insert(runs.begin(), {start,1,false});
-        if (n>1) runs.insert(runs.begin()+1, {start+1,n-1,true});
+        auto tiles=sky.tiles();
+        skyRuns=n>tiles ? 2 : 1;
+        runs.insert(runs.begin(), {start,tiles,false});
+        if (n>tiles) runs.insert(runs.begin()+1, {start+tiles,n-tiles,true});
     }
 
     void shader(std::filesystem::path path, VkShaderModule& out) {
@@ -795,8 +800,9 @@ struct Scene {
             sprites(skyRuns);
             spheres(planets.world);
         }
-        sprites(runs.size());
+        sprites(runs.size()-indicatorRuns);
         spheres(planets.above);
+        sprites(runs.size());
         // One panel reply can supply a distortion field below the reticle and the HUD above it.
         bool composite = layer->pending() && layer->running();
         if (composite && layer==&panels) {

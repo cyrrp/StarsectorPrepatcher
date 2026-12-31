@@ -5,6 +5,7 @@ import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CampaignScene;
 import java.awt.image.BufferedImage;
 import java.io.*;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.WeakHashMap;
@@ -13,7 +14,8 @@ import javax.imageio.ImageIO;
 
 /** On-demand materials on read-only indexed assets. Only the sampler reopens a file. */
 public final class ShipMaterials {
-  private record Source(String key, File file, CpuTextureStore.Image storage) {}
+  private static final Path MODS = Path.of("../mods").toAbsolutePath().normalize();
+  private record Source(String key, File file, CpuTextureStore.Image storage, String panelKey) {}
   private static volatile ConcurrentHashMap<Integer, Source> sources;
   // RC10 reuses the background's GL name while choosing the mission scene. Only a
   // published material is immutable. The sampler owns this set for the whole stream.
@@ -27,7 +29,7 @@ public final class ShipMaterials {
   static String resource(int id) {
     var s = sources.get(id);
     if (s == null) throw new IllegalStateException("Missing RC10 texture " + id);
-    return s.key;
+    return s.panelKey;
   }
 
   /** Call after agent installation and before loadCombat, instead of selecting names. */
@@ -83,7 +85,13 @@ public final class ShipMaterials {
     var storage = CpuTextureStore.image(id);
     String key = texture.getResourceName();
     if (id <= 0 || key == null || id != CpuTextureStore.bound() || storage == null || storage.compressed()) return;
-    entries.put(id, new Source(key, file, storage));
+    String panelKey = key;
+    if (file != null) {
+      // The display doesn't run campaign mods. Identify the owner's exact winning image.
+      var path = file.toPath().toAbsolutePath().normalize();
+      if (path.startsWith(MODS)) panelKey = "mods/" + MODS.relativize(path).toString().replace(File.separatorChar, '/');
+    }
+    entries.put(id, new Source(key, file, storage, panelKey));
   }
 
   /** Before publishing a view, upload only newly visible, unfiltered, file-backed IDs. */

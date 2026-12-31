@@ -115,6 +115,9 @@ final class PanelInput {
     map.getClass().getMethod("processInput", type).invoke(map, events);
   }
 
+  int x() { return lastX; }
+  int y() { return lastY; }
+
   Class<?> type() { return poll.getReturnType(); }
 
   // X11 sends a release for wheel buttons. It has no matching RC10 event, but
@@ -155,6 +158,8 @@ final class PanelInput {
 
   List<InputEventAPI> read(ByteBuffer packet, int left, int width, int height) throws ReflectiveOperationException {
     int flags = packet.getInt(32);
+    int logicalWidth = (flags & 256) != 0 ? 1280 : 1024;
+    int fittedHeight = (flags & 256) != 0 ? 800 : 640;
     if ((flags & 16) != 0) reset();
     // Tab can switch between the flight crop and the fitted map without
     // a mouse event. Reproject the window pointer before polling the map.
@@ -167,8 +172,8 @@ final class PanelInput {
     var events = new ArrayList<InputEventAPI>(count);
     for (int i = 0; i < count; ++i) {
       int kind = packet.getInt(), detail = packet.getInt();
-      int x = pixel(packet.getInt() - left, 1024, width);
-      int y = pixel(packet.getInt(), height, 640);
+      int x = pixel(packet.getInt() - left, logicalWidth, width);
+      int y = pixel(packet.getInt(), height, fittedHeight);
       int mods = packet.getInt();
       if ((flags & 128) != 0) continue;
       indices[events.size()] = i;
@@ -189,8 +194,8 @@ final class PanelInput {
     if (!positioned) {
       // The map polls the pointer for edge scrolling even on empty frames.
       // This position is not a motion event. Keep the first delta after a reset zero.
-      lastX = pixel(packet.getFloat(24) - left, 1024, width);
-      lastY = pixel(packet.getFloat(28), height, 640);
+      lastX = pixel(packet.getFloat(24) - left, logicalWidth, width);
+      lastY = pixel(packet.getFloat(28), height, fittedHeight);
     }
     // Restore the caches after every hidden device poll. RC10 reads them
     // directly for scroll tracks, map edge scrolling and held controls.

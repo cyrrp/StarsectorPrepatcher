@@ -1,0 +1,58 @@
+import com.starsector.prepatcher.headless.core.CampaignCapture;
+import com.starsector.prepatcher.headless.core.CampaignSession;
+import com.starsector.prepatcher.headless.core.HeadlessAgent;
+import com.starsector.prepatcher.headless.core.ShipMaterials;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+
+/** Replay a trusted private session without a window, publication of materials or sampling the world. */
+public final class ReplayCampaign {
+  private static void run(BufferedReader rows) throws Exception {
+    var header = rows.readLine().split("\t", 3);
+    if (header.length != 3 || !header[0].equals("N")) throw new AssertionError("Expected accepted character");
+    ShipMaterials.select();
+    HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
+    var session = HeadlessAgent.startPlayerCampaign(Long.parseLong(header[1]),
+        Base64.getDecoder().decode(header[2]), Path.of(".."));
+    try (var pilot = new CampaignPlay(session)) {
+      CampaignSession.Snapshot snapshot = session.snapshot();
+      String row = rows.readLine();
+      if (row == null) throw new AssertionError("No campaign frames");
+      while (true) {
+        String actual = CampaignPlay.frame(snapshot, pilot.camera());
+        if (!actual.equals(row)) throw new AssertionError("Campaign divergence\nrecorded " + row + "\nreplayed " + actual);
+        String[] f = row.split("\t", 6);
+        pilot.replayView(new CampaignCapture.Camera(Float.parseFloat(f[2]), Float.parseFloat(f[3]),
+            Float.parseFloat(f[4])));
+        String prefix = "I\t" + snapshot.tick() + "\t";
+        while ((row = rows.readLine()) != null && row.startsWith(prefix)) {
+          var bytes = Base64.getDecoder().decode(row.substring(prefix.length()));
+          pilot.controls(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN));
+        }
+        // A successor frame is the commit point for the preceding input batch.
+        if (row == null) break;
+        snapshot = pilot.advance();
+      }
+      System.out.println("PASS campaign frames=" + (snapshot.tick() + 1) + " time=" + snapshot.elapsedMs()
+          + " stop=" + snapshot.stop() + " plugin=" + snapshot.plugin());
+    } finally {
+      HeadlessAgent.finishCampaign();
+    }
+  }
+
+  public static void main(String[] args) {
+    try (var rows = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+      run(rows);
+    } catch (Throwable problem) {
+      problem.printStackTrace();
+      System.exit(1);
+    }
+    System.exit(0);
+  }
+}

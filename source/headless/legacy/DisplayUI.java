@@ -20,7 +20,7 @@ import org.lwjgl.opengl.*;
 /** One isolated LWJGL 2 display thread. No window swap or gameplay tick in draw(). */
 public final class DisplayUI implements AutoCloseable {
   private static final int WIDTH = 1024, HEIGHT = 640;
-  private final int surface, pixels, logicalHeight;
+  private final int surface, pixels, logicalHeight, storageWidth, storageHeight;
   private final java.awt.Frame hidden;
   private final FlightLayer flight;
   private final MissionUI missions;
@@ -35,6 +35,8 @@ public final class DisplayUI implements AutoCloseable {
     GameResources resources = mode.equals("--panel") ? null
         : GameResources.configure(Files.readAllLines(Path.of("../order.txt")), (mods, jars) -> {});
     logicalHeight = resources == null ? HEIGHT : 768;
+    storageWidth = mode.equals("--refit") ? 1280 : WIDTH;
+    storageHeight = mode.equals("--refit") ? 800 : logicalHeight;
     Display.setDisplayMode(new DisplayMode(WIDTH, logicalHeight));
     // A standalone LWJGL 2 WindowsDisplay calls SetForegroundWindow even when moved offscreen.
     // pack() realizes the Canvas for WGL without showing the parent.
@@ -65,27 +67,27 @@ public final class DisplayUI implements AutoCloseable {
       Display.setVSyncEnabled(false);
       glDisable(GL_DITHER);
       coverage = resources == null ? null : new Coverage();
-      surface = framebuffer(logicalHeight, true, coverage);
-      pixels = framebuffer(HEIGHT, false, null);
+      surface = framebuffer(storageWidth, storageHeight, true, coverage);
+      pixels = framebuffer(storageWidth, storageHeight, false, null);
     } catch (Exception | Error failure) {
       close();
       throw failure;
     }
   }
 
-  private static void renderbuffer(int height, int attachment, int format) {
+  private static void renderbuffer(int width, int height, int attachment, int format) {
     int rb = glGenRenderbuffers();
     glBindRenderbuffer(GL_RENDERBUFFER, rb);
-    glRenderbufferStorage(GL_RENDERBUFFER, format, WIDTH, height);
+    glRenderbufferStorage(GL_RENDERBUFFER, format, width, height);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, rb);
   }
 
-  private static int framebuffer(int height, boolean stencil, Coverage coverage) {
+  private static int framebuffer(int width, int height, boolean stencil, Coverage coverage) {
     int id = glGenFramebuffers();
     glBindFramebuffer(GL_FRAMEBUFFER, id);
-    if (coverage == null) renderbuffer(height, GL_COLOR_ATTACHMENT0, GL_RGBA8);
-    else coverage.attach(height);
-    if (stencil) renderbuffer(height, GL_DEPTH_STENCIL_ATTACHMENT, GL_DEPTH24_STENCIL8);
+    if (coverage == null) renderbuffer(width, height, GL_COLOR_ATTACHMENT0, GL_RGBA8);
+    else coverage.attach(width, height);
+    if (stencil) renderbuffer(width, height, GL_DEPTH_STENCIL_ATTACHMENT, GL_DEPTH24_STENCIL8);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
       throw new IllegalStateException("Incomplete UI framebuffer");
     return id;
@@ -99,7 +101,7 @@ public final class DisplayUI implements AutoCloseable {
         .put(GL_COLOR_ATTACHMENT0).put(GL_COLOR_ATTACHMENT1).flip();
     private final int[] textures = new int[2];
     private final int program = glCreateProgram();
-    private int heightScale;
+    private int sampleScale;
 
     private void shader(int type, String source) {
       int shader = glCreateShader(type);
@@ -111,25 +113,25 @@ public final class DisplayUI implements AutoCloseable {
       glDeleteShader(shader);
     }
 
-    void attach(int height) {
+    void attach(int width, int height) {
       int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
       for (int i = 0; i < textures.length; ++i) {
         textures[i] = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, textures[i]);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, WIDTH, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, (ByteBuffer) null);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, (ByteBuffer) null);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, textures[i], 0);
       }
       glBindTexture(GL_TEXTURE_2D, bound);
       shader(GL_VERTEX_SHADER, """
           #version 120
-          uniform float heightScale;
+          uniform vec2 sampleScale;
           varying vec2 uv;
           void main() {
             gl_Position = gl_Vertex;
             uv = gl_Vertex.xy * vec2(0.5, -0.5) + 0.5;
-            uv.y *= heightScale;
+            uv *= sampleScale;
           }
           """);
       shader(GL_FRAGMENT_SHADER, """
@@ -147,7 +149,7 @@ public final class DisplayUI implements AutoCloseable {
         throw new IllegalStateException(glGetProgramInfoLog(program, 2048));
       int previous = glGetInteger(GL_CURRENT_PROGRAM);
       glUseProgram(program);
-      heightScale = glGetUniformLocation(program, "heightScale");
+      sampleScale = glGetUniformLocation(program, "sampleScale");
       glUniform1i(glGetUniformLocation(program, "black"), 0);
       glUniform1i(glGetUniformLocation(program, "white"), 1);
       glUseProgram(previous);
@@ -160,17 +162,17 @@ public final class DisplayUI implements AutoCloseable {
       glDrawBuffers(targets);
     }
 
-    void resolve(int left, int size, float scale) {
+    void resolve(int left, int size, int height, float sx, float sy) {
       int previous = glGetInteger(GL_CURRENT_PROGRAM);
       glPushAttrib(GL_ENABLE_BIT | GL_TEXTURE_BIT | GL_VIEWPORT_BIT);
-      glViewport(left, 0, size, HEIGHT);
+      glViewport(left, 0, size, height);
       glDisable(GL_BLEND);
       glDisable(GL_DEPTH_TEST);
       glDisable(GL_ALPHA_TEST);
       glDisable(GL_STENCIL_TEST);
       glDisable(GL_CULL_FACE);
       glUseProgram(program);
-      glUniform1f(heightScale, scale);
+      glUniform2f(sampleScale, sx, sy);
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_2D, textures[1]);
       glActiveTexture(GL_TEXTURE0);
@@ -188,18 +190,21 @@ public final class DisplayUI implements AutoCloseable {
 
   /** FLC1 in, top-left premultiplied RGBA8 out. Both buffer positions are preserved. */
   public long draw(ByteBuffer packet, ByteBuffer rgba) throws Exception {
-    if (!rgba.isDirect() || rgba.isReadOnly() || rgba.remaining() != WIDTH * HEIGHT * 4)
-      throw new IllegalArgumentException("Expected 1024x640 RGBA output");
     if (done()) throw new IllegalStateException("Display closed");
     packet = packet.slice().order(ByteOrder.LITTLE_ENDIAN);
     Display.processMessages();
     glBindFramebuffer(GL_FRAMEBUFFER, surface);
     int flags = packet.getInt(32);
+    boolean sector = missions != null && (flags & 256) != 0;
+    int width = sector ? storageWidth : WIDTH;
+    int height = sector ? storageHeight : HEIGHT;
+    if (!rgba.isDirect() || rgba.isReadOnly() || rgba.remaining() < width * height * 4)
+      throw new IllegalArgumentException("Invalid RGBA output");
     boolean full = missions != null && missions.fullScreen(packet);
     boolean chart = missions != null && (flags & (2 | 8)) == 2;
-    boolean useCoverage = chart || coverage != null && !full && (flags & 2) == 0;
-    int rows = hud != null || missions != null && !full ? HEIGHT : logicalHeight;
-    glViewport(0, 0, WIDTH, rows);
+    boolean useCoverage = sector || chart || coverage != null && !full && (flags & 2) == 0;
+    int rows = sector ? height : hud != null || missions != null && !full ? HEIGHT : logicalHeight;
+    glViewport(0, 0, width, rows);
     glDisable(GL_SCISSOR_TEST);
     glColorMask(true, true, true, true);
     glDepthMask(true);
@@ -209,7 +214,7 @@ public final class DisplayUI implements AutoCloseable {
     if (useCoverage) coverage.begin();
     // Keep the legacy alpha approximation only where RC10 does not need its own mask.
     GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, useCoverage ? GL14.GL_FUNC_ADD : GL14.GL_MAX);
-    int size = WIDTH * HEIGHT / rows, left = (WIDTH - size) / 2;
+    int size = width * height / rows, left = (width - size) / 2;
     long mask = 0;
     int y = hud != null && (flags & 2) != 0 ? (logicalHeight - HEIGHT) / 2 : 0;
     if (missions != null) {
@@ -230,17 +235,17 @@ public final class DisplayUI implements AutoCloseable {
     glColorMask(true, true, true, true);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    if (useCoverage) coverage.resolve(left, size, (float) rows / logicalHeight);
+    if (useCoverage) coverage.resolve(left, size, height, (float) width / storageWidth, (float) rows / storageHeight);
     else glBlitFramebuffer(0, y, WIDTH, y + rows, left, HEIGHT, left + size, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pixels);
-    if (missions != null && flight != null && missions.hasFlightPanel(flags)) {
+    if (!sector && missions != null && flight != null && missions.hasFlightPanel(flags)) {
       // The command map is fitted into a narrower rectangle. Composite optional
       // MagicLib controls in output pixels so visual and input coordinates agree.
       glViewport(0, 0, WIDTH, HEIGHT);
       packet.rewind().limit(40 + packet.getInt(36) * 20);
       mask = missions.panel(mask, flight.draw(++sequence, WIDTH, HEIGHT, packet, true));
     }
-    glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return mask;
   }
 

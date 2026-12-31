@@ -40,6 +40,8 @@ final class MissionUI {
   private final Method process = TitleScreenState.class.getDeclaredMethod("processInput", input.type(), float.class);
   private final Sprite cursor = new Sprite("graphics/cursors/cursor_green.png");
   private Title title;
+  private boolean generating;
+  private CampaignPanel campaign;
   private DisplayState ui;
   private CombatHud hud;
   private final List<ByteBuffer> nebula = new ArrayList<>();
@@ -63,7 +65,7 @@ final class MissionUI {
     title = new Title();
   }
 
-  private static final class Title extends TitleScreenState {
+  private static final class Title extends NewGameTitle {
     Title() throws Exception {
       init(AppDriver.getInstance().getSession());
       GameResources.activate(this, GameState.TITLE);
@@ -109,6 +111,12 @@ final class MissionUI {
     title.getScreenPanel().advance(dt);
     title.getOverlayPanelForCodex().advance(dt);
     title.render(1f);
+    var choice = title.takeNewGame();
+    if (choice != null) {
+      generating = true;
+      reply = packet(NEW_GAME, 8 + choice.character().length).putLong(choice.seed()).put(choice.character()).flip();
+      return;
+    }
     var mission = (MissionDefinitionAPI) accepted.get(title);
     if (mission == null) {
       done = "AppDriver.EXIT_STATE".equals(title.getNextState());
@@ -391,13 +399,37 @@ final class MissionUI {
     last = now;
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    glOrtho(0, 1024, 0, height, -1000, 1000);
+    boolean sector = (flags & 256) != 0;
+    glOrtho(0, sector ? 1280 : 1024, 0, height, -4000, 4000);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     glEnable(GL_TEXTURE_2D);
     glColor4f(1, 1, 1, 1);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    if (sector) {
+      if (campaign == null) {
+        campaign = new CampaignPanel();
+        generating = false;
+        title = null;
+      }
+      glPushMatrix();
+      glTranslatef(.01f, .01f, 0);
+      campaign.draw(frame.slice().order(ByteOrder.LITTLE_ENDIAN));
+      glPopMatrix();
+      pointer();
+      GLListManager.nextFrame();
+      if (campaign.needsInput(flags, events)) {
+        reply = campaign.input(input.x(), input.y(), flags, events);
+      }
+      return mask;
+    }
+    if (generating) {
+      title.render(1f);
+      pointer();
+      GLListManager.nextFrame();
+      return mask;
+    }
     boolean waiting = (flags & 8) != 0;
     ByteBuffer command = null;
     if ((flags & 64) != 0) {

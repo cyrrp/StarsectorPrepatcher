@@ -23,7 +23,7 @@ import java.util.concurrent.locks.LockSupport;
 
 /** LWJGL 2 owner of the display side of mapped_layer.hpp. Exactly one request may be outstanding. */
 public final class Panel {
-  private static final int HEADER = 64, MAX_MESSAGE = 65536, PIXELS = 1024 * 640 * 4;
+  private static final int HEADER = 64, MAX_MESSAGE = 4 << 20, PIXELS = 1280 * 800 * 4, FIELD = 1024 * 640 * 4;
   private static final String GRAPHICS = System.getProperty("headless.graphics");
   private static final VarHandle WORD = MethodHandles.byteBufferViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
@@ -91,7 +91,7 @@ public final class Panel {
   // HUD1 has already been validated and drawn. A flight packet may include a complete RPL1 tail.
   private static float distortion(RippleField shader, ByteBuffer input, ByteBuffer field) {
     int flags = input.getInt(32);
-    if ((flags & (2 | 4 | 8)) != 0) return 0;
+    if ((flags & (2 | 4 | 8 | 256)) != 0) return 0;
     int start = 40 + input.getInt(36) * 20;
     if ((flags & 64) != 0) start += 4 + input.getInt(start);
     if (start == input.limit()) return 0;
@@ -145,7 +145,7 @@ public final class Panel {
     try (var ui = new DisplayUI(variants, mode, paste);
          var shader = GRAPHICS == null ? null : new RippleField(Path.of(GRAPHICS))) {
       var rgba = slot.slice(HEADER + MAX_MESSAGE, PIXELS);
-      var field = shader == null ? null : slot.slice(HEADER + MAX_MESSAGE + PIXELS, PIXELS);
+      var field = shader == null ? null : slot.slice(HEADER + MAX_MESSAGE + PIXELS, FIELD);
       int completed = 0, distorted = 0;
       WORD.setRelease(slot, 8, 1);
       System.out.println("Display ready " + org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
@@ -168,7 +168,7 @@ public final class Panel {
         var result = ui.reply();
         slot.putLong(24, mask);
         slot.putInt(16, result == null ? 0 : result.remaining());
-        if (result != null) slot.slice(HEADER, MAX_MESSAGE).put(result);
+        if (result != null) slot.slice(HEADER, 65536).put(result);
         WORD.setRelease(slot, 4, serial);
         if (reply != null) reply.signal();
         completed = serial;
@@ -180,7 +180,7 @@ public final class Panel {
 
   public static void main(String[] args) {
     try (var file = FileChannel.open(Path.of(args[0]), StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-      if (file.size() != HEADER + MAX_MESSAGE + PIXELS * (GRAPHICS == null ? 1 : 2))
+      if (file.size() != HEADER + MAX_MESSAGE + PIXELS + (GRAPHICS == null ? 0 : FIELD))
         throw new IllegalArgumentException("Invalid panel mapping");
       var slot = file.map(FileChannel.MapMode.READ_WRITE, 0, file.size()).order(ByteOrder.LITTLE_ENDIAN);
       run(slot, args);

@@ -19,7 +19,7 @@ struct PilotInput {
     struct Event {
         int kind, detail, x, y, state;
         uint16_t character{};
-        Pixel pixel{};
+        Pixel pixel{}, campaign{};
         bool resized{};
     };
 #ifndef VK_USE_PLATFORM_WIN32_KHR
@@ -69,11 +69,15 @@ struct PilotInput {
     bool route{}, stock{}, cancelPanel{}, focused=true;
     std::deque<Event> queue;
     size_t routed{};
-    size_t collect(LegacyEvent* dst) {
+    Pixel sectorPointer() const {
+        return positioned ? project(lastX,lastY,1280,800) : Pixel{640,400};
+    }
+    size_t collect(LegacyEvent* dst, bool sector=false) {
         routed=std::min<size_t>(56,queue.size());
         for (size_t i=0;i<routed;i++) {
             auto& k=queue[i];
-            dst[i]={k.kind,k.detail,k.pixel.x,639-k.pixel.y,int32_t(k.state | uint32_t(k.character)<<16)};
+            auto p=sector ? k.campaign : k.pixel;
+            dst[i]={k.kind,k.detail,p.x,(sector ? 799 : 639)-p.y,int32_t(k.state | uint32_t(k.character)<<16)};
             // A panel can change the pause or map state on mouse-down. Resolve its
             // action before dispatching later keys, even when both arrived together.
             if (k.kind==buttonDown && k.detail==1) routed=i+1;
@@ -169,7 +173,10 @@ struct PilotInput {
 
     void event(Event e, bool dispatch=false) {
         auto kind=e.kind;
-        if (!dispatch) e.pixel=project(e.x,e.y);
+        if (!dispatch) {
+            e.pixel=project(e.x,e.y);
+            if (route) e.campaign=project(e.x,e.y,1280,800);
+        }
         if (route && !dispatch) {
             if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state)
                 queue.back()=e;
@@ -246,9 +253,9 @@ private:
 
     // Match gl_layer.frag at physical pixel centers. Keep out-of-bounds events
     // outside the panel, including negative coordinates in the letterbox bars.
-    Pixel project(int x,int y) const {
-        return {int(std::floor((x-viewport.x+.5)*1024/viewport.w)),
-                int(std::floor((y-viewport.y+.5)*640/viewport.h))};
+    Pixel project(int x,int y,int w=1024,int h=640) const {
+        return {int(std::floor((x-viewport.x+.5)*w/viewport.w)),
+                int(std::floor((y-viewport.y+.5)*h/viewport.h))};
     }
 
     void pointer(int x,int y,Pixel p) {

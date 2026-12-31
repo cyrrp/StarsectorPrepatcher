@@ -9,7 +9,8 @@ public final class MissionProtocol {
   private MissionProtocol() {}
 
   // MSN1, including the accepted briefing in the pilot journal.
-  public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, CONTINUE = 6, DISMISS = 7;
+  public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, CONTINUE = 6, DISMISS = 7,
+      NEW_GAME = 8, CAMPAIGN_INPUT = 9;
 
   // MUI1. Ordered notifications and dialog responses from the mission owner.
   public static final int RESERVE = 1, RESULTS = 2, MENU = 3, EXIT_DIALOG = 4, CENTER_CURSOR = 5, MESSAGES = 6,

@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.client;
 
 import com.starsector.prepatcher.headless.CombatFrame;
+import com.starsector.prepatcher.headless.CampaignScene;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CombatView.WeaponSprite;
 import com.starsector.prepatcher.headless.CombatView.EngineJet;
@@ -76,7 +77,16 @@ public final class PilotLink implements AutoCloseable {
     void publish(CombatView view, CombatView.Appearance art) throws IOException;
   }
 
+  @FunctionalInterface
+  public interface CampaignMaterials {
+    void publish(CampaignScene scene) throws IOException;
+  }
+
   private sealed interface Publication {}
+  private record Sector(CampaignScene scene, ByteBuffer panel, CampaignMaterials images) implements Publication {}
+  private static final class SceneChange implements Publication {
+    volatile boolean sent;
+  }
   private enum Menu implements Publication { RETURN }
   private record Dialog(ByteBuffer packet) implements Publication {}
   private record Sample(CombatFrame frame, long before, float previous, byte[] console, CombatView.Appearance art,
@@ -332,6 +342,30 @@ public final class PilotLink implements AutoCloseable {
       pending.addLast(sample);
     }
     LockSupport.unpark(sender);
+  }
+
+  /** A complete world and its matching UI replace any older unsent view of this location. */
+  public void sector(CampaignScene scene, ByteBuffer commands, CampaignMaterials images) {
+    if (Thread.currentThread() != owner || directory != null)
+      throw new IllegalStateException("Campaign display requires a live local material stream");
+    var snapshot = new Sector(scene, buffer(commands.remaining()).put(commands.duplicate()).flip(), images);
+    synchronized (pending) {
+      if (pending.peekLast() instanceof Sector) pending.removeLast();
+      pending.addLast(snapshot);
+    }
+    LockSupport.unpark(sender);
+  }
+
+  /** RC10 reuses the same texture name when replacing the sky. Finish reads of the old source first. */
+  public void changeScene() throws IOException {
+    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
+    var change = new SceneChange();
+    synchronized (pending) {
+      if (pending.peekLast() instanceof Sector) pending.removeLast();
+      pending.addLast(change);
+    }
+    LockSupport.unpark(sender);
+    while (!change.sent && connected()) LockSupport.park();
   }
 
   private static ByteBuffer buffer(int bytes) {
@@ -646,16 +680,42 @@ public final class PilotLink implements AutoCloseable {
       return null;
     }
     var b = buffer(44 + sky.stars().size() * 24);
-    b.putInt(0x31474b42).putInt(0).putInt(sky.id()).putInt(sky.argb())
-        .putFloat(sky.screenWidth()).putFloat(sky.screenHeight()).putFloat(sky.width()).putFloat(sky.height())
-        .putFloat(sky.offsetX()).putFloat(sky.offsetY()).putInt(0);
+    b.putInt(0x31474b42).putInt(0);
+    putSky(b, sky);
+    return b.putInt(4, b.position() - 8).flip();
+  }
+
+  private void putSky(ByteBuffer b, CombatView.Background sky) {
+    b.putInt(sky.id()).putInt(sky.argb()).putFloat(sky.screenWidth()).putFloat(sky.screenHeight())
+        .putFloat(sky.width()).putFloat(sky.height()).putFloat(sky.offsetX()).putFloat(sky.offsetY());
+    int count = b.position();
+    b.putInt(0);
     for (var star : sky.stars()) {
       if (available(star.id()))
         b.putInt(star.id()).putInt(star.argb()).putFloat(star.x()).putFloat(star.y())
             .putFloat(star.size()).putFloat(star.parallax());
     }
-    b.putInt(4, b.position() - 8).putInt(40, (b.position() - 44) / 24);
-    return b.flip();
+    b.putInt(count, (b.position() - count - 4) / 24);
+  }
+
+  private void sendSector(Sector sector) throws IOException {
+    var scene = sector.scene();
+    sector.images().publish(scene);
+    var sky = scene.sky();
+    if (sky != null && !available(sky.id())) throw new IOException("Missing campaign background " + sky.id());
+    var world = buffer(64 + (sky == null ? 0 : sky.stars().size() * 24) + scene.warp().size() * 8);
+    world.putInt(0x31434553).putInt(0).putInt(scene.frame()).putFloat(scene.x()).putFloat(scene.y()).putFloat(scene.span());
+    if (sky == null) world.putInt(0);
+    else putSky(world, sky);
+    world.putInt(scene.warp().size());
+    for (var v : scene.warp()) world.putFloat(v.dx()).putFloat(v.dy());
+    var objects = sprites(0x31524554, scene.objects());
+    var bodies = planets(scene.planets());
+    var indicators = sprites(0x31525053, scene.indicators());
+    var panel = sector.panel();
+    world.putInt(4, world.position() - 8 + objects.remaining() + bodies.remaining() + indicators.remaining()
+        + panel.remaining());
+    write(world.flip(), objects, bodies, indicators, panel);
   }
 
   private void textures(Sample sample) throws IOException {
@@ -715,6 +775,17 @@ public final class PilotLink implements AutoCloseable {
       synchronized (pending) {
         while (pending.peekFirst() instanceof Sample) frames.add((Sample) pending.removeFirst());
         message = frames.isEmpty() ? pending.pollFirst() : null;
+      }
+      if (message instanceof Sector sector) {
+        sendSector(sector);
+        continue;
+      }
+      if (message instanceof SceneChange change) {
+        supplied.clear();
+        write(buffer(12).putInt(0x31545352).putInt(4).putInt(0).flip()); // RST1
+        change.sent = true;
+        LockSupport.unpark(owner);
+        continue;
       }
       if (message == Menu.RETURN) {
         tick = -1;

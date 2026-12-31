@@ -84,10 +84,12 @@ def host(opt, folder, exe):
     out = destination / "run"
     endpoint = out / "play.sock"
     log = destination / "host.log"
-    selection = "Missions" if opt.refit else f"{opt.player} and {opt.enemy}"
+    selection = "New Game and Missions" if opt.refit else f"{opt.player} and {opt.enemy}"
     print(f"Loading {selection} ({opt.profile})", flush=True)
-    work, mounts, selected = launch.prepare(game, folder, opt.profile, extra=opt.with_mod)
+    work, mounts, selected = launch.prepare(game, folder, opt.profile, campaign=opt.refit, extra=opt.with_mod)
     options = ["indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs"]
+    if opt.refit:
+        options.extend(["campaign", "encounters", "checkpoints"])
     argv = [str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower(), "compact"]
     panels = None
     if opt.refit or opt.hud:
@@ -99,11 +101,12 @@ def host(opt, folder, exe):
                 raise ValueError("--ripples needs GraphicsLib in the battle profile")
             options.append("ripples")
         mapping, gl = panel_host(game, folder / "ui", mode, variants, opt.legacy,
-                                 selected["shaderLib"] if opt.ripples else None)
+                                 selected["shaderLib"] if opt.ripples else None,
+                                 (path for mid, path in selected.items() if mid != launch.PP) if opt.refit else ())
         panels = mode, mapping
         argv.extend(["--local-ui", mode])
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
-                         sources=[HERE / "example/HudSnapshot.java"], args=argv,
+                         sources=[HERE / "example/HudSnapshot.java", HERE / "example/CampaignPlay.java"], args=argv,
                          output=out, client=True, library=opt.library)
     try:
         with ExitStack() as stack:
@@ -121,7 +124,8 @@ def host(opt, folder, exe):
                 print(f"Ready for one pilot on {endpoint}", flush=True)
                 result = sim.wait()
             else:
-                print("Select Missions to play" if opt.refit else "Space to fly or pause, F1 for controls, Esc to exit",
+                print("Select New Game or Missions. Private saves are removed when the client closes."
+                      if opt.refit else "Space to fly or pause, F1 for controls, Esc to exit",
                       flush=True)
                 with display(opt, exe, endpoint, panels) as window:
                     while window.poll() is None and sim.poll() is None:
@@ -148,8 +152,11 @@ def host(opt, folder, exe):
             print(stream.read().decode(errors="replace"), file=sys.stderr)
         raise
     finally:
-        if opt.record and (out / "pilot.tsv").is_file():
-            print(f"Pilot input and state log {out / 'pilot.tsv'}", flush=True)
+        if opt.record:
+            for name in ("pilot.tsv", "campaign.tsv"):
+                journal = out / name
+                if journal.is_file() and journal.stat().st_size:
+                    print(f"Input and state log {journal}", flush=True)
     return result
 
 
@@ -162,7 +169,7 @@ def main():
     parser.add_argument("--client", type=Path, help="Existing scene-vk executable built with --window")
     adapter = parser.add_mutually_exclusive_group()
     adapter.add_argument("--hud", action="store_true", help="Draw the installed RC10 pilot and target panels")
-    adapter.add_argument("--refit", action="store_true", help="Open the installed title screen, Missions, refit and deployment")
+    adapter.add_argument("--refit", action="store_true", help="Open RC10 New Game and Missions in a private session")
     parser.add_argument("--legacy", action="store_true", help="Run the optional GL layer using the local game")
     parser.add_argument("--ripples", action="store_true", help="Render finite GraphicsLib ripples under the stock panels")
     parser.add_argument("--egl-device", type=int, default=0, help="Legacy layer EGL device index")

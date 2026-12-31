@@ -41,6 +41,43 @@ public final class CampaignDevice {
       throw new IllegalStateException("Missing campaign guard");
   }
 
+  private static void milliseconds(CodeBuilder code) {
+    code.invokestatic(ClassDesc.of("java.lang.System"), "nanoTime", MethodTypeDesc.ofDescriptor("()J"))
+        .ldc(1_000_000L).ldiv();
+  }
+
+  /** The window keeps presenting the last completed frame during a synchronous save. */
+  static byte[] interactiveSaves(ClassLoader loader, byte[] input) {
+    var cf = ScriptHierarchy.reader(loader);
+    String events = "(Lcom/fs/starfarer/util/o" + "O".repeat(255) + "/new;F)V";
+    int[] seen = new int[3];
+    var result = cf.transformClass(cf.parse(input), (b, e) -> {
+      if (e instanceof MethodModel m && m.methodName().equalsString("doubleRender")
+          && m.methodType().equalsString("()V")) {
+        b.transformMethod(m, MethodTransform.transformingCode((code, op) -> {
+          if (op instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEVIRTUAL
+              && i.owner().asInternalName().equals(STATE) && i.name().equalsString("render")
+              && i.type().equalsString("(F)V")) {
+            code.pop2();
+            seen[0]++;
+          } else if (op instanceof Instruction i && call(i, "org/lwjgl/opengl/Display", "update", "()V"))
+            seen[1]++;
+          else code.with(op);
+        }));
+      } else if (e instanceof MethodModel m && m.methodName().equalsString("processInput")
+          && m.methodType().equalsString(events)) {
+        b.transformMethod(m, MethodTransform.transformingCode((code, op) -> {
+          if (op instanceof Instruction i && call(i, "com/fs/graphics/util/B", "Ô00000", "()J")) {
+            milliseconds(code);
+            seen[2]++;
+          } else code.with(op);
+        }));
+      } else b.with(e);
+    });
+    if (seen[0] != 3 || seen[1] != 3 || seen[2] != 4) throw new IllegalStateException("Unknown RC10 save controls");
+    return result;
+  }
+
   // RC10's software cursor path stores the selected cursor and returns without creating
   // a native Cursor. Choose that branch here only and leave the global software flag intact.
   private static byte[] cursor(ClassLoader loader, byte[] input) {
@@ -145,8 +182,7 @@ public final class CampaignDevice {
                   m.transformCode(body, (b, op) -> {
                     if (op instanceof Instruction i && call(i, "com/fs/graphics/util/B", "Ô00000", "()J")) {
                       seen[slot]++;
-                      b.invokestatic(ClassDesc.of("java.lang.System"), "nanoTime", MethodTypeDesc.ofDescriptor("()J"))
-                          .ldc(1_000_000L).ldiv();
+                      milliseconds(b);
                     } else b.with(op);
                   });
                 }));

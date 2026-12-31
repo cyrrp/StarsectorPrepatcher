@@ -599,8 +599,13 @@ public:
     UV mipRegion(uint32_t id) const {
         auto r = material(id);
         if (!r) throw std::runtime_error("Missing mip texture");
-        if (auto strip = material(id | mip::flag))
-            return {float(r->x),float(r->y),-float((std::countr_zero(r->w)<<14) | strip->x),float((std::countr_zero(r->h)<<14) | strip->y)};
+        if (auto strip = material(id | mip::flag)) {
+            auto w=std::bit_ceil(r->w), h=std::bit_ceil(r->h);
+            auto base=mip::padded(r->w,r->h) ? strip : r;
+            uint32_t y=strip->y+(base==strip ? h : 0);
+            return {float(base->x),float(base->y),-float((std::countr_zero(w)<<14) | strip->x),
+                    float((std::countr_zero(h)<<14) | y)};
+        }
         return {float(r->x),float(r->y),float(r->w),float(r->h)};
     }
 

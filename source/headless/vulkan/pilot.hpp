@@ -39,7 +39,7 @@ struct Pilot {
     static_assert(sizeof(Controls)==76);
     std::vector<char> sending;
     size_t sent{};
-    std::vector<std::byte> dialog;
+    std::vector<std::byte> dialog, campaignUI;
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
@@ -69,9 +69,21 @@ struct Pilot {
         if (missions && std::exchange(input.cancelPanel,false)) f.flags|=16;
         if (!dialog.empty()) f.flags|=64;
         if (missions && !input.focused) f.flags|=128;
-        f.count=input.collect(f.events);
+        bool sector=!campaignUI.empty();
+        f.count=input.collect(f.events,sector);
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         auto events=std::as_bytes(std::span{&f,1}).first(used);
+        if (sector) {
+            auto pointer=input.sectorPointer();
+            f.mouseX=pointer.x;
+            f.mouseY=799-pointer.y;
+            f.flags=(f.flags&(16|128))|256;
+            layerBytes.resize(used+campaignUI.size());
+            std::memcpy(layerBytes.data(),events.data(),used);
+            std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
+            scene.layer->frame(layerBytes,true);
+            return;
+        }
         bool stock=input.stock && !hudData.empty();
         if (!stock && dialog.empty()) {
             scene.layer->frame(events,missions && views.tick()<0);
@@ -144,17 +156,18 @@ struct Pilot {
         scene.append(views,id,w,h,pitch,data.data());
     }
 
-    void mipImage(uint32_t id) {
+    void mipImage(uint32_t id, bool padded=false) {
         if (views.material(id | mip::flag)) return;
         auto r = views.material(id);
-        auto supported = [](uint32_t n) { return n>=2 && n<=1024 && std::has_single_bit(n); };
+        auto supported = [](uint32_t n) { return n>=2 && n<=1024; };
         if (!r || !supported(r->w) || !supported(r->h)) return;
-        auto n = r->w, pitch = scene.atlasSize.width;
+        if (!padded && mip::padded(r->w,r->h)) return;
+        auto stride=mip::stripWidth(r->w,r->h), pitch=scene.atlasSize.width;
         void* data;
         check(vkMapMemory(scene.device,scene.staged,0,VK_WHOLE_SIZE,0,&data));
-        auto pixels = mip::pyramid(n,r->h,static_cast<const uint32_t*>(data)+r->y*pitch+r->x,pitch);
+        auto pixels = mip::pyramid(r->w,r->h,static_cast<const uint32_t*>(data)+r->y*pitch+r->x,pitch);
         vkUnmapMemory(scene.device,scene.staged);
-        scene.append(views,id | mip::flag,n/2,uint32_t(pixels.size()/(n/2)),n/2,pixels.data());
+        scene.append(views,id | mip::flag,stride,uint32_t(pixels.size()/stride),stride,pixels.data());
     }
 
     void instruments(Bytes& src) {
@@ -339,15 +352,21 @@ struct Pilot {
                  <<" inputs="<<sequence<<" ack="<<acknowledged<<"\n";
     }
 
-    void returnToMenu() {
-        // The result was the final publication. Keep the device, window and audio
-        // samples, but begin an independent pose history and texture ID space.
-        logFlight();
+    void clearWorld() {
+        campaignUI.clear();
         views=Views{};
         previous=Views{};
         scene.sky={};
         scene.planets={};
         scene.cursorX=scene.cursorY=scene.rowHeight=0;
+        sprites.clear();
+        terrain.clear();
+        nebula.clear();
+    }
+
+    void returnToMenu() {
+        logFlight();
+        clearWorld();
         state=PilotHUD::State{};
         viewOffset=PilotCamera{};
         frames=received=hudBytes=0;
@@ -357,14 +376,32 @@ struct Pilot {
         zoom=height;
         hudData.clear();
         lines.clear();
-        sprites.clear();
-        terrain.clear();
-        nebula.clear();
         input.blur();
         input.stock=input.help=input.tactical=false;
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         SetWindowTextW(scene.window->id,L"Prepatcher | Missions");
 #endif
+    }
+
+    void sector(Bytes& in) {
+        if (!missions || views.tick()>=0) throw std::runtime_error("Campaign outside the local menu");
+        state.tick=in.get<int32_t>();
+        state.cameraX=in.number();
+        state.cameraY=in.number();
+        state.span=in.number();
+        if (state.span<=0) throw std::runtime_error("Invalid campaign camera");
+        scene.sky.campaign(in,views);
+        for (const auto& star:scene.sky.stars) mipImage(star.id,true);
+        spriteLayer(in,"TER1",terrain);
+        scene.planets.read(in,views);
+        spriteLayer(in,"SPR1",sprites);
+        scene.planets.materials([this](uint32_t id) { mipImage(id); });
+        for (auto& s:terrain) if (s.full()) mipImage(s.id);
+        for (auto& s:sprites) if (s.full()) mipImage(s.id);
+        if (in.remaining<4 || in.remaining>4u<<20) throw std::runtime_error("Invalid campaign panel");
+        campaignUI.resize(in.remaining);
+        in.read(reinterpret_cast<char*>(campaignUI.data()),in.remaining);
+        sound.listener(state.cameraX,state.cameraY);
     }
 
     void message() {
@@ -373,6 +410,11 @@ struct Pilot {
         case 0x31584554: image(in,false); break; // TEX1
         case 0x315a4554: image(in,true); break;  // TEZ1
         case 0x31474b42: scene.sky.read(in,views); break; // BKG1
+        case 0x31434553: sector(in); break; // SEC1
+        case 0x31545352: // RST1. Old location may have reused texture names.
+            if (!missions || in.get<uint32_t>()!=0) throw std::runtime_error("Invalid scene change");
+            clearWorld();
+            break;
         case 0x32534f50: frame(in); break;  // POS2
         case 0x31534e49: { // INS1. Same physics tick, new controls and camera.
             if (views.tick()<0) throw std::runtime_error("Missing pilot pose");
@@ -591,6 +633,18 @@ struct Pilot {
         }
     }
 
+    void campaign() {
+        scene.snapshot({});
+        scene.overlay({},state.cameraX,state.cameraY,state.span,&views,{},terrain,{},sprites);
+        scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,1);
+        submitLayer(state.tick/60.f);
+        scene.draw(state.cameraX,state.cameraY,state.span);
+        checkMissionDisplay();
+        input.resume(scene.layer->reply());
+        forward();
+        flush();
+    }
+
     void prepare() {
         state.span=zoom;
         state.mouseX=input.mouseX;
@@ -646,6 +700,11 @@ struct Pilot {
                 sound.mute(input.muted);
                 sound.pause(input.paused);
                 if (!receive()) break;
+                if (!campaignUI.empty()) {
+                    campaign();
+                    stream.wait(*scene.window,!sending.empty(),2);
+                    continue;
+                }
                 if (views.tick()<0) {
                     prepare();
                     continue;

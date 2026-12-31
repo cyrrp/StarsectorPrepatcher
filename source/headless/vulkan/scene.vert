@@ -23,6 +23,20 @@ void main() {
     vec2 axis = orientation.xy;
     style = orientation.zw;
 #ifdef SAMPLED
+    if (style.x == 8.5) {
+        // Hyperspace uses four independent positions and UVs from a shared 15 by 15 mesh.
+        // Clamp to the entire image so adjacent cells share the same bilinear taps.
+        vec2 lower = local.x < 0.0 ? rect.xy : rect.zw;
+        vec2 upper = local.x < 0.0 ? color.xy : axis;
+        vec2 p = local.y < 0.0 ? lower : upper;
+        vec2 cell = vec2(floor(color.w / 15.0),mod(color.w,15.0));
+        vec2 st = (cell + 0.5 + 0.5 * local) / 15.0;
+        bounds = region;
+        uv = mix(region.xy,region.zw,vec2(st.x,1.0-st.y));
+        tint = vec4(unpackUnorm4x8(uint(color.z)).bgr,1.0);
+        gl_Position = vec4((p - camera.center) * camera.scale, 0, 1);
+        return;
+    }
     if (style.x == 21.0 || style.x == 22.0) {
         // SHD1 stores two endpoint alphas and RGB as exactly representable integers.
         const int corner[6] = int[](0,1,2,0,2,3);

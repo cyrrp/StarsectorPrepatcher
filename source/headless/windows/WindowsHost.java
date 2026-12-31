@@ -177,18 +177,22 @@ public final class WindowsHost {
     }
   }
 
-  private void stageMod(String id, Path src, Path dest) throws Exception {
+  private void stageMod(String id, Path src, Path dest, boolean panel) throws Exception {
     if (id.equals(PP)) {
       Files.createDirectory(dest);
       Files.createDirectory(dest.resolve("logs"));
       for (String part : List.of("agent/StarsectorPrepatcherAgent.jar", "jars/StarsectorPrepatcherBootstrap.jar",
           "mod_info.json", "prepatcher.properties")) {
         Files.createDirectories(dest.resolve(part).getParent());
-        Files.copy(src.resolve(part), dest.resolve(part));
+        var source = !panel && refit && part.startsWith("agent/") ? bin.resolve("CampaignAgent.jar") : src.resolve(part);
+        Files.copy(source, dest.resolve(part));
       }
       if (Files.isDirectory(src.resolve("lib"))) link(src.resolve("lib"), dest.resolve("lib"));
       for (String key : List.of("followDefaultAudioDevice", "graphicsLibPerSpriteNormalCache"))
         configure(dest.resolve("prepatcher.properties"), "^patch\\." + key + "=(true|false)$", "patch." + key + "=false");
+      if (!panel && refit)
+        configure(dest.resolve("prepatcher.properties"), "^patch\\.strategicJumpDestinationIndex=(true|false)$",
+            "patch.strategicJumpDestinationIndex=false");
     } else if (id.equals("shaderLib")) {
       settings(src, dest, true);
       configure(dest.resolve("GRAPHICS_OPTIONS.ini"), "(\"enableShaders\"\\s*:\\s*)(true|false)", "$1false");
@@ -293,7 +297,7 @@ public final class WindowsHost {
     }
     for (String name : List.of("data", "graphics", "sounds")) link(original.resolve(name), core.resolve(name));
     for (var mod : mods.entrySet())
-      stageMod(mod.getKey(), mod.getValue(), work.resolve("mods").resolve(mod.getValue().getFileName()));
+      stageMod(mod.getKey(), mod.getValue(), work.resolve("mods").resolve(mod.getValue().getFileName()), panel);
     // DDSCache is not an enabled mod. Both GraphicsLib cache generation and VOpt DDS upload are off.
     Files.writeString(work.resolve("mods/enabled_mods.json"), "{\"enabledMods\":" + new JSONArray(mods.keySet()) + "}\n");
     Files.write(work.resolve("order.txt"), loadOrder(mods));
@@ -320,7 +324,9 @@ public final class WindowsHost {
       if (ripples) cmd.add("-Dheadless.graphics=" + graphics);
       cmd.add("-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar");
     } else {
-      cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + (ripples ? ",ripples" : ""));
+      if (refit) cmd.add("-DworldStreams=true");
+      cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + (refit ? ",campaign,encounters,checkpoints" : "")
+          + (ripples ? ",ripples" : ""));
       cmd.addAll(agents(mods));
     }
     cmd.addAll(List.of("-cp", String.join(";", cp)));
@@ -352,7 +358,7 @@ public final class WindowsHost {
     var file = work.resolve("output/panel.bin");
     if (refit || legacy || hud) {
       try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-        data.write(java.nio.ByteBuffer.allocate(1), 64 + 65536 + 1024 * 640 * 4 * (ripples ? 2 : 1) - 1);
+        data.write(java.nio.ByteBuffer.allocate(1), 64 + (4 << 20) + 1280 * 800 * 4 + (ripples ? 1024 * 640 * 4 : 0) - 1);
       }
       var panel = prepare(Files.createDirectory(work.resolve("ui")), mods, true);
       var mode = refit ? "--refit" : hud ? "--hud" : "--panel";
@@ -398,17 +404,19 @@ public final class WindowsHost {
     }
     var exe = bin.resolve("scene-vk.exe");
     if (!Files.isRegularFile(exe)) throw new IOException("Missing " + exe);
-    System.out.println("Preparing isolated " + profile + " battle");
+    System.out.println("Preparing isolated " + profile + (refit ? " session" : " battle"));
+    if (refit) System.out.println("Private saves are removed when the client closes.");
     Path work = Files.createTempDirectory(temp, "ss-");
     try {
       int result = play(work, exe);
       if (record) {
-        var log = work.resolve("output/pilot.tsv");
-        // A mission panel failure still leaves the accepted inputs in the host's journal.
-        if (Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) {
-          Files.createDirectory(out.resolve("run"));
-          Files.copy(log, out.resolve("run/pilot.tsv"));
-        } else if (result == 0) throw new IOException("Missing pilot log");
+        var target = Files.createDirectory(out.resolve("run"));
+        // A display failure still leaves the accepted inputs in the owner's journals.
+        for (String name : List.of("pilot.tsv", "campaign.tsv")) {
+          var log = work.resolve("output").resolve(name);
+          if (Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) Files.copy(log, target.resolve(name));
+          else if (result == 0 && name.equals("pilot.tsv")) throw new IOException("Missing pilot log");
+        }
       }
       if (result != 0) throw new IOException("Battle process exited " + result);
     } finally {

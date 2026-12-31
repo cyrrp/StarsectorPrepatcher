@@ -41,14 +41,15 @@ protected:
         releaseImage(dev,image,memory,view);
         dev={};
     }
-    void compose(VkCommandBuffer cmd,VkRenderingInfo rendering,bool keepOpen=false) {
+    void compose(VkCommandBuffer cmd,VkRenderingInfo rendering,bool keepOpen=false,VkExtent2D source={}) {
         auto color=*rendering.pColorAttachments;
         color.loadOp=premultiplied ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         rendering.pColorAttachments=&color;
         vkCmdBeginRendering(cmd,&rendering);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
-        vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(VkExtent2D),&rendering.renderArea.extent);
+        VkExtent2D sizes[]{rendering.renderArea.extent,source};
+        vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof sizes,sizes);
         vkCmdDraw(cmd,3,1,0,0);
         if (!keepOpen) vkCmdEndRendering(cmd);
     }
@@ -80,7 +81,7 @@ public:
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,0,0,1,type,&im,nullptr,nullptr},
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,set,1,0,1,raw,nullptr,&buf,nullptr}};
         vkUpdateDescriptorSets(dev,count,writes,0,nullptr);
-        VkPushConstantRange target{VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(VkExtent2D)};
+        VkPushConstantRange target{VK_SHADER_STAGE_FRAGMENT_BIT,0,2*sizeof(VkExtent2D)};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,1,&desc,1,&target};
         checkVk(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
         VkPipelineShaderStageCreateInfo ss[]={

@@ -5,7 +5,23 @@
 struct Planets {
     enum : uint32_t { background=1, star=2, additive=4, reverse=8, absolute=16, second=32, overrideColor=64 };
     struct Material { uint32_t id, argb; };
-    struct Light { float x,y,z; uint32_t argb; };
+    struct Light {
+        float x,y,z;
+        uint32_t argb;
+
+        void interpolate(const Light& from,float t) {
+            x=std::lerp(from.x,x,t);
+            y=std::lerp(from.y,y,t);
+            z=std::lerp(from.z,z,t);
+            if (argb==from.argb) return;
+            uint32_t mixed=0;
+            for (int bit=0;bit<32;bit+=8) {
+                float a=float((from.argb>>bit)&255), b=float((argb>>bit)&255);
+                mixed|=uint32_t(std::round(std::lerp(a,b,t)))<<bit;
+            }
+            argb=mixed;
+        }
+    };
     struct Shield { Material image; float thickness; };
     struct Body {
         uint32_t flags,detail;
@@ -14,6 +30,8 @@ struct Planets {
         Material ground,clouds,glow,atmosphere,halo;
         float ring,corona;
         Shield shields[2];
+
+        uint32_t campaignNumber() const { return flags>>8; }
     };
     float mapW{},mapH{},bgW{},bgH{};
     std::vector<Body> current,previous;
@@ -41,7 +59,7 @@ struct Planets {
                in.number(),in.number(),in.number(),in.number(),in.number(),in.number(),in.number(),
                light(),light(),image(),image(),image(),image(),image(),in.number(),in.number(),
                {{image(),in.number()},{image(),in.number()}}};
-            if (p.flags>127 || !p.ground.id || p.r<=0 || p.detail<3 || p.detail>1024 || p.ring<0 || p.corona<0)
+            if ((p.flags&128) || !p.ground.id || p.r<=0 || p.detail<3 || p.detail>1024 || p.ring<0 || p.corona<0)
                 throw std::runtime_error("Invalid PLN1 body");
         }
     }
@@ -81,14 +99,22 @@ struct Planets {
         backdrop.clear();
         world.clear();
         above.clear();
+        size_t prior=0;
         for (size_t i=0;i<current.size();++i) {
             auto p=current[i];
-            if (t<1 && previous.size()==current.size() && previous[i].ground.id==p.ground.id) {
-                auto& a=previous[i];
+            // Campaign frames keep registration order, but culling can skip arbitrary bodies.
+            auto number=p.campaignNumber();
+            if (number) while (prior<previous.size() && previous[prior].campaignNumber()<number) ++prior;
+            auto j=number ? prior : i;
+            if (t<1 && (number || previous.size()==current.size()) && j<previous.size()
+                    && previous[j].campaignNumber()==number && previous[j].ground.id==p.ground.id) {
+                auto& a=previous[j];
                 p.x=std::lerp(a.x,p.x,t);
                 p.y=std::lerp(a.y,p.y,t);
                 p.angle=a.angle+std::remainder(p.angle-a.angle,360.f)*t;
                 p.cloudAngle=a.cloudAngle+std::remainder(p.cloudAngle-a.cloudAngle,360.f)*t;
+                if (number && !((a.flags^p.flags)&(absolute|overrideColor))) p.primary.interpolate(a.primary,t);
+                if (number && (a.flags&p.flags&second)) p.secondary.interpolate(a.secondary,t);
             }
             bool bg=p.flags&background, sun=p.flags&star;
             float scale=bg ? 1 : height/span;

@@ -217,6 +217,11 @@ def program(work, mounts, profile, entry, *, sources=(), options=(), client=Fals
         shutil.copyfile(path, target)
     if "checkpoints" in options:
         check_empty_saves(work, work.parent)
+    if client and "campaign" in options and "encounters" in options:
+        # A cold strategic index returns no destinations until its wall-clock budget catches up.
+        config = work / "mods/StarsectorPrepatcher/prepatcher.properties"
+        configure(config, rb'(?m)^patch\.strategicJumpDestinationIndex=(?:true|false)$',
+                  b"patch.strategicJumpDestinationIndex=false")
     mods = (work / "order.txt").read_text().splitlines()
     edition = "core" if mods == [PP] else "all"
     if library is not None:

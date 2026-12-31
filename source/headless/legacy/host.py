@@ -39,9 +39,11 @@ def command(game, binary, device):
     """, "--", str(device)]
 
 
-def panels(game, root, mode, variants, legacy=False, graphics=None):
+def panels(game, root, mode, variants, legacy=False, graphics=None, assets=()):
     """Run the same LWJGL 2 widgets as on Windows, isolated from the user's X server."""
     work, mounts, _ = launch.prepare(game, root, "core")
+    # Keep owner-selected images outside RC10's display-side mod discovery.
+    mounts += [(mod, "/lab/mods/" + mod.name) for mod in assets]
     deps = launch.select_mods(game / "mods", "core", ["MagicLib", "lw_lazylib"])
     mounts += [(game / "mikohime/linux", "/lab/set/mikohime/linux"),
                (Path(__file__).parent, "/lab/ui"),
@@ -60,5 +62,5 @@ def panels(game, root, mode, variants, legacy=False, graphics=None):
                   "xvfb-run", "-a", "-e", "/dev/stderr", "-s", "-screen 0 1280x1024x24 +extension GLX -nolisten tcp"]
     # Both processes reopen the same anonymous panel slot through their standard input.
     slot = os.fdopen(os.memfd_create("panel.bin"), "w+b")
-    slot.truncate(64 + 65536 + 1024 * 640 * 4 * (2 if graphics else 1))
+    slot.truncate(64 + (4 << 20) + 1280 * 800 * 4 + (1024 * 640 * 4 if graphics else 0))
     return slot, [*cmd, mode, *variants]

@@ -75,6 +75,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
     protected byte[] core(ClassLoader loader, String name, byte[] input) {
       if (campaignMode) {
         var guarded = CampaignDevice.apply(loader, name, input, originalDevice, originalDevice || encounters);
+        if (pilotInput && checkpoints && CampaignDevice.STATE.equals(name))
+          return CampaignDevice.interactiveSaves(loader, guarded);
         if (guarded != null) return guarded;
       }
       return switch (name) {

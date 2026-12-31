@@ -796,6 +796,31 @@ Backspace, вставку Ctrl+V и кнопку вставки идентифи
 При 1280×800 щелчок в (641, 401) должен дать (513, 318) в `FLC1` и (514, 382)
 в панели 1024×768. Проверить углы, боковые поля и изменение размера между
 нажатием и отпусканием мыши.
+
+В отдельном запуске выбрать New Game с обучением. Сопоставить со штатным RC10
+в 1280×800 размер радара, камеру, подсказки, положение флота и доступные способности.
+Принять первый ответ клавишей и следующий мышью. На паузе открыть Character, Fleet,
+Refit, Cargo, Map, Intel и Command, проверить повторные щелчки по вкладкам.
+Время сектора и счётчики рынков должны стоять. Подлететь к полю обломков,
+нажать 6 и сверить состав добычи до и после подтверждения. Сохраниться по F5
+в частном каталоге. Приблизить и отдалить камеру между первым контактом на радаре
+и диалогом встречи. При закрытии окна должны сохраниться записи ввода, а временный
+слот должен исчезнуть. В каталоге игрока не должно быть изменений.
+
+Повторить свою запись без графических процессов с тем же профилем. Сравниваются
+центр и масштаб, игровые часы, пауза, тип диалога, класс обработчика и счётчики
+рынков на каждом кадре. Пакеты последнего кадра применяются только при наличии
+следующего кадра в журнале. Повтор исполняет шаги камеры и оригинального интерфейса
+без публикации текстур и видимых объектов.
+
+```bash
+python3 -B source/headless/play.py "$GAME" --profile core --refit --record --out "$OUT/new"
+python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayCampaign.java \
+    --source source/headless/example/CampaignPlay.java --profile core --client \
+    --options campaign,encounters,checkpoints,indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \
+    < "$OUT/new/run/campaign.tsv"
+```
+
 В главном меню открыть Missions и выбрать A Fistful of Credits. Сверить с оригиналом
 состав обеих сторон и условия победы. Проверить Esc в списке и в окне оснащения.
 Открыть рефит одного из кораблей.
@@ -954,7 +979,7 @@ RC10 расположение корпуса и дуг оружия, номер 
 
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPilot.java \
-    --source source/headless/example/Play.java --source source/headless/example/HudSnapshot.java \
+    --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java --source source/headless/example/HudSnapshot.java \
     --profile mini --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,defer-trails,defer-arcs \
     -- 42 hammerhead_Balanced lasher_Standard 880 < "$OUT/flight/run/pilot.tsv"
@@ -967,7 +992,7 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPi
 
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPilot.java \
-    --source source/headless/example/Play.java --source source/headless/example/HudSnapshot.java \
+    --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java --source source/headless/example/HudSnapshot.java \
     --profile mini --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,defer-trails,defer-arcs \
     -- 42 < "$OUT/refit/run/pilot.tsv"
@@ -988,7 +1013,7 @@ R и T по союзнику, подкрепления из доступного
 
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/MissionReplayCheck.java \
-    --source experiments/headless/tests/ReplayPilot.java --source source/headless/example/Play.java \
+    --source experiments/headless/tests/ReplayPilot.java --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java \
     --source source/headless/example/HudSnapshot.java --source source/headless/legacy/MissionResult.java \
     --profile core --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \
