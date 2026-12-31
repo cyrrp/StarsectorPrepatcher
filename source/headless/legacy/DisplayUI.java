@@ -70,7 +70,7 @@ public final class DisplayUI implements AutoCloseable {
       }
       Display.setVSyncEnabled(false);
       glDisable(GL_DITHER);
-      coverage = missions == null ? null : new Coverage();
+      coverage = resources == null ? null : new Coverage();
       surface = framebuffer(logicalHeight, true, coverage);
       pixels = framebuffer(HEIGHT, false, null);
     } catch (Exception | Error failure) {
@@ -97,14 +97,15 @@ public final class DisplayUI implements AutoCloseable {
     return id;
   }
 
-  // RC10 uses destination alpha for fog. Draw the same map once over black and
-  // white, both with the same fog mask. The remaining difference is the fraction
-  // of the Vulkan scene visible behind the panel, including partially faded icons.
+  // RC10 uses destination alpha for map fog and the masks of HUD icons. Draw once
+  // over black and white, both with RC10's alpha. The remaining difference is
+  // the fraction of the Vulkan scene visible through the panel.
   private static final class Coverage {
     private final IntBuffer targets = BufferUtils.createIntBuffer(2)
         .put(GL_COLOR_ATTACHMENT0).put(GL_COLOR_ATTACHMENT1).flip();
     private final int[] textures = new int[2];
     private final int program = glCreateProgram();
+    private int heightScale;
 
     private void shader(int type, String source) {
       int shader = glCreateShader(type);
@@ -129,10 +130,12 @@ public final class DisplayUI implements AutoCloseable {
       glBindTexture(GL_TEXTURE_2D, bound);
       shader(GL_VERTEX_SHADER, """
           #version 120
+          uniform float heightScale;
           varying vec2 uv;
           void main() {
             gl_Position = gl_Vertex;
             uv = gl_Vertex.xy * vec2(0.5, -0.5) + 0.5;
+            uv.y *= heightScale;
           }
           """);
       shader(GL_FRAGMENT_SHADER, """
@@ -150,6 +153,7 @@ public final class DisplayUI implements AutoCloseable {
         throw new IllegalStateException(glGetProgramInfoLog(program, 2048));
       int previous = glGetInteger(GL_CURRENT_PROGRAM);
       glUseProgram(program);
+      heightScale = glGetUniformLocation(program, "heightScale");
       glUniform1i(glGetUniformLocation(program, "black"), 0);
       glUniform1i(glGetUniformLocation(program, "white"), 1);
       glUseProgram(previous);
@@ -162,7 +166,7 @@ public final class DisplayUI implements AutoCloseable {
       glDrawBuffers(targets);
     }
 
-    void resolve(int left, int size) {
+    void resolve(int left, int size, float scale) {
       int previous = glGetInteger(GL_CURRENT_PROGRAM);
       glPushAttrib(GL_ENABLE_BIT | GL_TEXTURE_BIT | GL_VIEWPORT_BIT);
       glViewport(left, 0, size, HEIGHT);
@@ -172,6 +176,7 @@ public final class DisplayUI implements AutoCloseable {
       glDisable(GL_STENCIL_TEST);
       glDisable(GL_CULL_FACE);
       glUseProgram(program);
+      glUniform1f(heightScale, scale);
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_2D, textures[1]);
       glActiveTexture(GL_TEXTURE0);
@@ -197,7 +202,8 @@ public final class DisplayUI implements AutoCloseable {
     glBindFramebuffer(GL_FRAMEBUFFER, surface);
     int flags = packet.getInt(32);
     boolean full = missions != null && missions.fullScreen(packet);
-    boolean chart = coverage != null && (flags & (2 | 8)) == 2;
+    boolean chart = missions != null && (flags & (2 | 8)) == 2;
+    boolean useCoverage = chart || coverage != null && !full && (flags & 2) == 0;
     int rows = hud != null || missions != null && !full ? HEIGHT : logicalHeight;
     glViewport(0, 0, WIDTH, rows);
     glDisable(GL_SCISSOR_TEST);
@@ -206,15 +212,14 @@ public final class DisplayUI implements AutoCloseable {
     glStencilMask(-1);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (chart) coverage.begin();
-    // Legacy GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA also squares alpha. Preserve coverage.
-    GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_MAX);
+    if (useCoverage) coverage.begin();
+    // Keep the legacy alpha approximation only where RC10 does not need its own mask.
+    GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, useCoverage ? GL14.GL_FUNC_ADD : GL14.GL_MAX);
     int size = WIDTH * HEIGHT / rows, left = (WIDTH - size) / 2;
     long mask = 0;
     int y = hud != null && (flags & 2) != 0 ? (logicalHeight - HEIGHT) / 2 : 0;
     if (missions != null) {
       mask = missions.draw(packet, left, size, rows);
-      if (chart) glDrawBuffer(GL_COLOR_ATTACHMENT0);
     } else if (hud != null) {
       // The guide is a Vulkan panel. The tactical map uses the middle 640 rows.
       if (flight == null || (flags & 4) == 0) hud.draw(packet);
@@ -225,12 +230,13 @@ public final class DisplayUI implements AutoCloseable {
         mask = flight.draw(++sequence, WIDTH, HEIGHT, packet);
       }
     } else mask = flight.draw(++sequence, WIDTH, HEIGHT, packet);
+    if (useCoverage) glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pixels);
     glColorMask(true, true, true, true);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    if (chart) coverage.resolve(left, size);
+    if (useCoverage) coverage.resolve(left, size, (float) rows / logicalHeight);
     else glBlitFramebuffer(0, y, WIDTH, y + rows, left, HEIGHT, left + size, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pixels);
     if (missions != null && flight != null && missions.hasFlightPanel(flags)) {
