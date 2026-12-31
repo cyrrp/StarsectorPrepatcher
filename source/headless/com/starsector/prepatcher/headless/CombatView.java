@@ -16,7 +16,7 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
 
   /** Optional per-frame artwork. A headless host without a pilot never builds these lists. */
   public record Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields,
-      List<ShotSprite> shots, List<OverlaySprite> overlays, List<OverlaySprite> terrain) {
+      List<ShotSprite> shots, List<OverlaySprite> overlays, List<OverlaySprite> terrain, PlanetScene planets) {
     public Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots) {
       this(weapons, jets, shields, shots, List.of(), List.of());
     }
@@ -24,6 +24,11 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
     public Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots,
         List<OverlaySprite> overlays) {
       this(weapons, jets, shields, shots, overlays, List.of());
+    }
+
+    public Appearance(List<WeaponSprite> weapons, List<EngineJet> jets, List<Shield> shields, List<ShotSprite> shots,
+        List<OverlaySprite> overlays, List<OverlaySprite> terrain) {
+      this(weapons, jets, shields, shots, overlays, terrain, PlanetScene.EMPTY);
     }
 
     public Appearance {
@@ -34,6 +39,36 @@ public record CombatView(int tick, float elapsed, List<Ship> ships, List<Shot> s
       overlays = List.copyOf(overlays);
       terrain = List.copyOf(terrain);
     }
+  }
+
+  /** Planet textures use the same material IDs as the other sampled artwork. */
+  public record PlanetMaterial(int id, int argb) {
+    public static final PlanetMaterial NONE = new PlanetMaterial(0, 0);
+  }
+
+  public record PlanetLight(float x, float y, float z, int argb) {}
+
+  /** A shield's thickness is the fractional increase in sphere radius. */
+  public record PlanetShield(PlanetMaterial material, float thickness) {
+    public static final PlanetShield NONE = new PlanetShield(PlanetMaterial.NONE, 0);
+  }
+
+  /** Radii and atmosphere width include the visual scale. Both angles are sampled at the pose tick. */
+  public record PlanetBody(int flags, int detail, float x, float y, float radius, float tilt, float pitch,
+      float angle, float cloudAngle, PlanetLight primary, PlanetLight secondary, PlanetMaterial ground,
+      PlanetMaterial clouds, PlanetMaterial glow, PlanetMaterial atmosphere, PlanetMaterial halo,
+      float atmosphereWidth, float haloRadius, PlanetShield shield, PlanetShield shield2) {
+    public static final int BACKGROUND = 1, STAR = 2, ADDITIVE = 4, REVERSE_GLOW = 8,
+        ABSOLUTE_LIGHT = 16, SECOND_LIGHT = 32, LIGHT_COLOR = 64;
+
+    public List<PlanetMaterial> materials() {
+      return List.of(ground, clouds, glow, atmosphere, halo, shield.material(), shield2.material());
+    }
+  }
+
+  public record PlanetScene(float mapWidth, float mapHeight, float bgWidth, float bgHeight, List<PlanetBody> bodies) {
+    public static final PlanetScene EMPTY = new PlanetScene(0, 0, 0, 0, List.of());
+    public PlanetScene { bodies = List.copyOf(bodies); }
   }
 
   /** One centered sprite in world units for the local camera. */

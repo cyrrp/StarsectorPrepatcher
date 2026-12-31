@@ -1,5 +1,5 @@
 #version 450
-#ifdef FLIGHT
+#ifdef SAMPLED
 #extension GL_GOOGLE_include_directive : require
 #endif
 layout(location=0) in vec2 local;
@@ -34,20 +34,7 @@ bool weaponPixel() {
     return false;
 }
 #endif
-// GL_REPEAT and linear filtering within one level, independent of atlas neighbors.
-vec4 atlasLevel(vec2 st, ivec2 origin, ivec2 strip, ivec2 size, int level) {
-    ivec2 extent = size >> level;
-    if (level > 0) origin = strip + ivec2(0,size.y-2*extent.y);
-    vec2 p = st*extent - 0.5;
-    ivec2 a = (ivec2(floor(p)) + extent) % extent;
-    ivec2 b = (a + 1) % extent;
-    a += origin;
-    b += origin;
-    vec2 f = fract(p);
-    vec4 top = mix(texelFetch(atlas,a,0),texelFetch(atlas,ivec2(b.x,a.y),0),f.x);
-    vec4 bottom = mix(texelFetch(atlas,ivec2(a.x,b.y),0),texelFetch(atlas,b,0),f.x);
-    return mix(top,bottom,f.y);
-}
+#include "mip.glsl"
 #endif
 
 // Small procedural test sprites. Local +X is the ship's bow, local +Y the splinter's tip.
@@ -106,18 +93,8 @@ void main() {
         // Full SPR1 sprites use the same local mip layout as the shield sheets.
         bool sprite = kind == 23;
         vec4 sheet = sprite ? bounds : tint;
-        ivec2 origin = ivec2(sheet.xy);
         vec2 st = sprite ? vec2(0.5) + local * vec2(0.5,-0.5) : vec2(uv.x,1.0-uv.y);
-        // mipRegion packs the last level and X of the mip strip into -sheet.z.
-        int packed = int(max(0.0,-sheet.z));
-        int last = packed >> 14;
-        ivec2 strip = ivec2(packed & 16383,int(sheet.w));
-        vec2 size = last > 0 ? vec2(1 << last) : sheet.zw;
-        vec2 dx = dFdx(st*size), dy = dFdy(st*size);
-        float lod = last > 0 ? clamp(0.5*log2(max(dot(dx,dx),dot(dy,dy))),0.0,float(last)) : 0.0;
-        vec4 texel = atlasLevel(st,origin,strip,ivec2(size),int(floor(lod)));
-        if (fract(lod) > 0.0)
-            texel = mix(texel,atlasLevel(st,origin,strip,ivec2(size),int(ceil(lod))),fract(lod));
+        vec4 texel = mipPixel(st,sheet);
         vec3 rgb = unpackUnorm4x8(uint(style.y)).bgr;
         pixel = texel*(sprite ? tint : vec4(rgb,local.x));
         return;

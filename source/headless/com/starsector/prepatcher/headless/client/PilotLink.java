@@ -405,6 +405,44 @@ public final class PilotLink implements AutoCloseable {
     return b.position() == 8 ? EMPTY : b.putInt(4, b.position() - 8).flip();
   }
 
+  private static void light(ByteBuffer b, CombatView.PlanetLight light) {
+    b.putFloat(light.x()).putFloat(light.y()).putFloat(light.z()).putInt(light.argb());
+  }
+
+  private void planetLayer(ByteBuffer b, CombatView.PlanetMaterial layer) {
+    if (available(layer.id())) b.putInt(layer.id()).putInt(layer.argb());
+    else b.putLong(0);
+  }
+
+  private void planetShield(ByteBuffer b, CombatView.PlanetShield shield) {
+    planetLayer(b, shield.material());
+    b.putFloat(available(shield.material().id()) ? shield.thickness() : 0);
+  }
+
+  /** PLN1 carries a complete scene so dropped frames never separate a rotation from its material. */
+  private ByteBuffer planets(CombatView.PlanetScene scene) {
+    if (scene.bodies().isEmpty()) return EMPTY;
+    var b = buffer(24 + scene.bodies().size() * 140).putInt(0x314e4c50).putInt(0)
+        .putFloat(scene.mapWidth()).putFloat(scene.mapHeight()).putFloat(scene.bgWidth()).putFloat(scene.bgHeight());
+    for (var p : scene.bodies()) {
+      if (!available(p.ground().id())) continue;
+      b.putInt(p.flags()).putInt(p.detail()).putFloat(p.x()).putFloat(p.y()).putFloat(p.radius())
+          .putFloat(p.tilt()).putFloat(p.pitch()).putFloat(p.angle()).putFloat(p.cloudAngle());
+      light(b, p.primary());
+      light(b, p.secondary());
+      planetLayer(b, p.ground());
+      planetLayer(b, p.clouds());
+      planetLayer(b, p.glow());
+      planetLayer(b, p.atmosphere());
+      planetLayer(b, p.halo());
+      b.putFloat(available(p.atmosphere().id()) ? p.atmosphereWidth() : 0)
+          .putFloat(available(p.halo().id()) ? p.haloRadius() : 0);
+      planetShield(b, p.shield());
+      planetShield(b, p.shield2());
+    }
+    return b.position() == 24 ? EMPTY : b.putInt(4, b.position() - 8).flip();
+  }
+
   private ByteBuffer engines(List<EngineJet> jets) {
     if (jets.size() > 65536) throw new IllegalArgumentException("Too many engine jets");
     var b = buffer(8 + jets.size() * 88).putInt(0x3254454a).putInt(jets.size());
@@ -633,6 +671,10 @@ public final class PilotLink implements AutoCloseable {
     for (var part : sample.art.weapons()) fresh |= supplied.add(part.surface().id());
     for (var shot : sample.art.shots()) fresh |= supplied.add(shot.surface().id());
     for (var sprite : sample.art.terrain()) fresh |= supplied.add(sprite.surface().id());
+    if (!sample.art.planets().bodies().isEmpty()) {
+      for (var planet : sample.art.planets().bodies())
+        for (var layer : planet.materials()) if (layer.id() > 0) fresh |= supplied.add(layer.id());
+    }
     for (var sprite : sample.art.overlays()) fresh |= supplied.add(sprite.surface().id());
     for (var jet : sample.art.jets()) {
       fresh |= supplied.add(jet.strip());
@@ -702,13 +744,14 @@ public final class PilotLink implements AutoCloseable {
         var jets = engines(last.art.jets());
         var ordnance = shots(last.art.shots());
         var terrain = sprites(0x31524554, last.art.terrain()); // TER1
+        var planets = planets(last.art.planets());
         var foreground = sprites(0x31525053, last.art.overlays()); // SPR1
         var shields = shields(last.art.shields());
         var packet = codec.packet(batch, first.before, sent);
         var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining()
-            + jets.remaining() + shields.remaining() + ordnance.remaining() + terrain.remaining() + foreground.remaining()
-            + last.panels.length + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, terrain, foreground,
+            + jets.remaining() + shields.remaining() + ordnance.remaining() + terrain.remaining() + planets.remaining()
+            + foreground.remaining() + last.panels.length + packet.remaining());
+        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, terrain, planets, foreground,
             ByteBuffer.wrap(last.panels), packet);
         for (var sample : frames) for (var effect : sample.sounds) play(effect, sample.frame.view().elapsed());
         playLoops(last.loops);

@@ -72,8 +72,8 @@ private:
     static void checkTextureCount(std::span<const Rect> regions, uint32_t next=0) {
         size_t count = regions.size() + (next != 0);
         if (count <= 256) return;
-        size_t chains = (next & Shields::mip) != 0;
-        for (auto r : regions) chains += (r.id & Shields::mip) != 0;
+        size_t chains = (next & mip::flag) != 0;
+        for (auto r : regions) chains += (r.id & mip::flag) != 0;
         if (chains > 256 || count - chains > 256) throw std::runtime_error("Too many live textures");
     }
     uint32_t atlasW{}, atlasH{};
@@ -150,16 +150,6 @@ private:
     }
     static RGB team(int32_t owner) { return owner == 0 ? RGB{.21f,.86f,.98f} : RGB{1,.33f,.24f}; }
     static constexpr double radians = std::numbers::pi / 180;
-
-    // Resolve both origins after any repack. A negative width encodes the last
-    // level and the 14-bit X of its strip, exactly representable in a flat float.
-    UV mipRegion(uint32_t id) const {
-        auto r = material(id);
-        if (!r) throw std::runtime_error("Missing mip texture");
-        if (auto strip = material(id | Shields::mip))
-            return {float(r->x),float(r->y),-float((std::countr_zero(r->w)<<14) | strip->x),float(strip->y)};
-        return {float(r->x),float(r->y),float(r->w),float(r->h)};
-    }
 
     bool region(Binding b, UV& result) const {
         auto it = material(b.id);
@@ -604,6 +594,16 @@ private:
     }
 
 public:
+    // Resolve both origins after repacking. A negative width marks a mip chain.
+    // Each axis stores log2(size) and a 14-bit strip coordinate exactly in a float.
+    UV mipRegion(uint32_t id) const {
+        auto r = material(id);
+        if (!r) throw std::runtime_error("Missing mip texture");
+        if (auto strip = material(id | mip::flag))
+            return {float(r->x),float(r->y),-float((std::countr_zero(r->w)<<14) | strip->x),float((std::countr_zero(r->h)<<14) | strip->y)};
+        return {float(r->x),float(r->y),float(r->w),float(r->h)};
+    }
+
     void report(std::ostream& out) const {
         if (version < '3') return;
         bool mixed = version >= '4';
@@ -622,7 +622,7 @@ public:
     Textured overlay(const OverlaySprite& s) const {
         UV uv;
         float glyph=5;
-        if (s.full() && material(s.id | Shields::mip)) {
+        if (s.full() && material(s.id | mip::flag)) {
             glyph=23;
             uv=mipRegion(s.id);
         } else if (!region({s.id,s.u,s.v,s.du,s.dv},uv))

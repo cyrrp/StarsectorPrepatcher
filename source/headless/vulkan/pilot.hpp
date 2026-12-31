@@ -128,7 +128,7 @@ struct Pilot {
     void image(Bytes& in, bool compressed) {
         auto w=in.get<uint32_t>(), h=in.get<uint32_t>(), magic=in.get<uint32_t>(), id=in.get<uint32_t>();
         auto pitch=in.get<uint32_t>(), rows=in.get<uint32_t>();
-        if (magic!=txr1 || !id || (id & Shields::mip) || !w || !h || w>pitch || h>rows || pitch>16384 || rows>16384 ||
+        if (magic!=txr1 || !id || (id & mip::flag) || !w || !h || w>pitch || h>rows || pitch>16384 || rows>16384 ||
             !std::has_single_bit(pitch) || !std::has_single_bit(rows) ||
             (compressed ? 16+uint64_t(pitch)*rows*4 > (64u<<20) : uint64_t(pitch)*rows*4!=in.remaining) ||
             views.material(id)) throw std::runtime_error("Invalid pilot image");
@@ -145,15 +145,16 @@ struct Pilot {
     }
 
     void mipImage(uint32_t id) {
-        if (views.material(id | Shields::mip)) return;
+        if (views.material(id | mip::flag)) return;
         auto r = views.material(id);
-        if (!r || r->w != r->h || r->w < 2 || !std::has_single_bit(r->w) || r->w > 1024) return;
+        auto supported = [](uint32_t n) { return n>=2 && n<=1024 && std::has_single_bit(n); };
+        if (!r || !supported(r->w) || !supported(r->h)) return;
         auto n = r->w, pitch = scene.atlasSize.width;
         void* data;
         check(vkMapMemory(scene.device,scene.staged,0,VK_WHOLE_SIZE,0,&data));
-        auto pixels = Shields::pyramid(n,static_cast<const uint32_t*>(data)+r->y*pitch+r->x,pitch);
+        auto pixels = mip::pyramid(n,r->h,static_cast<const uint32_t*>(data)+r->y*pitch+r->x,pitch);
         vkUnmapMemory(scene.device,scene.staged);
-        scene.append(views,id | Shields::mip,n/2,n,n/2,pixels.data());
+        scene.append(views,id | mip::flag,n/2,uint32_t(pixels.size()/(n/2)),n/2,pixels.data());
     }
 
     void instruments(Bytes& src) {
@@ -189,7 +190,7 @@ struct Pilot {
             s={src.get<uint32_t>(),src.get<uint32_t>(),src.get<uint32_t>(),
                src.number(),src.number(),src.number(),src.number(),src.number(),
                src.number(),src.number(),src.number(),src.number()};
-            if (!s.id || (s.id & Shields::mip) || !views.material(s.id) || s.additive>1 ||
+            if (!s.id || (s.id & mip::flag) || !views.material(s.id) || s.additive>1 ||
                 !(s.argb>>24) || s.width<=0 || s.height<=0 || !s.du || !s.dv)
                 throw std::runtime_error(std::string("Invalid sprite in ")+tag);
         }
@@ -199,7 +200,7 @@ struct Pilot {
     void cloudPage(Bytes& in) {
         auto id=in.get<uint32_t>(), left=in.get<uint32_t>(), below=in.get<uint32_t>(), rows=in.get<uint32_t>();
         float size=in.number();
-        if (views.tick()>=0 || !id || (id & Shields::mip) || !rows || size<=0 || !in.remaining || in.remaining%8 ||
+        if (views.tick()>=0 || !id || (id & mip::flag) || !rows || size<=0 || !in.remaining || in.remaining%8 ||
             (!nebula.empty() && id!=nebula.front().id))
             throw std::runtime_error("Invalid mission nebula");
         // RC10's default smallClouds draws each 125-unit cell as a centered 312.5-unit quad.
@@ -282,6 +283,7 @@ struct Pilot {
         lines.clear();
         views.readPilot(in,[&](Bytes& src) {
             spriteLayer(src,"TER1",terrain);
+            scene.planets.read(src,views);
             spriteLayer(src,"SPR1",sprites);
             if (src.startsWith("LIN1")) {
                 src.get<uint32_t>();
@@ -301,6 +303,7 @@ struct Pilot {
         if (before<0 && !nebula.empty() && !views.material(nebula.front().id))
             throw std::runtime_error("Missing nebula texture");
         views.shieldImages([this](uint32_t id) { mipImage(id); });
+        scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s : terrain) if (s.full()) mipImage(s.id);
         for (auto& s : sprites) if (s.full()) mipImage(s.id);
         views.instances(true);
@@ -343,6 +346,7 @@ struct Pilot {
         views=Views{};
         previous=Views{};
         scene.sky={};
+        scene.planets={};
         scene.cursorX=scene.cursorY=scene.rowHeight=0;
         state=PilotHUD::State{};
         viewOffset=PilotCamera{};
@@ -674,6 +678,7 @@ struct Pilot {
                 auto foreground=std::span(sprites);
                 if (state.tactical || state.help) foreground={};
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
+                scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,interpolate ? t : 1);
                 if (stock || input.route)
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);

@@ -56,6 +56,7 @@ static void check(VkResult r) {
 #endif
 
 #include "background.hpp"
+#include "planets.hpp"
 #include "mapped_layer.hpp"
 
 struct Scene {
@@ -86,6 +87,8 @@ struct Scene {
     VkPipelineLayout layout{};
     VkPipeline pipeline{}, additive{};
     VkShaderModule vert{}, frag{};
+    VkPipeline globe{}, glow{};
+    VkShaderModule planetVert{}, planetFrag{};
     VkExtent2D renderExtent{width,height};
     VkImage image{};
     VkImageView view{};
@@ -125,6 +128,10 @@ struct Scene {
             vkDestroyQueryPool(device, timestamps, nullptr);
             vkDestroyPipeline(device, pipeline, nullptr);
             vkDestroyPipeline(device, additive, nullptr);
+            vkDestroyPipeline(device, globe, nullptr);
+            vkDestroyPipeline(device, glow, nullptr);
+            vkDestroyShaderModule(device, planetVert, nullptr);
+            vkDestroyShaderModule(device, planetFrag, nullptr);
             vkDestroyPipelineLayout(device, layout, nullptr);
             vkDestroyDescriptorPool(device, descriptors, nullptr);
             vkDestroyDescriptorSetLayout(device, bindings, nullptr);
@@ -455,6 +462,8 @@ struct Scene {
     uint32_t overlayLimit{}, overlayCount{};
     std::vector<Run> foreground;
     FlightBackground sky;
+    Planets planets;
+    unsigned skyRuns{};
     bool liveAtlas{};
     void resources(uint32_t extra = 0) {
         overlayLimit = extra;
@@ -574,8 +583,10 @@ struct Scene {
             }
             std::rotate(runs.begin(),runs.begin()+split,runs.end());
         }
+        skyRuns=0;
         if (!views || !sky.id) return;
         auto n=sky.draw(dst,*views,atlasSize.width,atlasSize.height,x,y,span);
+        skyRuns=n>1 ? 2 : 1;
         runs.insert(runs.begin(), {start,1,false});
         if (n>1) runs.insert(runs.begin()+1, {start+1,n-1,true});
     }
@@ -594,7 +605,7 @@ struct Scene {
     void graphics(std::filesystem::path dir) {
         shader(dir / (atlas ? "atlas.vert.spv" : "scene.vert.spv"), vert);
         shader(dir / (overlayLimit ? "flight.frag.spv" : atlas ? "atlas.frag.spv" : "scene.frag.spv"), frag);
-        VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Camera)};
+        VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Planets::Push)};
         VkPipelineLayoutCreateInfo lc{.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .setLayoutCount=atlas ? 1u : 0u, .pSetLayouts=&bindings,
             .pushConstantRangeCount=1, .pPushConstantRanges=&camera};
@@ -646,6 +657,18 @@ struct Scene {
             shader(dir / (layer==&panels ? "panel.frag.spv" : "gl_layer.frag.spv"), layer->frag);
             layer->graphics(info);
             if (layer==&panels) panels.effects(*this,dir,info);
+        }
+        if (overlayLimit) {
+            shader(dir/"planet.vert.spv",planetVert);
+            shader(dir/"planet.frag.spv",planetFrag);
+            stages[0].module=planetVert;
+            stages[1].module=planetFrag;
+            vertices={.sType=VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+            raster.cullMode=VK_CULL_MODE_BACK_BIT;
+            raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;
+            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&glow));
+            blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&globe));
         }
     }
 
@@ -743,11 +766,34 @@ struct Scene {
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &instances, &offset);
         Camera camera{x, y, 2 * height / (span * width), -2 / span, span / height};
-        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(camera), &camera);
-        for (auto run : runs) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, run.additive ? additive : pipeline);
-            vkCmdDraw(cmd, 6, run.count, 0, run.first);
+        size_t firstRun=0;
+        auto sprites=[&](size_t end) {
+            if (firstRun==end) return;
+            vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
+            while (firstRun<end) {
+                auto run=runs[firstRun++];
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,run.additive ? additive : pipeline);
+                vkCmdDraw(cmd,6,run.count,0,run.first);
+            }
+        };
+        auto spheres=[&](const std::vector<Planets::Pass>& passes) {
+            for (auto& pass : passes) {
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pass.add ? glow : globe);
+                vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(pass.push),&pass.push);
+                vkCmdDraw(cmd,pass.vertices,1,0,0);
+            }
+        };
+        // Background bodies precede the starfield. World halos are above the ships.
+        if (!planets.backdrop.empty()) {
+            if (skyRuns) sprites(1);
+            spheres(planets.backdrop);
         }
+        if (!planets.world.empty()) {
+            sprites(skyRuns);
+            spheres(planets.world);
+        }
+        sprites(runs.size());
+        spheres(planets.above);
         // One panel reply can supply a distortion field below the reticle and the HUD above it.
         bool composite = layer->pending() && layer->running();
         if (composite && layer==&panels) {

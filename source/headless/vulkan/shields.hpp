@@ -1,4 +1,5 @@
 #pragma once
+#include "mip.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -10,9 +11,6 @@
 // SHD1 records follow ship order. The sample owns its angular opacity profile,
 // so the simulation can advance while this frame is waiting for presentation.
 struct Shields {
-    // Logical CPU texture IDs are positive Java ints. Reserve the high bit for
-    // client-only mip chains, never for a texture supplied by the host.
-    static constexpr uint32_t mip = 0x80000000u;
     struct State {
         uint32_t ship, inner, line, innerArgb, ringArgb, additive, points;
         float x, y, facing, arc, radius, alpha, spin, wave, width, amplitude;
@@ -35,7 +33,7 @@ struct Shields {
         for (uint32_t i=0; i<header[1]; ++i) {
             State s;
             if (!in.read(reinterpret_cast<char*>(&s), sizeof(s)) || !s.ship || s.additive > 1 ||
-                ((s.inner | s.line) & mip) || s.points < 2 || s.points > limit - opacity.size() ||
+                ((s.inner | s.line) & mip::flag) || s.points < 2 || s.points > limit - opacity.size() ||
                 !atlas.material(s.inner) || !atlas.material(s.line) || !(s.arc > 0 && s.radius > 0))
                 throw std::runtime_error("Invalid SHD1 shield or missing texture");
             for (float v : {s.x,s.y,s.facing,s.arc,s.radius,s.alpha,s.spin,s.wave,s.width,s.amplitude})
@@ -48,28 +46,6 @@ struct Shields {
             for (size_t j=first; j<opacity.size(); ++j)
                 if (!std::isfinite(opacity[j])) throw std::runtime_error("Invalid SHD1 opacity");
         }
-    }
-
-    // Keep level zero at its original position. Stack only the smaller squares.
-    static std::vector<uint32_t> pyramid(uint32_t side, const uint32_t* src, uint32_t pitch) {
-        uint32_t stride = side/2;
-        std::vector<uint32_t> pixels(stride*side);
-        for (uint32_t n=side/2; n; n/=2) {
-            auto out = pixels.data() + (side-2*n)*stride;
-            for (uint32_t y=0; y<n; ++y) for (uint32_t x=0; x<n; ++x) {
-                auto p = src + 2*(y*pitch+x);
-                uint32_t value = 0;
-                for (int shift=0; shift<32; shift+=8) {
-                    auto channel = [shift](uint32_t pixel) { return (pixel >> shift) & 255; };
-                    auto sum = channel(p[0])+channel(p[1])+channel(p[pitch])+channel(p[pitch+1]);
-                    value |= ((sum+2)/4) << shift;
-                }
-                out[y*stride+x] = value;
-            }
-            src = out;
-            pitch = stride;
-        }
-        return pixels;
     }
 
     // One instance per fan triangle or strip quad. The vertex shader expands
