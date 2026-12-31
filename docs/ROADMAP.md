@@ -32,3 +32,13 @@
 ## P3
 
 - [ ] **macOS.** Synthetic-проверки и ручная инструкция по установке. Выпуск не блокирует.
+
+## Отложенные конфликты локального клиента
+
+- [ ] **Hydrofoil 1.24 и Combat Background Enhanced.** При активном
+  `foilerTerrain` с `terrainHijackCBEAsteroids` метод
+  `CombatLogicScript.buildAsteroidSwapMap` перезаписывает через `glTexImage2D`
+  уже переданные текстуры астероидов. После A Fistful of Credits переход к
+  следующей миссии останавливает [проверка материалов](architecture/HEADLESS.md).
+  До разбора обновлений текстур проверять эту связку отдельно, в частном
+  списке остальных модов пропускать `CombatBackgroundEnhanced`.
