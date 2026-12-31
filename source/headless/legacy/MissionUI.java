@@ -395,7 +395,7 @@ final class MissionUI {
       GLListManager.nextFrame();
       return done ? mask | (255L << 56) : mask;
     }
-    if ((flags & 16) != 0) CombatEngine.getInstance().setPaused(true);
+    if ((flags & (16 | 128)) != 0) CombatEngine.getInstance().setPaused(true);
     boolean map = waiting || (flags & 2) != 0;
     boolean modal = ui.isShowingDialog();
     if (legacy && (flags & 4) != 0 && !modal) return displayState();

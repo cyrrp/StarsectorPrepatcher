@@ -17,7 +17,6 @@ struct PilotInput {
     enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion };
     struct Event {
         int kind, detail, x, y, state;
-        uint32_t time;
     };
 #ifndef VK_USE_PLATFORM_WIN32_KHR
     static constexpr uint32_t mask = XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
@@ -94,7 +93,7 @@ struct PilotInput {
         if (mission) {
             if (mask & (1ull<<58)) help=!help;
             if (tactical != bool(mask & (1ull<<57))) toggle(false);
-            if (paused != bool(mask & (1ull<<56))) toggle(true);
+            paused=!focused || (mask & (1ull<<56));
             return;
         }
         if (mask & (1ull<<56)) help=!help;
@@ -119,7 +118,7 @@ struct PilotInput {
             // Key, button and motion events share this part of the X11 wire layout.
             xcb_key_press_event_t k{};
             std::memcpy(&k, &e, sizeof k);
-            if (k.event == id) event(Event{kind, k.detail, k.event_x, k.event_y, k.state, k.time});
+            if (k.event == id) event(Event{kind, k.detail, k.event_x, k.event_y, k.state});
             return;
         }
         if (kind == XCB_CONFIGURE_NOTIFY) {
@@ -158,9 +157,11 @@ struct PilotInput {
         paused = true;
         cancelDrag();
         scroll.clear();
+        // Discard input still local to the window. Release modifiers the owner has seen.
+        changes.clear();
+        held=reported;
         releaseControls();
         for (auto& k : down) k = 0;
-        released = 0;
     }
 
     void event(const Event& e, bool dispatch=false) {
@@ -200,8 +201,7 @@ private:
     Fit viewport{0,0,1024,640};
     int lastX{},lastY{};
     bool dragging{}, inside{}, positioned{};
-    uint8_t down[256]{}, released{}, previous{};
-    uint32_t when{};
+    uint8_t down[256]{};
 
     // Same visible controls as FlightLayer when there is no legacy panel to own the event.
     bool cockpit() {
@@ -216,14 +216,12 @@ private:
         return true;
     }
 
-    // A previous packet may still be waiting for the host's next poll. Match
-    // modifier downs already sent, discarding changes never sent to RC10.
+    // Keep accepted key transitions before Tab, including a modifier down
+    // in the same batch. The tactical map takes over physical holds.
     uint32_t reported{};
     void releaseControls() {
-        changes.clear();
+        for (int bit : {6, 14, 15}) change(1u << bit,false);
         held = 0;
-        for (int bit : {6, 14, 15})
-            if (reported & (1u << bit)) changes.push_back(uint8_t(bit | 128));
     }
 
     void toggle(bool pause) {
@@ -238,7 +236,6 @@ private:
             scroll.clear();
         }
         releaseControls();
-        released = 0;
         for (auto& state : down) if (state) state = 1;
     }
 
@@ -267,7 +264,7 @@ private:
         for (unsigned i = 0; i < sizeof codes; ++i)
             if (codes[i] == alias) action = 1u << i;
         if (!press) {
-            released = k; when = e.time; previous = down[k];
+            auto previous = down[k];
             down[k] = 0;
             int other=alias==50 ? 62 : alias==37 ? 105 : alias==64 ? 108 : alias;
             if (edge && previous==2) changes.push_back(uint8_t(edge | 128));
@@ -275,18 +272,6 @@ private:
             return;
         }
         if (down[k]) return;
-#ifndef VK_USE_PLATFORM_WIN32_KHR
-        // Core X11 auto-repeat is a release/press pair stamped with the same time.
-        if (k == released && when == e.time && previous) {
-            down[k] = previous;
-            if (edge && previous==2 && !changes.empty() && changes.back()==(edge | 128)) changes.pop_back();
-            if (previous==2 && action && !(held&action)) {
-                if (!changes.empty() && changes.back()==(std::countr_zero(action)|128)) changes.pop_back();
-                held |= action;
-            }
-            return;
-        }
-#endif
         down[k] = 1;
         switch (k) {
             case 9: quit = true; return;

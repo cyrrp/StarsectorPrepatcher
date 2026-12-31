@@ -650,7 +650,7 @@ struct Pilot {
                     if (!missions) input.blur();
                     input.help=false;
                     input.tactical=missions && deploying;
-                    input.paused=!missions || deploying;
+                    input.paused=!missions || deploying || !input.focused;
                     input.cancelDrag();
                     input.scroll.clear();
 #ifdef VK_USE_PLATFORM_WIN32_KHR

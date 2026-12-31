@@ -128,13 +128,13 @@ private:
             POINT p{};
             GetCursorPos(&p);
             ScreenToClient(hwnd,&p);
-            controls->event({press ? P::keyDown : P::keyUp, k, p.x, p.y, modifiers(), 0});
+            controls->event({press ? P::keyDown : P::keyUp, k, p.x, p.y, modifiers()});
         } else if (msg >= WM_MOUSEMOVE && msg <= WM_MOUSEWHEEL) {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             // Use the state attached to this message, including during drags and wheel events.
             int state = bool(w & MK_SHIFT) | (bool(w & MK_CONTROL)<<2) | ((GetKeyState(VK_MENU)<0)<<3)
                 | (bool(w & MK_LBUTTON)<<8) | (bool(w & MK_MBUTTON)<<9) | (bool(w & MK_RBUTTON)<<10);
-            auto send = [&](int type, int code) { controls->event({type,code,p.x,p.y,state,0}); };
+            auto send = [&](int type, int code) { controls->event({type,code,p.x,p.y,state}); };
             if (msg == WM_MOUSEMOVE) send(P::motion, 0);
             else if (msg == WM_MOUSEWHEEL) {
                 ScreenToClient(hwnd, &p);

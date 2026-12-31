@@ -30,7 +30,14 @@ public final class ReplayPilot {
       CombatSession battle;
       if (args.length == 1) {
         var mission = scope.mission(seed, Play.selection(action(first, 0)));
-        if (mission.awaitingDeployment()) Play.deploy(mission, action(rows.readLine(), 0));
+        if (mission.awaitingDeployment()) {
+          var deployment = rows.readLine();
+          if (deployment == null) {
+            System.out.printf("PASS pilot ticks=0 rng=%016x awaiting deployment%n", CombatRandom.fingerprint());
+            return;
+          }
+          Play.deploy(mission, action(deployment, 0));
+        }
         battle = mission.start(false);
         pilot = Play.replay(mission, battle, output);
       } else {
@@ -44,7 +51,8 @@ public final class ReplayPilot {
         battle = deployment.session();
       }
       String line = args.length == 1 ? rows.readLine() : first;
-      boolean applied = false;
+      // An interrupted mission may have only the accepted briefing, deployment and map orders.
+      boolean applied = args.length == 1;
       for (; line != null; line = rows.readLine()) {
         var fields = line.split("\t", -1);
         if (fields.length == 3 && fields[1].equals("R")) {

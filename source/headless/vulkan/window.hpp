@@ -66,8 +66,29 @@ struct PlatformWindow : std::streambuf {
     }
 
     void events() {
-        while (auto* e = xcb_poll_for_event(x)) {
+        auto* e = xcb_poll_for_event(x);
+        while (e) {
             auto kind = e->response_type & 127;
+            xcb_generic_event_t* next = nullptr;
+            if (controls && kind == XCB_KEY_RELEASE) {
+                // Core X11 auto-repeat is one release/press pair. Keep it out
+                // of both the panel and flight, even across a socket read.
+                next = xcb_poll_for_event(x);
+                if (!next) {
+                    std::free(xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr));
+                    next = xcb_poll_for_event(x);
+                }
+                if (next && (next->response_type & 127) == XCB_KEY_PRESS) {
+                    auto* up = reinterpret_cast<xcb_key_release_event_t*>(e);
+                    auto* down = reinterpret_cast<xcb_key_press_event_t*>(next);
+                    if (up->detail == down->detail && up->time == down->time && up->event == down->event) {
+                        std::free(e);
+                        std::free(next);
+                        e = xcb_poll_for_event(x);
+                        continue;
+                    }
+                }
+            }
             if (controls) controls->event(*e);
             if (kind == XCB_CONFIGURE_NOTIFY) {
                 auto* size = reinterpret_cast<xcb_configure_notify_event_t*>(e);
@@ -79,6 +100,7 @@ struct PlatformWindow : std::streambuf {
             std::free(e);
             if (done) throw Closed{};
             if (!kind) throw std::runtime_error("X11 window error");
+            e = next ? next : xcb_poll_for_event(x);
         }
         if (xcb_connection_has_error(x)) throw std::runtime_error("Lost X11 connection");
     }
