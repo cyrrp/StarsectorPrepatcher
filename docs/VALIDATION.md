@@ -903,6 +903,26 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPi
     -- 42 < "$OUT/refit/run/pilot.tsv"
 ```
 
+Для длинного прогона без окна передать `MissionReplayCheck` идентификаторы из
+`data/missions/mission_list.csv`. Выбирать несколько миссий при разработке и весь
+ванильный список при закрытии этапа. Первый бой использует принятый брифинг, автопилот,
+R и T по союзнику, подкрепления из доступного резерва и чтение панели на каждом такте.
+Если за десять минут симуляции нет исхода, проверка завершает бой через тот же запрос
+и подтверждение выхода, что и при Esc. Такой результат помечен `natural=false`.
+Сравнить штатную сводку и восстановленную из пакета панель по победителю, точному
+значению оценки, обеим строкам, статусам и очкам обеих ведомостей. Запущенные
+истребители без строк в ведомости не входят в сравнение. Затем `ReplayPilot`
+воспроизводит полученный журнал без чтения панели.
+
+```bash
+python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/MissionReplayCheck.java \
+    --source experiments/headless/tests/ReplayPilot.java --source source/headless/example/Play.java \
+    --source source/headless/example/HudSnapshot.java --source source/headless/legacy/MissionResult.java \
+    --profile core --client \
+    --options indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \
+    -- afistfulofcredits predatororprey direstraits
+```
+
 Для разделённого запуска на машине с игрой выполнить
 `python3 -B source/headless/play.py "$GAME" --serve "$OUT/flight-host"`.
 Дождаться `Ready`. На машине с окном использовать

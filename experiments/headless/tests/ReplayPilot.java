@@ -21,7 +21,7 @@ public final class ReplayPilot {
     return ByteBuffer.wrap(java.util.Base64.getDecoder().decode(row.substring(prefix.length()))).order(ByteOrder.LITTLE_ENDIAN);
   }
 
-  private static void replay(String[] args, BufferedReader rows, String first) throws Exception {
+  static void replay(String[] args, BufferedReader rows, String first) throws Exception {
     long seed = Long.parseLong(args[0]);
     try (var scope = StandaloneBattle.open()) {
       var actual = new StringWriter();
