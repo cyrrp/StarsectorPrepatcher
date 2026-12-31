@@ -1,4 +1,5 @@
 """Launch a display-only LWJGL 2 JVM on a private GPU channel."""
+import os
 from pathlib import Path
 import launch
 
@@ -57,7 +58,7 @@ def panels(game, root, mode, variants, legacy=False, graphics=None):
                   "--setenv", "__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
                   "--ro-bind-try", "/etc/alternatives/awk", "/etc/alternatives/awk",
                   "xvfb-run", "-a", "-e", "/dev/stderr", "-s", "-screen 0 1280x1024x24 +extension GLX -nolisten tcp"]
-    file = work / "panel.bin"
-    with file.open("xb") as slot:
-        slot.truncate(64 + 65536 + 1024 * 640 * 4 * (2 if graphics else 1))
-    return file, [*cmd, mode, *variants]
+    # Both processes reopen the same anonymous panel slot through their standard input.
+    slot = os.fdopen(os.memfd_create("panel.bin"), "w+b")
+    slot.truncate(64 + 65536 + 1024 * 640 * 4 * (2 if graphics else 1))
+    return slot, [*cmd, mode, *variants]

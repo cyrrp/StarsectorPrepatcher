@@ -50,11 +50,10 @@ def display(opt, exe, endpoint, panels=None):
     # The relative address stays short even inside a deeply nested project.
     cmd = [exe, "--play", endpoint.name]
     if panels:
-        mode, mapping = panels
-        cmd.extend([mode, mapping])
+        cmd.extend([panels[0], "/proc/self/fd/0"])
     if panels or not opt.legacy:
         env = dict(os.environ, SSP_LEGACY_HUD="1" if panels and opt.legacy else "0")
-        with process(cmd, cwd=endpoint.parent, env=env) as window:
+        with process(cmd, cwd=endpoint.parent, env=env, stdin=panels[1] if panels else None) as window:
             yield window
         return
     from legacy.host import command
@@ -110,7 +109,8 @@ def host(opt, folder, exe):
         with ExitStack() as stack:
             if panels:
                 panel_log = stack.enter_context((destination / "panel.log").open("wb"))
-                panel = stack.enter_context(process(gl, stdout=panel_log, stderr=subprocess.STDOUT))
+                stack.enter_context(mapping)
+                panel = stack.enter_context(process(gl, stdin=mapping, stdout=panel_log, stderr=subprocess.STDOUT))
             stream = stack.enter_context(log.open("wb"))
             sim = stack.enter_context(process(cmd, stdout=stream, stderr=subprocess.STDOUT))
             while not endpoint.is_socket():
@@ -128,9 +128,7 @@ def host(opt, folder, exe):
                         if panels and panel.poll() is not None and panel.returncode:
                             print(f"Display adapter stopped. See {destination / 'panel.log'}", file=sys.stderr)
                             # Notify the client even when compilation failed before Panel.main.
-                            with mapping.open("r+b") as slot:
-                                slot.seek(8)
-                                slot.write(b"\xff" * 4)
+                            os.pwrite(mapping.fileno(), b"\xff" * 4, 8)
                             panels = None
                         time.sleep(.05)
                     if sim.poll() is not None and sim.returncode:

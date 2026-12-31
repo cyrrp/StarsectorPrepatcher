@@ -56,6 +56,8 @@ struct PlatformWindow {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) closed = true;
             if (closed) break;
+            if (controls && controls->route && (msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN)
+                    && !(msg.lParam & (1L<<30))) TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         if (failure) std::rethrow_exception(failure);
@@ -128,7 +130,15 @@ private:
             POINT p{};
             GetCursorPos(&p);
             ScreenToClient(hwnd,&p);
-            controls->event({press ? P::keyDown : P::keyUp, k, p.x, p.y, modifiers()});
+            uint16_t ch{};
+            if (press && controls->route) {
+                // TranslateMessage queues the corresponding character, if any, for this key.
+                UINT first=msg==WM_KEYDOWN ? WM_CHAR : WM_SYSCHAR;
+                MSG text{};
+                if (PeekMessageW(&text,hwnd,first,first+1,PM_REMOVE) && text.message==first)
+                    ch=uint16_t(text.wParam);
+            }
+            controls->event({press ? P::keyDown : P::keyUp, k, p.x, p.y, modifiers(), ch});
         } else if (msg >= WM_MOUSEMOVE && msg <= WM_MOUSEWHEEL) {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             // Use the state attached to this message, including during drags and wheel events.

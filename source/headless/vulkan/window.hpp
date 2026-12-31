@@ -4,10 +4,12 @@
 #ifdef VK_USE_PLATFORM_WIN32_KHR
 #include "win32.hpp"
 #else
+#include "xkb.hpp"
 struct PlatformWindow : std::streambuf {
     static constexpr auto extension = VK_KHR_XCB_SURFACE_EXTENSION_NAME;
     struct Closed {};
     xcb_connection_t* x{};
+    KeyboardText keyboard;
     xcb_window_t id{};
     xcb_atom_t protocols{}, close{};
     std::streambuf* input{};
@@ -48,7 +50,10 @@ struct PlatformWindow : std::streambuf {
         xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, protocols, XCB_ATOM_ATOM, 32, 1, &close);
         const char* title = controls ? "Prepatcher | Flight" : "scene-vk";
         xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, std::strlen(title), title);
-        if (controls) controls->init(x,id);
+        if (controls) {
+            controls->init(x,id);
+            keyboard.open(x);
+        }
         xcb_map_window(x, id);
         xcb_flush(x);
         input = std::cin.rdbuf(this);
@@ -89,7 +94,13 @@ struct PlatformWindow : std::streambuf {
                     }
                 }
             }
-            if (controls) controls->event(*e);
+            if (controls) {
+                if (kind==keyboard.eventBase) keyboard.invalidate();
+                uint16_t ch=0;
+                if (kind==XCB_KEY_PRESS && controls->route)
+                    ch=keyboard.character(x,*reinterpret_cast<xcb_key_press_event_t*>(e));
+                controls->event(*e,ch);
+            }
             if (kind == XCB_CONFIGURE_NOTIFY) {
                 auto* size = reinterpret_cast<xcb_configure_notify_event_t*>(e);
                 if (size->width != extent.width || size->height != extent.height) dirty = true;

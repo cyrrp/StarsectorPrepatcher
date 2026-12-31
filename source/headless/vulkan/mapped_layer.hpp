@@ -1,5 +1,8 @@
 #pragma once
 #include "gl_warp.hpp"
+#ifdef VK_USE_PLATFORM_XCB_KHR
+#include "clipboard.hpp"
+#endif
 #include <atomic>
 #include <cstdint>
 #include <thread>
@@ -20,6 +23,9 @@ class MappedLayer final : public Overlay {
     static constexpr size_t header=64, limit=65536, pixels=1024*640*4, baseBytes=header+limit+pixels;
     size_t bytes{};
     WarpPass field;
+#ifdef VK_USE_PLATFORM_XCB_KHR
+    xcb_window_t window{};
+#endif
     bool layoutSize(int64_t length) {
         if (length!=baseBytes && length!=baseBytes+pixels) return false;
         bytes=size_t(length);
@@ -81,6 +87,13 @@ class MappedLayer final : public Overlay {
         auto until=Wall::now()+std::chrono::milliseconds(timeout);
         while (read(4)!=sequence) {
             if (read(8)<0 || Wall::now()>until) return false;
+#ifdef VK_USE_PLATFORM_XCB_KHR
+            if (read(48)==-1) {
+                // The panel has yielded only the unused tail of this message, until the length is published.
+                int32_t size=clipboardText(window,{slot+header+n,limit-n});
+                publish(48,size);
+            }
+#endif
             std::this_thread::sleep_for(std::chrono::microseconds(400));
         }
 #endif
@@ -149,6 +162,9 @@ public:
     void open(Scene& scene,uint32_t,VkExtent2D size) {
         if (size.width!=1024 || size.height!=640) throw std::runtime_error("Unexpected panel size");
         dev=scene.device;
+#ifdef VK_USE_PLATFORM_XCB_KHR
+        window=scene.window->id;
+#endif
         premultiplied=true;
         scene.makeImage({1024,640,1},VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,image,memory,view);
         scene.buffer(stage,upload,pixels,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);

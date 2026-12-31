@@ -15,8 +15,12 @@
 struct PilotInput {
     // Retain X11 evdev codes and event numbers on the pilot/legacy boundary.
     enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion };
+    struct Pixel { int x,y; };
     struct Event {
         int kind, detail, x, y, state;
+        uint16_t character{};
+        Pixel pixel{};
+        bool resized{};
     };
 #ifndef VK_USE_PLATFORM_WIN32_KHR
     static constexpr uint32_t mask = XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
@@ -60,6 +64,7 @@ struct PilotInput {
 
     // Let old UI plugins consume input before applying it as a flight command. The first
     // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
+    // FLC1 keeps the original X11 state in the low word and the RC10 character in the high word.
     struct LegacyEvent { int32_t type, code, x, y, modifiers; };
     bool route{}, stock{}, cancelPanel{}, focused=true;
     std::deque<Event> queue;
@@ -68,9 +73,7 @@ struct PilotInput {
         routed=std::min<size_t>(56,queue.size());
         for (size_t i=0;i<routed;i++) {
             auto& k=queue[i];
-            int x=k.x-viewport.x, y=k.y-viewport.y;
-            dst[i]={k.kind,k.detail,int(std::floor(x*1024./viewport.w)),
-                    639-int(std::floor(y*640./viewport.h)),k.state};
+            dst[i]={k.kind,k.detail,k.pixel.x,639-k.pixel.y,int32_t(k.state | uint32_t(k.character)<<16)};
             // A panel can change the pause or map state on mouse-down. Resolve its
             // action before dispatching later keys, even when both arrived together.
             if (k.kind==buttonDown && k.detail==1) routed=i+1;
@@ -112,13 +115,13 @@ struct PilotInput {
         }
     }
 
-    void event(const xcb_generic_event_t& e) {
+    void event(const xcb_generic_event_t& e, uint16_t character=0) {
         int kind = e.response_type & 127;
         if (kind >= keyDown && kind <= motion) {
             // Key, button and motion events share this part of the X11 wire layout.
             xcb_key_press_event_t k{};
             std::memcpy(&k, &e, sizeof k);
-            if (k.event == id) event(Event{kind, k.detail, k.event_x, k.event_y, k.state});
+            if (k.event == id) event(Event{kind, k.detail, k.event_x, k.event_y, k.state, character});
             return;
         }
         if (kind == XCB_CONFIGURE_NOTIFY) {
@@ -164,8 +167,9 @@ struct PilotInput {
         for (auto& k : down) k = 0;
     }
 
-    void event(const Event& e, bool dispatch=false) {
+    void event(Event e, bool dispatch=false) {
         auto kind=e.kind;
+        if (!dispatch) e.pixel=project(e.x,e.y);
         if (route && !dispatch) {
             if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state)
                 queue.back()=e;
@@ -174,12 +178,11 @@ struct PilotInput {
         }
         if (kind == keyDown || kind == keyUp) {
             key(e, kind == keyDown);
-        } else if (kind == motion) {
-            pointer(e.x, e.y);
         } else {
-            pointer(e.x, e.y);
+            pointer(e.x,e.y,e.pixel);
+            if (kind==motion) return;
             bool press = kind == buttonDown;
-            if (e.detail == 2) dragging = press && inside;
+            if (e.detail == 2) dragging = press && inside && !e.resized;
             if (!press && (e.detail==1 || e.detail==3)) change(1u<<(e.detail==1 ? 8 : 9),false);
             if (!press || !inside) return;
             if (!dispatch && e.detail==1 && (!stock || help) && cockpit()) return;
@@ -193,7 +196,9 @@ struct PilotInput {
         if (!w || !h) return;
         viewport=fit(w,h);
         cancelDrag();
-        if (positioned) pointer(lastX,lastY);
+        // An older queued middle-button press must not restart a cancelled drag.
+        for (auto& e:queue) e.resized=true;
+        if (positioned) pointer(lastX,lastY,project(lastX,lastY));
     }
     void heldOnFocus(int k) { down[k] = 1; }
 
@@ -239,13 +244,18 @@ private:
         for (auto& state : down) if (state) state = 1;
     }
 
-    void pointer(int x, int y) {
+    // Match gl_layer.frag at physical pixel centers. Keep out-of-bounds events
+    // outside the panel, including negative coordinates in the letterbox bars.
+    Pixel project(int x,int y) const {
+        return {int(std::floor((x-viewport.x+.5)*1024/viewport.w)),
+                int(std::floor((y-viewport.y+.5)*640/viewport.h))};
+    }
+
+    void pointer(int x,int y,Pixel p) {
         lastX=x;
         lastY=y;
-        x-=viewport.x;
-        y-=viewport.y;
-        inside=x>=0 && y>=0 && x<viewport.w && y<viewport.h;
-        float nx=std::clamp(x*1024.f/viewport.w,0.f,1024.f), ny=std::clamp(y*640.f/viewport.h,0.f,640.f);
+        inside=p.x>=0 && p.y>=0 && p.x<1024 && p.y<640;
+        float nx=std::clamp(p.x,0,1023), ny=std::clamp(p.y,0,639);
         if (dragging) { dragX += nx-mouseX; dragY += ny-mouseY; }
         mouseX = nx; mouseY = ny; positioned = true;
     }

@@ -13,4 +13,4 @@ fi
     /lab/headless/com/starsector/prepatcher/headless/client/MissionProtocol.java \
     /lab/headless/com/starsector/prepatcher/headless/core/{GameResources,MissionSelection,FleetOrders}.java \
     /lab/ui/{Panel,DisplayUI,PanelInput,MissionUI,MissionResult,OrderInput,LegacyLayer,FlightLayer,CombatHud,RippleField}.java
-run_rc10 -Djava.awt.headless=false -cp "$cp" Panel ../panel.bin "$@"
+run_rc10 -Djava.awt.headless=false -cp "$cp" Panel /proc/self/fd/0 "$@"

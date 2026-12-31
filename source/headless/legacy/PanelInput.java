@@ -148,6 +148,11 @@ final class PanelInput {
     };
   }
 
+  // DisplayUI samples the scaled panel at the center of each FLC1 pixel.
+  private static int pixel(double position, int source, int fitted) {
+    return (int) Math.floor((position + .5) * source / fitted);
+  }
+
   List<InputEventAPI> read(ByteBuffer packet, int left, int width, int height) throws ReflectiveOperationException {
     int flags = packet.getInt(32);
     if ((flags & 16) != 0) reset();
@@ -162,21 +167,15 @@ final class PanelInput {
     var events = new ArrayList<InputEventAPI>(count);
     for (int i = 0; i < count; ++i) {
       int kind = packet.getInt(), detail = packet.getInt();
-      int x = Math.floorDiv((packet.getInt() - left) * 1024, width);
-      int y = Math.floorDiv(packet.getInt() * height, 640);
+      int x = pixel(packet.getInt() - left, 1024, width);
+      int y = pixel(packet.getInt(), height, 640);
       int mods = packet.getInt();
       if ((flags & 128) != 0) continue;
       indices[events.size()] = i;
       if (kind == 2 || kind == 3) {
         int code = key(detail);
         heldKeys[code] = (byte) (kind == 2 ? 1 : 0);
-        char ch = switch (code) {
-          case Keyboard.KEY_ESCAPE -> (char) 27;
-          case Keyboard.KEY_RETURN, Keyboard.KEY_NUMPADENTER -> '\r';
-          case Keyboard.KEY_SPACE -> ' ';
-          case Keyboard.KEY_TAB -> '\t';
-          default -> '\0';
-        };
+        char ch = kind == 2 ? (char) (mods >>> 16) : 0;
         events.add(make(InputEventClass.KEYBOARD_EVENT, kind == 2 ? InputEventType.KEY_DOWN : InputEventType.KEY_UP,
             x, y, code, ch, mods));
       } else if (kind == 6 || (kind == 4 || kind == 5) && detail >= 1 && detail <= (kind == 4 ? 5 : 3)) {
@@ -190,8 +189,8 @@ final class PanelInput {
     if (!positioned) {
       // The map polls the pointer for edge scrolling even on empty frames.
       // This position is not a motion event. Keep the first delta after a reset zero.
-      lastX = (int) ((packet.getFloat(24) - left) * 1024 / width);
-      lastY = (int) (packet.getFloat(28) * height / 640);
+      lastX = pixel(packet.getFloat(24) - left, 1024, width);
+      lastY = pixel(packet.getFloat(28), height, 640);
     }
     // Restore the caches after every hidden device poll. RC10 reads them
     // directly for scroll tracks, map edge scrolling and held controls.

@@ -34,6 +34,7 @@ import org.lwjgl.opengl.GL14;
 /** The installed title screen, mission details, refit and deployment. No Display.update or simulation step. */
 final class MissionUI {
   private final boolean legacy;
+  private final Panel.Paste paste;
   private final PanelInput input = new PanelInput();
   private final Field accepted = TitleScreenState.class.getDeclaredField("nextMission");
   private final Method process = TitleScreenState.class.getDeclaredMethod("processInput", input.type(), float.class);
@@ -48,7 +49,8 @@ final class MissionUI {
   private MissionResult result;
   private long last;
 
-  MissionUI(boolean legacy) throws Exception {
+  MissionUI(boolean legacy, Panel.Paste paste) throws Exception {
+    this.paste = paste;
     this.legacy = legacy;
     accepted.setAccessible(true);
     process.setAccessible(true);
@@ -81,9 +83,29 @@ final class MissionUI {
   ByteBuffer reply() { return reply; }
   boolean done() { return done; }
 
+  private static int pasteGestures(List<InputEventAPI> events) {
+    int count = 0;
+    for (var event : events) {
+      if (event.isLMBUpEvent()) count++; // RC10's native paste buttons act on release.
+      if (event.isKeyDownEvent() && event.getEventValue() == Keyboard.KEY_V && event.isCtrlDown()) {
+        for (var owner : Global.getFocusManager().getFocusOwnerStack())
+          if (owner instanceof com.fs.starfarer.api.ui.TextFieldAPI field && field.hasFocus() && field.isHandleCtrlV()) {
+            count++;
+            break;
+          }
+      }
+    }
+    return count;
+  }
+
   private void menu(List<InputEventAPI> events, float dt) throws Exception {
-    Global.getFocusManager().processInput(events);
-    process.invoke(title, input.batch(events), dt);
+    if (paste != null) paste.remaining = pasteGestures(events);
+    try {
+      Global.getFocusManager().processInput(events);
+      process.invoke(title, input.batch(events), dt);
+    } finally {
+      if (paste != null) paste.remaining = 0;
+    }
     title.getScreenPanel().advance(dt);
     title.getOverlayPanelForCodex().advance(dt);
     title.render(1f);

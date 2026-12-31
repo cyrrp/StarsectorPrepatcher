@@ -1,5 +1,10 @@
 import static java.lang.foreign.ValueLayout.*;
 
+import java.awt.Toolkit;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
+import java.awt.datatransfer.UnsupportedFlavorException;
+import java.nio.charset.StandardCharsets;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -97,9 +102,47 @@ public final class Panel {
     return shader.draw(input.getFloat(8), input.getFloat(12), input.getFloat(16), input.getFloat(20), input, field);
   }
 
+  // Only the private Xvfb has this provider. Let RC10 request text synchronously
+  // from its normal paste handlers, while the originating gesture still has focus.
+  static final class Paste implements Transferable {
+    private final ByteBuffer slot;
+    private final Thread owner = Thread.currentThread();
+    int remaining;
+
+    Paste(ByteBuffer slot) {
+      this.slot = slot;
+      Toolkit.getDefaultToolkit().getSystemClipboard().setContents(this, null);
+    }
+
+    @Override public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{DataFlavor.stringFlavor}; }
+    @Override public boolean isDataFlavorSupported(DataFlavor f) { return DataFlavor.stringFlavor.equals(f); }
+
+    @Override public String getTransferData(DataFlavor f) throws UnsupportedFlavorException {
+      if (!isDataFlavorSupported(f)) throw new UnsupportedFlavorException(f);
+      if (Thread.currentThread() != owner || remaining == 0) return "";
+      remaining--;
+      int used = slot.getInt(12);
+      WORD.setRelease(slot, 48, -1);
+      long end = System.nanoTime() + 1_000_000_000L;
+      int n;
+      while ((n = (int) WORD.getAcquire(slot, 48)) < 0) {
+        if ((int) WORD.getAcquire(slot, 20) != 0 || System.nanoTime() > end) return "";
+        LockSupport.parkNanos(400_000);
+      }
+      var data = slot.slice(HEADER + used, n);
+      try {
+        return StandardCharsets.UTF_8.decode(data).toString();
+      } finally {
+        MemorySegment.ofBuffer(data.rewind()).fill((byte) 0);
+        WORD.setRelease(slot, 48, 0);
+      }
+    }
+  }
+
   private static void serve(ByteBuffer slot, String[] variants, String mode,
       WinEvent request, WinEvent reply) throws Throwable {
-    try (var ui = new DisplayUI(variants, mode);
+    var paste = request == null && mode.equals("--refit") ? new Paste(slot) : null;
+    try (var ui = new DisplayUI(variants, mode, paste);
          var shader = GRAPHICS == null ? null : new RippleField(Path.of(GRAPHICS))) {
       var rgba = slot.slice(HEADER + MAX_MESSAGE, PIXELS);
       var field = shader == null ? null : slot.slice(HEADER + MAX_MESSAGE + PIXELS, PIXELS);

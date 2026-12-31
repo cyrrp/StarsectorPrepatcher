@@ -31,7 +31,7 @@ public final class DisplayUI implements AutoCloseable {
   private final CombatHud hud;
   private long sequence;
 
-  public DisplayUI(String[] variants, String mode) throws Exception {
+  public DisplayUI(String[] variants, String mode, Panel.Paste paste) throws Exception {
     boolean direct = mode.equals("--hud");
     if (!List.of("--panel", "--refit", "--hud").contains(mode) || variants.length != (direct ? 2 : 0))
       throw new IllegalArgumentException("Invalid display mode or variant count");
@@ -65,7 +65,7 @@ public final class DisplayUI implements AutoCloseable {
         Arrays.stream(com.fs.starfarer.combat.B.class.getDeclaredMethods())
             .filter(m -> Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0
                 && m.getReturnType() == HullVariantSpec.class).findFirst().orElseThrow().invoke(null);
-        missions = direct ? null : new MissionUI(flight != null);
+        missions = direct ? null : new MissionUI(flight != null, paste);
         hud = direct ? new CombatHud(ship(variants[0]), ship(variants[1]), WIDTH, HEIGHT) : null;
       }
       Display.setVSyncEnabled(false);
