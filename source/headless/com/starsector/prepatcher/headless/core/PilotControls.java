@@ -91,13 +91,13 @@ public final class PilotControls {
 
   private final CombatState ui;
   private final Ship player;
-  private final Method control, modifiers;
+  private final Method control, modifiers, transferHint;
   private static final int MODIFIERS = (1 << 6) | (1 << 14) | (1 << 15);
   private int previous = -1;
   private final Constructor<?> event;
   private Ship pick, locked;
   private final Field viewOnTarget;
-  private boolean autoView;
+  private boolean autoView, transferHintShown;
 
   PilotControls(CombatEngine engine, Class<?> inputs) throws ReflectiveOperationException {
     ui = (CombatState) engine.getCombatUI();
@@ -106,6 +106,8 @@ public final class PilotControls {
     viewOnTarget.setAccessible(true);
     control = CombatState.class.getDeclaredMethod("controlPlayerShip", inputs, float.class);
     control.setAccessible(true);
+    transferHint = ui.getShipInfo().getClass().getDeclaredMethod("ÔÖO000");
+    transferHint.setAccessible(true);
     Class<?> c = Class.forName(inputs.getPackageName() + ".C");
     event = c.getConstructor(InputEventClass.class, InputEventType.class, int.class, int.class, int.class, char.class);
     String keys = inputs.getPackageName();
@@ -164,6 +166,14 @@ public final class PilotControls {
   }
 
   void control(CombatEngine engine, Object input, float x, float y, float dt) throws ReflectiveOperationException {
+    // ShipInfo clears the previous lock when it first sets the transfer hint, after
+    // target picking and before engine.advance. The next R can select a target again.
+    if (player.isHulk() && !transferHintShown && engine.getPlayerShip() == player
+        && !engine.getPlayerTaskManager().isInFullRetreat() && engine.getShipPlayerIsTransferringCommandTo() == null
+        && !((String) transferHint.invoke(ui.getShipInfo())).isBlank()) {
+      player.setShipTarget(null);
+      transferHintShown = true;
+    }
     if (!canFly(engine)) return;
     if (viewport) {
       control.invoke(ui, input, dt);

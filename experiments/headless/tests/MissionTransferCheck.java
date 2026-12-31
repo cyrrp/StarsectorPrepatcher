@@ -19,7 +19,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A HUD read while the original flagship is alive must not change its later transfer as a wreck. */
+/** Compare a full transfer with and without a HUD, including the lock on the surviving wingman. */
 public final class MissionTransferCheck {
   private record Result(int ticks, int transfer, ByteBuffer report) {}
 
@@ -49,6 +49,19 @@ public final class MissionTransferCheck {
             .putInt(TRANSFER.ordinal()).putInt(1).putInt(1).flip());
         session.followFlagship();
         var ship = ce.getPlayerShip();
+        // ShipInfo clears the lock first. CombatState leaves target view on the next frame.
+        if (tick == 121 && (flagship.getShipTarget() != null || !ce.getCombatUI().isViewOnTarget()))
+          throw new AssertionError("Wrong lock transition on the transfer hint");
+        if (tick == 122 && ce.getCombatUI().isViewOnTarget())
+          throw new AssertionError("Target camera survived the previous lock");
+        if (tick == 90 || tick == 122) {
+          var at = target.getLocation();
+          session.pausedInput(0, new byte[] {13, (byte) 141, 17, (byte) 145},
+              at.x, at.y, at.x - 1024, at.y - 768, 2f);
+        }
+        if ((tick == 119 || tick == 239)
+            && (flagship.getShipTarget() != target || !session.flagshipInstruments().onTarget()))
+          throw new AssertionError("Lost R/T lock at " + tick);
         if (ship == target && transfer < 0) {
           transfer = tick;
           FleetOrders.apply(ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
