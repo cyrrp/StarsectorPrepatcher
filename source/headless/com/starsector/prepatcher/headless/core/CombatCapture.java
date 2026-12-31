@@ -89,17 +89,20 @@ final class CombatCapture {
     return ShotSprites.read(engine, latest, previous, registry, jets);
   }
 
-  private static VarHandle objectiveField(String name) {
-    try {
-      return MethodHandles.privateLookupIn(BattleObjective.class, MethodHandles.lookup())
-          .unreflectVarHandle(BattleObjective.class.getDeclaredField(name));
-    } catch (ReflectiveOperationException e) {
-      throw new ExceptionInInitializerError(e);
+  // Pose readers need only the API. Resolve RC10's concrete fields on the first terrain capture.
+  private static final class Objective {
+    private static final VarHandle SPRITE = field("sprite"), TIME = field("capTime"),
+        PROGRESS = field("capProgress"), FLASH = field("flashFader");
+
+    private static VarHandle field(String name) {
+      try {
+        return MethodHandles.privateLookupIn(BattleObjective.class, MethodHandles.lookup())
+            .unreflectVarHandle(BattleObjective.class.getDeclaredField(name));
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
     }
   }
-
-  private static final VarHandle SPRITE = objectiveField("sprite"), CAP_TIME = objectiveField("capTime"),
-      CAP_PROGRESS = objectiveField("capProgress"), FLASH = objectiveField("flashFader");
 
   // RC10's BELOW_SHIPS_LAYER precedes ASTEROIDS_LAYER. The local camera culls both.
   static List<OverlaySprite> terrain(CombatEngineAPI engine) {
@@ -109,11 +112,12 @@ final class CombatCapture {
     var result = new ArrayList<OverlaySprite>(objectives.size() + rocks.size());
     for (var objective : objectives) {
       if (objective.getClass() != BattleObjective.class) continue;
-      var sprite = (Sprite) SPRITE.get(objective);
+      var sprite = (Sprite) Objective.SPRITE.get(objective);
       if (sprite == null || sprite.getClass() != Sprite.class) continue;
       // BattleObjective.render sets alpha immediately before each draw. Do not mutate the source sprite.
-      float alpha = .25f + .75f * ((float) CAP_PROGRESS.get(objective) / (float) CAP_TIME.get(objective) * .75f);
-      float flash = ((Fader) FLASH.get(objective)).getBrightness();
+      float progress = (float) Objective.PROGRESS.get(objective) / (float) Objective.TIME.get(objective);
+      float alpha = .25f + .75f * (progress * .75f);
+      float flash = ((Fader) Objective.FLASH.get(objective)).getBrightness();
       centered(result, sprite, objective.getLocation(), sprite.getAngle(), alpha, flash);
     }
     for (var entity : rocks) {
