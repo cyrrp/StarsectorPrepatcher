@@ -1,4 +1,5 @@
 import com.fs.graphics.util.Fader;
+import com.fs.starfarer.api.combat.FogOfWarAPI;
 import com.fs.starfarer.api.combat.MutableStat;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipSystemAPI.SystemState;
@@ -360,24 +361,26 @@ final class HudSnapshot {
     var lock = player.getShipTarget();
     if (target > 0 && lock != null && lock.getClass() == Ship.class && (fleet || lock.isFighter())
         && CombatRegistry.registeredId(lock) == target && engine.isEntityInPlay(lock)
-        && (fog == null || fog.isVisible(lock)) && contact(lock, true, player)) count++;
+        && contact(lock, true, player, fog)) count++;
+    int fighters = count > 0 && lock.isFighter() ? 1 : 0;
+    // RC10 renders a ship's friend/foe indicator in the viewport even outside sensor range.
+    // The map and radar test their own fog grid. A lock survives loss of sensor contact.
     if (fleet) for (var entry : engine.getShips()) {
-      if (entry == player || entry == lock || entry.getClass() != Ship.class || entry.isFighter()
-          || (entry.getOwner() != 0 && fog != null && !fog.isVisible(entry))) continue;
-      if (contact((Ship) entry, false, player)) count++;
+      if (entry == player || entry == lock || entry.getClass() != Ship.class || entry.isFighter()) continue;
+      if (contact((Ship) entry, false, player, fog)) count++;
     }
-    int fighters = lock != null && lock.isFighter() && count > 0 ? 1 : 0;
     for (var entry : engine.getShips()) {
       if (fighters == 32) break;
-      if (entry == lock || entry.getClass() != Ship.class || !entry.isFighter()
-          || (fog != null && !fog.isVisible(entry))) continue;
-      if (contact((Ship) entry, false, player)) { count++; fighters++; }
+      if (entry == lock || entry.getClass() != Ship.class || !entry.isFighter()) continue;
+      if (contact((Ship) entry, false, player, fog)) { count++; fighters++; }
     }
     if (count == 0) b.position(start);
     else b.putInt(start + 4, count);
   }
 
-  private boolean contact(Ship ship, boolean lock, Ship player) {
+  private boolean contact(Ship ship, boolean lock, Ship player, FogOfWarAPI fog) {
+    boolean visible = fog == null || fog.isVisible(ship);
+    if (!visible && (!fleet || ship.isFighter())) return false;
     int id = CombatRegistry.registeredId(ship);
     if (id <= 0 || !ship.isAlive() || ship.isDrone() || ship.isFighter() && ship.getWing() == null
         || ship.getOwner() < 0 || ship.getOwner() > 1) return false;
@@ -390,12 +393,13 @@ final class HudSnapshot {
     if (!ship.isFighter() && slot < 0) return false;
     int size = 68 + name.length + (slot < 0 ? 0 : 4);
     if (size + 4 > b.remaining()) return false;
-    int extra = lock ? weaponsSize(ship) : 0;
+    int extra = lock && visible ? weaponsSize(ship) : 0;
     boolean details = extra > 0 && size + extra <= 4096 && size + extra + 4 <= b.remaining();
     if (details) size += extra;
     // Ship.isTargetable() reads MutableStat.getModifiedValue(), which can recompute in place.
-    boolean hover = !(boolean) DIRTY.get(ship.getStats().getHullDamageTakenMult()) && ship.isTargetable();
-    int flags = (lock ? 1 : 0) | (hover ? 2 : 0) | (ship.getShipTarget() == player ? 4 : 0) | (details ? 8 : 0) | (slot < 0 ? 0 : 16);
+    boolean hover = visible && !(boolean) DIRTY.get(ship.getStats().getHullDamageTakenMult()) && ship.isTargetable();
+    int flags = (lock ? 1 : 0) | (hover ? 2 : 0) | (ship.getShipTarget() == player ? 4 : 0)
+        | (details ? 8 : 0) | (slot < 0 ? 0 : 16);
     b.putInt(size).putInt(id).putInt(ship.getOwner()).putInt(flags).putInt(name.length).put(name);
     if (slot >= 0) b.putInt(slot);
     pose(ship);

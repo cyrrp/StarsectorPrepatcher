@@ -710,7 +710,8 @@ final class CombatHud {
         reticle.o00000(0f);
         reticle.o00000(.25f);
       }
-      if (target != null) reticle.o00000(target, abbreviated ? .75f : 1f);
+      if (target != null && (!fleet || engine.getPlayerPOVFog().isVisible(target)))
+        reticle.o00000(target, abbreviated ? .75f : 1f);
       if (hover != null && hover != target) reticle.o00000(hover, .75f);
       if (!player.isShuttlePod() && !player.isFighter() && !player.isStation() && !player.isStationModule()) reticle.o00000(player, .75f);
       lastTarget = target;
