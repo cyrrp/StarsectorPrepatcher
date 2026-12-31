@@ -2,6 +2,7 @@ import static com.starsector.prepatcher.headless.client.MissionProtocol.text;
 import static org.lwjgl.opengl.GL11.*;
 
 import com.fs.graphics.Sprite;
+import com.fs.graphics.util.Fader;
 import com.fs.graphics.util.GLListManager;
 import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.combat.BattleObjectiveAPI;
@@ -20,6 +21,7 @@ import com.fs.starfarer.combat.entities.terrain.Asteroid;
 import com.fs.starfarer.combat.entities.terrain.Cloud;
 import com.fs.starfarer.combat.systems.WeaponGroup;
 import com.fs.starfarer.renderers.A;
+import com.fs.starfarer.renderers.F;
 import com.fs.starfarer.renderers.P;
 import com.fs.starfarer.ui.impl.O;
 import com.fs.state.AppDriver;
@@ -189,7 +191,13 @@ final class CombatHud {
     }
   }
 
-  void terrain(ByteBuffer b) throws java.nio.charset.CharacterCodingException {
+  private final Field capTime = field(BattleObjective.class, "capTime"), capProgress = field(BattleObjective.class, "capProgress"),
+      overlay = field(BattleObjective.class, "overlayFader"), bar = field(BattleObjective.class, "progress"),
+      barColor = field(bar.getType(), "Ô00000"), objectiveMarker = field(BattleObjective.class, "ffInd"),
+      markerList = field(F.class, "Õ00000");
+  private static final F.o[] SHAPES = F.o.values();
+
+  void terrain(ByteBuffer b) throws java.nio.charset.CharacterCodingException, IllegalAccessException {
     int count = b.getInt();
     var objectives = engine.getObjectives();
     for (int i = 0; i < count; ++i) {
@@ -205,6 +213,24 @@ final class CombatHud {
       var objective = (BattleObjective) objectives.get(i);
       objective.getLocation().set(x, y);
       objective.setOwner(owner);
+      var marker = (F) objectiveMarker.get(objective);
+      int index = b.getInt();
+      require(index >= 0 && index < SHAPES.length);
+      var shape = SHAPES[index];
+      int rgb = b.getInt();
+      if (shape != marker.o00000()) {
+        // The GL list caches geometry for one shape, even across a skipped transition.
+        GLListManager.invalidateList((GLListManager.GLListToken) markerList.get(marker));
+        marker.o00000(shape);
+        marker.o00000(new Color(rgb, true));
+      }
+      marker.Õ00000().setBrightness(number(b));
+      capTime.setFloat(objective, number(b));
+      capProgress.setFloat(objective, number(b));
+      ((Fader) overlay.get(objective)).setBrightness(number(b));
+      var progress = bar.get(objective);
+      int tint = b.getInt();
+      if (((Color) barColor.get(progress)).getRGB() != tint) barColor.set(progress, new Color(tint, true));
     }
     // RC10 centers once, even when the opening deployment is automatic.
     // Its mission maps are centered on (0,0), with objectives shown from the player's quarter.
@@ -494,7 +520,7 @@ final class CombatHud {
   }
 
   private void indicator(Ship ship) throws IllegalAccessException {
-    var marker = (com.fs.starfarer.renderers.F) indicator.get(ship);
+    var marker = (F) indicator.get(ship);
     marker.o00000(0f, ship.getOwner(), ship.isAlly());
     marker.o00000(.25f, ship.getOwner(), ship.isAlly());
   }
@@ -773,10 +799,14 @@ final class CombatHud {
     glColor4f(1, 1, 1, 1);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    labels(b);
     if (visible) enemy.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
     for (var c : contacts.values())
       if (c.ship != null) c.ship.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
+    if (fleet) {
+      for (var o : engine.getObjectives()) ((BattleObjective) o).render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
+      for (var o : engine.getObjectives()) ((BattleObjective) o).render(CombatEngineLayers.JUST_BELOW_WIDGETS, view);
+    }
+    labels(b);
     if (instruments && !player.isHulk()) arc.String();
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();

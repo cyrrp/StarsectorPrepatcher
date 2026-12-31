@@ -258,6 +258,11 @@ final class HudSnapshot {
     return deployed == null ? -1 : manager.getFleet().Ó00000().indexOf(deployed.getMember());
   }
 
+  private static final VarHandle CAP_TIME = read(BattleObjective.class, "capTime"),
+      CAP_PROGRESS = read(BattleObjective.class, "capProgress"), OVERLAY = read(BattleObjective.class, "overlayFader"),
+      BAR = read(BattleObjective.class, "progress"), BAR_COLOR = read(BAR.varType(), "Ô00000"),
+      MARKER = read(BattleObjective.class, "ffInd"), MARKER_COLOR = read(MARKER.varType(), "Ø00000");
+
   static void terrain(ByteBuffer b) {
     var ce = CombatEngine.getInstance();
     var objectives = ce.getObjectives();
@@ -266,6 +271,13 @@ final class HudSnapshot {
       var key = objective.getType().getBytes(StandardCharsets.UTF_8);
       b.putInt(key.length).put(key).putFloat(objective.getLocation().x).putFloat(objective.getLocation().y)
           .putInt(objective.getImportance().ordinal()).putInt(objective.getOwner());
+      // The marker can still be fading out in the previous owner's shape.
+      var marker = (com.fs.starfarer.renderers.F) MARKER.get(objective);
+      b.putInt(marker.o00000().ordinal()).putInt(((Color) MARKER_COLOR.get(marker)).getRGB())
+          .putFloat(marker.Õ00000().getBrightness());
+      b.putFloat((float) CAP_TIME.get(objective)).putFloat((float) CAP_PROGRESS.get(objective))
+          .putFloat(((Fader) OVERLAY.get(objective)).getBrightness())
+          .putInt(((Color) BAR_COLOR.get(BAR.get(objective))).getRGB());
     }
     // The command map ignores ring debris. Its asteroid icon takes position, radius and owner.
     int rocks = b.position();

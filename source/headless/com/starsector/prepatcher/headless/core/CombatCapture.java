@@ -1,18 +1,23 @@
 package com.starsector.prepatcher.headless.core;
 
 import com.fs.graphics.Sprite;
+import com.fs.graphics.util.Fader;
 import com.fs.starfarer.api.combat.CombatEngineAPI;
 import com.fs.starfarer.api.combat.DamagingProjectileAPI;
 import com.fs.starfarer.api.combat.MissileAPI;
 import com.fs.starfarer.api.combat.ShipAPI;
+import com.fs.starfarer.combat.entities.BattleObjective;
 import com.fs.starfarer.combat.entities.terrain.Asteroid;
 import com.starsector.prepatcher.headless.CombatView.*;
 import com.starsector.prepatcher.headless.CombatView;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import org.lwjgl.util.vector.Vector2f;
 
 /** Owner-thread reader. No references to live game objects are present in its public result. */
 final class CombatCapture {
@@ -84,30 +89,61 @@ final class CombatCapture {
     return ShotSprites.read(engine, latest, previous, registry, jets);
   }
 
-  // Asteroid.render sets the sprite angle just before renderAtCenter. Read the
-  // entity's facing without changing the sprite or culling against the host camera.
-  static List<OverlaySprite> asteroids(CombatEngineAPI engine) {
+  private static VarHandle objectiveField(String name) {
+    try {
+      return MethodHandles.privateLookupIn(BattleObjective.class, MethodHandles.lookup())
+          .unreflectVarHandle(BattleObjective.class.getDeclaredField(name));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  private static final VarHandle SPRITE = objectiveField("sprite"), CAP_TIME = objectiveField("capTime"),
+      CAP_PROGRESS = objectiveField("capProgress"), FLASH = objectiveField("flashFader");
+
+  // RC10's BELOW_SHIPS_LAYER precedes ASTEROIDS_LAYER. The local camera culls both.
+  static List<OverlaySprite> terrain(CombatEngineAPI engine) {
+    var objectives = engine.getObjectives();
     var rocks = engine.getAsteroids();
-    if (rocks.isEmpty()) return List.of();
-    var result = new ArrayList<OverlaySprite>(rocks.size());
+    if (objectives.isEmpty() && rocks.isEmpty()) return List.of();
+    var result = new ArrayList<OverlaySprite>(objectives.size() + rocks.size());
+    for (var objective : objectives) {
+      if (objective.getClass() != BattleObjective.class) continue;
+      var sprite = (Sprite) SPRITE.get(objective);
+      if (sprite == null || sprite.getClass() != Sprite.class) continue;
+      // BattleObjective.render sets alpha immediately before each draw. Do not mutate the source sprite.
+      float alpha = .25f + .75f * ((float) CAP_PROGRESS.get(objective) / (float) CAP_TIME.get(objective) * .75f);
+      float flash = ((Fader) FLASH.get(objective)).getBrightness();
+      centered(result, sprite, objective.getLocation(), sprite.getAngle(), alpha, flash);
+    }
     for (var entity : rocks) {
       if (entity.getClass() != Asteroid.class) continue;
       var sprite = ((Asteroid) entity).getSprite();
-      if (sprite == null || sprite.getClass() != Sprite.class || sprite.getTexture() == null) continue;
-      int id = sprite.getTexture().getTextureID(), blend = sprite.getBlendDest();
-      if (id <= 0 || sprite.getBlendSrc() != 770 || (blend != 1 && blend != 771)) continue;
-      float w = sprite.getWidth(), h = sprite.getHeight();
-      var color = sprite.getColor();
-      if (!(w > 0 && h > 0) || color == null || color.getClass() != java.awt.Color.class) continue;
-      int alpha = (int) (color.getAlpha() * Math.clamp(sprite.getAlphaMult(), 0, 1));
-      if (alpha == 0) continue;
-      var surface = new Surface(id, w, h, w * .5f, h * .5f,
-          sprite.getTexX(), sprite.getTexY(), sprite.getTexWidth(), sprite.getTexHeight());
-      var p = entity.getLocation();
-      result.add(new OverlaySprite(alpha << 24 | color.getRGB() & 0xffffff,
-          blend == 1, p.x, p.y, entity.getFacing(), surface));
+      if (sprite == null || sprite.getClass() != Sprite.class) continue;
+      // Asteroid.render sets the sprite angle just before renderAtCenter.
+      centered(result, sprite, entity.getLocation(), entity.getFacing(), sprite.getAlphaMult(), 0);
     }
     return result;
+  }
+
+  private static void centered(List<OverlaySprite> result, Sprite sprite, Vector2f p, float angle,
+      float opacity, float flash) {
+    if (sprite.getTexture() == null) return;
+    int id = sprite.getTexture().getTextureID(), blend = sprite.getBlendDest();
+    if (id <= 0 || sprite.getBlendSrc() != 770 || (blend != 1 && blend != 771)) return;
+    float w = sprite.getWidth(), h = sprite.getHeight();
+    var color = sprite.getColor();
+    if (!(w > 0 && h > 0) || color == null || color.getClass() != java.awt.Color.class) return;
+    int alpha = (int) (color.getAlpha() * Math.clamp(opacity, 0, 1));
+    if (alpha == 0) return;
+    var surface = new Surface(id, w, h, w * .5f, h * .5f,
+        sprite.getTexX(), sprite.getTexY(), sprite.getTexWidth(), sprite.getTexHeight());
+    int rgb = color.getRGB() & 0xffffff;
+    result.add(new OverlaySprite(alpha << 24 | rgb, blend == 1, p.x, p.y, angle, surface));
+    if (flash > 0) {
+      int glow = (int) (color.getAlpha() * (flash * opacity));
+      if (glow > 0) result.add(new OverlaySprite(glow << 24 | rgb, true, p.x, p.y, angle, surface));
+    }
   }
 
   CombatView read(CombatEngineAPI engine, int tick) {
