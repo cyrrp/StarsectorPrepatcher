@@ -44,6 +44,7 @@ public final class ReplayPilot {
         battle = deployment.session();
       }
       String line = args.length == 1 ? rows.readLine() : first;
+      boolean applied = false;
       for (; line != null; line = rows.readLine()) {
         var fields = line.split("\t", -1);
         if (fields.length == 3 && fields[1].equals("R")) {
@@ -56,22 +57,25 @@ public final class ReplayPilot {
           pilot.action(action(line, battle.tick()));
           continue;
         }
-        int tick = battle.tick() + 1;
-        if ((fields.length != 13 && fields.length != 16) || !fields[4].startsWith("P") || Integer.parseInt(fields[0]) != tick)
+        if (fields.length != 13 && fields.length != 16) throw new AssertionError("Invalid pilot input");
+        boolean paused = fields[4].startsWith("I");
+        int tick = battle.tick() + (paused ? 0 : 1);
+        if ((!paused && !fields[4].startsWith("P")) || Integer.parseInt(fields[0]) != tick)
           throw new AssertionError("Expected pilot tick " + tick);
         var control =
             new Control(Integer.parseInt(fields[1]), Integer.parseInt(fields[2]), Integer.parseInt(fields[3]),
-                java.util.HexFormat.of().parseHex(fields[4].substring(1)), Float.parseFloat(fields[5]), Float.parseFloat(fields[6]), false, 0,
+                java.util.HexFormat.of().parseHex(fields[4].substring(1)), Float.parseFloat(fields[5]), Float.parseFloat(fields[6]), paused, 0,
                 fields.length == 16 ? Float.parseFloat(fields[13]) : 0,
                 fields.length == 16 ? Float.parseFloat(fields[14]) : 0,
                 fields.length == 16 ? Float.parseFloat(fields[15]) : 0);
         pilot.step(control);
+        applied = true;
         output.flush();
         if (battle.tick() != tick || !(line + "\n").equals(actual.toString())) throw new AssertionError(
             "Pilot divergence at tick " + tick + "\nrecorded " + line + "\nreplayed " + actual);
         actual.getBuffer().setLength(0);
       }
-      if (line == null && (battle.tick() == 0 || pilot.finished())) throw new AssertionError("Incomplete pilot input");
+      if (line == null && (!applied || pilot.finished())) throw new AssertionError("Incomplete pilot input");
       System.out.printf("PASS pilot ticks=%d rng=%016x%s%n", battle.tick(), CombatRandom.fingerprint(),
           line == null ? "" : " result=matched");
     }

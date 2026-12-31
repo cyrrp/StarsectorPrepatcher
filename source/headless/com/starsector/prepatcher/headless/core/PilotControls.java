@@ -131,7 +131,8 @@ public final class PilotControls {
   @SuppressWarnings("unchecked")
   void prepare(CombatEngine engine, Object input, int held, byte[] edges, float x, float y)
       throws ReflectiveOperationException {
-    if (!player.isAlive() || engine.getPlayerShip() != player || !engine.isInPlay(player)) return;
+    // The tactical selector and target camera still belong to the player after losing the flagship.
+    if (engine.getPlayerShip() != player) return;
     locked = player.getShipTarget();
     if (locked != null && !engine.isInPlay(locked)) ui.setTargetShip(locked = null);
     if (ui.isViewOnTarget()) {
@@ -158,9 +159,12 @@ public final class PilotControls {
     previous = held & MODIFIERS;
   }
 
-  void control(CombatEngine engine, Object input, int held, float x, float y, float dt)
-      throws ReflectiveOperationException {
-    if (!player.isAlive() || engine.getPlayerShip() != player || !engine.isInPlay(player)) return;
+  private boolean canFly(CombatEngine engine) {
+    return player.isAlive() && engine.getPlayerShip() == player && engine.isInPlay(player);
+  }
+
+  void control(CombatEngine engine, Object input, float x, float y, float dt) throws ReflectiveOperationException {
+    if (!canFly(engine)) return;
     if (viewport) {
       control.invoke(ui, input, dt);
       return;
@@ -211,11 +215,12 @@ public final class PilotControls {
     return false;
   }
 
-  void after(Object input) throws IllegalAccessException {
+  void after(CombatEngine engine, Object input) throws IllegalAccessException {
+    if (engine.getPlayerShip() != player) return;
     for (var raw : (List<?>) input) {
       var e = (InputEventAPI) raw;
       if (e.isConsumed()) continue;
-      if (e.isControlDownEvent("C2_TOGGLE_AUTOPILOT") && !player.controlsLocked()) {
+      if (e.isControlDownEvent("C2_TOGGLE_AUTOPILOT") && canFly(engine) && !player.controlsLocked()) {
         ui.setAutopilot(!ui.isAutopilotOn());
         e.consume();
       } else if (e.isControlDownEvent("SHIP_TARGET_SHIP")) {

@@ -41,7 +41,7 @@ public final class Play {
   private static final int ARENA = 8000;
   private final CombatSession battle;
   private final FleetMission mission;
-  private int player;
+  private int player, sequence;
   private final HudSnapshot hud;
   private ShipAPI flagship;
   private final ShipAPI opponent;
@@ -76,7 +76,7 @@ public final class Play {
       flagship = hud == null ? null : deployed(player);
     }
     opponent = mission == null && hud != null ? deployed(ids.get(1)) : null;
-    update(0, HudCommands.Frame.EMPTY);
+    update(HudCommands.Frame.EMPTY);
   }
 
   private static ShipAPI deployed(int id) {
@@ -110,7 +110,7 @@ public final class Play {
     b.put(name, 0, Math.min(31, name.length)).position(pos + 32);
   }
 
-  private byte[] console(int sequence) {
+  private byte[] console() {
     int n = Math.min(10, deck.groups().size());
     var target = deck.target();
     var b = ByteBuffer.allocate(68 + 44 * n + (target == null ? 4 : 52) + (mission == null ? 16 : 32)).order(ByteOrder.LITTLE_ENDIAN);
@@ -145,7 +145,34 @@ public final class Play {
     return b.array();
   }
 
-  private void update(int sequence, HudCommands.Frame commands) {
+  private void instruments() {
+    if (mission != null) {
+      player = battle.followFlagship();
+      flagship = Global.getCombatEngine().getPlayerShip();
+    }
+    deck = mission == null ? battle.instruments(player) : battle.flagshipInstruments();
+  }
+
+  private byte[] panel(List<HudCommands.Ripple> ripples) {
+    if (hud == null || flagship == null) return null;
+    return hud.capture(view.elapsed(), flagship, contact(), deck.target() == null ? 0 : deck.target().id(), ripples);
+  }
+
+  // The committed pose belongs to the last physics tick. While paused, sample only
+  // the changed controls. No signals, interpolation history or material publication.
+  private int shipFlags() {
+    var ship = Global.getCombatEngine().getPlayerShip();
+    return (ship.isPhased() ? 1 : 0) | (ship.getShield() != null && ship.getShield().isOn() ? 2 : 0);
+  }
+
+  private void refresh() {
+    instruments();
+    if (link == null) return;
+    link.instruments(shipFlags(), console(), panel(List.of()));
+    if (mission != null) hud.sendMessages(link);
+  }
+
+  private void update(HudCommands.Frame commands) {
     if (mission != null) {
       // CombatState.traverse does this before the next iteration. Checking orders may create
       // an idle order, so it belongs to the owner and replay, even without a display.
@@ -154,45 +181,53 @@ public final class Play {
         engine.getCombatUI().addMessage(0, "The enemy fleet is defeated. Press ESCAPE to end the battle at any time.");
         retreatAnnounced = true;
       }
-      player = battle.followFlagship();
-      flagship = Global.getCombatEngine().getPlayerShip();
     }
-    deck = mission == null ? battle.instruments(player) : battle.flagshipInstruments();
+    instruments();
     view = battle.view();
     ship = null;
     for (var s : view.ships()) if (s.id() == player) ship = s;
     if (link == null) return;
     battle.events().forEach(signals::add);
-    byte[] panels = null;
-    if (hud != null && flagship != null) panels = hud.capture(view.elapsed(), flagship, contact(),
-        deck.target() == null ? 0 : deck.target().id(), commands.ripples());
-    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(sequence), battle.appearance(commands.sprites()),
+    byte[] panels = panel(commands.ripples());
+    link.publish(signals.commit(view, CombatRandom.fingerprint()), console(), battle.appearance(commands.sprites()),
         overlay(commands.lines(), panels));
     if (mission != null) hud.sendMessages(link);
   }
 
   void step(Control c) throws ReflectiveOperationException, IOException {
-    int tick = battle.tick() + 1;
+    sequence = c.sequence();
     byte[] edges = c.edges();
-    HudCommands.Step advance = () -> battle.fly(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
-    if (link == null) {
-      advance.run();
-      update(c.sequence(), HudCommands.Frame.EMPTY);
+    if (c.paused()) {
+      battle.pausedInput(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
+      refresh();
     } else {
-      PilotSounds.beginStep(c.llx() + 512 * c.zoom(), c.lly() + 384 * c.zoom());
-      update(c.sequence(), HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
+      HudCommands.Step advance = () -> battle.fly(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
+      if (link == null) {
+        advance.run();
+        update(HudCommands.Frame.EMPTY);
+      } else {
+        PilotSounds.beginStep(c.llx() + 512 * c.zoom(), c.lly() + 384 * c.zoom());
+        update(HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
+      }
     }
     if (log != null) {
       var t = deck.target();
-      log.write(tick + "\t" + c.sequence() + "\t" + c.held() + "\t" + c.pressed() + "\t" + "P" + java.util.HexFormat.of().formatHex(edges) + "\t" + c.x()
+      log.write(battle.tick() + "\t" + sequence + "\t" + c.held() + "\t" + c.pressed() + "\t"
+          + (c.paused() ? "I" : "P") + java.util.HexFormat.of().formatHex(edges) + "\t" + c.x()
           + "\t" + c.y() + "\t" + deck.selected() + "\t" + view.shots().size() + "\t" + view.beams().size() + "\t"
-          + (ship == null ? "-"
+          + (c.paused() ? pausedState() : ship == null ? "-"
               : ship.x() + "," + ship.y() + "," + ship.facing() + "," + ship.hp() + "," + ship.flux() + ","
                   + ship.shieldOn() + "," + ship.phased())
           + "\t" + Long.toHexString(CombatRandom.fingerprint()) + "\t"
           + (t == null ? "-" : t.id() + "," + t.overloaded() + "," + t.venting())
           + (c.zoom() == 0 ? "" : "\t" + c.llx() + "\t" + c.lly() + "\t" + c.zoom()) + "\n");
     }
+  }
+
+  private String pausedState() {
+    int auto = 0;
+    for (var group : deck.groups()) auto = (auto << 1) | (group.auto() ? 1 : 0);
+    return player + "," + shipFlags() + "," + deck.autopilot() + "," + deck.onTarget() + "," + auto;
   }
 
   // Mission commands occur between ticks, including on pause. Keep them in their
@@ -243,14 +278,7 @@ public final class Play {
       return;
     }
     // The fleet and its reserve change even when no physics tick may run.
-    player = battle.followFlagship();
-    flagship = Global.getCombatEngine().getPlayerShip();
-    deck = battle.flagshipInstruments();
-    if (link != null) {
-      link.dialog(ByteBuffer.wrap(hud.capture(view.elapsed(), flagship, null,
-          deck.target() == null ? 0 : deck.target().id(), List.of())));
-      hud.sendMessages(link);
-    }
+    refresh();
   }
 
   boolean finished() {
@@ -285,16 +313,14 @@ public final class Play {
         LockSupport.parkNanos(wait);
         continue;
       }
-      var c = link.poll();
-      if (c == null) break;
-      if (mission != null) {
-        for (ByteBuffer action; (action = link.action()) != null;) {
-          record(log, battle.tick(), action);
-          action(action);
-          if (ended) break;
-        }
-        if (ended) break;
+      var input = link.poll();
+      if (input == null) break;
+      if (input instanceof PilotLink.MissionAction a) {
+        record(log, battle.tick(), a.command());
+        action(a.command());
+        continue;
       }
+      var c = (Control) input;
       long now = System.nanoTime();
       boolean stop = exiting || c.paused() || now - c.received() > 1_000_000_000L;
       if (stop != paused) {
@@ -303,7 +329,8 @@ public final class Play {
         next = now;
       }
       if (paused) {
-        LockSupport.parkNanos(100_000_000);
+        if (!exiting && c.paused() && c.hasEvents()) step(c);
+        else LockSupport.parkNanos(100_000_000);
         continue;
       }
       step(c);
@@ -345,7 +372,7 @@ public final class Play {
             : PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode);
         var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
       HeadlessAgent.loadPilot(Files.readAllLines(Path.of("../order.txt")));
-      if (window != null && window.poll() == null) return;
+      if (window != null && !window.connected()) return;
       if (textures != null) TextureCapture.publishLive(textures);
       boolean started = false;
       for (;;) {

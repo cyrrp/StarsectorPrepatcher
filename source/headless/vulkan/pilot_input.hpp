@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <deque>
 #include <cstring>
+#include <vector>
 
 struct PilotInput {
     // Retain X11 evdev codes and event numbers on the pilot/legacy boundary.
@@ -27,7 +28,8 @@ struct PilotInput {
     uint32_t held{};
     std::deque<uint8_t> changes;
     bool paused = true, tactical{}, help{}, muted{}, quit{}, center{};
-    float mouseX = 512, mouseY = 320, scroll{}, dragX{}, dragY{};
+    float mouseX = 512, mouseY = 320, dragX{}, dragY{};
+    std::vector<int8_t> scroll;
 
     struct Fit { int x,y,w,h; };
     static Fit fit(int w, int h) {
@@ -144,12 +146,18 @@ struct PilotInput {
         blur();
     }
 
+    void cancelDrag() {
+        dragging=false;
+        dragX=dragY=0;
+    }
+
     void blur() {
         cancelPanel=true;
         routed=0;
         queue.clear();
         paused = true;
-        dragging = false;
+        cancelDrag();
+        scroll.clear();
         releaseControls();
         for (auto& k : down) k = 0;
         released = 0;
@@ -174,9 +182,8 @@ struct PilotInput {
             if (!press && (e.detail==1 || e.detail==3)) change(1u<<(e.detail==1 ? 8 : 9),false);
             if (!press || !inside) return;
             if (!dispatch && e.detail==1 && (!stock || help) && cockpit()) return;
-            if (e.detail == 4) ++scroll;
-            if (e.detail == 5) --scroll;
-            if (paused || tactical) return;
+            if (e.detail == 4 || e.detail == 5) scroll.push_back(e.detail==4 ? 1 : -1);
+            if (tactical) return;
             if (e.detail==1 || e.detail==3) change(1u<<(e.detail==1 ? 8 : 9),true);
         }
     }
@@ -184,7 +191,7 @@ struct PilotInput {
     void resize(unsigned w, unsigned h) {
         if (!w || !h) return;
         viewport=fit(w,h);
-        dragging=false;
+        cancelDrag();
         if (positioned) pointer(lastX,lastY);
     }
     void heldOnFocus(int k) { down[k] = 1; }
@@ -220,13 +227,15 @@ private:
     }
 
     void toggle(bool pause) {
-        if (pause) paused = !paused;
-        else {
-            tactical = !tactical;
-            if (stock) {
-                dragging=false;
-                dragX=dragY=scroll=0;
-            }
+        if (pause) {
+            // Space freezes physics. RC10 still consumes ship input on pause.
+            paused = !paused;
+            return;
+        }
+        tactical = !tactical;
+        if (stock) {
+            cancelDrag();
+            scroll.clear();
         }
         releaseControls();
         released = 0;
@@ -286,7 +295,7 @@ private:
             case 110: center = true; return;
             case 65: case 23: toggle(k==65); return;
         }
-        if (paused || tactical) return;
+        if (tactical) return;
         if (edge) { down[k]=2; changes.push_back(uint8_t(edge)); }
         if (action) { down[k]=2; change(action,true); }
     }

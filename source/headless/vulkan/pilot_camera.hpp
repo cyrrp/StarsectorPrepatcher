@@ -43,9 +43,14 @@ struct PilotCamera {
         }
     }
 
+    // RC10 clamps each notch even when directions change in the same frame.
+    void wheel(int direction) {
+        target=std::clamp(target-.25f*direction,minScale,maxScale);
+    }
+
     // XPAN anchors the view to the target. Project the cursor onto the
     // direction back to the player before applying RC10's nonlinear pan.
-    void advance(float mx,float my,float wheel,float dt,float sx=0,float sy=0,float height=640) {
+    void advance(float mx,float my,float dt,float sx=0,float sy=0,float height=640) {
         dt=std::min(dt,1.f/30);
         float z=factor(), pan=2*z;
         if (focused) {
@@ -55,7 +60,6 @@ struct PilotCamera {
             pan=mouse>0 ? distance*std::pow(std::clamp(toward/limit,0.f,1.f),1.5f)/mouse : 0;
         }
         track(mx*pan,my*pan,z,dt);
-        target=std::clamp(target-.25f*wheel,minScale,maxScale);
         float delta=target-scale;
         float step=dt*(.5f+3*std::abs(delta));
         scale=std::abs(delta)<=step ? target : scale+std::copysign(step,delta);

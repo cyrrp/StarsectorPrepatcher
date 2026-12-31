@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
@@ -37,10 +36,14 @@ public final class PilotLink implements AutoCloseable {
   private static final int VIEW_INPUT = 0x334e4950; // PIN3
   private static final int COMPRESSED = 0x315a4554; // TEZ1
   private static final int MISSION = 0x314e534d, DIALOG = 0x3149554d; // MSN1, MUI1
+  private static final int READOUT = 0x31534e49; // INS1
   private static final int PAUSE = 1, QUIT = 2;
 
+  public sealed interface Input permits Control, MissionAction {}
+  public record MissionAction(ByteBuffer command) implements Input {}
+
   public record Control(int sequence, int held, int pressed, byte[] edges, float x, float y, boolean paused,
-      long received, float llx, float lly, float zoom) {
+      long received, float llx, float lly, float zoom) implements Input {
     public Control(int sequence, int held, int pressed, byte[] edges, float x, float y, boolean paused, long received) {
       this(sequence, held, pressed, edges, x, y, paused, received, 0, 0, 0);
     }
@@ -53,16 +56,18 @@ public final class PilotLink implements AutoCloseable {
 
     @Override public byte[] edges() { return edges.length == 0 ? edges : edges.clone(); }
 
+    public boolean hasEvents() { return edges.length != 0; }
+
     private Control clear() {
       if (pressed == 0 && edges.length == 0) return this;
       return new Control(sequence, held, 0, new byte[0], x, y, paused, received, llx, lly, zoom);
     }
 
     private Control merge(Control old) {
-      if (paused || old.paused || old.pressed == 0 && old.edges.length == 0) return this;
+      if (old.pressed == 0 && old.edges.length == 0) return this;
       byte[] merged = java.util.Arrays.copyOf(old.edges, old.edges.length + edges.length);
       System.arraycopy(edges, 0, merged, old.edges.length, edges.length);
-      return new Control(sequence, held, old.pressed | pressed, merged, x, y, false, received, llx, lly, zoom);
+      return new Control(sequence, held, old.pressed | pressed, merged, x, y, paused, received, llx, lly, zoom);
     }
   }
 
@@ -169,7 +174,10 @@ public final class PilotLink implements AutoCloseable {
   private final Thread owner = Thread.currentThread(), reader, sender;
   private final Materials materials;
   private final Path directory;
-  private final AtomicReference<Control> input = new AtomicReference<>(new Control(0, 0, 0, new byte[0], 0, 0, true, 0));
+  // Only live controls coalesce. Paused events keep their own aim point, viewport and
+  // order relative to mission commands, even when Space arrives before the next poll.
+  private final ArrayDeque<Input> actions = new ArrayDeque<>();
+  private Control input = new Control(0, 0, 0, new byte[0], 0, 0, true, 0);
   private final AtomicReference<Ack> ack = new AtomicReference<>();
   private final AtomicReference<Throwable> fault = new AtomicReference<>();
   // A dialog is ordered with respect to the surrounding poses. Only poses can be dropped.
@@ -177,8 +185,6 @@ public final class PilotLink implements AutoCloseable {
   private final HashSet<Integer> supplied = new HashSet<>();
   private volatile boolean done;
   private volatile boolean quit;
-  // Mission actions survive pause and frame coalescing. Only the local panel speaks this protocol.
-  private final ArrayBlockingQueue<ByteBuffer> actions = new ArrayBlockingQueue<>(64);
   private float elapsed;
   private long signals;
   private int nextTick;
@@ -281,13 +287,20 @@ public final class PilotLink implements AutoCloseable {
     });
   }
 
-  public Control poll() throws IOException {
+  public boolean connected() throws IOException {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
-    if (done) {
-      if (fault.get() != null) throw new IOException("Pilot stream", fault.get());
-      return null;
+    if (done && fault.get() != null) throw new IOException("Pilot stream", fault.get());
+    return !done;
+  }
+
+  public Input poll() throws IOException {
+    if (!connected()) return null;
+    synchronized (actions) {
+      if (!actions.isEmpty()) return actions.removeFirst();
+      var c = input;
+      input = c.clear();
+      return c;
     }
-    return input.getAndUpdate(Control::clear);
   }
 
   public void acknowledge(int sequence, int tick, boolean paused) {
@@ -407,16 +420,18 @@ public final class PilotLink implements AutoCloseable {
     return b.flip();
   }
 
-  public ByteBuffer action() {
-    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
-    return actions.poll();
+  private void enqueue(Input action) throws IOException {
+    if (actions.size() >= 64) throw new IOException("Pilot action backlog");
+    actions.addLast(action);
   }
 
   /** No simulation ticks while the title or the opening deployment owns input. */
   public ByteBuffer awaitAction() throws IOException {
-    while (poll() != null) {
-      var next = action();
-      if (next != null) return next;
+    while (connected()) {
+      synchronized (actions) {
+        while (!actions.isEmpty())
+          if (actions.removeFirst() instanceof MissionAction action) return action.command();
+      }
       LockSupport.park();
     }
     return null;
@@ -434,7 +449,9 @@ public final class PilotLink implements AutoCloseable {
     sounds.clear();
     loops.clear();
     ack.set(null);
-    input.updateAndGet(c -> new Control(c.sequence, 0, 0, new byte[0], 0, 0, true, 0));
+    synchronized (actions) {
+      input = new Control(input.sequence, 0, 0, new byte[0], 0, 0, true, 0);
+    }
     synchronized (pending) {
       pending.addLast(Menu.RETURN);
     }
@@ -444,7 +461,19 @@ public final class PilotLink implements AutoCloseable {
   public void dialog(ByteBuffer payload) {
     if (Thread.currentThread() != owner || payload.remaining() < 4 || payload.remaining() > 64000)
       throw new IllegalArgumentException("Invalid mission dialog");
-    var packet = buffer(8 + payload.remaining()).putInt(DIALOG).putInt(payload.remaining()).put(payload.duplicate()).flip();
+    sendUpdate(buffer(8 + payload.remaining()).putInt(DIALOG).putInt(payload.remaining()).put(payload.duplicate()).flip());
+  }
+
+  /** Refresh the pilot's controls, camera and optional stock HUD without publishing a physics tick. */
+  public void instruments(int shipFlags, byte[] console, byte[] hud) {
+    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
+    int bytes = 4 + console.length + (hud == null ? 0 : hud.length);
+    var packet = buffer(8 + bytes).putInt(READOUT).putInt(bytes).putInt(shipFlags).put(console);
+    if (hud != null) packet.put(hud);
+    sendUpdate(packet.flip());
+  }
+
+  private void sendUpdate(ByteBuffer packet) {
     synchronized (pending) {
       if (pending.size() >= 64) throw new IllegalStateException("Mission display backlog");
       pending.addLast(new Dialog(packet));
@@ -468,7 +497,7 @@ public final class PilotLink implements AutoCloseable {
         if (length < 4 || length > 65536) throw new IOException("Invalid mission packet");
         var data = buffer(length);
         while (data.hasRemaining()) if (commands.read(data) < 0) throw new EOFException("Incomplete mission action");
-        if (!actions.offer(data.flip())) throw new IOException("Mission action backlog");
+        synchronized (actions) { enqueue(new MissionAction(data.flip())); }
         LockSupport.unpark(owner);
         continue;
       }
@@ -498,7 +527,14 @@ public final class PilotLink implements AutoCloseable {
       }
       last = seq;
       var cmd = new Control(seq, held, pressed, edges, x, y, (flags & PAUSE) != 0, System.nanoTime(), llx, lly, zoom);
-      input.updateAndGet(cmd::merge);
+      synchronized (actions) {
+        // Space may arrive after a key transition that the next physics tick hasn't read yet.
+        input = cmd.merge(input);
+        if (input.paused && input.hasEvents()) {
+          enqueue(input);
+          input = input.clear();
+        }
+      }
       LockSupport.unpark(owner);
     }
   }

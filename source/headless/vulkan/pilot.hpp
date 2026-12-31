@@ -214,8 +214,9 @@ struct Pilot {
         }
     }
 
-    void frame(Bytes& in) {
+    void console(Bytes& in) {
         acknowledged=in.get<int32_t>();
+        auto oldPlayer=state.player;
         state.player=in.get<uint32_t>();
         state.maxHP=in.number();
         state.maxFlux=in.number();
@@ -254,7 +255,8 @@ struct Pilot {
         viewOffset.large=cameraFlags&1;
         state.autopilot=cameraFlags&4;
         bool focused=cameraFlags&2;
-        if (focused!=viewOffset.focused || (focused && target.id!=oldTarget)) {
+        if (oldPlayer!=state.player) input.cancelDrag();
+        if (oldPlayer!=state.player || focused!=viewOffset.focused || (focused && target.id!=oldTarget)) {
             viewOffset.focus(focused);
             following=true;
         }
@@ -268,6 +270,12 @@ struct Pilot {
             pilotY=in.number();
             if (!(arenaHeight>0 && arenaHeight<1000000)) throw std::runtime_error("Invalid map height");
         }
+    }
+
+    void frame(Bytes& in) {
+        auto oldTarget=state.target.id;
+        console(in);
+        auto& target=state.target;
         auto before=views.tick();
         if (before>=0) previous.retain(views);
         hudData.clear();
@@ -350,7 +358,6 @@ struct Pilot {
         nebula.clear();
         input.blur();
         input.stock=input.help=input.tactical=false;
-        input.scroll=input.dragX=input.dragY=0;
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         SetWindowTextW(scene.window->id,L"Prepatcher | Missions");
 #endif
@@ -363,14 +370,19 @@ struct Pilot {
         case 0x315a4554: image(in,true); break;  // TEZ1
         case 0x31474b42: scene.sky.read(in,views); break; // BKG1
         case 0x32534f50: frame(in); break;  // POS2
+        case 0x31534e49: { // INS1. Same physics tick, new controls and camera.
+            if (views.tick()<0) throw std::runtime_error("Missing pilot pose");
+            auto flags=in.get<uint32_t>();
+            if (flags>3) throw std::runtime_error("Invalid pilot shield state");
+            console(in);
+            for (auto& ship : state.ships) if (ship.id==state.player)
+                ship.flags=(ship.flags&~3u)|flags;
+            if (in.startsWith("HUD1")) instruments(in);
+            break;
+        }
         case 0x3149554d: { // MUI1. Deliver once even when several simulation poses are ready.
             if (!missions || !dialog.empty() || in.remaining<4 || in.remaining>64000)
                 throw std::runtime_error("Invalid mission dialog");
-            if (in.startsWith("HUD1")) {
-                if (views.tick()<0) throw std::runtime_error("Missing mission pose");
-                instruments(in);
-                break;
-            }
             auto kind=in;
             switch (kind.get<uint32_t>()) {
             case 1: deploying=true; break;
@@ -461,7 +473,8 @@ struct Pilot {
             mapInput[0]=state.arena;
             mapInput[1]=std::exchange(input.dragX,0.f);
             mapInput[2]=std::exchange(input.dragY,0.f);
-            mapInput[3]=input.scroll;
+            mapInput[3]=0;
+            for (auto step : input.scroll) mapInput[3]+=step;
         } else if (input.dragX || input.dragY) {
             offsetX=state.cameraX-input.dragX*zoom/height;
             offsetY=state.cameraY+input.dragY*zoom/height;
@@ -503,9 +516,11 @@ struct Pilot {
         lastDisplay=now;
         // The current mouse target uses this frame's view. Movement towards
         // the cursor and zoom changes appear on the next displayed frame.
-        if (!input.tactical && !input.help)
-            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,input.scroll,dt,sx,sy,768);
-        input.scroll=0;
+        if (!input.tactical && !input.help) {
+            for (auto step : input.scroll) viewOffset.wheel(step);
+            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,dt,sx,sy,768);
+        }
+        input.scroll.clear();
     }
 
     void flush(bool closing=false) {
@@ -636,7 +651,8 @@ struct Pilot {
                     input.help=false;
                     input.tactical=missions && deploying;
                     input.paused=!missions || deploying;
-                    input.scroll=input.dragX=input.dragY=0;
+                    input.cancelDrag();
+                    input.scroll.clear();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
                     SetWindowTextW(scene.window->id,L"Prepatcher | Flight");
 #endif
