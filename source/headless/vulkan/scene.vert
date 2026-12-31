@@ -47,6 +47,17 @@ void main() {
         gl_Position = vec4((p - camera.center) * camera.scale, 0, 1);
         return;
     }
+    if (style.x == 28.0) {
+        // Smooth world segment, with width measured in screen pixels and alpha at each end.
+        vec2 delta = rect.zw - rect.xy;
+        bounds = vec4(.5 * length(delta) / camera.pixel,.5 * style.y,orientation.x,0);
+        local *= bounds.xy + .5;
+        axis = normalize(delta);
+        vec2 p = rect.xy - camera.center + .5 * delta + mat2(axis,vec2(-axis.y,axis.x)) * local * camera.pixel;
+        tint = color;
+        gl_Position = vec4(p * camera.scale, 0, 1);
+        return;
+    }
     if (int(style.x) == 25) {
         // DebrisPiece uses a world-sized square and a constant 1.5 pixel line.
         style.y = 0.5 * rect.z / camera.pixel;

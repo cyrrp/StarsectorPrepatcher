@@ -560,7 +560,7 @@ struct Scene {
                  std::span<const Views::OverlaySprite> nebula={},
                  std::span<const Views::OverlaySprite> indicators={}) {
         if (!overlayLimit || hud.size()+sprites.size()+terrain.size()+indicators.size()+jumps.slots+details.slots>overlayLimit ||
-            ((!sprites.empty() || !terrain.empty() || !nebula.empty() || !indicators.empty() || !jumps.points.empty() || !details.items.empty()) && (!views || !atlas)))
+            ((!sprites.empty() || !terrain.empty() || !nebula.empty() || !indicators.empty() || !jumps.points.empty() || !details.items.empty() || !details.strokes.empty()) && (!views || !atlas)))
             throw std::runtime_error("Invalid HUD batch");
         overlayCount = hud.size();
         beforePlanets=0;
@@ -665,7 +665,14 @@ struct Scene {
             std::rotate(runs.begin(),runs.begin()+split,runs.end());
         }
         auto afterWorld=runs.size();
-        for (auto& marker:indicators) append(marker,runs,afterWorld);
+        size_t marker=0;
+        for (auto& stroke:details.strokes) {
+            if (stroke.markers>indicators.size()) throw std::runtime_error("Invalid DEC1 marker index");
+            while (marker<stroke.markers) append(indicators[marker++],runs,afterWorld);
+            runs.push_back({start,uint32_t(stroke.lines.size()),stroke.additive});
+            stroke.draw(tile);
+        }
+        while (marker<indicators.size()) append(indicators[marker++],runs,afterWorld);
         indicatorRuns=runs.size()-afterWorld;
         skyRuns=0;
         if (!views || !sky.id) return;

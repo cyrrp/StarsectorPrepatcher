@@ -2,11 +2,26 @@
 #include "campaign_band.hpp"
 #include <variant>
 
-// DEC1 interleaves campaign effects with the ordinary TER1 sprites.
+// DEC1 interleaves campaign effects with TER1 sprites and strokes with SPR1 markers.
 struct CampaignDetails {
     struct Brackets { float x,y,size; uint32_t color,glow; };
     struct Ring { float x,y; CampaignBand band; };
     struct PlanetLayer {};
+    struct Stroke {
+        struct Segment { float x1,y1,x2,y2; uint32_t argb,endAlpha; };
+        uint32_t markers;
+        float width;
+        bool additive;
+        std::vector<Segment> lines;
+
+        void draw(auto append) const {
+            for (auto& s:lines) {
+                auto tint=Planets::color(s.argb);
+                append(Views::Textured{{{s.x1,s.y1,s.x2,s.y2},{s.endAlpha/255.f,0,28,width},
+                    {tint[0],tint[1],tint[2],tint[3]}},{}});
+            }
+        }
+    };
     struct Strip {
         struct Section { float x1,y1,x2,y2; uint32_t argb; };
         uint32_t id;
@@ -29,12 +44,14 @@ struct CampaignDetails {
         std::variant<Views::OverlaySprite,Brackets,Ring,PlanetLayer,Strip> draw;
     };
     std::vector<Item> items;
+    std::vector<Stroke> strokes;
     uint32_t slots{};
 
     template<class Reader>
     void read(Reader& frame,const Views& views,size_t count,auto sprite) {
         slots=0;
         items.clear();
+        strokes.clear();
         if (!frame.startsWith("DEC1")) return;
         frame.template get<uint32_t>();
         auto size=frame.template get<uint32_t>();
@@ -44,10 +61,30 @@ struct CampaignDetails {
         auto word=[&] { return in.template get<uint32_t>(); };
         uint32_t prior=0;
         while (in.remaining) {
+            auto after=word(), type=word();
+            if (type==6) {
+                auto markers=word();
+                if (after!=count || (!strokes.empty() && markers<strokes.back().markers))
+                    throw std::runtime_error("Invalid DEC1 marker order");
+                auto& stroke=strokes.emplace_back();
+                stroke.markers=markers;
+                stroke.width=in.number();
+                auto blend=word(), n=word();
+                if (stroke.width<=0 || blend>1 || !n || n>in.remaining/24 || n>capacity-slots)
+                    throw std::runtime_error("Invalid DEC1 stroke");
+                stroke.additive=blend;
+                slots+=n;
+                stroke.lines.resize(n);
+                for (auto& line:stroke.lines) {
+                    line={in.number(),in.number(),in.number(),in.number(),word(),word()};
+                    if (line.endAlpha>255 || (line.x1==line.x2 && line.y1==line.y2))
+                        throw std::runtime_error("Invalid DEC1 segment");
+                }
+                continue;
+            }
+            if (!strokes.empty() || after<prior || after>count) throw std::runtime_error("Invalid DEC1 order");
             auto& d=items.emplace_back();
-            d.after=word();
-            auto type=word();
-            if (d.after<prior || d.after>count) throw std::runtime_error("Invalid DEC1 order");
+            d.after=after;
             prior=d.after;
             if (type==1 && d.after) {
                 d.draw=sprite(in);

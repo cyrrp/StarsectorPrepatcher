@@ -407,7 +407,7 @@ struct Pilot {
         spriteLayer(in,"SPR1",sprites);
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s:terrain) mipImage(s.id,true);
-        for (auto& s:sprites) if (s.full()) mipImage(s.id);
+        for (auto& s:sprites) mipImage(s.id,true);
         if (in.remaining<4 || in.remaining>(4u<<20)-sizeof(LayerFrame)) throw std::runtime_error("Invalid campaign panel");
         campaignUI.resize(in.remaining);
         in.read(reinterpret_cast<char*>(campaignUI.data()),in.remaining);

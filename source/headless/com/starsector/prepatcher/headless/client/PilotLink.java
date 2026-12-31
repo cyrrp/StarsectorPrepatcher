@@ -758,11 +758,15 @@ public final class PilotLink implements AutoCloseable {
     return b.putInt(4, b.position() - 8).flip();
   }
 
-  // DEC1 inserts campaign artwork at the chosen TER1 boundaries.
-  private ByteBuffer details(List<CampaignScene.Detail> details, int[] starts) {
+  // DEC1 inserts campaign artwork at the chosen TER1 and SPR1 boundaries.
+  private ByteBuffer details(List<CampaignScene.Detail> details, int[] starts, int[] markers) {
     if (details.isEmpty()) return EMPTY;
     int bytes = 8;
-    for (var detail : details) bytes += detail instanceof CampaignScene.Strip s ? 32 + 20 * s.sections().size() : 56;
+    for (var detail : details) {
+      if (detail instanceof CampaignScene.Strip s) bytes += 32 + 20 * s.sections().size();
+      else if (detail instanceof CampaignScene.Stroke s) bytes += 24 + 24 * s.lines().size();
+      else bytes += 56;
+    }
     var b = buffer(bytes).putInt(0x31434544).putInt(0);
     for (var detail : details) {
       int i = detail.after();
@@ -774,6 +778,12 @@ public final class PilotLink implements AutoCloseable {
         if (!available(ring.band().id()) || (ring.band().argb() >>> 24) == 0) continue;
         b.putInt(starts[i]).putInt(3).putFloat(ring.x()).putFloat(ring.y());
         strip(b, ring.band());
+      } else if (detail instanceof CampaignScene.Stroke s) {
+        b.putInt(starts[i]).putInt(6).putInt(markers[s.markers()]).putFloat(s.width())
+            .putInt(s.additive() ? 1 : 0).putInt(s.lines().size());
+        for (var line : s.lines())
+          b.putFloat(line.x1()).putFloat(line.y1()).putFloat(line.x2()).putFloat(line.y2())
+              .putInt(line.argb()).putInt(line.endAlpha());
       } else if (detail instanceof CampaignScene.PlanetLayer) {
         if (starts[i] > 0) b.putInt(starts[i]).putInt(4);
       } else if (detail instanceof CampaignScene.Strip s) {
@@ -803,9 +813,10 @@ public final class PilotLink implements AutoCloseable {
     var starts = scene.jumps().isEmpty() && scene.details().isEmpty() ? null : new int[scene.objects().size() + 1];
     var objects = sprites(0x31524554, scene.objects(), starts);
     var jumps = jumps(scene.jumps(), starts);
-    var details = details(scene.details(), starts);
+    var markers = new int[scene.indicators().size() + 1];
+    var indicators = sprites(0x31525053, scene.indicators(), markers);
+    var details = details(scene.details(), starts, markers);
     var bodies = planets(scene.planets());
-    var indicators = sprites(0x31525053, scene.indicators());
     var panel = sector.panel();
     world.putInt(4, world.position() - 8 + objects.remaining() + jumps.remaining() + details.remaining() + bodies.remaining() + indicators.remaining()
         + panel.remaining());

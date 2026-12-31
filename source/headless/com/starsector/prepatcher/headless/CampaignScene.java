@@ -17,11 +17,17 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
   }
 
   /** Extra draws immediately after the indicated number of world sprites. */
-  public sealed interface Detail permits Shadow, Brackets, Ring, PlanetLayer, Strip { int after(); }
+  public sealed interface Detail permits Shadow, Brackets, Ring, PlanetLayer, Strip, Stroke { int after(); }
   public record Shadow(int after, OverlaySprite mask) implements Detail {}
   public record Brackets(int after, float x, float y, float size, int argb, int glow) implements Detail {}
   public record Ring(int after, float x, float y, Band band) implements Detail {}
   public record PlanetLayer(int after) implements Detail {}
+
+  /** Smooth world lines above the planet glow, interleaved with question marks in entity order. */
+  public record Stroke(int after, int markers, float width, boolean additive, List<Segment> lines) implements Detail {
+    public Stroke { lines = List.copyOf(lines); }
+  }
+  public record Segment(float x1, float y1, float x2, float y2, int argb, int endAlpha) {}
 
   /** A sampled additive quad strip, sharing one color per inner and outer vertex pair. */
   public record Strip(int after, int id, float u0, float u1, float v, float dv, List<Section> sections) implements Detail {

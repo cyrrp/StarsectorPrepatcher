@@ -44,6 +44,12 @@ void main() {
     pixel = tint;
 #ifdef FLIGHT
     if (kind == 0 && style.y == 1.0) return; // Flat HUD quad, straight RGBA.
+    if (kind == 28) {
+        vec2 coverage = clamp(bounds.xy + .5 - abs(local),0.0,1.0);
+        float t = clamp(.5 + .5 * local.x / bounds.x,0.0,1.0);
+        pixel.a = mix(tint.a,bounds.z,t) * coverage.x * coverage.y;
+        return;
+    }
     if (kind == 25) {
         // Four smoothed corner strips, each arm one quarter of the square.
         vec2 along = clamp(0.5 - max(0.5 * style.y - abs(local), abs(local) - style.y),0.0,1.0);
