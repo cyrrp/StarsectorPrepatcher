@@ -54,6 +54,13 @@ bash "$H/tests/monitor/pack.sh" "$GAME" "$OUT/mixed"
   и первые 240 тактов с наблюдателем и без него, повторяя один и тот же принятый брифинг.
   Включить преследование, прорыв и случайный состав. В разных JVM проверить повтор
   записей A Fistful of Credits и Dire Straits с одинаковым seed, включая RNG с первого такта.
+  Для миссий с унаследованной реализацией вне `data/missions/` передать пути к установленным
+  `NeutrinoBootleg.jar` и `NeutrinoSleepyfish.jar` в
+  [MissionRandomCheck](../experiments/headless/tests/random/MissionRandomCheck.java).
+  На classpath нужны собранная библиотека `all` и `starfarer.api.jar`. Проверить
+  канал `ENGINE` в `defineMission` и вызываемых им `generateFleet` в обоих профилях,
+  исходный байткод конструкторов и верификацию результата. Собственный генератор
+  конструктора остаётся вне этой проверки повторяемости.
 - Для быстрой проверки автономного ядра выполнить
   `python3 -B "$H/tests/smoke.py" "$GAME" --embedded-only --out "$OUT/host"`.
   Из кода стенда доступны только пример хоста и читатель состояния. Агент берётся из

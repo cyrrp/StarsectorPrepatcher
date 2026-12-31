@@ -813,11 +813,13 @@ RC10 добавляет элементы только в конец. Удале�
 
 [Боевыми потоками](../../source/headless/com/starsector/prepatcher/headless/core/CombatRandom.java)
 управляет владелец боя. Он задаёт seed до подготовки миссии, отмечает развёртывание после
-появления кораблей и закрывает потоки до следующей миссии. В классах `data/missions/`
+появления кораблей и закрывает потоки до следующей миссии. Независимо от пакета
 [маршрутизация RC10](../../source/headless/com/starsector/prepatcher/headless/core/Rc10RandomCalls.java)
-выбирает `defineMission(Lcom/fs/starfarer/api/mission/MissionDefinitionAPI;)V`
+распознаёт точку входа `MissionDefinitionPlugin` по публичному нестатическому методу
+с телом `defineMission(Lcom/fs/starfarer/api/mission/MissionDefinitionAPI;)V`.
+Это охватывает базовые классы миссий и переопределения в наследниках. В набор входят
 и вызываемые прямо из него методы этого же класса с параметром `MissionDefinitionAPI`.
-Конструкторы и дальнейшая цепочка вызовов в этот набор не входят.
+Конструкторы и дальнейшая цепочка вызовов сохраняют свои правила маршрутизации.
 Неявные броски при построении карты и флотов получают канал `ENGINE`, включая
 `Math.random()`, `new Random()`, `Collections.shuffle(List)` и `Misc.genRandomSeed()`.
 Явные генераторы с seed и предпросмотр вне активного боя сохраняют исходное поведение.

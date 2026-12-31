@@ -239,12 +239,14 @@ public class ModRandomCalls extends Rc10RandomCalls {
   /** Shared with hosts that add their own recording around the outgoing class. */
   @Override
   public final byte[] rewrite(ClassLoader loader, String name, byte[] input) {
+    var mission = missionMethods(input);
     if (name.contains("AL_ApproLightFluxStats") || name.contains("StingerOnHitEffect")
         || name.equals("com/fs/starfarer/renderers/damage/DebrisParticleSystem"))
-      return null;
+      return apply(loader, name, input, null, mission);
     var channel = gameDomain(name);
-    if (channel != null) return apply(loader, name, input, channel);
+    if (channel != null) return apply(loader, name, input, channel, mission);
     var domain = ModRandomCalls.domain(name);
+    if (domain == null && !mission.isEmpty()) return apply(loader, name, input, null, mission);
     boolean trace = traceTimers(loader, name, domain != null);
     boolean rig = name.equals(ModRandomVisuals.RIG) || name.equals(ModRandomVisuals.LINE);
     if (domain == null && !trace && !rig) return null;
@@ -273,12 +275,14 @@ public class ModRandomCalls extends Rc10RandomCalls {
         mb.with(element);
         return;
       }
-      String method = body.parent().orElseThrow().methodName().stringValue();
-      if (!ModRandomCalls.targetMethod(domain, method, body)) {
+      var declaration = body.parent().orElseThrow();
+      String method = declaration.methodName().stringValue();
+      var selected = missionMethod(mission, declaration) ? ModRandom.Domain.ENGINE : domain;
+      if (!ModRandomCalls.targetMethod(selected, method, body)) {
         mb.with(element);
         return;
       }
-      var lane = ModRandomCalls.methodDomain(name, method, body, domain);
+      var lane = ModRandomCalls.methodDomain(name, method, body, selected);
       boolean excelsior = excelsiorPick(name, method, body);
       boolean coords = coordsSeeds != null && method.equals("<init>")
           && body.parent().orElseThrow().methodType().equalsString("(IFFFF)V");

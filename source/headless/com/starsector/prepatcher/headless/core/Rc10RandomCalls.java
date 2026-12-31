@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.core;
 
 import com.starsector.prepatcher.headless.core.CombatRandom.Domain;
+import java.io.IOException;
 import java.lang.classfile.*;
 import java.lang.classfile.constantpool.Utf8Entry;
 import java.lang.classfile.instruction.*;
@@ -8,15 +9,18 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
-import java.io.IOException;
+import java.lang.reflect.AccessFlag;
+import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /** Select RC10 combat consumers at definition time. Leave explicit sources and library RNGs alone. */
 public class Rc10RandomCalls implements ClassFileTransformer {
-  private static final String MISSIONS = "data/missions/";
+  private static final ClassDesc MISSION_API = ClassDesc.of("com.fs.starfarer.api.mission.MissionDefinitionAPI");
+  private static final byte[] DEFINE = "defineMission".getBytes(StandardCharsets.US_ASCII);
   private static final String SHIP = "com/fs/starfarer/combat/entities/Ship";
   private static final String UTILS = "com/fs/starfarer/prototype/Utils";
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
@@ -102,7 +106,6 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   }
 
   private static Domain group(String name) {
-    if (name.startsWith(MISSIONS)) return Domain.ENGINE;
     if (name.startsWith("com/fs/graphics/") || name.startsWith("com/fs/starfarer/renderers/"))
       return Domain.RENDER;
     if (name.startsWith("com/fs/starfarer/combat/ai/")) return Domain.AI;
@@ -231,11 +234,11 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   protected void sampled(String name, byte[] output) {}
 
   protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
-    return apply(loader, name, input, gameDomain(name));
+    return apply(loader, name, input, gameDomain(name), missionMethods(input));
   }
 
-  protected final byte[] apply(ClassLoader loader, String name, byte[] input, Domain domain) {
-    if (domain == null) return null;
+  protected final byte[] apply(ClassLoader loader, String name, byte[] input, Domain domain, Set<String> mission) {
+    if (domain == null && mission.isEmpty()) return null;
     var cf = ScriptHierarchy.reader(loader);
     var model = cf.parse(input);
     boolean found = SHOCK.equals(name);
@@ -246,7 +249,6 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       }
     }
     if (!found) return null;
-    var mission = name.startsWith(MISSIONS) ? missionMethods(model) : null;
     boolean[] edited = {false};
     int[] glow = name.equals("com/fs/starfarer/combat/entities/G$Oo") ? new int[1] : null;
     int[] splitReads = {0};
@@ -255,14 +257,15 @@ public class Rc10RandomCalls implements ClassFileTransformer {
         mb.with(element);
         return;
       }
-      String method = body.parent().orElseThrow().methodName().stringValue();
+      var declaration = body.parent().orElseThrow();
+      String method = declaration.methodName().stringValue();
+      var selected = missionMethod(mission, declaration) ? Domain.ENGINE : domain;
       // MissileAI.updateCourseOffset uses a separate random sign after the AI draw.
-      if (!targetMethod(domain, method, body)
-          || mission != null && !mission.contains(method + body.parent().orElseThrow().methodType().stringValue())) {
+      if (selected == null || !targetMethod(selected, method, body)) {
         mb.with(element);
         return;
       }
-      int slot = slots[methodDomain(name, method, body, domain).ordinal()];
+      int slot = slots[methodDomain(name, method, body, selected).ordinal()];
       boolean engineGlow = glow != null && method.equals("<init>")
           && body.parent().orElseThrow().methodType().equalsString("(Lcom/fs/starfarer/combat/entities/G;)V");
       var transform = wrap(name, body, (b, e) -> {
@@ -312,7 +315,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   // instead of ldc_w for the channel put RC10's 8195-byte method below HotSpot's 8000-byte limit.
   private static CodeTransform attackLocals(CodeModel body, CodeTransform rng) {
     var method = body.parent().orElseThrow();
-    if (method.flags().has(java.lang.reflect.AccessFlag.STATIC) || body.attributes().stream().anyMatch(
+    if (method.flags().has(AccessFlag.STATIC) || body.attributes().stream().anyMatch(
         a -> a.attributeMapper() != Attributes.stackMapTable() && a.attributeMapper() != Attributes.lineNumberTable()))
       return rng;
     // Load/store codes have dedicated forms for slots 0..3. Keep this and the Ship parameter in place.
@@ -366,23 +369,36 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     return domain;
   }
 
-  // A mission can delegate fleet generation. Do not select unrelated helpers, plugins or class initializers.
+  // Avoid parsing every unrelated class. The marker alone grants no transformation.
+  protected static Set<String> missionMethods(byte[] bytes) {
+    for (int p = 0; p <= bytes.length - DEFINE.length; p++)
+      if (bytes[p] == 'd' && Arrays.equals(bytes, p, p + DEFINE.length, DEFINE, 0, DEFINE.length))
+        return missionMethods(ClassFile.of().parse(bytes));
+    return Set.of();
+  }
+
+  protected static boolean missionMethod(Set<String> mission, MethodModel m) {
+    return !mission.isEmpty() && mission.contains(m.methodName().stringValue() + m.methodType().stringValue());
+  }
+
+  // An override can inherit MissionDefinitionPlugin. Match the public instance entry point
+  // without loading its supertypes, then only its direct local helpers taking the same API.
   private static Set<String> missionMethods(ClassModel model) {
-    String api = "Lcom/fs/starfarer/api/mission/MissionDefinitionAPI;";
-    var methods = new HashSet<String>();
     for (var m : model.methods()) {
-      if (!m.methodName().equalsString("defineMission") || !m.methodType().equalsString("(" + api + ")V")
-          || m.code().isEmpty()) continue;
-      methods.add("defineMission(" + api + ")V");
-      for (var e : m.code().get()) {
+      if (!m.methodName().equalsString("defineMission")
+          || !m.methodType().equalsString("(" + MISSION_API.descriptorString() + ")V")
+          || !m.flags().has(AccessFlag.PUBLIC) || m.flags().has(AccessFlag.STATIC) || m.code().isEmpty()) continue;
+      var methods = new HashSet<String>();
+      methods.add("defineMission" + m.methodType().stringValue());
+      for (var e : m.code().orElseThrow()) {
         if (!(e instanceof InvokeInstruction call) || !call.owner().equals(model.thisClass())
             || call.name().equalsString("<init>")) continue;
-        var descriptor = call.type().stringValue();
-        if (descriptor.substring(0, descriptor.indexOf(')')).contains(api))
-          methods.add(call.name().stringValue() + descriptor);
+        if (call.typeSymbol().parameterList().contains(MISSION_API))
+          methods.add(call.name().stringValue() + call.type().stringValue());
       }
+      return methods;
     }
-    return methods;
+    return Set.of();
   }
 
   private static boolean targetMethod(Domain domain, String method, CodeModel body) {
