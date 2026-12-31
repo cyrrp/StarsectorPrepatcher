@@ -50,6 +50,18 @@ public final class CombatBackground {
         grid.getTileSizeInPixels(), clouds);
   }
 
+  static void appendStars(ArrayList<Star> stars, DynamicParticleGroup[] groups, Texture[] textures,
+      float parallax, Color shift) {
+    for (int i = 0; i < groups.length; i++) {
+      for (var particle : groups[i].getParticles()) {
+        var p = (SmoothParticle) particle;
+        var color = shift == null ? p.getColor() : shift;
+        int argb = (color.getRGB() & 0xffffff) | (int) (color.getAlpha() * p.getBrightness()) << 24;
+        stars.add(new Star(textures[i].getTextureID(), argb, p.getX(), p.getY(), p.getSize(), parallax));
+      }
+    }
+  }
+
   public static Background snapshot() throws ReflectiveOperationException {
     var engine = CombatEngine.getInstance();
     var sprite = CombatEngine.getBackground();
@@ -64,14 +76,7 @@ public final class CombatBackground {
         var layer = field(engine, name);
         var groups = (DynamicParticleGroup[]) field(layer, "super");
         var textures = (Texture[]) field(layer, "Ò00000");
-        for (int i = 0; i < groups.length; i++) {
-          for (var particle : groups[i].getParticles()) {
-            var p = (SmoothParticle) particle;
-            var color = p.getColor();
-            int argb = (color.getRGB() & 0xffffff) | (int) (color.getAlpha() * p.getBrightness()) << 24;
-            stars.add(new Star(textures[i].getTextureID(), argb, p.getX(), p.getY(), p.getSize(), parallax));
-          }
-        }
+        appendStars(stars, groups, textures, parallax, null);
         parallax *= .5f;
       }
     }

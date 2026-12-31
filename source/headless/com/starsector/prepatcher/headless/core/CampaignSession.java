@@ -239,6 +239,7 @@ public final class CampaignSession {
     void process(CampaignState state, List<InputEventAPI> events) throws ReflectiveOperationException {
       var batch = (List<InputEventAPI>) inputs.newInstance();
       batch.addAll(events);
+      CampaignInput.beginFrame();
       removeConsumed.invoke(batch);
       Global.getFocusManager().processInput(batch);
       process.invoke(state, batch, 1f / 60);

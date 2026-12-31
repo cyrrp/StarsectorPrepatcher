@@ -14,6 +14,9 @@ public class CampaignRandomCalls implements ClassFileTransformer {
   protected static final String MISC = "com/fs/starfarer/api/util/Misc";
   private static final String SHIP_NAMES = "com/fs/starfarer/loading/ShipNameStore";
   private static final String FLEET_SPEC = "com/fs/starfarer/loading/FleetCreationSpec";
+  // BackgroundAndStars shares the parallax renderer with combat. Its strip count and particles
+  // are chosen both during sector creation and when the recorded camera uncovers a new strip.
+  private static final String STARFIELD = "com/fs/starfarer/combat/oo0" + "O".repeat(253);
   private static final String INTERVAL = "com/fs/starfarer/api/util/IntervalUtil";
   protected static final String PICKER = "com/fs/starfarer/api/util/WeightedRandomPicker";
   protected static final String RANDOM = "java/util/Random";
@@ -54,7 +57,7 @@ public class CampaignRandomCalls implements ClassFileTransformer {
   protected static boolean eligible(String name) {
     return name.startsWith("com/fs/starfarer/campaign/") || name.startsWith("com/fs/starfarer/api/impl/campaign/")
         || name.startsWith("com/fs/starfarer/api/util/") || name.startsWith("com/fs/starfarer/util/")
-        || name.equals(FLEET_SPEC) || name.equals(SHIP_NAMES);
+        || name.equals(FLEET_SPEC) || name.equals(SHIP_NAMES) || name.equals(STARFIELD);
   }
 
   protected static boolean hasCalls(ClassModel model) {
@@ -147,6 +150,14 @@ public class CampaignRandomCalls implements ClassFileTransformer {
     }
 
     protected String direct(InvokeInstruction call) {
+      // The two-argument overload passes the menu's Misc.random straight to the seeded overload.
+      if (caller.equals(MISC) && member.equals("getPointWithinRadius") && HeadlessAgent.hasPilotInput()
+          && key.endsWith("(Lorg/lwjgl/util/vector/Vector2f;F)Lorg/lwjgl/util/vector/Vector2f;")
+          && previous instanceof FieldInstruction f && miscRandom(f)
+          && call.opcode() == Opcode.INVOKESTATIC && call.owner().asInternalName().equals(MISC)
+          && call.name().equalsString("getPointWithinRadius")
+          && call.type().equalsString("(Lorg/lwjgl/util/vector/Vector2f;FLjava/util/Random;)Lorg/lwjgl/util/vector/Vector2f;"))
+        return "direct";
       return previous instanceof FieldInstruction f && directSource(caller, f) && draw(call) ? "direct" : null;
     }
 
@@ -192,7 +203,9 @@ public class CampaignRandomCalls implements ClassFileTransformer {
   }
 
   protected byte[] rewrite(ClassLoader loader, String name, byte[] input) {
-    if (!eligible(name)) return null;
+    // Bundled world scripts are outside the campaign packages. Mod profiles already handle them.
+    boolean galatia = name.equals("data/scripts/world/systems/Galatia");
+    if (!eligible(name) && !galatia) return null;
     var model = ClassFile.of().parse(input);
     if (!hasCalls(model)) return null;
     boolean[] changed = {false};
@@ -205,11 +218,22 @@ public class CampaignRandomCalls implements ClassFileTransformer {
       String method = owner.methodName().stringValue();
       // The stock shuttle fleet is built outside the campaign packages.
       if (method.equals("<clinit>") || routed(body)
-          || name.equals(FLEET_SPEC) && !method.equals("createFleetFromSpec")) {
+          || galatia && !(method.equals("addDerelict") && owner.methodType().equalsString(
+              "(Lcom/fs/starfarer/api/campaign/StarSystemAPI;Lcom/fs/starfarer/api/campaign/SectorEntityToken;"
+              + "Ljava/lang/String;Lcom/fs/starfarer/api/impl/campaign/rulecmd/salvage/special/"
+              + "ShipRecoverySpecial$ShipCondition;FZ)V"))
+          || name.equals(FLEET_SPEC) && !method.equals("createFleetFromSpec")
+          || name.equals(STARFIELD) && !(method.equals("super")
+              && (owner.methodType().equalsString("(F)I") || owner.methodType().equalsString("(FFFFI)V")))) {
         mb.with(element);
         return;
       }
       String key = name + "." + method + owner.methodType().stringValue();
+      if (galatia || name.equals(STARFIELD)) {
+        draws(mb, body, key, galatia ? 2 : owner.methodType().equalsString("(F)I") ? 1 : 7);
+        changed[0] = true;
+        return;
+      }
       if (name.equals(MISC) && method.equals("genRandomSeed") && owner.methodType().equalsString("()J")) {
         var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
         if (ops.size() != 4 || !longCall(ops.get(0), MISC, "seedUniquifier")
@@ -237,6 +261,20 @@ public class CampaignRandomCalls implements ClassFileTransformer {
       mb.transformCode(body, new Choices(name, method, key, changed));
     }));
     return changed[0] ? out : null;
+  }
+
+  // Shared renderers use a narrower contract than the campaign packages.
+  private void draws(MethodBuilder method, CodeModel body, String key, int expected) {
+    int[] count = {0};
+    method.transformCode(body, (b, e) -> {
+      if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+          && i.owner().asInternalName().equals("java/lang/Math") && i.name().equalsString("random")
+          && i.type().equalsString("()D")) {
+        b.ldc(key + "/draw").invokestatic(runtime, "draw", sig("(Ljava/lang/String;)D"));
+        count[0]++;
+      } else b.with(e);
+    });
+    if (count[0] != expected) throw new IllegalStateException("Unexpected RC10 draw count in " + key);
   }
 
   // RC10 selects the fallback before testing salvageRandom. Only replace the fallback

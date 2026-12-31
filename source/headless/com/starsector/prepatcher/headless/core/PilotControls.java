@@ -27,7 +27,7 @@ public final class PilotControls {
     final boolean[] keys = new boolean[256];
     final boolean[] buttons = new boolean[3];
     int mouseX, mouseY;
-    boolean atOrigin;
+    boolean atOrigin, active = true;
 
     void bind() { device.set(this); }
     void release() { device.remove(); }
@@ -59,6 +59,11 @@ public final class PilotControls {
   public static boolean buttonDown(int button) {
     var state = device.get();
     return state != null && button >= 0 && button < state.buttons.length && state.buttons[button];
+  }
+
+  public static boolean activeWindow() {
+    var state = device.get();
+    return state != null && state.active;
   }
 
   public static int x() {

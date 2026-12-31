@@ -8,6 +8,7 @@ import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.api.input.InputEventClass;
 import com.fs.starfarer.api.input.InputEventType;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,24 +21,40 @@ public final class CampaignInput implements AutoCloseable {
   private final Constructor<?> event;
   private final Method modifiers, shift, ctrl, alt, dx, dy, doubleClick;
 
+  private static final Class<?> EVENT = Arrays.stream(com.fs.starfarer.ui.newui.String.class.getMethods())
+      .filter(m -> m.getName().equals("fleetMemberClicked")).findFirst().orElseThrow().getParameterTypes()[2];
+  private static final Field BUTTON_PRESSED;
+
+  static {
+    String pkg = EVENT.getPackageName();
+    try {
+      BUTTON_PRESSED = Class.forName(pkg + pkg.substring(pkg.lastIndexOf('.'))).getField("new");
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  // RC10's input pump resets the one-button-per-frame latch before delivering any events.
+  static void beginFrame() throws IllegalAccessException {
+    BUTTON_PRESSED.setBoolean(null, false);
+  }
+
   public CampaignInput() throws ReflectiveOperationException {
-    var type = Arrays.stream(com.fs.starfarer.ui.newui.String.class.getMethods())
-        .filter(m -> m.getName().equals("fleetMemberClicked")).findFirst().orElseThrow().getParameterTypes()[2];
-    event = type.getConstructor(InputEventClass.class, InputEventType.class, int.class, int.class, int.class, char.class);
-    String pkg = type.getPackageName();
-    modifiers = Class.forName(pkg + pkg.substring(pkg.lastIndexOf('.'))).getDeclaredMethod("o00000", type);
+    event = EVENT.getConstructor(InputEventClass.class, InputEventType.class, int.class, int.class, int.class, char.class);
+    modifiers = BUTTON_PRESSED.getDeclaringClass().getDeclaredMethod("o00000", EVENT);
     modifiers.setAccessible(true);
-    shift = type.getMethod("setShiftDown", boolean.class);
-    ctrl = type.getMethod("setCtrlDown", boolean.class);
-    alt = type.getMethod("setAltDown", boolean.class);
-    dx = type.getMethod("setDX", int.class);
-    dy = type.getMethod("setDY", int.class);
-    doubleClick = type.getMethod("setDoubleClick", boolean.class);
+    shift = EVENT.getMethod("setShiftDown", boolean.class);
+    ctrl = EVENT.getMethod("setCtrlDown", boolean.class);
+    alt = EVENT.getMethod("setAltDown", boolean.class);
+    dx = EVENT.getMethod("setDX", int.class);
+    dy = EVENT.getMethod("setDY", int.class);
+    doubleClick = EVENT.getMethod("setDoubleClick", boolean.class);
     device.mouseX = Math.round(Global.getSettings().getScreenWidth() / 2);
     device.mouseY = Math.round(Global.getSettings().getScreenHeight() / 2);
   }
 
-  public void pointer(int x, int y, boolean reset) throws ReflectiveOperationException {
+  public void pointer(int x, int y, boolean reset, boolean active) throws ReflectiveOperationException {
+    device.active = active;
     device.mouseX = x;
     device.mouseY = y;
     if (!reset) return;

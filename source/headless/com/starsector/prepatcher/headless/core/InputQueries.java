@@ -17,10 +17,16 @@ public final class InputQueries implements ClassFileTransformer {
   private static volatile IllegalStateException failure;
 
   private final ClassDesc provider;
+  private final boolean battleUI;
 
   /** A null provider uses the neutral logical device. */
   public InputQueries(ClassDesc provider) {
+    this(provider, false);
+  }
+
+  InputQueries(ClassDesc provider, boolean battleUI) {
     this.provider = provider;
+    this.battleUI = battleUI;
   }
 
   public static void register(Instrumentation inst, ClassDesc provider) {
@@ -30,7 +36,7 @@ public final class InputQueries implements ClassFileTransformer {
   @Override
   public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain, byte[] input) {
     try {
-      return apply(loader, name, input, provider);
+      return apply(loader, name, input, provider, battleUI);
     } catch (RuntimeException | LinkageError error) {
       if (failure == null) failure = new IllegalStateException("Logical input unavailable in " + name, error);
       return null;
@@ -51,12 +57,18 @@ public final class InputQueries implements ClassFileTransformer {
 
   /** Replace direct device polls with neutral input, or a host's static keyDown/buttonDown/x/y methods. */
   public static byte[] apply(ClassLoader loader, String name, byte[] input, ClassDesc provider) {
+    return apply(loader, name, input, provider, false);
+  }
+
+  private static byte[] apply(ClassLoader loader, String name, byte[] input, ClassDesc provider, boolean battleUI) {
     if (loader == null || name != null && name.startsWith("org/lwjgl/") || !candidate(input)) return null;
     var cf = ScriptHierarchy.reader(loader);
     var model = cf.parse(input);
     if (model.thisClass().asInternalName().startsWith("org/lwjgl/")) return null;
     boolean transfer = model.thisClass().asInternalName().equals("com/fs/starfarer/combat/B")
         && ClassDesc.of(InputQueries.class.getPackageName(), "PilotControls").equals(provider);
+    boolean room = battleUI && model.thisClass().asInternalName().equals("com/fs/starfarer/combat/new/floatsuper");
+    int[] focus = {0};
     boolean[] changed = {false};
     int[] centers = {0};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
@@ -65,11 +77,20 @@ public final class InputQueries implements ClassFileTransformer {
         return;
       }
       var method = body.parent().orElseThrow();
+      boolean scroll = room && method.methodName().equalsString("handleScrollControls")
+          && method.methodType().equalsString("()V");
       boolean shuttle = transfer && method.methodName().equalsString("o00000")
           && method.methodType().equalsString("(Lcom/fs/starfarer/combat/entities/Ship;"
               + "Lcom/fs/starfarer/combat/entities/Ship;Lorg/lwjgl/util/vector/Vector2f;)V");
       mb.transformCode(body, (b, e) -> {
         if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC) {
+          if (scroll && i.owner().name().equalsString("org/lwjgl/opengl/Display") && i.type().equalsString("()Z")
+              && (i.name().equalsString("isActive") || i.name().equalsString("isVisible"))) {
+            b.invokestatic(provider, "activeWindow", i.typeSymbol());
+            focus[0]++;
+            changed[0] = true;
+            return;
+          }
           if (shuttle && i.owner().name().equalsString(MOUSE) && i.name().equalsString("setCursorPosition")
               && i.type().equalsString("(II)V")) {
             b.invokestatic(provider, "centerCursor", i.typeSymbol());
@@ -84,6 +105,7 @@ public final class InputQueries implements ClassFileTransformer {
         b.with(e);
       });
     }));
+    if (room && focus[0] != 4) throw new IllegalStateException("Expected four RC10 map window checks");
     if (transfer && centers[0] != 1) throw new IllegalStateException("Expected one RC10 transfer cursor move");
     return changed[0] || transfer ? out : null;
   }

@@ -213,18 +213,19 @@ public final class HeadlessAgent implements ClassFileTransformer {
     if (instrumentation == null) throw new IllegalStateException("Missing headless -javaagent");
     if (runtime != null) throw new IllegalStateException("Headless resources already started");
     if (campaignMode != (world != null)) throw new IllegalStateException("Wrong headless campaign option");
+    pilotInput = pilot;
     runtime = new SimulationHooks(
         campaignMode ? profile.worldCalls(world.describeConstable().orElseThrow()) : null,
         !campaignMode || encounters ? profile.calls() : null);
     runtime.register(instrumentation, runtime.battle() != null && events,
-        new InputQueries(pilot ? PilotControls.class.describeConstable().orElseThrow() : null));
+        new InputQueries(pilot ? PilotControls.class.describeConstable().orElseThrow() : null, pilot && campaignMode));
     if (pilot) {
+      if (campaignMode) instrumentation.addTransformer(new HeadlessAgent(PanelCommands::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotSounds::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotMessages::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotStatuses::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotVisibility::apply), true);
     }
-    pilotInput = pilot;
   }
 
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */
@@ -251,6 +252,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     Objects.requireNonNull(privateRoot);
     if (!menuReady || CombatRandom.local() != null) throw new IllegalStateException("Expected an idle title session");
     menuReady = false;
+    GameResources.screen(1280, 800);
     GameResources.registerShuttle();
     return startCampaign(profile.worldRandom(seed), () -> NewCampaign.Rc10.read(seed, character), privateRoot);
   }

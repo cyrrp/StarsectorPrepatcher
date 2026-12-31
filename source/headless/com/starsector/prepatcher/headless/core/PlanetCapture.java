@@ -2,7 +2,10 @@ package com.starsector.prepatcher.headless.core;
 
 import com.fs.graphics.Sprite;
 import com.fs.graphics.Texture;
+import com.fs.starfarer.campaign.CampaignEngine;
+import com.fs.starfarer.campaign.CampaignPlanet;
 import com.fs.starfarer.combat.CombatEngine;
+import com.fs.starfarer.combat.CombatViewport;
 import com.fs.starfarer.combat.entities.terrain.Planet;
 import com.fs.util.container.repo.ObjectRepository;
 import com.starsector.prepatcher.headless.CombatView.PlanetBody;
@@ -37,7 +40,9 @@ public final class PlanetCapture {
       SHIELD = field(Planet.class, "shieldTex"), SHIELD2 = field(Planet.class, "shieldTex2"),
       LIGHT = field(Planet.class, "lightPos"), SOURCE = field(Planet.class, "lightSourceLocation"),
       OVERRIDE = field(Planet.class, "lightColorOverride"), SECOND = field(Planet.class, "secondLightLocation"),
-      SECOND_COLOR = field(Planet.class, "secondLightColor");
+      SECOND_COLOR = field(Planet.class, "secondLightColor"),
+      CAMPAIGN_SECOND = field(CampaignPlanet.class, "secondLightLocation"),
+      CAMPAIGN_SECOND_COLOR = field(CampaignPlanet.class, "secondLightColor");
 
   private static PlanetMaterial material(Texture texture, Color tint) {
     if (texture == null || texture.getTextureID() <= 0) return PlanetMaterial.NONE;
@@ -57,12 +62,15 @@ public final class PlanetCapture {
 
   /** The campaign renderer uses the same RC10 Planet object. No live references leave the owner. */
   public static PlanetBody body(Planet p) {
+    return body(p, 0, (Vector3f) SOURCE.get(p), (Color) OVERRIDE.get(p),
+        (Vector3f) SECOND.get(p), (Color) SECOND_COLOR.get(p));
+  }
+
+  private static PlanetBody body(Planet p, int flags, Vector3f source, Color override,
+      Vector3f second, Color secondColor) {
     var spec = p.getSpec();
     var pos = p.getLocation();
-    var source = (Vector3f) SOURCE.get(p);
-    var override = (Color) OVERRIDE.get(p);
-    var second = (Vector3f) SECOND.get(p);
-    int flags = (p.isBackgroundPlanet() ? PlanetBody.BACKGROUND : 0) | (p.isStar() ? PlanetBody.STAR : 0)
+    flags |= (p.isBackgroundPlanet() ? PlanetBody.BACKGROUND : 0) | (p.isStar() ? PlanetBody.STAR : 0)
         | (p.isAdditiveBlend() ? PlanetBody.ADDITIVE : 0) | (spec.isUseReverseLightForGlow() ? PlanetBody.REVERSE_GLOW : 0)
         | (source != null ? PlanetBody.ABSOLUTE_LIGHT : 0) | (second != null ? PlanetBody.SECOND_LIGHT : 0)
         | (override != null ? PlanetBody.LIGHT_COLOR : 0);
@@ -76,7 +84,7 @@ public final class PlanetCapture {
         : PlanetMaterial.NONE;
     return new PlanetBody(flags, p.getDetail(), pos.x, pos.y, radius, p.getTilt(), p.getPitch(),
         p.getAngle(), p.getCloudAngle(), light(source == null ? (Vector3f) LIGHT.get(p) : source, override),
-        light(second, (Color) SECOND_COLOR.get(p)), material((Texture) GROUND.get(p), spec.getPlanetColor()),
+        light(second, secondColor), material((Texture) GROUND.get(p), spec.getPlanetColor()),
         material((Texture) CLOUDS.get(p), spec.getCloudColor()), material((Texture) GLOW.get(p), (Color) GLOW_COLOR.get(p)),
         width > 0 ? material((Texture) ATMOSPHERE.get(p), spec.getAtmosphereColor()) : PlanetMaterial.NONE,
         halo, width, haloRadius > radius ? haloRadius : 0,
@@ -92,5 +100,67 @@ public final class PlanetCapture {
     for (var p : list) bodies.add(body((Planet) p));
     return new PlanetScene(engine.getMapWidth(), engine.getMapHeight(), engine.getPlanetBgWidth(),
         engine.getPlanetBgHeight(), bodies);
+  }
+
+  // The two stages of RC10 culling use different positions. Orbital motion can put the
+  // sector entity one step ahead of the graphics used by renderSphere and renderStarGlow.
+  private static boolean visible(CampaignPlanet entity, CombatViewport viewport) {
+    var p = entity.getGraphics();
+    if (!p.isStar() && !viewport.isNearViewport(entity.getLocation(), entity.getRadius() + 1000)) return false;
+    var spec = p.getSpec();
+    float atmosphere = Math.max(p.getRadius() * spec.getAtmosphereThickness(), spec.getAtmosphereThicknessMin());
+    float radius = p.getRadius() * p.getScale();
+    if (viewport.isNearViewport(p.getLocation(), radius + atmosphere * p.getScale())) return true;
+    if (!p.isStar()) return false;
+    float halo = p.getHaloRadius() * p.getScale();
+    return halo > radius && viewport.isNearViewport(p.getLocation(), halo + 550);
+  }
+
+  // CampaignPlanet.render updates the two lights just before drawing. Sample their inputs
+  // directly instead of changing the owner's graphics or relying on a previous render.
+  private static PlanetBody campaignBody(CampaignPlanet entity, int index) {
+    var p = entity.getGraphics();
+    var light = entity.getLightSource();
+    Vector3f source = null;
+    Color override = null;
+    if (light != null && !p.isStar()) {
+      var pos = entity.getLocation();
+      if (light.hasTag("ambient_ls")) {
+        source = new Vector3f(pos.x, pos.y, entity.getRadius() * 2);
+      } else {
+        var at = light.getLocation();
+        var location = entity.getContainingLocation();
+        float height = location == null || location.getLightHeight() == null ? 1
+            : 1.5f * location.getLightHeight().getBrightness() - .5f;
+        float dx = pos.x - at.x, dy = pos.y - at.y;
+        source = new Vector3f(at.x, at.y, (float) Math.sqrt(dx * dx + dy * dy) * .75f * height);
+      }
+      override = entity.getLightColor();
+    } else if (light != null) {
+      override = (Color) OVERRIDE.get(p);
+    }
+    return body(p, campaignNumber(index), source, override, (Vector3f) CAMPAIGN_SECOND.get(entity),
+        (Color) CAMPAIGN_SECOND_COLOR.get(entity));
+  }
+
+  // PLN1 reserves the low byte for flags. Zero in the high 24 bits means combat.
+  private static int campaignNumber(int index) {
+    if (index >= 0xffffff) throw new IllegalArgumentException("Invalid campaign planet index");
+    return (index + 1) << 8;
+  }
+
+  public static PlanetScene snapshot(CampaignEngine engine) {
+    // getPlanets() reads this registration order, installing an empty list in hyperspace.
+    var objects = engine.getCurrentLocation().getObjects();
+    var list = (List<?>) ((Map<?, ?>) LISTS.get(objects)).get(CampaignPlanet.class);
+    if (list == null || list.isEmpty()) return PlanetScene.EMPTY;
+    var viewport = engine.getViewport();
+    var bodies = new ArrayList<PlanetBody>();
+    for (int i = 0; i < list.size(); i++) {
+      var planet = (CampaignPlanet) list.get(i);
+      if (visible(planet, viewport)) bodies.add(campaignBody(planet, i));
+    }
+    return bodies.isEmpty() ? PlanetScene.EMPTY
+        : new PlanetScene(viewport.getVisibleWidth(), viewport.getVisibleHeight(), 0, 0, bodies);
   }
 }

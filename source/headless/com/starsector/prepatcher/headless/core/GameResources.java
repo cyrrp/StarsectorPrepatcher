@@ -65,22 +65,26 @@ public final class GameResources {
     Global.setSettings((SettingsAPI) s.getMethod("new_super").invoke(null));
     Global.setFocusManager((FocusManagerAPI) Class.forName("com.fs.starfarer.ui.W").getMethod("o00000").invoke(null));
     s.getMethod("o00000", float.class, int.class).invoke(null, 1f, 0);
-    // CombatMain sets both framebuffer dimensions and UI coordinates, even at scale 1.
-    Object screen = s.getMethod("ÓÖ0000").invoke(null);
-    screen.getClass().getMethod("Ò00000", int.class).invoke(screen, 1024);
-    screen.getClass().getMethod("o00000", int.class).invoke(screen, 768);
-    Class.forName("com.fs.starfarer.util.o0oO").getMethod("o00000", int.class, int.class).invoke(null, 1024, 768);
-    screen.getClass().getMethod("Ø00000", float.class).invoke(screen, 1024f);
-    screen.getClass().getMethod("return", float.class).invoke(screen, 768f);
-    SettingsAPI settings = Global.getSettings();
-    if (settings.getScreenWidth() != 1024 || settings.getScreenHeight() != 768
-        || settings.getScreenWidthPixels() != 1024 || settings.getScreenHeightPixels() != 768
-        || settings.getScreenScaleMult() != 1f)
-      throw new IllegalStateException("Expected 1024x768 at 1x");
+    screen(1024, 768);
     var sound = Class.forName("com.fs.starfarer.combat.CombatMain$3").getDeclaredConstructor();
     sound.setAccessible(true);
     Global.setSoundPlayer((SoundPlayerAPI) sound.newInstance());
     return new GameResources(mods.size() > 1);
+  }
+
+  public static void screen(int width, int height) throws ReflectiveOperationException {
+    // CombatMain sets both framebuffer dimensions and UI coordinates, even at scale 1.
+    Object screen = StarfarerSettings.class.getMethod("ÓÖ0000").invoke(null);
+    screen.getClass().getMethod("Ò00000", int.class).invoke(screen, width);
+    screen.getClass().getMethod("o00000", int.class).invoke(screen, height);
+    Class.forName("com.fs.starfarer.util.o0oO").getMethod("o00000", int.class, int.class).invoke(null, width, height);
+    screen.getClass().getMethod("Ø00000", float.class).invoke(screen, (float) width);
+    screen.getClass().getMethod("return", float.class).invoke(screen, (float) height);
+    SettingsAPI settings = Global.getSettings();
+    if (settings.getScreenWidth() != width || settings.getScreenHeight() != height
+        || settings.getScreenWidthPixels() != width || settings.getScreenHeightPixels() != height
+        || settings.getScreenScaleMult() != 1f)
+      throw new IllegalStateException("Unexpected screen dimensions at 1x");
   }
 
   /** A detached refit preview can ask for the player ship before the first transfer manager exists. */

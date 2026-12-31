@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.core;
 
 import com.fs.graphics.Texture;
 import com.starsector.prepatcher.headless.CombatView;
+import com.starsector.prepatcher.headless.CampaignScene;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.util.HashMap;
@@ -22,6 +23,12 @@ public final class ShipMaterials {
   private static final File WAITING = new File("");
 
   private ShipMaterials() {}
+
+  static String resource(int id) {
+    var s = sources.get(id);
+    if (s == null) throw new IllegalStateException("Missing RC10 texture " + id);
+    return s.key;
+  }
 
   /** Call after agent installation and before loadCombat, instead of selecting names. */
   public static void select() {
@@ -98,10 +105,7 @@ public final class ShipMaterials {
     for (var weapon : art.weapons()) supply(entries, weapon.surface().id());
     for (var shot : art.shots()) supply(entries, shot.surface().id());
     for (var sprite : art.terrain()) supply(entries, sprite.surface().id());
-    if (!art.planets().bodies().isEmpty()) {
-      for (var planet : art.planets().bodies())
-        for (var layer : planet.materials()) if (layer.id() > 0) supply(entries, layer.id());
-    }
+    planets(entries, art.planets());
     for (var sprite : art.overlays()) supply(entries, sprite.surface().id());
     for (var jet : art.jets()) {
       supply(entries, jet.strip());
@@ -123,6 +127,21 @@ public final class ShipMaterials {
       supply(entries, sky.id());
       for (var star : sky.stars()) supply(entries, star.id());
     }
+    TextureCapture.publishPending();
+  }
+
+  private static void planets(ConcurrentHashMap<Integer, Source> entries, CombatView.PlanetScene planets)
+      throws IOException {
+    for (var planet : planets.bodies())
+      for (var layer : planet.materials()) if (layer.id() > 0) supply(entries, layer.id());
+  }
+
+  public static void publish(CampaignScene scene) throws IOException {
+    publish(scene.sky(), 0);
+    var entries = sources;
+    planets(entries, scene.planets());
+    for (var sprite : scene.objects()) supply(entries, sprite.surface().id());
+    for (var sprite : scene.indicators()) supply(entries, sprite.surface().id());
     TextureCapture.publishPending();
   }
 
