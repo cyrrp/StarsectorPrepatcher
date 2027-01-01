@@ -16,7 +16,8 @@
 namespace glbridge {
 // One local mapping shared by the Vulkan process and the LWJGL display JVM.
 // Reuse the slot only after its reply. The receiver can use a different physical GPU.
-class MappedLayer final : public Overlay {
+class MappedLayer final : public Composite {
+    std::span<const std::byte> packet;
     static constexpr size_t header=64, chunk=4<<20, control=header+chunk;
     VkExtent2D panel{};
     size_t pixels{};
@@ -67,7 +68,6 @@ class MappedLayer final : public Overlay {
     std::byte* slot{};
     int32_t sequence{};
     bool loading{};
-    uint64_t mask{};
     std::span<const std::byte> answer;
     VkBuffer stage{};
     VkDeviceMemory upload{};
@@ -134,7 +134,6 @@ class MappedLayer final : public Overlay {
         auto n=read(16);
         if (n<0 || n>65536) throw std::runtime_error("Invalid panel response");
         answer={slot+header,size_t(n)};
-        std::memcpy(&mask,slot+24,8);
         if (!rgba) {
             rgba=mapFile(pixelPath.c_str(),pixels*(ripples?2:1),true);
             if (!rgba) throw std::runtime_error("Cannot map panel pixels");
@@ -154,9 +153,10 @@ public:
 #endif
         ripples=read(60)!=0;
     }
-    bool active() const override { return slot; }
+    bool active() const { return slot; }
+    bool pending() const { return !packet.empty(); }
     int32_t textureUnits() const { return read(48); }
-    bool running() override {
+    bool running() {
         if (!slot) return false;
         auto state=read(8);
 #ifdef VK_USE_PLATFORM_WIN32_KHR
@@ -175,10 +175,8 @@ public:
         if (state<0) disconnect();
         return state>0;
     }
-    bool matches(VkPhysicalDevice) const override { return true; }
-    uint64_t reply() const override { return mask; }
-    std::span<const std::byte> response() const override { return answer; }
-    void frame(std::span<const std::byte> bytesIn, bool startup=false) override {
+    std::span<const std::byte> response() const { return answer; }
+    void frame(std::span<const std::byte> bytesIn, bool startup=false) {
         VkExtent2D size{};
         if (bytesIn.size()>=48) std::memcpy(&size,bytesIn.data()+40,sizeof size);
         if (size.width!=panel.width || size.height!=panel.height)
@@ -193,7 +191,7 @@ public:
         vkFreeMemory(dev,std::exchange(upload,{}),nullptr);
     }
     template<class Scene>
-    void open(Scene& scene,uint32_t,VkExtent2D size) {
+    void open(Scene& scene,VkExtent2D size) {
         dev=scene.device;
         premultiplied=true;
         resize(scene);
@@ -221,7 +219,6 @@ public:
         field.resize(scene);
     }
     bool receive() {
-        mask=0;
         if (exchange()) return true;
         std::cerr << "Panel stopped responding at frame " << sequence << '\n';
         disconnect();
@@ -233,7 +230,7 @@ public:
         std::memcpy(&scale,slot+44,4);
         return field.draw(cmd,source,rendering,scale,{rgba+pixels,pixels});
     }
-    void draw(VkQueue,VkCommandPool,VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) override {
+    void draw(VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) {
         constexpr auto ignored=VK_QUEUE_FAMILY_IGNORED;
         constexpr auto from=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         constexpr auto color=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -257,8 +254,7 @@ public:
         compose(cmd,rendering);
         initialized=true;
     }
-    void sync(VkSubmitInfo&) override {}
-    void close() override {
+    void close() {
         disconnect();
         field.close();
         if (!dev) return;

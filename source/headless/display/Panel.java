@@ -13,7 +13,6 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.Arrays;
 import java.util.concurrent.locks.LockSupport;
 
 /** LWJGL 2 owner of the display side of mapped_layer.hpp. Exactly one request may be outstanding. */
@@ -78,7 +77,7 @@ public final class Panel {
           if ((int) WORD.getAcquire(slot, 20) != 0) return;
           LockSupport.parkNanos(1_000_000L);
         }
-        serve(slot, pixels, Arrays.copyOfRange(args, 2, args.length), args[1], request, reply);
+        serve(slot, pixels, request, reply);
       } finally {
         if (reply != null) {
           WORD.setRelease(slot, 8, -1);
@@ -91,13 +90,10 @@ public final class Panel {
     }
   }
 
-  // Both HUD1 and the owner's combat commands may be followed by a complete RPL1.
+  // Only flight commands can be followed by RPL1.
   private static float distortion(RippleField shader, ByteBuffer input, ByteBuffer field) {
-    int flags = input.getInt(32);
-    if ((flags & (2 | 4 | 8 | 256)) != 0) return 0;
-    int start = DisplayUI.payload(input);
-    if (start == input.limit()) return 0;
-    int size = (flags & 512) != 0 ? start : start + 4;
+    if ((input.getInt(32) & 512) == 0) return 0;
+    int size = DisplayUI.payload(input);
     input.position(size + 4 + input.getInt(size));
     if (!input.hasRemaining()) return 0;
     if (input.getInt() != 0x314c5052 || input.getInt() != input.remaining())
@@ -140,9 +136,9 @@ public final class Panel {
     }
   }
 
-  private static void serve(ByteBuffer slot, Pixels pixels, String[] variants, String mode,
+  private static void serve(ByteBuffer slot, Pixels pixels,
       WinEvent request, WinEvent reply) throws Throwable {
-    try (var ui = new DisplayUI(variants, mode, slot.getInt(HEADER + 40), slot.getInt(HEADER + 44));
+    try (var ui = new DisplayUI(slot.getInt(HEADER + 40), slot.getInt(HEADER + 44));
          var shader = GRAPHICS == null ? null : new RippleField(Path.of(GRAPHICS))) {
       int completed = 0, distorted = 0;
       ByteBuffer joined = null;
@@ -181,14 +177,12 @@ public final class Panel {
         if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid window dimensions");
         ui.resize(width, height);
         pixels.resize(width, height, shader);
-        long mask = ui.draw(input, pixels.rgba);
+        var result = ui.draw(input, pixels.rgba);
         if (shader != null) {
           float scale = distortion(shader, input, pixels.field);
           slot.putFloat(44, scale);
           if (scale > 0) distorted++;
         }
-        var result = ui.reply();
-        slot.putLong(24, mask);
         slot.putInt(16, result == null ? 0 : result.remaining());
         if (result != null) slot.slice(HEADER, 65536).put(result);
         WORD.setRelease(slot, 4, serial);

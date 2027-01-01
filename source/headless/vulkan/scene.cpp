@@ -25,7 +25,6 @@
 #include "views.hpp"
 #else
 #include "latest.hpp"
-#include "gl_layer.hpp"
 #endif
 #include <optional>
 #include <unordered_map>
@@ -69,10 +68,6 @@ struct Scene {
     std::optional<Window> window;
 #endif
     glbridge::MappedLayer panels;
-#ifndef VK_USE_PLATFORM_WIN32_KHR
-    glbridge::Layer external;
-#endif
-    glbridge::Overlay* layer=&panels;
     VkInstance api{};
     VkPhysicalDevice gpu{};
     VkDevice device{};
@@ -123,7 +118,7 @@ struct Scene {
     ~Scene() {
         if (device) {
             vkDeviceWaitIdle(device);
-            layer->close();
+            panels.close();
 #ifdef SCENE_WINDOW
             if (window) {
                 vkDestroySemaphore(device, window->acquired, nullptr);
@@ -187,7 +182,6 @@ struct Scene {
             VkPhysicalDeviceProperties props;
             vkGetPhysicalDeviceProperties(candidate, &props);
             if (props.apiVersion < VK_API_VERSION_1_3) continue;
-            if (layer->active() && !layer->matches(candidate)) continue;
             VkPhysicalDeviceDynamicRenderingFeatures dyn{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
             VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &dyn};
             vkGetPhysicalDeviceFeatures2(candidate, &features);
@@ -206,15 +200,13 @@ struct Scene {
                     .queueFamilyIndex=i, .queueCount=1, .pQueuePriorities=&priority};
                 VkDeviceCreateInfo create{.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                     .pNext=&dyn, .queueCreateInfoCount=1, .pQueueCreateInfos=&q};
-                const char* names[3]{};
 #ifdef SCENE_WINDOW
-                if (window) names[create.enabledExtensionCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+                const char* swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+                if (window) {
+                    create.enabledExtensionCount = 1;
+                    create.ppEnabledExtensionNames = &swapchain;
+                }
 #endif
-#ifndef VK_USE_PLATFORM_WIN32_KHR
-                if (layer==&external)
-                    for (auto name : glbridge::Layer::deviceExtensions) names[create.enabledExtensionCount++] = name;
-#endif
-                create.ppEnabledExtensionNames = names;
                 check(vkCreateDevice(gpu, &create, nullptr, &device));
                 vkGetDeviceQueue(device, i, 0, &queue);
 #ifdef SCENE_WINDOW
@@ -228,10 +220,7 @@ struct Scene {
                     if (window->controls) projection=renderExtent=window->initialSize();
                 }
 #endif
-#ifndef VK_USE_PLATFORM_WIN32_KHR
-                if (layer==&external) external.open(*this,i,renderExtent);
-#endif
-                if (panels.active()) panels.open(*this,i,renderExtent);
+                if (panels.active()) panels.open(*this,renderExtent);
                 VkCommandPoolCreateInfo commands{.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex=i};
                 check(vkCreateCommandPool(device, &commands, nullptr, &pool));
                 const auto bits = families[i].timestampValidBits;
@@ -246,7 +235,6 @@ struct Scene {
                 return;
             }
         }
-        if (layer->active()) throw std::runtime_error("No Vulkan GPU matching GL device, driver, FD and surface");
         throw std::runtime_error("Need Vulkan 1.3 graphics with dynamic rendering");
     }
 
@@ -810,11 +798,11 @@ struct Scene {
                 check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&destination));
                 blend=saved;
             }
-            if (layer->active()) {
-                shader(dir / "gl_layer.vert.spv", layer->vert);
-                shader(dir / (layer==&panels ? "panel.frag.spv" : "gl_layer.frag.spv"), layer->frag);
-                layer->graphics(info);
-                if (layer==&panels) panels.effects(*this,dir,info);
+            if (panels.active()) {
+                shader(dir / "gl_layer.vert.spv", panels.vert);
+                shader(dir / "panel.frag.spv", panels.frag);
+                panels.graphics(info);
+                panels.effects(*this,dir,info);
             }
             if (overlayLimit) {
                 shader(dir/"planet.vert.spv",planetVert);
@@ -880,10 +868,6 @@ struct Scene {
         renderExtent=size;
         if (window->controls) projection=size;
         makeTarget();
-#ifndef VK_USE_PLATFORM_WIN32_KHR
-        if (layer==&external) external.resize(*this);
-        else
-#endif
         panels.resize(*this);
         return matched;
     }
@@ -922,7 +906,7 @@ struct Scene {
     }
 #endif
 
-    void draw(float x, float y, float span, [[maybe_unused]] bool present=true) {
+    void draw(float x, float y, float span) {
         auto start = Clock::now();
         beginCommands();
         if (timestamps && !first) {
@@ -992,12 +976,9 @@ struct Scene {
         spheres(planets.above);
         sprites(runs.size());
         // One panel reply can supply a distortion field below the reticle and the HUD above it.
-        bool composite = layer->pending() && layer->running();
-        if (composite && layer==&panels) {
-            composite=panels.receive();
-            if (composite && panels.distort(cmd,image,rendering) && overlayCount && atlas)
-                vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
-        }
+        bool composite = panels.pending() && panels.running() && panels.receive();
+        if (composite && panels.distort(cmd,image,rendering) && overlayCount && atlas)
+            vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
         if (overlayCount) {
             Camera screen{projection.width*.5f,projection.height*.5f,2.f/projection.width,2.f/projection.height,1};
             vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(screen), &screen);
@@ -1005,7 +986,7 @@ struct Scene {
             vkCmdDraw(cmd, 6, overlayCount, 0, capacity);
         }
         vkCmdEndRendering(cmd);
-        if (composite) layer->draw(queue, pool, cmd, image, rendering);
+        if (composite) panels.draw(cmd, image, rendering);
         // RC10's screen-projected mod sprites can cover the stock HUD. Load its finished colors.
         if (!foreground.empty()) {
             auto load=barrier;
@@ -1040,15 +1021,14 @@ struct Scene {
         }
         VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
 #ifdef SCENE_WINDOW
-        if (window && present) window->blit(cmd, image, renderExtent, submit);
+        if (window) window->blit(cmd, image, renderExtent, submit);
 #endif
-        if (composite && layer->active()) layer->sync(submit);
         check(vkEndCommandBuffer(cmd));
         auto submitting = Clock::now();
         submitCommands(submit);
         imageReady=true;
 #ifdef SCENE_WINDOW
-        if (window && present) window->present(queue);
+        if (window) window->present(queue);
 #endif
         auto done = Clock::now();
         if (readback) {
@@ -1106,23 +1086,10 @@ int main(int argc, char** argv) try {
     std::cin.tie(nullptr);
 #ifdef SCENE_WINDOW
     if (argc >= 3 && std::string_view(argv[1]) == "--play") {
+        if (argc!=4) throw std::runtime_error("Expected --play ENDPOINT PANEL");
         Pilot pilot;
-        if (argc==5) {
-            std::string_view mode=argv[3];
-#ifndef VK_USE_PLATFORM_WIN32_KHR
-            if (mode=="--layer") {
-                pilot.scene.external.connect(std::stoi(argv[4]));
-                pilot.scene.layer=&pilot.scene.external;
-            } else
-#endif
-            if (mode=="--panel" || mode=="--game" || mode=="--hud") {
-                pilot.fullGame=mode=="--game";
-                pilot.nativeHud=mode!="--panel";
-                pilot.scene.panels.connect(argv[4]);
-            } else throw std::runtime_error("Unknown display adapter");
-        } else if (argc!=3) throw std::runtime_error("Expected --play ENDPOINT [MODE DISPLAY]");
+        pilot.scene.panels.connect(argv[3]);
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-        if (!pilot.fullGame && std::strcmp(argv[2],"-")) throw std::runtime_error("Run Play.cmd to launch this window");
         // Resolve shaders next to the executable even on a non-ASCII installation path.
         std::wstring name(32768,L'\0');
         auto n=GetModuleFileNameW(nullptr,name.data(),DWORD(name.size()));

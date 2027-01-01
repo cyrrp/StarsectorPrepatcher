@@ -24,7 +24,7 @@ import java.nio.ByteOrder;
 import java.util.Base64;
 import java.util.List;
 
-/** A single engagement inside the active sector. Playback drives the same device, widgets and simulation. */
+/** One mission or sector engagement. All input sources drive the same RC10 widgets and simulation. */
 final class CampaignFlight implements CampaignSession.Flight {
   static final class Stopped extends Exception {
     private static final long serialVersionUID = 1L;
@@ -36,7 +36,7 @@ final class CampaignFlight implements CampaignSession.Flight {
   private final BufferedWriter log;
   private final BufferedReader replay;
   private final String header;
-  private final HudSnapshot.Ripples ripples = new HudSnapshot.Ripples();
+  private final BattlePackets.Ripples ripples = new BattlePackets.Ripples();
   private CampaignCombat ui;
 
   CampaignFlight(PilotLink link, PanelCommands panel, BufferedWriter log, BufferedReader replay, String header) {
@@ -91,7 +91,22 @@ final class CampaignFlight implements CampaignSession.Flight {
     return result.toString();
   }
 
+  @FunctionalInterface
+  interface Input {
+    ByteBuffer read(int frame, CampaignCombat ui, int tick) throws Exception;
+  }
+
   @Override public void run(long seed, FleetMission mission) throws Exception {
+    run(seed, mission, (frame, screen, tick) -> {
+      if (!link.connected()) throw new Stopped("Window closed during battle");
+      if (frame != 0) return CampaignPlay.poll(link, CAMPAIGN_FLIGHT);
+      var sample = Play.panelInfo(link);
+      if (sample == null) throw new Stopped("Window closed during deployment");
+      return sample;
+    });
+  }
+
+  void run(long seed, FleetMission mission, Input source) throws Exception {
     check("B2\t" + seed, header);
     System.out.printf("Campaign battle seed=%d deploy=%b%n", seed, mission.awaitingDeployment());
     try (var input = new CampaignInput(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
@@ -123,12 +138,8 @@ final class CampaignFlight implements CampaignSession.Flight {
           packet = encoded.equals("-") ? null
               : ByteBuffer.wrap(Base64.getDecoder().decode(encoded)).order(ByteOrder.LITTLE_ENDIAN);
         } else {
-          if (!link.connected()) throw new Stopped("Window closed during campaign battle");
-          if (frame == 0) {
-            packet = Play.panelInfo(link);
-            if (packet == null) throw new Stopped("Window closed during deployment");
-            deadline = System.nanoTime();
-          } else packet = CampaignPlay.poll(link, CAMPAIGN_FLIGHT);
+          packet = source.read(frame, ui, session == null ? -1 : session.tick());
+          if (frame == 0) deadline = System.nanoTime();
           if (log != null && packet != null) {
             var bytes = new byte[packet.remaining()];
             packet.duplicate().get(bytes);
@@ -164,7 +175,7 @@ final class CampaignFlight implements CampaignSession.Flight {
           } else if (flight == null) {
             session = mission.start(true);
             if (ui.paused() && events.stream().anyMatch(e -> !e.isConsumed())) ui.fly(session, events);
-            flight = new Play(session, mission, signals, link, this);
+            flight = new Play(session, signals, link, this);
             System.out.printf("Campaign pilot ready ship=%s map=%b paused=%b%n",
                 engine.getPlayerShip().getName(), ui.map(), ui.paused());
           } else flight.fly(ui, events);
@@ -179,7 +190,7 @@ final class CampaignFlight implements CampaignSession.Flight {
         if (ui.quitToTitle()) throw new Stopped("Campaign exit confirmed in battle");
         if (ui.finished()) {
           if (ui.standalone() && ui.tutorial() == null && (log != null || replay != null)) {
-            var report = HudSnapshot.results(engine.getResults());
+            var report = BattlePackets.results(engine.getResults());
             check(Play.journal(tick, "R", report).stripTrailing(), replay == null ? null : replay.readLine());
           }
           System.out.printf("Engagement ended tick=%d frame=%d%n", tick, frame);

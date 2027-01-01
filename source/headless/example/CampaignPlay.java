@@ -187,8 +187,7 @@ final class CampaignPlay implements AutoCloseable {
 
   // The display may still be finishing a reply from the previous scene.
   static ByteBuffer poll(PilotLink link, int type) throws IOException {
-    while (link.poll() instanceof PilotLink.MissionAction action) {
-      var command = action.command();
+    for (ByteBuffer command; (command = link.poll()) != null;) {
       if (command.getInt(0) == type || command.getInt(0) == WINDOW) return command;
       if (command.getInt(0) != CAMPAIGN_INPUT && command.getInt(0) != CAMPAIGN_FLIGHT)
         throw new IOException("Unexpected action during campaign");

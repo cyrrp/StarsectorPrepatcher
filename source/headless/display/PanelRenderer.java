@@ -24,7 +24,7 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 
 /** Play the stock panel's drawing commands with this display's textures and GL state. */
-final class CampaignPanel {
+final class PanelRenderer {
   private static final PanelOp[] ops = PanelOp.values();
   private final HashMap<String, Texture> textures = new HashMap<>();
   private final TextureLoader loader = new TextureLoader();
@@ -37,20 +37,18 @@ final class CampaignPanel {
 
   private final int units = glGetInteger(GL13.GL_MAX_TEXTURE_UNITS);
   private final PanelInput input = new PanelInput();
-  private ByteBuffer reply;
+  private int attributeDepth;
   private int previousFlags = -1, pointerX, pointerY;
   private float lastX, lastY, lastSpan;
 
-  CampaignPanel() throws ReflectiveOperationException {}
-
-  ByteBuffer reply() { return reply; }
+  PanelRenderer() throws ReflectiveOperationException {}
 
   private ByteBuffer input(ByteBuffer frame, List<InputEventAPI> events) {
     int x = input.x(), y = input.y();
     int flags = frame.getInt(32);
     boolean flight = (flags & 512) != 0;
     float cx = frame.getFloat(12), cy = frame.getFloat(16), span = frame.getFloat(20);
-    int state = flags & (128 | 256 | 512);
+    int state = flags & (128 | 512);
     if (events.isEmpty() && (flags & 16) == 0 && state == previousFlags && x == pointerX && y == pointerY
         && (!flight || cx == lastX && cy == lastY && span == lastSpan)) return null;
     previousFlags = state;
@@ -81,7 +79,7 @@ final class CampaignPanel {
     return new Sprite(name).getTexture();
   }
 
-  long draw(ByteBuffer frame, int width, int height) throws ReflectiveOperationException, java.io.IOException {
+  ByteBuffer draw(ByteBuffer frame, int width, int height) throws ReflectiveOperationException, java.io.IOException {
     if (frame.getInt(0) != 0x31434c46) throw new IllegalArgumentException("Expected FLC1");
     var events = input.read(frame, width, height);
     int flags = frame.getInt(32);
@@ -113,12 +111,15 @@ final class CampaignPanel {
     } finally {
       for (int id : transientTextures) glDeleteTextures(id);
       transientTextures.clear();
+      while (attributeDepth > 0) {
+        glPopAttrib();
+        attributeDepth--;
+      }
       glPopClientAttrib();
       glPopAttrib();
     }
     GLListManager.nextFrame();
-    reply = input(frame, events);
-    return (1L << frame.getInt(36)) - 1;
+    return input(frame, events);
   }
 
   private DoubleBuffer doubles(ByteBuffer b, int count) {
@@ -252,8 +253,16 @@ final class CampaignPanel {
         case glColorMask -> glColorMask(b.get() != 0, b.get() != 0, b.get() != 0, b.get() != 0);
         case glEnable -> glEnable(b.getInt());
         case glDisable -> glDisable(b.getInt());
-        case glPushAttrib -> glPushAttrib(b.getInt());
-        case glPopAttrib -> glPopAttrib();
+        case glPushAttrib -> {
+          glPushAttrib(b.getInt());
+          attributeDepth++;
+        }
+        case glPopAttrib -> {
+          if (attributeDepth > 0) {
+            glPopAttrib();
+            attributeDepth--;
+          }
+        }
         case glColor3b -> glColor3b(b.get(), b.get(), b.get());
         case glColor3ub -> glColor3ub(b.get(), b.get(), b.get());
         case glColor3f -> glColor3f(b.getFloat(), b.getFloat(), b.getFloat());

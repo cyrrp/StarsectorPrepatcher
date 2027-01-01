@@ -107,21 +107,4 @@ public:
         checkVk(vkCreateGraphicsPipelines(dev,VK_NULL_HANDLE,1,&info,nullptr,&pipeline));
     }
 };
-
-class Overlay : public Composite {
-protected:
-    std::span<const std::byte> packet;
-public:
-    virtual ~Overlay() = default;
-    bool pending() const { return !packet.empty(); }
-    virtual bool active() const = 0;
-    virtual bool running() = 0;
-    virtual bool matches(VkPhysicalDevice) const = 0;
-    virtual uint64_t reply() const = 0;
-    virtual std::span<const std::byte> response() const = 0;
-    virtual void frame(std::span<const std::byte>, bool loading=false) = 0;
-    virtual void draw(VkQueue, VkCommandPool, VkCommandBuffer, VkImage, VkRenderingInfo) = 0;
-    virtual void sync(VkSubmitInfo&) = 0;
-    virtual void close() = 0;
-};
 }

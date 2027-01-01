@@ -65,7 +65,7 @@ struct PlatformWindow {
 
     // WM_SETCURSOR is not sent for a stationary pointer or during a captured drag.
     void syncCursor() {
-        if (!id || !controls || controls->scene==PilotInput::Scene::Direct) return;
+        if (!id || !controls) return;
         POINT p{};
         RECT rect{};
         if (!GetCursorPos(&p) || (!captured && WindowFromPoint(p)!=id)
@@ -91,7 +91,7 @@ struct PlatformWindow {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) closed = true;
             if (closed) break;
-            if (controls && controls->route && (msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN)
+            if (controls && controls->gameCursor() && (msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN)
                     && !(msg.lParam & (1L<<30))) TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -206,7 +206,7 @@ private:
             GetCursorPos(&p);
             ScreenToClient(hwnd,&p);
             uint16_t ch{};
-            if (press && controls->route) {
+            if (press && controls->gameCursor()) {
                 // TranslateMessage queues the corresponding character, if any, for this key.
                 UINT first=msg==WM_KEYDOWN ? WM_CHAR : WM_SYSCHAR;
                 MSG text{};
@@ -223,6 +223,11 @@ private:
             if (msg == WM_MOUSEMOVE) send(P::motion, 0);
             else if (msg == WM_MOUSEWHEEL) {
                 ScreenToClient(hwnd, &p);
+                if (!controls->gameCursor()) {
+                    wheel=0;
+                    send(P::motion, 0);
+                    return;
+                }
                 wheel += GET_WHEEL_DELTA_WPARAM(w);
                 while (std::abs(wheel) >= WHEEL_DELTA) {
                     int button = wheel > 0 ? 4 : 5;

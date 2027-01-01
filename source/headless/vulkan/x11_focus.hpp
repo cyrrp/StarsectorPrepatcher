@@ -16,9 +16,14 @@ inline bool hasPointer(xcb_connection_t* x,xcb_window_t window,xcb_window_t root
     return false;
 }
 
+inline xcb_window_t keyboardFocus(xcb_connection_t* x) {
+    auto* reply=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
+    auto focus=reply ? reply->focus : xcb_window_t(XCB_NONE);
+    std::free(reply);
+    return focus;
+}
+
 inline bool hasFocus(xcb_connection_t* x,xcb_window_t window,bool inside) {
-    auto* focus=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
-    bool active=focus && (focus->focus==window || (inside && focus->focus==XCB_INPUT_FOCUS_POINTER_ROOT));
-    std::free(focus);
-    return active;
+    auto focus=keyboardFocus(x);
+    return focus==window || (inside && focus==XCB_INPUT_FOCUS_POINTER_ROOT);
 }

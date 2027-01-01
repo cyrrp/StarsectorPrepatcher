@@ -26,10 +26,9 @@ public final class WindowsHost {
   private final List<Path> junctions = new ArrayList<>();
   private final Set<String> extra = new LinkedHashSet<>();
   private final Set<String> bridges = new LinkedHashSet<>();
-  private String profile = "core", player = "hammerhead_Balanced", enemy = "lasher_Standard";
+  private String profile = "core";
   private long seed = 42;
-  private float distance = 880;
-  private boolean record, fullGame, hud, legacy, ripples;
+  private boolean record, ripples;
   private Path out;
 
   WindowsHost(String[] args) throws Exception {
@@ -39,17 +38,12 @@ public final class WindowsHost {
     while (i < args.length) {
       String key = args[i++];
       if (key.equals("--record")) { record = true; continue; }
-      if (key.equals("--game")) { fullGame = true; continue; }
-      if (key.equals("--hud")) { hud = true; continue; }
-      if (key.equals("--legacy")) { legacy = true; continue; }
+      if (key.equals("--game")) continue;
       if (key.equals("--ripples")) { ripples = true; continue; }
       if (i == args.length) throw new IllegalArgumentException("Expected a value for " + key);
       String value = args[i++];
       switch (key) {
         case "--profile" -> profile = value;
-        case "--player" -> player = value;
-        case "--enemy" -> enemy = value;
-        case "--distance" -> distance = Float.parseFloat(value);
         case "--seed" -> seed = Long.parseLong(value);
         case "--with-mod" -> extra.add(value);
         case "--mod-agent" -> bridges.add(value);
@@ -60,12 +54,8 @@ public final class WindowsHost {
     if (!Set.of("core", "mini", "installed", "pack").contains(profile)
         || fullSet() && !extra.isEmpty())
       throw new IllegalArgumentException("Use core, mini, installed or pack. Extra mods require core or mini.");
-    if (seed <= 0 || !(distance > 0 && distance <= 7000) || player.isBlank() || enemy.isBlank())
-      throw new IllegalArgumentException("Expected two variant IDs, a positive seed and a distance within 7000");
+    if (seed <= 0) throw new IllegalArgumentException("Expected a positive seed");
     if (record && out == null) throw new IllegalArgumentException("Use --record with a fresh --out directory");
-    if (fullGame && hud) throw new IllegalArgumentException("Choose --game or --hud");
-    if (fullGame) legacy = false;
-    if (ripples && !(fullGame || hud)) throw new IllegalArgumentException("--ripples requires --hud or --game");
   }
 
   private static String text(Path path) throws IOException {
@@ -187,13 +177,13 @@ public final class WindowsHost {
       for (String part : List.of("agent/StarsectorPrepatcherAgent.jar", "jars/StarsectorPrepatcherBootstrap.jar",
           "mod_info.json", "prepatcher.properties")) {
         Files.createDirectories(dest.resolve(part).getParent());
-        var source = !panel && fullGame && part.startsWith("agent/") ? bin.resolve("CampaignAgent.jar") : src.resolve(part);
+        var source = !panel && part.startsWith("agent/") ? bin.resolve("CampaignAgent.jar") : src.resolve(part);
         Files.copy(source, dest.resolve(part));
       }
       if (Files.isDirectory(src.resolve("lib"))) link(src.resolve("lib"), dest.resolve("lib"));
       for (String key : List.of("followDefaultAudioDevice", "graphicsLibPerSpriteNormalCache"))
         configure(dest.resolve("prepatcher.properties"), "^patch\\." + key + "=(true|false)$", "patch." + key + "=false");
-      if (!panel && fullGame)
+      if (!panel)
         configure(dest.resolve("prepatcher.properties"), "^patch\\.strategicJumpDestinationIndex=(true|false)$",
             "patch.strategicJumpDestinationIndex=false");
     } else if (id.equals("shaderLib")) {
@@ -277,13 +267,6 @@ public final class WindowsHost {
     var cp = new ArrayList<>(List.of(panel ? "display.jar" : "host.jar", LIBRARY));
     if (coreOnly && !panel) cp.add("client.jar");
     for (String jar : cp) if (!jar.equals(LIBRARY)) Files.copy(bin.resolve(jar), core.resolve(jar));
-    if (panel && legacy) {
-      for (String part : List.of("MagicLib/jars/MagicLib.jar", "LazyLib/jars/internal/Kotlin-Runtime.jar")) {
-        var path = game.resolve("mods").resolve(part);
-        if (!Files.isRegularFile(path)) throw new NoSuchFileException(path.toString());
-        cp.add(path.toString());
-      }
-    }
     if (panel && ripples) {
       var file = graphics.resolve("jars/Graphics.jar");
       if (!Files.isRegularFile(file)) throw new NoSuchFileException(file.toString());
@@ -320,7 +303,7 @@ public final class WindowsHost {
         "-Duser.home=" + home, "-Djava.util.prefs.userRoot=" + home, "-Djava.io.tmpdir=" + tmp,
         "-Dlog4j.configuration=" + core.resolve("quiet.properties").toUri(),
         "-Djava.library.path=" + (panel ? game.resolve("mikohime/windows") : "../nonexistent")));
-    if (fullGame) cmd.add("-Djava.util.prefs.PreferencesFactory=SessionPreferences");
+    cmd.add("-Djava.util.prefs.PreferencesFactory=SessionPreferences");
     for (String name : List.of("mods", "logs", "saves", "screenshots")) {
       cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=../" + name);
     }
@@ -329,17 +312,14 @@ public final class WindowsHost {
       if (ripples) cmd.add("-Dheadless.graphics=" + graphics);
       cmd.add("-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar");
     } else {
-      if (fullGame) cmd.add("-DworldStreams=true");
-      cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + (fullGame ? ",campaign,encounters,checkpoints" : "")
+      cmd.add("-DworldStreams=true");
+      cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + ",campaign,encounters,checkpoints"
           + (ripples ? ",ripples" : ""));
       cmd.addAll(agents(mods));
     }
     cmd.addAll(List.of("-cp", String.join(";", cp)));
     var child = new ProcessBuilder(cmd).directory(core.toFile()).inheritIO();
     var env = child.environment();
-    // The local panel and Vulkan window use the same selection.
-    if (legacy && hud) env.put("SSP_LEGACY_HUD", "1");
-    else env.remove("SSP_LEGACY_HUD");
     for (String key : List.of("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH")) env.remove(key);
     for (String key : List.of("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME")) env.put(key, home);
     env.put("TMP", tmp); env.put("TEMP", tmp); env.put("ALSOFT_DRIVERS", "null");
@@ -348,7 +328,7 @@ public final class WindowsHost {
 
   private Process startWindow(Path exe, ProcessBuilder owner) throws IOException {
     // Match Play's cwd and use a short UTF-8 address even with a deeply nested user TEMP.
-    var window = new ProcessBuilder(exe.toString(), "--play", Path.of("..", "output", "play.sock").toString(), "--game", "../output/panel.bin")
+    var window = new ProcessBuilder(exe.toString(), "--play", Path.of("..", "output", "play.sock").toString(), "../output/panel.bin")
         .directory(owner.directory()).inheritIO();
     window.environment().clear();
     window.environment().putAll(owner.environment());
@@ -362,35 +342,29 @@ public final class WindowsHost {
     // The pilot loads its mixer from the same Prepatcher installation as the agent.
     child.environment().put("SSP_PILOT_OPENAL",
         mods.get(PP).resolve("lib/windows/StarsectorPrepatcherOpenAL.dll").toAbsolutePath().toString());
-    child.command().addAll(List.of("Play", Long.toString(seed), player, enemy, Float.toString(distance),
-        Boolean.toString(record), "compact", fullGame ? "--local-ui" : exe.toString()));
+    child.command().addAll(List.of("Play", Long.toString(seed), Boolean.toString(record)));
     if (out != null) {
       System.out.println("Host log: " + out.resolve("host.log"));
       child.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(out.resolve("host.log").toFile()));
     }
 
-    Process display = null, window = null;
+    Process window = null;
     var file = work.resolve("output/panel.bin");
-    if (fullGame || legacy || hud) {
-      try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-        data.write(java.nio.ByteBuffer.allocate(1), 64 + (4 << 20) - 1);
-        if (ripples) data.write(java.nio.ByteBuffer.wrap(new byte[]{1}), 60);
-      }
-      var panel = prepare(Files.createDirectory(work.resolve("ui")), mods, true);
-      var mode = fullGame ? "--game" : hud ? "--hud" : "--panel";
-      panel.command().addAll(List.of("Panel", file.toString(), mode));
-      child.command().add(mode);
-      if (hud) panel.command().addAll(List.of(player, enemy));
-      if (out != null) panel.redirectErrorStream(true).redirectOutput(out.resolve("panel.log").toFile());
-      display = panel.start();
+    try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+      data.write(java.nio.ByteBuffer.allocate(1), 64 + (4 << 20) - 1);
+      if (ripples) data.write(java.nio.ByteBuffer.wrap(new byte[]{1}), 60);
     }
+    var panel = prepare(Files.createDirectory(work.resolve("ui")), mods, true);
+    panel.command().addAll(List.of("Panel", file.toString()));
+    if (out != null) panel.redirectErrorStream(true).redirectOutput(out.resolve("panel.log").toFile());
+    Process display = panel.start();
     var endpoint = work.resolve("output/play.sock");
     try {
       // Stage the game, mapping and saves once. Only the owner JVM changes between sectors.
       for (int sector = 1; ; sector++) {
         var process = child.start();
         try {
-          if (fullGame && window == null) {
+          if (window == null) {
             while (!Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS))
               if (process.waitFor(50, TimeUnit.MILLISECONDS))
                 throw new IOException("Play ended before the client connected");
@@ -398,7 +372,7 @@ public final class WindowsHost {
           }
           long closed = 0;
           while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
-            if (window != null && !window.isAlive()) {
+            if (!window.isAlive()) {
               // A menu owner keeps the endpoint while loading, before it can consume inputs.
               if (Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS)) return window.exitValue();
               if (closed == 0) closed = System.nanoTime();
@@ -417,7 +391,6 @@ public final class WindowsHost {
             }
           }
           int result = process.exitValue();
-          if (window == null) return result;
           if (result != RESTART) {
             if (result != 0) return result;
             if (!window.waitFor(8, TimeUnit.SECONDS)) throw new IOException("Window did not close");
@@ -450,8 +423,8 @@ public final class WindowsHost {
     }
     var exe = bin.resolve("scene-vk.exe");
     if (!Files.isRegularFile(exe)) throw new IOException("Missing " + exe);
-    System.out.println("Preparing isolated " + profile + (fullGame ? " session" : " battle"));
-    if (fullGame) System.out.println("Private saves are removed when the client closes.");
+    System.out.println("Preparing isolated " + profile + " session");
+    System.out.println("Private saves are removed when the client closes.");
     Path work = Files.createTempDirectory(temp, "ss-");
     try {
       var target = record ? Files.createDirectory(out.resolve("run")) : null;

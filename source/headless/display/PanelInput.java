@@ -75,20 +75,6 @@ final class PanelInput {
     return e;
   }
 
-  void navigate(Object map, int x, int y, int wheel) throws ReflectiveOperationException {
-    poll.invoke(null);
-    mouseX.setInt(null, x);
-    mouseY.setInt(null, y);
-    if (wheel == 0) return;
-    var type = poll.getReturnType();
-    var events = type.getConstructor().newInstance();
-    var add = type.getMethod("add", Object.class);
-    for (int i = 0; i < Math.min(16, Math.abs(wheel)); i++)
-      add.invoke(events, make(InputEventClass.MOUSE_EVENT, InputEventType.MOUSE_SCROLL,
-          x, y, wheel > 0 ? 120 : -120, '\0', 0));
-    map.getClass().getMethod("processInput", type).invoke(map, events);
-  }
-
   int x() { return lastX; }
   int y() { return lastY; }
 

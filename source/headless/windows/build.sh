@@ -28,12 +28,12 @@ compile() {
 }
 base="$game/starsector-core"
 compile host "$out/all.jar:$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$game/mikohime/lwjgl_util.jar" \
-    "$src/windows/SessionPreferences.java" "$src/example/"{Play,HudSnapshot,CampaignPlay,CampaignFlight,CreationJournal}.java
+    "$src/windows/SessionPreferences.java" "$src/example/"{Play,BattlePackets,CampaignPlay,CampaignFlight,CreationJournal}.java
 ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$base/json.jar"
 ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
-compile display "$out/core.jar:$ui:$game/mods/MagicLib/jars/MagicLib.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar" \
+compile display "$out/core.jar:$ui" \
     "$src/windows/SessionPreferences.java" "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
-    "$src/legacy/"{LegacyLayer,FlightLayer,DisplayUI,PanelInput,CampaignPanel,Panel,CombatHud,RippleField}.java
+    "$src/display/"{DisplayUI,PanelInput,PanelRenderer,Panel,RippleField}.java
 mkdir "$work/WindowsHost"
 cp "$src/quiet.properties" "$work/WindowsHost/"
 compile WindowsHost "$base/json.jar" "$src/windows/WindowsHost.java"
@@ -46,7 +46,7 @@ for stage in vert frag; do
     "$glsl" -V "planet.$stage" -o "$out/planet.$stage.spv"
 done
 "$glsl" -V gl_layer.vert -o "$out/gl_layer.vert.spv"
-"$glsl" -V -DPANEL=1 gl_layer.frag -o "$out/panel.frag.spv"
+"$glsl" -V gl_layer.frag -o "$out/panel.frag.spv"
 "$glsl" -V warp.frag -o "$out/warp.frag.spv"
 # Use the headers shipped with Prepatcher's private mixer. No system OpenAL import library.
 tar -xzf "$src/../../lib/windows/openal-soft-1.25.2.tar.gz" -C "$work" --strip-components=2 \

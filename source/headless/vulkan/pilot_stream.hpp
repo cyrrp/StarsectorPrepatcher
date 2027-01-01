@@ -8,9 +8,6 @@
 #include <winsock2.h>
 #include <afunix.h>
 #include <windows.h>
-#include <condition_variable>
-#include <mutex>
-#include <vector>
 #else
 #include <poll.h>
 #include <sys/socket.h>
@@ -18,47 +15,12 @@
 #include <unistd.h>
 #endif
 
-// The launcher supplies a local Unix socket. A direct Win32 battle still uses private inherited pipes.
+// The launcher supplies a local Unix socket.
 // A negative read means there are no bytes yet, zero means orderly end of input.
 class PilotStream {
 #ifdef _WIN32
     SOCKET fd=INVALID_SOCKET;
     WSAEVENT network=WSA_INVALID_EVENT;
-    HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE);
-    // ProcessBuilder's anonymous pipe fills many times per pose. A ReadFile
-    // pending between writes keeps that handshake out of the present loop.
-    HANDLE worker{}, ready{};
-    std::mutex guard;
-    std::condition_variable space;
-    std::vector<char> buffer;
-    size_t head{}, used{};
-    bool closing{}, ended{};
-    DWORD error{};
-    static void failed(const char* operation) {
-        throw std::system_error(GetLastError(),std::system_category(),operation);
-    }
-    static DWORD WINAPI receive(void* context) {
-        auto& self=*static_cast<PilotStream*>(context);
-        std::unique_lock lock(self.guard);
-        for (;;) {
-            self.space.wait(lock,[&]{return self.closing || self.used<self.buffer.size();});
-            if (self.closing) return 0;
-            size_t pos=(self.head+self.used)%self.buffer.size();
-            DWORD size=DWORD(std::min(self.buffer.size()-pos,self.buffer.size()-self.used));
-            lock.unlock();
-            DWORD n{};
-            DWORD err=ReadFile(self.in,self.buffer.data()+pos,size,&n,nullptr) ? 0 : GetLastError();
-            lock.lock();
-            if (err || !n) {
-                self.ended=true;
-                if (err!=ERROR_BROKEN_PIPE) self.error=err;
-                SetEvent(self.ready);
-                return 0;
-            }
-            if (!self.used) SetEvent(self.ready);
-            self.used+=n;
-        }
-    }
     void disconnect() {
         if (fd!=INVALID_SOCKET) closesocket(fd);
         fd=INVALID_SOCKET;
@@ -125,87 +87,46 @@ public:
             WSACloseEvent(network);
             WSACleanup();
         }
-        if (worker) {
-            { std::lock_guard lock(guard); closing=true; }
-            space.notify_one();
-            // The producer can enter ReadFile just after an initial cancellation.
-            do { CancelSynchronousIo(worker); } while (WaitForSingleObject(worker,5)==WAIT_TIMEOUT);
-            CloseHandle(worker);
-        }
-        if (ready) CloseHandle(ready);
 #endif
     }
 #ifdef _WIN32
     void connect(const char* path) {
-        if (std::strcmp(path,"-")) {
-            WSADATA data{};
-            if (int error=WSAStartup(MAKEWORD(2,2),&data))
-                throw std::system_error(error,std::system_category(),"Pilot Winsock");
-            network=WSACreateEvent();
-            if (network==WSA_INVALID_EVENT) {
-                int error=WSAGetLastError();
-                WSACleanup();
-                throw std::system_error(error,std::system_category(),"Pilot socket event");
-            }
-            attach(path,false);
-            return;
+        WSADATA data{};
+        if (int error=WSAStartup(MAKEWORD(2,2),&data))
+            throw std::system_error(error,std::system_category(),"Pilot Winsock");
+        network=WSACreateEvent();
+        if (network==WSA_INVALID_EVENT) {
+            int error=WSAGetLastError();
+            WSACleanup();
+            throw std::system_error(error,std::system_category(),"Pilot socket event");
         }
-        if (GetFileType(in)!=FILE_TYPE_PIPE || GetFileType(out)!=FILE_TYPE_PIPE)
-            throw std::runtime_error("Run Play.cmd to launch this window");
-        buffer.resize(1u<<20);
-        ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);
-        if (!ready || !(worker=CreateThread(nullptr,0,receive,this,0,nullptr))) failed("Pilot frame reader");
+        attach(path,false);
     }
     int read(char* target,size_t size) {
-        if (network!=WSA_INVALID_EVENT) {
-            int n=::recv(fd,target,int(size),0);
-            if (n<0 && WSAGetLastError()!=WSAEWOULDBLOCK)
-                throw std::system_error(WSAGetLastError(),std::system_category(),"Pilot frames");
-            return n;
-        }
-        std::lock_guard lock(guard);
-        if (!used) {
-            if (error) throw std::system_error(error,std::system_category(),"Reading pilot frames");
-            return ended ? 0 : -1;
-        }
-        size_t n=std::min({size,used,buffer.size()-head});
-        std::memcpy(target,buffer.data()+head,n);
-        head=(head+n)%buffer.size();
-        if (used==buffer.size()) space.notify_one();
-        used-=n;
-        if (!used && !ended) ResetEvent(ready);
-        return int(n);
+        int n=::recv(fd,target,int(size),0);
+        if (n<0 && WSAGetLastError()!=WSAEWOULDBLOCK)
+            throw std::system_error(WSAGetLastError(),std::system_category(),"Pilot frames");
+        return n;
     }
     size_t write(const char* p,size_t size,bool closing) {
-        if (network!=WSA_INVALID_EVENT) {
-            int n=::send(fd,p,int(size),0);
-            if (n<0 && WSAGetLastError()!=WSAEWOULDBLOCK && !closing)
-                throw std::system_error(WSAGetLastError(),std::system_category(),"Pilot controls");
-            return n>0 ? size_t(n) : 0;
-        }
-        DWORD sent{};
-        if (!WriteFile(out,p,size,&sent,nullptr) && !closing) failed("Pilot controls");
-        return sent;
+        int n=::send(fd,p,int(size),0);
+        if (n<0 && WSAGetLastError()!=WSAEWOULDBLOCK && !closing)
+            throw std::system_error(WSAGetLastError(),std::system_category(),"Pilot controls");
+        return n>0 ? size_t(n) : 0;
     }
     void wait(Window& window,bool,int ms) {
-        if (network==WSA_INVALID_EVENT) return window.wait(ms,ready);
         window.wait(ms,network);
         WSANETWORKEVENTS events{};
         if (WSAEnumNetworkEvents(fd,network,&events)==SOCKET_ERROR)
             throw std::system_error(WSAGetLastError(),std::system_category(),"Pilot socket events");
     }
     void finish() {
-        if (network!=WSA_INVALID_EVENT) {
-            ::shutdown(fd,SD_SEND);
-            auto deadline=Clock::now()+std::chrono::seconds(1);
-            char drain[16384];
-            WSAPOLLFD active{fd,POLLIN,0};
-            while (Clock::now()<deadline && WSAPoll(&active,1,100)>0)
-                if (::recv(fd,drain,sizeof drain,0)<=0) break;
-            return;
-        }
-        CloseHandle(out);
-        out=INVALID_HANDLE_VALUE;
+        ::shutdown(fd,SD_SEND);
+        auto deadline=Clock::now()+std::chrono::seconds(1);
+        char drain[16384];
+        WSAPOLLFD active{fd,POLLIN,0};
+        while (Clock::now()<deadline && WSAPoll(&active,1,100)>0)
+            if (::recv(fd,drain,sizeof drain,0)<=0) break;
     }
 #else
     void connect(const char* path) { attach(path,false); }

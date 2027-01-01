@@ -231,9 +231,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         instrumentation.addTransformer(new HeadlessAgent(ScreenActions::apply), true);
       }
       instrumentation.addTransformer(new HeadlessAgent(PilotSounds::apply), true);
-      instrumentation.addTransformer(new HeadlessAgent(PilotMessages::apply), true);
-      instrumentation.addTransformer(new HeadlessAgent(PilotStatuses::apply), true);
-      instrumentation.addTransformer(new HeadlessAgent(PilotVisibility::apply), true);
+      if (!campaignMode) instrumentation.addTransformer(new HeadlessAgent(PilotMessages::apply), true);
     }
   }
 

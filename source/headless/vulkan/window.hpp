@@ -96,17 +96,20 @@ struct PlatformWindow : std::streambuf {
     }
 
     void syncFocus() {
-        bool active=hasFocus(x,id,cursorInside);
+        setFocus(hasFocus(x,id,cursorInside));
+        syncCursor();
+    }
+
+    void setFocus(bool active) {
         if (controls->focused!=active) {
             controls->focused=controls->syncKeys=active;
             if (!active) controls->blur();
         }
-        syncCursor();
     }
 
     // A window-local cursor leaves decorations and other applications alone.
     void syncCursor() {
-        if (!controls || controls->scene==PilotInput::Scene::Direct) return;
+        if (!controls) return;
         bool hide=cursorInside && controls->gameCursor();
         if (hide && !blank) {
             auto mask=xcb_generate_id(x), gc=xcb_generate_id(x);
@@ -178,16 +181,16 @@ struct PlatformWindow : std::streambuf {
             if (controls) {
                 if (kind==keyboard.eventBase) keyboard.invalidate();
                 uint16_t ch=0;
-                if (kind==XCB_KEY_PRESS && controls->route)
+                if (kind==XCB_KEY_PRESS && controls->gameCursor())
                     ch=keyboard.character(x,*reinterpret_cast<xcb_key_press_event_t*>(e));
                 controls->event(*e,ch);
                 // X11 implicitly grabs the pointer on press, even when dragged outside.
                 if (kind==XCB_ENTER_NOTIFY || kind==XCB_LEAVE_NOTIFY) {
                     cursorInside=kind==XCB_ENTER_NOTIFY;
-                    syncFocus();
-                } else if (kind==XCB_FOCUS_IN) syncFocus();
-                // The server may already have processed FocusIn. Respect the events in between.
-                else if (kind==XCB_FOCUS_OUT) syncCursor();
+                    // Under explicit focus the queued FocusIn/Out own the order.
+                    if (keyboardFocus(x)==XCB_INPUT_FOCUS_POINTER_ROOT) setFocus(cursorInside);
+                    syncCursor();
+                } else if (kind==XCB_FOCUS_IN || kind==XCB_FOCUS_OUT) syncCursor();
             }
             if (kind == XCB_MAP_NOTIFY) mapped=true;
             if (kind == XCB_CONFIGURE_NOTIFY) {

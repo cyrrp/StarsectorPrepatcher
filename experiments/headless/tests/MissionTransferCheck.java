@@ -19,13 +19,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Compare a full transfer with and without a HUD, including the lock on the surviving wingman. */
+/** Compare a full transfer with and without observers, including the lock on the surviving wingman. */
 public final class MissionTransferCheck {
   private record Result(int ticks, int transfer, ByteBuffer report) {}
 
   private static Result run(MissionSelection plan, long[] rng, boolean observe) throws Exception {
     try (var scope = StandaloneBattle.open()) {
-      var hud = observe ? new HudSnapshot(true) : null;
       var icons = new ArrayList<Object>();
       if (observe) PilotMessages.listen((priority, parts) -> {
         for (var part : parts)
@@ -66,7 +65,10 @@ public final class MissionTransferCheck {
           FleetOrders.apply(ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
               .putInt(AUTOPILOT.ordinal()).putInt(1).putInt(RETREAT.ordinal()).putInt(0).flip());
         }
-        if (observe) hud.capture(session.view().elapsed(), ship, null, 0, List.of());
+        if (observe) {
+          session.view();
+          session.flagshipInstruments();
+        }
         var p = ship.getLocation();
         session.fly(0, new byte[0], p.x, p.y + 200, p.x - 1024, p.y - 768, 2f);
         if (!observe) rng[tick] = CombatRandom.fingerprint();
@@ -76,7 +78,8 @@ public final class MissionTransferCheck {
       if (observe && (!icons.contains(mission.fleet().get(0)) || !icons.contains(mission.fleet().get(2))
           || !icons.contains(flagship) || icons.stream().noneMatch(CombatFleetManager.O0.class::isInstance)))
         throw new AssertionError("Missing deployment, reinforcement, loss or retreat message");
-      return new Result(session.tick(), transfer, HudSnapshot.results());
+      ce.doEndOfCombatProcessing();
+      return new Result(session.tick(), transfer, BattlePackets.results(ce.getResults()));
     } finally {
       PilotMessages.listen(null);
     }
