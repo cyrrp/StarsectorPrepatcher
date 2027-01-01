@@ -255,7 +255,8 @@ public final class PilotLink implements AutoCloseable {
         var client = listener.accept();
         return new PilotLink(client, client, null, directory, materials, missions);
       } finally {
-        Files.deleteIfExists(endpoint);
+        // The menu keeps the path until Play is ready to consume input.
+        if (!missions) Files.deleteIfExists(endpoint);
       }
     }
   }

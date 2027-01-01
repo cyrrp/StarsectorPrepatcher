@@ -74,7 +74,6 @@ final class CampaignPlay implements AutoCloseable {
       if (log != null) {
         log.write(Play.windowRecord());
         log.write(header + "\n");
-        log.flush();
       }
       try {
         pilot.run(link, log);
@@ -186,20 +185,20 @@ final class CampaignPlay implements AutoCloseable {
     var location = engine.getCurrentLocation();
     var lastStop = snapshot.stop();
     System.out.printf("Campaign ready seed=%s location=%s%n", engine.getSeedString(), location.getName());
-    while (link.connected()) {
+    for (;;) {
       int frame = snapshot.tick();
+      var camera = camera();
+      if (log != null) {
+        log.write(frame(snapshot, camera) + "\n");
+        log.flush();
+      }
+      if (!link.connected() || session.titleReady()) return;
       if (engine.getCurrentLocation() != location) {
         link.changeScene();
         ShipMaterials.nextMission();
         location = engine.getCurrentLocation();
         System.out.printf("Campaign location frame=%d name=%s%n", frame, location.getName());
       }
-      var camera = camera();
-      if (log != null) {
-        log.write(frame(snapshot, camera) + "\n");
-        log.flush();
-      }
-      if (session.titleReady()) return;
       capture.advance(engine, camera);
       var scene = capture.snapshot(engine, frame);
       link.sector(scene, panel.draw(state, engine), ShipMaterials::publish);

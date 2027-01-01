@@ -428,11 +428,11 @@ public final class Play {
     ShipMaterials.select();
     boolean refit = mode.equals("--refit");
     boolean restart = false;
-    try (var window = args.length <= 6 ? null : "--local-ui".equals(args[6])
+    try (var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv"),
+            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) : null;
+        var window = args.length <= 6 ? null : "--local-ui".equals(args[6])
             ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish, refit)
-            : PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode);
-        var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv"),
-            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) : null) {
+            : PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode)) {
       if (window != null) {
         var size = window.awaitAction();
         if (size == null) return false;
@@ -440,8 +440,10 @@ public final class Play {
         GameResources.initialWindow(size.getInt(4), size.getInt(8));
       }
       var order = Files.readAllLines(Path.of("../order.txt"));
-      if (refit) HeadlessAgent.loadMenu(order);
-      else HeadlessAgent.loadPilot(order);
+      if (refit) {
+        HeadlessAgent.loadMenu(order);
+        Files.deleteIfExists(out.resolve("play.sock"));
+      } else HeadlessAgent.loadPilot(order);
       if (window != null && !window.connected()) return false;
       if (window != null) window.audio((int) com.fs.starfarer.settings.StarfarerSettings.ö00000("maxFXSources"));
       if (textures != null) TextureCapture.publishLive(textures);

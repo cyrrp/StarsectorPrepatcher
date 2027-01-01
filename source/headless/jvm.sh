@@ -46,7 +46,10 @@ if [[ "$3" == core && "$4" == client ]]; then
     cp="$cp:client.jar"
 fi
 shift 4
-/jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/host/*.java
+# The stage freezes one set of sources and dependencies for all of its owner JVMs.
+if [[ "$host" != Play || ! -f classes/Play.class ]]; then
+    /jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/host/*.java
+fi
 props=()
 while [[ "$1" != -- ]]; do props+=("$1"); shift; done
 shift

@@ -157,7 +157,7 @@ def host(opt, folder, exe):
                         if result is not None:
                             break
                         if window.poll() is not None:
-                            # The client may close before it connects, including during a restart.
+                            # Before a menu owner finishes loading there are no inputs to drain.
                             if endpoint.is_socket():
                                 result = 0
                                 break

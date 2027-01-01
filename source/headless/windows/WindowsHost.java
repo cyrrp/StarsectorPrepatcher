@@ -400,7 +400,7 @@ public final class WindowsHost {
           long closed = 0;
           while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
             if (window != null && !window.isAlive()) {
-              // A window can fail or close before connecting, including during a restart.
+              // A menu owner keeps the endpoint while loading, before it can consume inputs.
               if (Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS)) return window.exitValue();
               if (closed == 0) closed = System.nanoTime();
               else if (System.nanoTime() - closed > TimeUnit.SECONDS.toNanos(12))
@@ -456,10 +456,12 @@ public final class WindowsHost {
     Path work = Files.createTempDirectory(temp, "ss-");
     try {
       var target = record ? Files.createDirectory(out.resolve("run")) : null;
-      int result = play(work, exe);
-      if (record) {
-        // A display failure still leaves the accepted inputs in the owner's journals.
-        for (String name : List.of("pilot.tsv", "campaign.tsv")) {
+      int result = -1;
+      try {
+        result = play(work, exe);
+      } finally {
+        // Keep completed input rows even when the owner fails to stop within the timeout.
+        if (record) for (String name : List.of("pilot.tsv", "campaign.tsv")) {
           var log = work.resolve("output").resolve(name);
           if (Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) Files.copy(log, target.resolve(name));
           else if (result == 0 && name.equals("pilot.tsv")) throw new IOException("Missing pilot log");
