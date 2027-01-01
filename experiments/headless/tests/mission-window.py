@@ -45,7 +45,8 @@ def drive(window, roster, missions):
         time.sleep(.5)
         window.button("Play Mission", (769, 737, 953, 760), 841, 747)
         if name == "forlornhope":
-            # This mission starts immediately, without a deployment dialog.
+            # A focus loss clears unsent clicks. RC10 fades the briefing after accepting Play Mission.
+            window.wait("briefing fade", lambda: lettering(window.picture((371, 735, 582, 761))) < 200)
             window.x("windowfocus", 0)
 
         def selection():
