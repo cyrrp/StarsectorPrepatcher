@@ -10,6 +10,8 @@
 #include <mutex>
 #include <span>
 #include <stdexcept>
+#include <string>
+#include <unordered_map>
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
@@ -22,9 +24,12 @@
 
 // Construct only for the pilot session. All public calls belong to the client thread.
 struct PilotAudio {
-    PilotAudio() {
+    PilotAudio() = default;
+    void open(unsigned count) {
+        if (!voices.empty() || !count) return;
+        voices.resize(count);
 #ifdef _WIN32
-        if (!mixer.open(rate)) {
+        if (!mixer.open(rate,count)) {
             std::cerr<<"Prepatcher OpenAL unavailable, pilot audio disabled\n";
             return;
         }
@@ -94,32 +99,42 @@ struct PilotAudio {
     bool available() const { return device != 0; }
     void listener(float x,float y) { camera.store({x,y}); }
 
-    // A clip is immutable once published. Repeated events only carry the ID.
-    void effect(uint32_t id, unsigned hz, std::span<const char> pcm, float pitch, float gain,
-                float x, float y, unsigned channel=0) {
-        if (!id || id>clips.size() || !(pitch>0 && gain>0))
-            throw std::runtime_error("Invalid sound event");
-        auto& clip=clips[id-1];
-        if (hz) {
-            if (clip.hz || hz<8000 || hz>96000 || pcm.empty() || pcm.size()%2 ||
-                pcm.size()>(1u<<20) || clipBytes+pcm.size()>(32u<<20))
-                throw std::runtime_error("Invalid sound sample");
-            clip.hz=hz;
-            clipBytes+=pcm.size();
-#ifdef _WIN32
-            if (device) mixer.upload(id,hz,pcm);
-#else
-            clip.data.resize(pcm.size()/2);
-            std::memcpy(clip.data.data(),pcm.data(),pcm.size());
-#endif
-        } else if (!pcm.empty() || !clip.hz) throw std::runtime_error("Missing sound sample");
+    void frame(unsigned step) { tick.store(step); }
+    void reset(bool newOwner) {
+        if (newOwner) aliases.clear();
+        building={};
+        publishLoops();
+        gate.fetch_add(2);
+    }
 
+    // Only the aliases belong to the sender. PCM and OpenAL buffers live with the window.
+    void effect(uint32_t id, const std::string& name, unsigned hz, std::span<const char> pcm,
+                float pitch, float gain, float x, float y, unsigned channel=0) {
+        if (!id || !(pitch>0 && gain>0)) throw std::runtime_error("Invalid sound event");
+        if (!name.empty()) {
+            if (hz<8000 || hz>96000 || pcm.empty() || pcm.size()%2 || pcm.size()>(1u<<20))
+                throw std::runtime_error("Invalid sound sample");
+            auto [it,fresh]=clips.try_emplace(name);
+            auto& clip=it->second;
+            if (fresh && device) {
+#ifdef _WIN32
+                clip.buffer=mixer.upload(hz,pcm);
+#else
+                clip.hz=hz;
+                clip.data.resize(pcm.size()/2);
+                std::memcpy(clip.data.data(),pcm.data(),pcm.size());
+#endif
+            }
+            if (!aliases.emplace(id,&clip).second) throw std::runtime_error("Duplicate sound ID");
+        }
+        const auto& clip=*aliases.at(id);
         auto [cx,cy]=camera.load();
         float dx=x-cx, dy=y-cy;
         float d2=dx*dx+dy*dy;
         if (!device || muted || paused || d2>1800.f*1800) return;
 #ifdef _WIN32
-        Voice v{id,pitch,gain,x,y,gate.load()};
+        if (!clip.buffer) return;
+        Voice v{clip.buffer,pitch,gain,x,y,gate.load()};
 #else
         // CombatState listens 200 units above the viewport. CombatMain sets linear rolloff.
         float distance=std::sqrt(d2+200.f*200);
@@ -155,8 +170,7 @@ private:
 #ifdef _WIN32
     PilotOpenAL mixer;
     using Voice=PilotOpenAL::Voice;
-    static_assert(channels==PilotOpenAL::engines);
-    struct Clip { unsigned hz{}; };
+    struct Clip { unsigned buffer{}; };
     // WinMM can return several headers at once, up to 40 ms apart on the test laptop.
     // Keep 60 ms available without coarsening the 10 ms mixer cadence.
     static constexpr int block=rate/100, blocks=6;
@@ -197,15 +211,23 @@ private:
         float step{}, l{}, r{};
         unsigned epoch{};
     };
-    std::array<Voice, 128> voices{};
+#endif
+    std::unordered_map<std::string,Clip> clips;
+    std::unordered_map<unsigned,const Clip*> aliases;
+    struct Slot {
+        Voice voice{};
+        uint64_t after{};
+        bool loop{};
+    };
     struct Loop {
-        Voice playing;
+        Slot* slot{};
         float fade{};
     };
+    std::vector<Slot> voices;
     std::array<Loop,channels> loops{};
-#endif
-    std::array<Clip,256> clips{};
-    size_t clipBytes{};
+    std::atomic<unsigned> tick{};
+    uint64_t step{}, lastClaim{};
+    size_t cursor{};
     std::array<Voice,128> queue{};
     std::atomic<unsigned> written{}, consumed{};
     bool paused{}, muted{};
@@ -235,34 +257,47 @@ private:
         // The input watchdog may freeze the host with no further snapshots.
         age=std::min(age+frames,rate);
     }
-#ifndef _WIN32
-    void mixEngines(float* out, int frames, unsigned current) {
+    // sound.new scans N-1 entries from a moving cursor and reserves new sources for four advances.
+    Slot* acquire(bool loop) {
+        for (size_t j=0; j+1<voices.size(); ++j) {
+            auto i=(cursor+j)%voices.size();
+            auto& s=voices[i];
+            if (s.loop || s.after>step) continue;
+#ifdef _WIN32
+            if (s.voice.id && mixer.busy(i)) continue;
+#else
+            if (s.voice.p) continue;
+#endif
+            s.loop=loop;
+            s.after=lastClaim=step+4;
+            return &s;
+        }
+        return nullptr;
+    }
+    void prepare(int frames, unsigned current) {
+        auto now=tick.load();
+        if (now>step && lastClaim>step) cursor=(cursor+std::min<uint64_t>(now-step,lastClaim-step))%voices.size();
+        step=now;
+        updateTargets(frames);
         for (size_t i=0; i<channels; ++i) {
-            auto& loop=loops[i];
-            auto& v=loop.playing;
             const auto& want=targets[i];
-            bool on=want.p && want.epoch==current && age<rate;
-            if (on && want.p!=v.p) loop={want,.001f};
-            if (!v.p) continue;
-            // Keep the sample cursor across ticks. RC10 uses a 0.5 s fader in both directions.
-            float dl=on ? (want.l-v.l)/frames : 0, dr=on ? (want.r-v.r)/frames : 0;
-            if (on) v.step=want.step;
-            for (int j=0; j<frames; ++j) {
-                loop.fade=std::clamp(loop.fade+(on ? 2.f : -2.f)/rate,0.f,1.f);
-                if (loop.fade<=0) { loop={}; break; }
-                auto k=size_t(v.position);
-                float y=v.p[k+1==v.length ? 0 : k+1];
-                float x=std::lerp(float(v.p[k]),y,float(v.position-k))*loop.fade/32768.f;
-                v.l+=dl;
-                v.r+=dr;
-                out[2*j]+=v.l*x;
-                out[2*j+1]+=v.r*x;
-                v.position+=v.step;
-                if (v.position>=v.length) v.position=std::fmod(v.position,double(v.length));
-            }
+            if (want.epoch!=current || age>=rate) continue;
+            auto& loop=loops[i];
+#ifdef _WIN32
+            if (!want.id || (loop.slot && loop.slot->voice.id==want.id)) continue;
+#else
+            if (!want.p || (loop.slot && loop.slot->voice.p==want.p)) continue;
+#endif
+            if (!loop.slot) loop.slot=acquire(true);
+            if (!loop.slot) continue;
+            loop.slot->voice=want;
+            loop.fade=.001f;
+#ifdef _WIN32
+            mixer.start(loop.slot-voices.data(),want,true);
+#endif
         }
     }
-
+#ifndef _WIN32
     static void callback(void* self, uint8_t* bytes, int size) {
         static_cast<PilotAudio*>(self)->mix(reinterpret_cast<float*>(bytes), size/8);
     }
@@ -285,18 +320,18 @@ private:
             seen = current;
 #ifdef _WIN32
             mixer.clear();
-#else
-            voices.fill({});
-            loops.fill({});
 #endif
+            std::fill(voices.begin(),voices.end(),Slot{});
+            loops={};
+            step=lastClaim=cursor=0;
         }
+        if (!(current & 1u)) prepare(frames,current);
         while (r!=w) {
             const auto& request=queue[r++%queue.size()];
-            if (request.epoch==current) {
+            if (request.epoch==current) if (auto* slot=acquire(false)) {
+                slot->voice=request;
 #ifdef _WIN32
-                mixer.play(request);
-#else
-                for (auto& v:voices) if (!v.p) { v=request; break; }
+                mixer.start(slot-voices.data(),request,false);
 #endif
             }
         }
@@ -314,17 +349,49 @@ private:
     }
 
     void render(float* out, int frames, unsigned current) {
-        updateTargets(frames);
+        for (size_t i=0; i<channels; ++i) {
+            auto& loop=loops[i];
+            if (!loop.slot) continue;
+            const auto& want=targets[i];
+            auto& v=loop.slot->voice;
+            bool active=want.epoch==current && age<rate;
 #ifdef _WIN32
-        for (unsigned i=0;i<channels;++i) {
-            auto& v=targets[i];
-            mixer.engine(i,age<rate && v.epoch==current ? v : Voice{},2.f*frames/rate);
+            bool on=active && want.id;
+            if (on) v=want;
+            auto index=loop.slot-voices.data();
+            loop.fade=std::clamp(loop.fade+(on ? 2.f : -2.f)*frames/rate,0.f,1.f);
+            if (!loop.fade) mixer.stop(index);
+            else mixer.update(index,v,loop.fade);
+#else
+            bool on=active && want.p;
+            float dl=on ? (want.l-v.l)/frames : 0, dr=on ? (want.r-v.r)/frames : 0;
+            if (on) v.step=want.step;
+            for (int j=0; j<frames; ++j) {
+                loop.fade=std::clamp(loop.fade+(on ? 2.f : -2.f)/rate,0.f,1.f);
+                if (!loop.fade) break;
+                auto k=size_t(v.position);
+                float y=v.p[k+1==v.length ? 0 : k+1];
+                float x=std::lerp(float(v.p[k]),y,float(v.position-k))*loop.fade/32768.f;
+                v.l+=dl;
+                v.r+=dr;
+                out[2*j]+=v.l*x;
+                out[2*j+1]+=v.r*x;
+                v.position+=v.step;
+                if (v.position>=v.length) v.position=std::fmod(v.position,double(v.length));
+            }
+#endif
+            if (!loop.fade) {
+                v={};
+                loop.slot->loop=false;
+                loop={};
+            }
         }
+#ifdef _WIN32
         auto [x,y]=camera.load();
         mixer.render(out,frames,x,y);
 #else
-        mixEngines(out,frames,current);
-        for (auto& v : voices) if (v.p) {
+        for (auto& slot : voices) if (!slot.loop && slot.voice.p) {
+            auto& v=slot.voice;
             for (int i=0; i<frames; ++i) {
                 auto k=size_t(v.position);
                 float y=k+1<v.length ? v.p[k+1] : 0;

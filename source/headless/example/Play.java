@@ -410,6 +410,7 @@ public final class Play {
       if (refit) HeadlessAgent.loadMenu(order);
       else HeadlessAgent.loadPilot(order);
       if (window != null && !window.connected()) return false;
+      if (window != null) window.audio((int) com.fs.starfarer.settings.StarfarerSettings.ö00000("maxFXSources"));
       if (textures != null) TextureCapture.publishLive(textures);
       boolean started = false;
       for (;;) {
@@ -464,6 +465,7 @@ public final class Play {
           }
           try (var peer = window == null ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish) : null) {
             var link = window != null ? window : peer;
+            if (peer != null) peer.audio((int) com.fs.starfarer.settings.StarfarerSettings.ö00000("maxFXSources"));
             if (textures == null && !started) TextureCapture.stream(link::image);
             started = true;
             link.background(CombatBackground.snapshot(), ShipMaterials::publish);

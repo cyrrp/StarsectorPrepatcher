@@ -326,6 +326,7 @@ struct Pilot {
             if (src.startsWith("CUI1")) nestedPanel(src);
         });
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
+        sound.frame(views.tick());
         if (before<0 && !nebula.empty() && !views.material(nebula.front().id))
             throw std::runtime_error("Missing nebula texture");
         views.shieldImages([this](uint32_t id) { mipImage(id); });
@@ -367,6 +368,7 @@ struct Pilot {
 
     void resetScene(Panel next) {
         if (views.tick()>=0) logFlight();
+        sound.reset(next==Panel::NewOwner);
         campaignUI.clear();
         panel=next;
         encounterDialog=false;
@@ -504,9 +506,13 @@ struct Pilot {
             in.read(reinterpret_cast<char*>(dialog.data()+4),in.remaining);
             break;
         }
-        case 0x31584653:                  // SFX1
-        case 0x31504f4c: {                // LOP1
-            bool loops=prefix.type==0x31504f4c;
+        case 0x31584641:                  // AFX1
+            sound.open(in.get<uint32_t>());
+            std::cerr<<"Flight audio="<<sound.available()<<"\n";
+            break;
+        case 0x32584653:                  // SFX2
+        case 0x32504f4c: {                // LOP2
+            bool loops=prefix.type==0x32504f4c;
             auto n=loops ? in.get<uint32_t>() : 1u;
             if (n>PilotAudio::channels) throw std::runtime_error("Too many engine loops");
             unsigned used=0;
@@ -519,10 +525,17 @@ struct Pilot {
                 float pitch=in.number(), gain=in.number(), x=in.number(), y=in.number();
                 auto bytes=loops ? in.get<uint32_t>() : in.remaining;
                 if (bytes<4 || bytes>in.remaining) throw std::runtime_error("Invalid sound size");
-                auto hz=in.get<uint32_t>();
-                sound.effect(id,hz,{in.data,bytes-4},pitch,gain,x,y,channel);
-                in.data+=bytes-4;
-                in.remaining-=bytes-4;
+                auto n=in.get<uint32_t>();
+                bytes-=4;
+                if (n>bytes || (n && bytes-n<4) || (!n && bytes)) throw std::runtime_error("Invalid sound name");
+                std::string name(in.data,n);
+                in.data+=n;
+                in.remaining-=n;
+                auto hz=n ? in.get<uint32_t>() : 0u;
+                bytes-=n ? n+4 : 0;
+                sound.effect(id,name,hz,{in.data,bytes},pitch,gain,x,y,channel);
+                in.data+=bytes;
+                in.remaining-=bytes;
             }
             if (loops) sound.publishLoops();
             break;
@@ -740,7 +753,6 @@ struct Pilot {
         scene.graphics(shaders);
         const auto* legacy=std::getenv("SSP_LEGACY_HUD");
         bool panels=missions || !nativeHud || (legacy && std::strcmp(legacy,"1")==0);
-        std::cerr<<"Flight audio="<<sound.available()<<"\n";
         try {
             while (!input.quit) {
                 auto start=Clock::now();

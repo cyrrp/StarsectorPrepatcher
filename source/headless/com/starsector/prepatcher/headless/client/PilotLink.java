@@ -100,14 +100,20 @@ public final class PilotLink implements AutoCloseable {
       return b.putInt(id).putFloat(pitch).putFloat(gain).putFloat(x).putFloat(y);
     }
   }
-  private record Clip(int id, ByteBuffer data) {}
+  private record Clip(int id, byte[] name, ByteBuffer data) {
+    int bytes() { return name.length + data.remaining(); }
+  }
   private record Heard(Effect sound, float time) {}
   private final ArrayDeque<Heard> recent = new ArrayDeque<>();
   private final ArrayList<Effect> sounds = new ArrayList<>();
   private final ArrayList<Effect> loops = new ArrayList<>();
   private boolean sentLoops;
   private final HashMap<String, Integer> clips = new HashMap<>();
-  private int clipBytes;
+  private static final byte[] KNOWN = new byte[0];
+
+  public void audio(int sources) {
+    sendUpdate(buffer(12).putInt(0x31584641).putInt(4).putInt(Math.max(0, sources)).flip(), false); // AFX1
+  }
 
   public void effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
@@ -117,7 +123,7 @@ public final class PilotLink implements AutoCloseable {
       pending.add(new Effect(channel, key, pitch, gain, x, y, pcm));
   }
 
-  // SFX1 carries rate + mono PCM16 LE once, then just zero instead of the rate.
+  // SFX2 / LOP2 IDs belong to one owner. The first use names the file and supplies rate + mono PCM16 LE.
   private void play(Effect s, float time) throws IOException {
     // RC10 coalesces nearby repeats. Use game time even when several frames travel together.
     while (!recent.isEmpty() && time - recent.getFirst().time > .05f) recent.removeFirst();
@@ -131,22 +137,22 @@ public final class PilotLink implements AutoCloseable {
     if (clip == null) return;
     if (recent.size() == 128) recent.removeFirst();
     recent.addLast(new Heard(s, time));
-    var header = buffer(28).putInt(0x31584653).putInt(20 + clip.data.remaining());
-    write(s.parameters(header, clip.id).flip(), clip.data);
+    var header = buffer(28 + clip.name.length).putInt(0x32584653).putInt(20 + clip.bytes());
+    write(s.parameters(header, clip.id).put(clip.name).flip(), clip.data);
   }
 
-  // LOP1 is a complete set for the last transmitted tick. An empty set releases all loops.
+  // LOP2 is a complete set for the last transmitted tick. An empty set releases all loops.
   private void playLoops(List<Effect> active) throws IOException {
     if (active.isEmpty() && !sentLoops) return;
     var parts = new ArrayList<ByteBuffer>(1 + active.size() * 2);
-    var header = buffer(12).putInt(0x31504f4c);
+    var header = buffer(12).putInt(0x32504f4c);
     parts.add(header);
     int bytes = 4;
     for (var s : active) {
       var clip = clip(s);
       if (clip == null) continue;
-      var part = s.parameters(buffer(28).putInt(s.channel), clip.id).putInt(clip.data.remaining()).flip();
-      parts.add(part);
+      var part = s.parameters(buffer(28 + clip.name.length).putInt(s.channel), clip.id).putInt(clip.bytes());
+      parts.add(part.put(clip.name).flip());
       parts.add(clip.data);
       bytes += part.remaining() + clip.data.remaining();
     }
@@ -159,23 +165,23 @@ public final class PilotLink implements AutoCloseable {
 
   private Clip clip(Effect s) {
     var id = clips.get(s.key);
+    byte[] name = KNOWN;
     ByteBuffer data;
     if (id == null) {
-      if (clips.size() >= 256) return null;
       data = s.pcm.get();
-      if (data == null || data.remaining() <= 4 || data.remaining() > (1 << 20) + 4
-          || clipBytes + data.remaining() - 4 > 32 << 20) {
+      if (data == null || data.remaining() <= 4 || data.remaining() > (1 << 20) + 4) {
         clips.put(s.key, 0);
         return null;
       }
-      clipBytes += data.remaining() - 4;
+      var key = s.key.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      name = buffer(4 + key.length).putInt(key.length).put(key).array();
       id = clips.size() + 1;
       clips.put(s.key, id);
     } else {
       if (id == 0) return null;
-      data = buffer(4);
+      data = buffer(4); // Zero name length is the only field for a known ID.
     }
-    return new Clip(id, data);
+    return new Clip(id, name, data);
   }
   private record Ack(int sequence, int tick, boolean paused) {
   }
