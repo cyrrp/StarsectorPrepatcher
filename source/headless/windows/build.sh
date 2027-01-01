@@ -12,13 +12,15 @@ out=$(realpath "$out")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-# Launch just the WGL process through the installation's JVM. MinGW targets
-# Win64 and only uses the Invocation API layout of the build JDK's headers.
+cd "$src/vulkan"
+# The Linux jni_md.h must take its long long branch on Win64 (LLP64).
+# Embed the process code page before HotSpot reads the VM options.
+printf '1 24 "../windows/panel-gl.manifest"\n' | \
+    "${WINDRES:-x86_64-w64-mingw32-windres}" --preprocessor=cat -l 0 -J rc -O coff -o "$work/panel.o"
 jdk="${JAVA_HOME:-"$game/jdk-28+13-linux"}"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -static -s -municode -Wl,--stack,8388608 \
-    -I"$jdk/include" -I"$jdk/include/linux" "$src/windows/panel-gl.cpp" -o "$out/panel-gl.exe"
+    -U_LP64 -I"$jdk/include" -I"$jdk/include/linux" "$src/windows/panel-gl.cpp" "$work/panel.o" -o "$out/panel-gl.exe"
 
-cd "$src/vulkan"
 "$glsl" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 for stage in vert frag; do
     "$glsl" -V -DSAMPLED=1 "scene.$stage" -o "$out/atlas.$stage.spv"

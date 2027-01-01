@@ -149,10 +149,9 @@ struct PilotInput {
             reset=Reset::Clear;
             routed=0;
             queue.clear();
-        } else if (queue.empty()) {
-            if (reset!=Reset::Inactive) reset=focused ? Reset::Clear : Reset::Inactive;
-        } else if (queue.back().kind<captureLoss) {
-            // Complete the input accepted before this edge in its own client area.
+        } else if (queue.empty() || queue.back().kind<captureLoss ||
+                   queue.back().width!=eventWidth || queue.back().height!=eventHeight) {
+            // A reset has its own client area even when no earlier action is queued.
             queue.push_back({focused ? captureLoss : focusLoss,0,0,0,0,0,eventWidth,eventHeight});
         } else if (!focused) {
             queue.back().kind=focusLoss;

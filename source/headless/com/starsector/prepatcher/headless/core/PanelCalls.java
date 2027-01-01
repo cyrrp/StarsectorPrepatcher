@@ -4,6 +4,7 @@ import static java.lang.constant.ConstantDescs.*;
 
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodType;
@@ -46,8 +47,8 @@ final class PanelCalls {
 
   static byte[] apply(ClassLoader loader, String name, byte[] input) {
     if (LISTS.equals(name)) return displayLists(input);
-    boolean projection = PROJECTION.equals(name);
-    if (!projection && !name.startsWith(GL)) return PanelDisplay.apply(loader, name, input);
+    if (PROJECTION.equals(name)) return projections(input);
+    if (!name.startsWith(GL)) return PanelDisplay.apply(loader, name, input);
     var cf = ClassFile.of();
     var model = cf.parse(input);
     var required = new HashMap<String, PanelOp>();
@@ -62,8 +63,8 @@ final class PanelCalls {
       if (!m.flags().has(AccessFlag.PUBLIC) || !m.flags().has(AccessFlag.STATIC) || m.code().isEmpty()) continue;
       String method = m.methodName().stringValue(), descriptor = m.methodType().stringValue();
       var op = required.remove(method + descriptor);
-      if (op == null && (projection || !method.startsWith("gl"))) continue;
-      String handler = projection ? op.name() : switch (method) {
+      if (op == null && !method.startsWith("gl")) continue;
+      String handler = switch (method) {
         case "glUseProgramObjectARB" -> "glUseProgram";
         case "glBindFramebufferEXT" -> "glBindFramebuffer";
         case "glGenFramebuffersEXT" -> "glGenFramebuffers";
@@ -87,8 +88,27 @@ final class PanelCalls {
         b.transformMethod(m, MethodTransform.transformingCode(plan.get(m)));
       else b.with(e);
     });
-    if (projection) projections = true;
     if (name.equals(GL + "GL11")) gl11 = true;
+    return result;
+  }
+
+  // Record RC10's own GL calls, including the attribute push. Only skip the
+  // final reset to the hidden display's viewport while a draw pass is active.
+  private static byte[] projections(byte[] input) {
+    var cf = ClassFile.of();
+    var signatures = Set.of("(FFF)V", "(FFFFF)V");
+    int[] matches = {0};
+    byte[] result = cf.transformClass(cf.parse(input), ClassTransform.transformingMethodBodies(
+        m -> m.methodName().equalsString("o00000") && signatures.contains(m.methodType().stringValue()), (b, e) -> {
+          b.with(e);
+          if (e instanceof InvokeInstruction i && i.owner().asInternalName().equals(GL + "GL11")
+              && i.name().equalsString("glTranslatef") && i.type().equalsString("(FFF)V")) {
+            matches[0]++;
+            b.invokestatic(PASS, "current", MethodTypeDesc.of(PASS)).ifThen(Opcode.IFNONNULL, CodeBuilder::return_);
+          }
+        }));
+    if (matches[0] != 2) throw new IllegalStateException("Unexpected RC10 projection setup");
+    projections = true;
     return result;
   }
 

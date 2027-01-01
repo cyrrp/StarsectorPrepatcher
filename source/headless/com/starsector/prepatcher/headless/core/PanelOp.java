@@ -67,7 +67,6 @@ public enum PanelOp {
   glBlendEquation(14, "I"), glBlendColor(14, "FFFF"), glBlendFuncSeparate(14, "IIII"),
   glBlendEquationSeparate(20, "II"), glStencilFuncSeparate(20, "IIII"), glStencilMaskSeparate(20, "II"),
   glStencilOpSeparate(20, "IIII"),
-  view("FFFFF", "o00000"), screen("FFF", "o00000"),
   // Synthesized by PanelArrays at a glDrawArrays or glDrawElements call.
   drawArrays("", null, "", 0),
   // Rows normalized on the owner, independent of the display's pixel store.
@@ -85,10 +84,6 @@ public enum PanelOp {
 
   PanelOp(int version, String arguments) {
     this("org/lwjgl/opengl/GL" + version, null, arguments, 0);
-  }
-
-  PanelOp(String arguments, String projection) {
-    this("com/fs/graphics/util/B", projection, arguments, 0);
   }
 
   PanelOp(String arguments, String method, int elements) {

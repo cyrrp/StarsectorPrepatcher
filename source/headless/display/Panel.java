@@ -145,6 +145,7 @@ public final class Panel {
       ByteBuffer joined = null;
       int remaining = 0;
       slot.putInt(48, org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL13.GL_MAX_TEXTURE_UNITS));
+      slot.putInt(52, ui.attributeLimit());
       WORD.setRelease(slot, 8, 1);
       System.out.println("Display ready " + org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
       while ((int) WORD.getAcquire(slot, 20) == 0) {

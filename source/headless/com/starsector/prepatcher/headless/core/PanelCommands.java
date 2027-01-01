@@ -15,7 +15,15 @@ import java.util.HashMap;
 
 /** Capture the UI pass on the campaign thread. All device work belongs to the display process. */
 public final class PanelCommands extends DrawPass {
-  private static int textureUnits;
+  private static int textureUnits, attributeLimit;
+
+  public static int attributeLimit() { return attributeLimit; }
+
+  // Zero preserves the unbounded owner used by journals without a display limit.
+  public static void attributeLimit(int limit) {
+    if (limit < 0) throw new IllegalArgumentException("Invalid display attribute limit");
+    attributeLimit = limit;
+  }
 
   public static int textureUnits() { return textureUnits; }
 

@@ -16,11 +16,12 @@ import java.nio.file.Path;
 public final class ReplayPilot {
   private static void window(String row, boolean first) throws ReflectiveOperationException {
     var size = row.split("\t");
-    if (size.length != 5 || !row.startsWith("0\tW\t")) throw new AssertionError("Expected initial window");
+    if ((size.length != 5 && size.length != 6) || !row.startsWith("0\tW\t")) throw new AssertionError("Expected initial window");
     int width = Integer.parseInt(size[2]), height = Integer.parseInt(size[3]);
     if (first) GameResources.initialWindow(width, height);
     else GameResources.screen(width, height);
     PanelCommands.textureUnits(Integer.parseInt(size[4]));
+    PanelCommands.attributeLimit(size.length == 6 ? Integer.parseInt(size[5]) : 0);
   }
 
   static void load() throws Exception {

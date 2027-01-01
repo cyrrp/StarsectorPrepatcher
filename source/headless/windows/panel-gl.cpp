@@ -5,13 +5,28 @@
 #include <jni.h>
 #include <bit>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <string>
 #include <vector>
 
+static_assert(sizeof(void*)==8 && sizeof(jint)==4 && sizeof(jlong)==8 && sizeof(jchar)==sizeof(wchar_t),
+              "Expected the Win64 JNI ABI");
+
 extern "C" {
 __declspec(dllexport) DWORD NvOptimusEnablement = 1;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+
+// JDK 28 decodes -D values using GetACP(). Older Windows may ignore the UTF-8 manifest.
+static bool encodeOption(const wchar_t* text, std::string& bytes) {
+    int n=WideCharToMultiByte(CP_ACP,0,text,-1,nullptr,0,nullptr,nullptr);
+    if (!n) return false;
+    bytes.resize(n);
+    if (!WideCharToMultiByte(CP_ACP,0,text,-1,bytes.data(),n,nullptr,nullptr)) return false;
+    std::wstring check(std::wcslen(text)+1,L'\0');
+    return MultiByteToWideChar(CP_ACP,0,bytes.data(),n,check.data(),int(check.size()))==int(check.size())
+        && !std::wcscmp(text,check.c_str());
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -28,10 +43,10 @@ int wmain(int argc, wchar_t** argv) {
     std::vector<std::string> strings(argc-4);
     std::vector<JavaVMOption> options(argc-4);
     for (int i=0; i<argc-4; ++i) {
-        int n=WideCharToMultiByte(CP_ACP,0,argv[2+i],-1,nullptr,0,nullptr,nullptr);
-        if (!n) return 5;
-        strings[i].resize(n);
-        if (!WideCharToMultiByte(CP_ACP,0,argv[2+i],-1,strings[i].data(),n,nullptr,nullptr)) return 5;
+        if (!encodeOption(argv[2+i],strings[i])) {
+            std::fprintf(stderr,"Panel JVM option %d cannot be represented in Windows code page %u\n",i,GetACP());
+            return 5;
+        }
         options[i].optionString=strings[i].data();
     }
     JavaVMInitArgs config{JNI_VERSION_28,static_cast<jint>(options.size()),options.data(),JNI_FALSE};

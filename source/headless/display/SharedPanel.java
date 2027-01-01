@@ -71,6 +71,7 @@ final class SharedPanel implements AutoCloseable {
     if (!memory || !semaphore) throw new IllegalStateException("Missing Win32 external objects");
     try (var temp = Arena.ofConfined()) {
       var uuid = temp.allocate(16);
+      // Vulkan uses one physical device. A linked GL device group would require the whole group.
       if (glGetInteger(NUM_DEVICE_UUIDS) == 1) {
         Ext.UUID.invokeExact(DEVICE_UUID, 0, uuid);
         check("Device UUID");
@@ -126,6 +127,7 @@ final class SharedPanel implements AutoCloseable {
     if (generation != next) {
       close();
       if (next == 0) return 0;
+      clearPriorErrors();
       // Only a new image can fall back to a CPU upload. Once GL has
       // published it, Vulkan must wait for the corresponding semaphore.
       try {
@@ -137,6 +139,7 @@ final class SharedPanel implements AutoCloseable {
       }
       generation = next;
     } else if (framebuffer != 0) {
+      clearPriorErrors();
       layout.set(JAVA_INT, 0, COLOR_ATTACHMENT);
       Ext.WAIT.invokeExact(consumed, 0, MemorySegment.NULL, 1, name, layout);
       check("Wait for Vulkan");
@@ -146,13 +149,17 @@ final class SharedPanel implements AutoCloseable {
 
   private boolean reported;
 
-  void publish() throws Throwable {
-    // A mod's GL error is independent of the semaphore operation below.
+  // Isolate errors left by setup or a panel command from the next interop operation.
+  private void clearPriorErrors() {
     for (int error; (error = glGetError()) != GL_NO_ERROR; ) {
       if (error == 0x0507) throw new IllegalStateException("Panel lost the GL context");
       if (!reported) System.err.println("Panel GL error 0x" + Integer.toHexString(error));
       reported = true;
     }
+  }
+
+  void publish() throws Throwable {
+    clearPriorErrors();
     layout.set(JAVA_INT, 0, SHADER_READ_ONLY);
     Ext.SIGNAL.invokeExact(ready, 0, MemorySegment.NULL, 1, name, layout);
     glFlush();

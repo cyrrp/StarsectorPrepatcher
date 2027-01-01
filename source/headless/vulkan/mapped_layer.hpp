@@ -180,6 +180,7 @@ public:
     bool active() const { return slot; }
     bool pending() const { return !packet.empty(); }
     int32_t textureUnits() const { return read(48); }
+    int32_t attributeLimit() const { return read(52); }
     bool running() {
         if (!slot) return false;
         auto state=read(8);

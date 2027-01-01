@@ -28,7 +28,6 @@ final class PanelRenderer {
   private static final PanelOp[] ops = PanelOp.values();
   private final HashMap<String, Texture> textures = new HashMap<>();
   private final TextureLoader loader = new TextureLoader();
-  private final IntBuffer viewport = BufferUtils.createIntBuffer(16);
   private final IntBuffer integers = BufferUtils.createIntBuffer(4);
   private final FloatBuffer floats = BufferUtils.createFloatBuffer(16);
   private final DoubleBuffer doubles = BufferUtils.createDoubleBuffer(16);
@@ -37,9 +36,8 @@ final class PanelRenderer {
 
   private final int units = glGetInteger(GL13.GL_MAX_TEXTURE_UNITS);
   private final PanelInput input = new PanelInput();
-  // Reserve the outer GL_ALL_ATTRIB_BITS save. A failed push must never leave
-  // its paired pop free to remove the display's protection.
-  private final int attributeLimit = glGetInteger(GL_MAX_ATTRIB_STACK_DEPTH) - 1;
+  // Reserve the outer GL_ALL_ATTRIB_BITS save.
+  final int attributeLimit = glGetInteger(GL_MAX_ATTRIB_STACK_DEPTH) - 1;
   private int attributeDepth;
   private int previousFlags = -1, pointerX, pointerY;
   private float lastX, lastY, lastSpan;
@@ -83,7 +81,9 @@ final class PanelRenderer {
   }
 
   private void popAttributes() {
-    if (attributeDepth > 0 && --attributeDepth < attributeLimit) glPopAttrib();
+    if (attributeDepth == 0) return;
+    glPopAttrib();
+    attributeDepth--;
   }
 
   ByteBuffer events(ByteBuffer frame, int width, int height) throws ReflectiveOperationException {
@@ -246,14 +246,6 @@ final class PanelRenderer {
     while (b.hasRemaining()) {
       var op = ops[Byte.toUnsignedInt(b.get())];
       switch (op) {
-        case view, screen -> {
-          // RC10 selects the hidden display dimensions. Keep the active panel's framebuffer viewport.
-          glGetInteger(GL_VIEWPORT, viewport);
-          if (op == PanelOp.screen) com.fs.graphics.util.B.o00000(b.getFloat(), b.getFloat(), b.getFloat());
-          else com.fs.graphics.util.B.o00000(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
-          attributeDepth++;
-          glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
-        }
         case drawArrays -> arrays(b);
         case upload -> upload(b);
         case glBegin -> glBegin(b.getInt());
@@ -263,7 +255,10 @@ final class PanelRenderer {
         case glDisable -> glDisable(b.getInt());
         case glPushAttrib -> {
           int mask = b.getInt();
-          if (attributeDepth++ < attributeLimit) glPushAttrib(mask);
+          if (attributeDepth < attributeLimit) {
+            glPushAttrib(mask);
+            attributeDepth++;
+          }
         }
         case glPopAttrib -> popAttributes();
         case glColor3b -> glColor3b(b.get(), b.get(), b.get());

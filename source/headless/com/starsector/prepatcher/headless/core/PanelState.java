@@ -233,6 +233,7 @@ public final class PanelState {
       case GL_BLEND_EQUATION -> state.equation;
       case GL_BLEND_EQUATION_ALPHA -> state.alphaEquation;
       case GL_ATTRIB_STACK_DEPTH -> attribDepth;
+      case GL_MAX_ATTRIB_STACK_DEPTH -> PanelCommands.attributeLimit();
       case GL_CLIENT_ATTRIB_STACK_DEPTH -> DrawPass.current().arrays.depth();
       case GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_ALIGNMENT,
            GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
@@ -370,7 +371,10 @@ public final class PanelState {
     if (target == GL_TEXTURE_2D) state.bindings[state.active - GL_TEXTURE0] = texture;
   }
 
+  // Like OpenGL, ignore a failed push. The next pop consumes the last successful save.
   public void glPushAttrib(int mask) {
+    int limit = PanelCommands.attributeLimit();
+    if (limit != 0 && attribDepth >= limit && DrawPass.current() instanceof PanelCommands) return;
     if (attribDepth == attributes.size()) attributes.add(new Attributes());
     attributes.get(attribDepth++).copy(state, mask);
   }
@@ -478,30 +482,5 @@ public final class PanelState {
     operand.m23 = -1;
     operand.m32 = (float) (-2 * far * near / (far - near));
     multiply();
-  }
-
-  // B pushes the incoming matrix, then the projection and a new modelview.
-  // RC10 overrides the supplied depth. The display keeps its panel viewport.
-  public void view(float left, float right, float bottom, float top, float depth) {
-    project(left, right, bottom, top, 4000);
-  }
-
-  public void screen(float width, float height, float depth) {
-    project(0, width, 0, height, 6000);
-  }
-
-  private void project(float left, float right, float bottom, float top, float depth) {
-    glPushAttrib(GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
-    glPushMatrix();
-    glLoadIdentity();
-    glMatrixMode(GL_PROJECTION);
-    glPushMatrix();
-    glLoadIdentity();
-    glOrtho(left, right, bottom, top, -depth, depth);
-    glDisable(GL_DEPTH_TEST);
-    glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();
-    glLoadIdentity();
-    glTranslatef(.01f, .01f, 0);
   }
 }

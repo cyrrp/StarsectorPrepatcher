@@ -29,7 +29,7 @@ final class CreationJournal {
 
   void begin() {
     window = Play.windowRecord();
-    start = "N3\t" + titleSeed + "\t" + PilotControls.x() + "\t" + PilotControls.y() + "\t"
+    start = "N4\t" + titleSeed + "\t" + PilotControls.x() + "\t" + PilotControls.y() + "\t"
         + PilotControls.activeWindow() + "\t" + C.Ó00000().ÔO0000().getBoolean("canSkipTutorial", false);
     frame = 0;
     commands.setLength(0);
@@ -51,15 +51,18 @@ final class CreationJournal {
 
   private static String setup(OOoO cc) {
     // Check the accepted character before sector generation or mod scripts can change it.
+    return cc.getStartingShip() + "\t" + cc.getStartingShips() + "\t" + cc.getDifficulty() + "\t"
+        + cc.isIronMode() + "\t" + cc.isExtMode() + "\t" + cc.isCampaignHelpEnabled() + "\t"
+        + cc.getSectorSize() + "\t" + cc.getSectorAge() + "\t" + cc.getStartingLocationName() + "\t"
+        + cc.getScriptsBeforeTimePass().size() + "\t" + cc.getScripts().size();
+  }
+
+  private static String skills(OOoO cc) {
     var stats = cc.getCharacterData().getPerson().getStats();
     var skills = new TreeMap<String, Float>();
     for (var skill : stats.getSkillsCopy())
       if (skill.getLevel() > 0) skills.put(skill.getSkill().getId(), skill.getLevel());
-    return text(cc.getStartingShip() + "\t" + cc.getStartingShips() + "\t" + cc.getDifficulty() + "\t"
-        + cc.isIronMode() + "\t" + cc.isExtMode() + "\t" + cc.isCampaignHelpEnabled() + "\t"
-        + cc.getSectorSize() + "\t" + cc.getSectorAge() + "\t" + cc.getStartingLocationName() + "\t"
-        + cc.getScriptsBeforeTimePass().size() + "\t" + cc.getScripts().size()
-        + "\t" + stats.getPoints() + "\t" + skills);
+    return "\t" + stats.getPoints() + "\t" + skills;
   }
 
   // Random names, portraits, person IDs and seeds can differ even with the same menu input.
@@ -69,7 +72,7 @@ final class CreationJournal {
     var person = player.getPerson();
     return window + removed + start + "\t" + cc.getSeed() + "\t" + text(cc.getSeedString()) + "\t"
         + text(player.getName()) + "\t" + person.getGender() + "\t" + text(person.getId()) + "\t"
-        + text(player.getPortraitName()) + "\t" + text(player.getHonorific()) + "\t" + setup(cc)
+        + text(player.getPortraitName()) + "\t" + text(player.getHonorific()) + "\t" + text(setup(cc) + skills(cc))
         + "\n" + commands + frame + "\tA\n";
   }
 
@@ -92,6 +95,8 @@ final class CreationJournal {
       TitleOwner.Choice result = null;
       try {
         menu.newGame();
+        // Live play opens the dialog during input and advances it before recording frame zero.
+        scene.step(menu, java.util.List.of(), 1f / CombatSession.TICKS_PER_SECOND);
         String[] next = rows.readLine().split("\t");
         int frame = Integer.parseInt(next[0]);
         for (int tick = 0; result == null; ++tick) {
@@ -116,8 +121,10 @@ final class CreationJournal {
         }
         if (!(result instanceof TitleOwner.NewGame game)) throw new AssertionError("Expected New Game");
         var cc = game.character();
-        String actual = setup(cc);
-        if (!actual.equals(header[13]))
+        String choices = setup(cc);
+        String actual = text(choices + skills(cc));
+        // N3 was also written before the skill fields were added. Only accept that exact older payload.
+        if (!actual.equals(header[13]) && !(header[0].equals("N3") && text(choices).equals(header[13])))
           throw new AssertionError("New Game choices diverged\nrecorded " + decode(header[13]) + "\nreplayed " + decode(actual));
         cc.setSeed(Long.parseLong(header[6]));
         cc.setSeedString(seedString);

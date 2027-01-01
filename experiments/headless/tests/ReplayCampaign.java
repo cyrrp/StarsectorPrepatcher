@@ -19,9 +19,10 @@ public final class ReplayCampaign {
     if (System.getProperty("headless.savesDir") != null)
       throw new IllegalStateException("Campaign replay requires private saves");
     var window = rows.readLine().split("\t");
-    if (window.length != 4 || !window[0].equals("W")) throw new AssertionError("Expected initial client dimensions");
+    if ((window.length != 4 && window.length != 5) || !window[0].equals("W")) throw new AssertionError("Expected initial client dimensions");
     GameResources.initialWindow(Integer.parseInt(window[1]), Integer.parseInt(window[2]));
     PanelCommands.textureUnits(Integer.parseInt(window[3]));
+    PanelCommands.attributeLimit(window.length == 5 ? Integer.parseInt(window[4]) : 0);
     ShipMaterials.select(true);
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
     // Check the effective RC10 path before any recorded title action, including Delete.
@@ -39,7 +40,7 @@ public final class ReplayCampaign {
       header = rows.readLine().split("\t");
     }
     CampaignSession session;
-    if (header[0].equals("N3")) {
+    if (header[0].equals("N4") || header[0].equals("N3")) {
       var choice = CreationJournal.replay(header, rows);
       session = HeadlessAgent.startPlayerCampaign(choice, Path.of(".."));
     } else if (header.length == 2 && header[0].equals("L2")) {

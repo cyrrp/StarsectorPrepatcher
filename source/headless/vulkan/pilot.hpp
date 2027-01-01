@@ -734,8 +734,8 @@ struct Pilot {
         // Record subsequent focus loss, but still ignore gestures on the retained image.
         input.scene=PilotInput::Scene::Sampled;
         if (input.width!=width || input.height!=height) windowSize(input.width,input.height);
-        std::array<int32_t,5> info{15,scene.panels.textureUnits(),int(input.focused),
-            int(input.mouseX),height-1-int(input.mouseY)};
+        std::array<int32_t,6> info{15,scene.panels.textureUnits(),int(input.focused),
+            int(input.mouseX),height-1-int(input.mouseY),scene.panels.attributeLimit()};
         forward(std::as_bytes(std::span{info}));
         flush();
         panel=Panel::Waiting;

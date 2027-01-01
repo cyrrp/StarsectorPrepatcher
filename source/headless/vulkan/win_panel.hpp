@@ -13,6 +13,7 @@ class SharedTarget {
     static constexpr VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
 
     VkDevice dev{};
+    VkExtent3D maxExtent{};
     uint32_t family{}, serial{};
     bool enabled{}, pending{};
     VkSemaphore produced{}, consumed{};
@@ -58,6 +59,7 @@ public:
         VkImageFormatProperties2 fp{.sType=VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,.pNext=&ep};
         if (vkGetPhysicalDeviceImageFormatProperties2(gpu,&fi,&fp)!=VK_SUCCESS ||
             !(ep.externalMemoryProperties.externalMemoryFeatures&VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT)) return false;
+        maxExtent=fp.imageFormatProperties.maxExtent;
         VkPhysicalDeviceIDProperties id{.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
         VkPhysicalDeviceProperties2 p{.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext=&id};
         vkGetPhysicalDeviceProperties2(gpu,&p);
@@ -78,7 +80,7 @@ public:
     template<class Scene>
     void open(Scene& scene,std::byte* slot,VkExtent2D size,VkImage& image,VkDeviceMemory& memory,VkImageView& view) {
         std::memset(slot+64,0,64);
-        if (!enabled) return;
+        if (!enabled || size.width>maxExtent.width || size.height>maxExtent.height) return;
         dev=scene.device;
         exportImage=reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(vkGetDeviceProcAddr(dev,"vkGetMemoryWin32HandleKHR"));
         exportSemaphore=reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(vkGetDeviceProcAddr(dev,"vkGetSemaphoreWin32HandleKHR"));

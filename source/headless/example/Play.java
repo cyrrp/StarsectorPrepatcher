@@ -162,7 +162,7 @@ public final class Play {
   static String windowRecord() {
     var settings = Global.getSettings();
     return "W\t" + (int) settings.getScreenWidth() + "\t" + (int) settings.getScreenHeight()
-        + "\t" + PanelCommands.textureUnits() + "\n";
+        + "\t" + PanelCommands.textureUnits() + "\t" + PanelCommands.attributeLimit() + "\n";
   }
 
   // Sample after loading. Retain any earlier resizes in the same initial input,
@@ -176,8 +176,10 @@ public final class Play {
         continue;
       }
       if (display.getInt(0) == CAMPAIGN_INPUT || display.getInt(0) == CAMPAIGN_FLIGHT) continue;
-      if (display.remaining() != 20 || display.getInt(0) != PANEL_INFO)
+      if (display.remaining() != 24 || display.getInt(0) != PANEL_INFO || display.getInt(20) <= 0)
         throw new IOException("Expected panel window state");
+      PanelCommands.attributeLimit(display.getInt(20));
+      display.limit(20); // The window record carries the limit. Keep the battle input and resize pairs unchanged.
       if (sizes.isEmpty()) return display;
       var sample = packet(PANEL_INFO, 16 + 8 * sizes.size()).put(display.position(4));
       for (var size : sizes) sample.put(size);

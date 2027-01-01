@@ -25,6 +25,8 @@ public final class DisplayUI implements AutoCloseable {
   private final Coverage coverage;
   private Counter counter;
 
+  int attributeLimit() { return panel.attributeLimit; }
+
   public DisplayUI(int width, int height) throws Exception {
     GameResources.initialWindow(width, height);
     var resources = GameResources.configure(Files.readAllLines(Path.of("../order.txt")), (mods, jars) -> {});
