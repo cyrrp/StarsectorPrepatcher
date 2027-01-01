@@ -88,18 +88,21 @@ struct PlatformWindow : std::streambuf {
             events();
             if (!mapped) std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
+        // A window can first map behind the active one without receiving FocusOut.
+        if (controls) controls->focused=hasFocus();
+    }
+
+    bool hasFocus() const {
+        auto* focus=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
+        bool active=focus && (focus->focus==id || focus->focus==XCB_INPUT_FOCUS_POINTER_ROOT);
+        std::free(focus);
+        return active;
     }
 
     // A window-local cursor leaves decorations and other applications alone.
     void syncCursor() {
         if (!controls || controls->scene==PilotInput::Scene::Direct) return;
-        bool hide=cursorInside && controls->gameCursor();
-        if (hide) {
-            // A window can first map behind the active one without receiving FocusOut.
-            auto* focus=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
-            hide=focus && (focus->focus==id || focus->focus==XCB_INPUT_FOCUS_POINTER_ROOT);
-            std::free(focus);
-        }
+        bool hide=cursorInside && controls->gameCursor() && hasFocus();
         if (hide && !blank) {
             auto mask=xcb_generate_id(x), gc=xcb_generate_id(x);
             xcb_create_pixmap(x,1,mask,id,1,1);
