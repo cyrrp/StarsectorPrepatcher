@@ -54,6 +54,7 @@ struct PlatformWindow {
             throw std::runtime_error("Cannot size Win32 window");
         ShowWindow(id, controls ? SW_SHOWMAXIMIZED : SW_SHOW);
         events();
+        if (controls) controls->focused=GetForegroundWindow()==id && GetFocus()==id;
     }
 
     void attach(VkInstance api) {

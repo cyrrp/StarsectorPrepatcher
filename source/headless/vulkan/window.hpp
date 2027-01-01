@@ -89,20 +89,23 @@ struct PlatformWindow : std::streambuf {
             if (!mapped) std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
         // A window can first map behind the active one without receiving FocusOut.
-        if (controls) controls->focused=hasFocus();
+        if (controls) syncFocus();
     }
 
-    bool hasFocus() const {
+    void syncFocus() {
         auto* focus=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
-        bool active=focus && (focus->focus==id || focus->focus==XCB_INPUT_FOCUS_POINTER_ROOT);
+        bool active=focus && (focus->focus==id || (cursorInside && focus->focus==XCB_INPUT_FOCUS_POINTER_ROOT));
         std::free(focus);
-        return active;
+        if (controls->focused && !active) controls->blur();
+        if (controls->focused!=active) controls->syncKeys=active;
+        controls->focused=active;
+        syncCursor();
     }
 
     // A window-local cursor leaves decorations and other applications alone.
     void syncCursor() {
         if (!controls || controls->scene==PilotInput::Scene::Direct) return;
-        bool hide=cursorInside && controls->gameCursor() && hasFocus();
+        bool hide=cursorInside && controls->gameCursor();
         if (hide && !blank) {
             auto mask=xcb_generate_id(x), gc=xcb_generate_id(x);
             xcb_create_pixmap(x,1,mask,id,1,1);
@@ -181,8 +184,8 @@ struct PlatformWindow : std::streambuf {
                 // X11 implicitly grabs the pointer on press, even when dragged outside.
                 if (kind==XCB_ENTER_NOTIFY || kind==XCB_LEAVE_NOTIFY) {
                     cursorInside=kind==XCB_ENTER_NOTIFY;
-                    syncCursor();
-                } else if (kind==XCB_FOCUS_IN || kind==XCB_FOCUS_OUT) syncCursor();
+                    syncFocus();
+                } else if (kind==XCB_FOCUS_IN || kind==XCB_FOCUS_OUT) syncFocus();
             }
             if (kind == XCB_MAP_NOTIFY) mapped=true;
             if (kind == XCB_CONFIGURE_NOTIFY) {

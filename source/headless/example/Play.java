@@ -416,9 +416,24 @@ public final class Play {
       if (error != null) menu.loadError(error);
       link.nebula(CombatBackground.nebula());
       link.background(null, ShipMaterials::publish);
-      long deadline = System.nanoTime();
       TitleOwner.Choice result = null;
       try {
+        link.dialog(signal(PANEL_INFO));
+        while (true) {
+          var display = link.awaitAction();
+          if (display == null) return null;
+          if (display.getInt(0) == WINDOW) {
+            menu.resize(display.getInt(4), display.getInt(8));
+            continue;
+          }
+          if (display.remaining() != 20 || display.getInt() != PANEL_INFO)
+            throw new IOException("Expected title window state");
+          PanelCommands.textureUnits(display.getInt());
+          boolean active = display.getInt() != 0;
+          input.pointer(display.getInt(), display.getInt(), false, active);
+          break;
+        }
+        long deadline = System.nanoTime();
         while (link.connected() && result == null) {
           var command = CampaignPlay.poll(link, CAMPAIGN_INPUT);
           if (command != null) {
@@ -472,10 +487,6 @@ public final class Play {
       var order = Files.readAllLines(Path.of("../order.txt"));
       if (refit) {
         HeadlessAgent.loadMenu(order);
-        var display = window.awaitAction();
-        if (display == null) return false;
-        if (display.remaining() != 8 || display.getInt() != PANEL_INFO) throw new IOException("Expected panel limits");
-        PanelCommands.textureUnits(display.getInt());
         Files.deleteIfExists(out.resolve("play.sock"));
       } else HeadlessAgent.loadPilot(order);
       if (window != null && !window.connected()) return false;

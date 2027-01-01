@@ -43,7 +43,7 @@ struct Pilot {
     size_t sent{};
     std::vector<std::byte> resume, campaignUI;
     VkExtent2D panelSize{};
-    enum class Panel { Direct, Waiting, Title, Sector, Encounter, NewOwner };
+    enum class Panel { Direct, Waiting, OpeningTitle, Title, Sector, Encounter, NewOwner };
     Panel panel=Panel::Direct;
     uint32_t generation{};
     bool encounterDialog{};
@@ -551,6 +551,10 @@ struct Pilot {
                 flush();
                 break;
             }
+            case 15: // PANEL_INFO, once RC10 has finished preparing the new menu.
+                if (panel!=Panel::Waiting) throw std::runtime_error("Unexpected title request");
+                panel=Panel::OpeningTitle;
+                break;
             default: throw std::runtime_error("Unknown owner request");
             }
             break;
@@ -733,17 +737,26 @@ struct Pilot {
 
     void forward() { forward(scene.layer->response()); }
 
-    // The display and the owner load in parallel. Each fresh owner needs the display limit once.
-    void panelInfo() {
-        std::array<int32_t,2> info{15,scene.panels.textureUnits()}; // MSN1 PANEL_INFO
-        forward(std::as_bytes(std::span{info}));
-        flush();
-    }
-
-    void windowSize() {
+    void windowSize(int w,int h) {
+        hud.width=width=w;
+        hud.height=height=h;
         std::array<int32_t,3> size{12,width,height}; // MSN1 WINDOW
         forward(std::as_bytes(std::span{size}));
         flush();
+        if (views.tick()<0) zoom=height;
+        else if (!missions || panel==Panel::Encounter) project();
+    }
+
+    void panelInfo() {
+        // The same window survives owner changes. Focus, pointer and extent may
+        // all have changed while the new JVM was loading.
+        scene.window->samplePointer();
+        if (input.width!=width || input.height!=height) windowSize(input.width,input.height);
+        std::array<int32_t,5> info{15,scene.panels.textureUnits(),int(input.focused),
+            int(input.mouseX),height-1-int(input.mouseY)};
+        forward(std::as_bytes(std::span{info}));
+        flush();
+        panel=Panel::Waiting;
     }
 
     void queueControls(bool quit) {
@@ -803,11 +816,7 @@ struct Pilot {
             // Complete any old direct flight edges before advancing the owner's projection.
             if (!missions && views.tick()>=0)
                 while (!input.changes.empty()) queueControls(false);
-            hud.width=width=int(extent.width);
-            hud.height=height=int(extent.height);
-            windowSize();
-            if (views.tick()<0) zoom=height;
-            else if (!missions || panel==Panel::Encounter) project();
+            windowSize(int(extent.width),int(extent.height));
         }
         input.project(width,height);
         if (matched) return true;
@@ -858,10 +867,7 @@ struct Pilot {
         scene.readback=false;
         scene.window.emplace().open(&input);
         scene.open();
-        hud.width=width=int(scene.projection.width);
-        hud.height=height=int(scene.projection.height);
-        windowSize();
-        zoom=height;
+        windowSize(int(scene.projection.width),int(scene.projection.height));
         scene.dynamicAtlas=true;
         scene.flightAtlas(views);
         scene.resources(capacity);
@@ -874,7 +880,6 @@ struct Pilot {
                 bool ready=scene.layer->running();
                 checkMissionDisplay();
                 if (missions && ready && !input.route) {
-                    panelInfo();
                     input.route=true;
                     input.blur();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
@@ -895,11 +900,11 @@ struct Pilot {
                     if (!stream.reconnect(path,*scene.window)) return 0;
                     forward(resume);
                     resume.clear();
-                    windowSize();
-                    panelInfo();
+                    windowSize(input.width,input.height);
                     discardInput();
                     panel=Panel::Waiting;
                 }
+                if (panel==Panel::OpeningTitle && ready) panelInfo();
                 if (panel==Panel::Waiting || (missions && !ready)) {
                     // Hold the last presentation through a load or change of owner.
                     scene.redrawLastFrame();
