@@ -555,7 +555,12 @@ struct Pilot {
             }
             have+=got;
             if (have==sizeof(prefix)) {
-                if (!prefix.bytes || prefix.bytes>64*1024*1024+24) throw std::runtime_error("Invalid pilot packet");
+                // The texture budget applies to one TXR1. An owner frame can
+                // include multiple panel images and a full world snapshot.
+                bool frame=prefix.type==0x32534f50 || prefix.type==0x31434553 ||  // POS2, SEC1
+                    prefix.type==0x31495543 || prefix.type==0x31534e49;           // CUI1, INS1
+                if (!prefix.bytes || prefix.bytes>(frame ? uint32_t(INT32_MAX) : 64u*1024*1024+24))
+                    throw std::runtime_error("Invalid pilot packet");
                 payload.resize(prefix.bytes);
             } else if (have==sizeof(prefix)+payload.size()) {
                 bool clear = sprites.empty();
@@ -634,9 +639,9 @@ struct Pilot {
         input.scroll.clear();
     }
 
-    void flush(bool closing=false) {
+    void flush() {
         if (sending.empty()) return;
-        sent+=stream.write(sending.data()+sent,sending.size()-sent,closing);
+        sent+=stream.write(sending.data()+sent,sending.size()-sent,false);
         if (sent==sending.size()) {
             sending.clear();
             sent=0;
@@ -684,8 +689,7 @@ struct Pilot {
     void finish() {
         constexpr uint32_t quit=16;
         forward(std::as_bytes(std::span{&quit,1}));
-        flush(true);
-        stream.finish();
+        stream.finish(std::span(sending).subspan(sent));
         if (received && panel!=Panel::Title) logFlight();
     }
 
@@ -772,6 +776,7 @@ struct Pilot {
                 if (!receive()) break;
                 if (panel==Panel::NewOwner) {
                     generation=0;
+                    stream.finish(std::span(sending).subspan(sent));
                     sending.clear();
                     sent=0;
                     if (!stream.reconnect(path,*scene.window)) return 0;

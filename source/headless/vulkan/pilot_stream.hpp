@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cstring>
+#include <span>
 #include <stdexcept>
 #include <system_error>
 #include <chrono>
@@ -120,14 +122,6 @@ public:
         if (WSAEnumNetworkEvents(fd,network,&events)==SOCKET_ERROR)
             throw std::system_error(WSAGetLastError(),std::system_category(),"Pilot socket events");
     }
-    void finish() {
-        ::shutdown(fd,SD_SEND);
-        auto deadline=Clock::now()+std::chrono::seconds(1);
-        char drain[16384];
-        WSAPOLLFD active{fd,POLLIN,0};
-        while (Clock::now()<deadline && WSAPoll(&active,1,100)>0)
-            if (::recv(fd,drain,sizeof drain,0)<=0) break;
-    }
 #else
     void connect(const char* path) { attach(path,false); }
     int read(char* target,size_t size) {
@@ -146,13 +140,36 @@ public:
         pollfd ready{fd,short(POLLIN|(writing ? POLLOUT : 0)),0};
         window.wait(ready,ms);
     }
-    void finish() {
-        ::shutdown(fd,SHUT_WR);
-        auto deadline=Clock::now()+std::chrono::seconds(1);
-        char drain[16384];
-        pollfd active{fd,POLLIN,0};
-        while (Clock::now()<deadline && ::poll(&active,1,100)>0)
-            if (::recv(fd,drain,sizeof drain,MSG_DONTWAIT)<=0) break;
-    }
 #endif
+
+    // QUIT or a handoff can follow a partial nonblocking MSN1 write. Finish
+    // those packets before sending EOF, then let an in-flight frame drain.
+    void finish(std::span<const char> pending) {
+        auto deadline=Clock::now()+std::chrono::seconds(1);
+        auto ready=[&](short events) {
+            int left=int(std::chrono::duration_cast<std::chrono::milliseconds>(deadline-Clock::now()).count());
+            if (left<=0) return false;
+            int ms=events==POLLOUT ? left : std::min(left,100);
+#ifdef _WIN32
+            WSAPOLLFD active{fd,events,0};
+            int n=WSAPoll(&active,1,ms);
+#else
+            pollfd active{fd,events,0};
+            int n=::poll(&active,1,ms);
+#endif
+            return n>0 && (active.revents&events);
+        };
+        while (!pending.empty() && Clock::now()<deadline) {
+            size_t n=write(pending.data(),pending.size(),true);
+            if (!n && !ready(POLLOUT)) break;
+            pending=pending.subspan(n);
+        }
+#ifdef _WIN32
+        ::shutdown(fd,SD_SEND);
+#else
+        ::shutdown(fd,SHUT_WR);
+#endif
+        char drain[16384];
+        while (ready(POLLIN)) if (::recv(fd,drain,sizeof drain,0)<=0) break;
+    }
 };
