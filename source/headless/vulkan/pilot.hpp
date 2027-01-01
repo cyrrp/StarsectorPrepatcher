@@ -108,6 +108,12 @@ struct Pilot {
         f.height=height;
         // Deliver the inactive edge alone. Preserve any keys queued after FocusIn.
         f.count=loss ? 0 : input.collect(f.events,flight);
+        if (panel==Panel::Sector) {
+            const auto& view=f.count ? input.queue.front().view : input.sector;
+            f.x=view.x;
+            f.y=view.y;
+            f.span=view.span;
+        }
         // Actions are only queued while active. Focus may since have moved on.
         bool inactive=loss || (!input.focused && input.queue.empty());
         f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0)
@@ -433,6 +439,7 @@ struct Pilot {
         views=Views{};
         previous=Views{};
         display={};
+        input.sector={};
         priorSector=currentSector={};
         scene.sky={};
         scene.planets={};
@@ -747,6 +754,7 @@ struct Pilot {
 
     void windowSize(int w,int h) {
         display={};
+        input.sector={};
         width=w;
         height=h;
         std::array<int32_t,3> size{12,width,height}; // MSN1 WINDOW
@@ -821,7 +829,10 @@ struct Pilot {
         scene.draw(state.cameraX,state.cameraY,state.span);
         checkMissionDisplay();
         routeInput();
-        if (count!=scene.window->presented) scene.window->pace();
+        if (count!=scene.window->presented) {
+            if (panel==Panel::Sector) input.sector={state.cameraX,state.cameraY,state.span};
+            scene.window->pace();
+        }
     }
 
     float sectorPose() {

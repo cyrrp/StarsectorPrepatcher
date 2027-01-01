@@ -149,11 +149,17 @@ final class CampaignPlay implements AutoCloseable {
   }
 
   static void controls(CampaignInput input, ByteBuffer b, int action) throws ReflectiveOperationException, IOException {
-    int header = action == CAMPAIGN_FLIGHT ? 28 : 16;
+    int header = inputHeader(b);
     if (b.remaining() < header || (b.remaining() - header) % 24 != 0 || b.getInt() != action)
       throw new IOException("Expected campaign controls");
     int flags = b.getInt(), px = b.getInt(), py = b.getInt();
     input.pointer(px, py, (flags & 16) != 0, (flags & 128) == 0);
+    if (action == CAMPAIGN_INPUT && (flags & SECTOR_VIEW) != 0) {
+      float cx = b.getFloat(), cy = b.getFloat(), span = b.getFloat();
+      if (!Float.isFinite(cx) || !Float.isFinite(cy) || !Float.isFinite(span) || span <= 0)
+        throw new IOException("Invalid sector view");
+      input.sectorView(cx, cy, span);
+    }
     b.position(header);
     while (b.hasRemaining()) {
       var type = types[b.get()];
@@ -165,8 +171,10 @@ final class CampaignPlay implements AutoCloseable {
   }
 
   void controls(ByteBuffer packet) throws ReflectiveOperationException, IOException {
-    if (packet.getInt(0) == WINDOW) session.resize(packet.getInt(4), packet.getInt(8));
-    else controls(input, packet, CAMPAIGN_INPUT);
+    if (packet.getInt(0) == WINDOW) {
+      input.clearView();
+      session.resize(packet.getInt(4), packet.getInt(8));
+    } else controls(input, packet, CAMPAIGN_INPUT);
   }
 
   CampaignSession.Snapshot fight(CampaignSession.Flight flight) throws Exception {

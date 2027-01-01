@@ -15,6 +15,8 @@ public final class CampaignDevice {
   public static final String LOAD_PROGRESS = "com/fs/starfarer/util/oOoO";
   private static volatile ClassLoader guarded;
 
+  static final String EVENTS = "Lcom/fs/starfarer/util/o" + "O".repeat(255) + "/new;";
+
   private CampaignDevice() {}
 
   /** Original LWJGL without a native cursor or mouse capture. StartupDevice owns the grid timer. */
@@ -49,7 +51,7 @@ public final class CampaignDevice {
   /** The window keeps presenting the last completed frame during a synchronous save. */
   static byte[] interactiveSaves(ClassLoader loader, byte[] input) {
     var cf = ScriptHierarchy.reader(loader);
-    String events = "(Lcom/fs/starfarer/util/o" + "O".repeat(255) + "/new;F)V";
+    String events = "(" + EVENTS + "F)V";
     int[] seen = new int[3];
     var result = cf.transformClass(cf.parse(input), (b, e) -> {
       if (e instanceof MethodModel m && m.methodName().equalsString("doubleRender")

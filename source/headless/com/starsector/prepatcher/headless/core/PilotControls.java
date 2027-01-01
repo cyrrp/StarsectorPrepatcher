@@ -9,8 +9,11 @@ import com.fs.starfarer.api.combat.WeaponAPI.AIHints;
 import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.api.input.InputEventClass;
 import com.fs.starfarer.api.input.InputEventType;
+import com.fs.starfarer.campaign.BaseLocation;
+import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
+import com.fs.starfarer.combat.CombatViewport;
 import com.fs.starfarer.combat.ai.N;
 import com.fs.starfarer.combat.entities.Ship;
 import java.lang.reflect.Constructor;
@@ -28,6 +31,8 @@ public final class PilotControls {
     final boolean[] keys = new boolean[256];
     final boolean[] buttons = new boolean[3];
     int mouseX, mouseY;
+    BaseLocation location;
+    CombatViewport sectorView;
     boolean atOrigin, active = true;
 
     void bind() { device.set(this); }
@@ -60,6 +65,14 @@ public final class PilotControls {
   public static boolean buttonDown(int button) {
     var state = device.get();
     return state != null && button >= 0 && button < state.buttons.length && state.buttons[button];
+  }
+
+  // Only fleet picking, steering and the world tooltip use the pointer's
+  // presentation. UI events and the campaign's own viewport remain unchanged.
+  public static CombatViewport sectorView(CampaignEngine engine) {
+    var state = device.get();
+    return state != null && state.sectorView != null && state.location == engine.getCurrentLocation()
+        ? state.sectorView : engine.getViewport();
   }
 
   public static boolean activeWindow() {

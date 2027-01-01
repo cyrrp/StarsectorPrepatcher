@@ -37,15 +37,23 @@ public final class MissionProtocol {
     return packet(action, 4 + bytes.length + trailing).putInt(bytes.length).put(bytes);
   }
 
+  // Sector input and flight carry the view used to interpret world coordinates.
+  public static final int SECTOR_VIEW = 256;
+
+  public static int inputHeader(ByteBuffer input) {
+    return input.limit() >= 8 && (input.getInt(0) == CAMPAIGN_FLIGHT || (input.getInt(4) & SECTOR_VIEW) != 0)
+        ? 28 : 16;
+  }
+
   // Several display frames can arrive during a synchronous save. Retain every
   // event, the last polled pointer and the reset (if any) at the head of the batch.
   static ByteBuffer appendInput(ByteBuffer earlier, ByteBuffer next) {
     int action = earlier.getInt(0);
     if (action == WINDOW && next.getInt(0) == WINDOW) return next;
     if (action != CAMPAIGN_INPUT && action != CAMPAIGN_FLIGHT) return null;
-    int header = action == CAMPAIGN_INPUT ? 16 : 28;
+    int header = inputHeader(earlier);
     if (earlier.limit() < header || next.limit() < header || next.getInt(0) != action || (next.getInt(4) & 16) != 0
-        || ((earlier.getInt(4) ^ next.getInt(4)) & 128) != 0) return null;
+        || ((earlier.getInt(4) ^ next.getInt(4)) & (128 | SECTOR_VIEW)) != 0) return null;
     // A later poll can replace pure motion. Preserve click boundaries in RC10's
     // menus as well as the cursor and viewport used to select a ship in flight.
     for (int p = header; p < earlier.limit(); p += 24)

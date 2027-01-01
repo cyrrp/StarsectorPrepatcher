@@ -16,11 +16,16 @@ struct PilotInput {
     static constexpr int minWidth=1024, minHeight=768;
     // Retain X11 evdev codes and event numbers in FLC1 on both platforms.
     enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion, captureLoss, focusLoss };
+    struct View {
+        float x{}, y{}, span{};
+        bool operator==(const View&) const = default;
+    } sector;
     struct Event {
         int kind, detail, x, y, state;
         uint16_t character{};
         int width{}, height{};
         bool resized{}, pressed{};
+        View view{};
     };
 #ifndef VK_USE_PLATFORM_WIN32_KHR
     static constexpr uint32_t mask = XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
@@ -53,6 +58,7 @@ struct PilotInput {
             // belongs to the panel selected by that group of keys.
             // takeReset() can leave an event for the next window size at the front.
             if (k.kind>=captureLoss || k.width!=width || k.height!=height ||
+                    k.view!=queue.front().view ||
                     (encounter && i && queue[i-1].kind<=keyUp && k.kind>keyUp)) {
                 routed=i;
                 break;
@@ -185,7 +191,9 @@ struct PilotInput {
             if (!press && !accepted[e.detail]) return;
             accepted[e.detail]=press;
         }
-        // The first event in a new client area follows its WINDOW, even in a single OS poll.
+        // A queued button keeps its displayed view. A new area follows WINDOW
+        // and cannot use the old projection, even within a single OS poll.
+        if (eventWidth==width && eventHeight==height) e.view=sector;
         e.width=eventWidth;
         e.height=eventHeight;
         if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state

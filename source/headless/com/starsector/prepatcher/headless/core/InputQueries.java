@@ -68,14 +68,16 @@ public final class InputQueries implements ClassFileTransformer {
 
   private static byte[] apply(ClassLoader loader, String name, byte[] input, ClassDesc provider, boolean fullGame) {
     if (loader == null || name != null && name.startsWith("org/lwjgl/")) return null;
-    if (!contains(input, PREFIX) && !(fullGame && mentionsDisplay(input))) return null;
+    boolean steering = fullGame && CampaignDevice.STATE.equals(name);
+    boolean hover = fullGame && "com/fs/starfarer/campaign/F".equals(name);
+    if (!steering && !hover && !contains(input, PREFIX) && !(fullGame && mentionsDisplay(input))) return null;
     var cf = ScriptHierarchy.reader(loader);
     var model = cf.parse(input);
     if (model.thisClass().asInternalName().startsWith("org/lwjgl/")) return null;
     boolean transfer = model.thisClass().asInternalName().equals("com/fs/starfarer/combat/B")
         && ClassDesc.of(InputQueries.class.getPackageName(), "PilotControls").equals(provider);
     boolean room = fullGame && model.thisClass().asInternalName().equals("com/fs/starfarer/combat/new/floatsuper");
-    int[] focus = {0};
+    int[] focus = {0}, projections = {0};
     boolean[] changed = {false};
     int[] centers = {0};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
@@ -89,7 +91,19 @@ public final class InputQueries implements ClassFileTransformer {
       boolean shuttle = transfer && method.methodName().equalsString("o00000")
           && method.methodType().equalsString("(Lcom/fs/starfarer/combat/entities/Ship;"
               + "Lcom/fs/starfarer/combat/entities/Ship;Lorg/lwjgl/util/vector/Vector2f;)V");
+      boolean picking = steering && method.methodName().equalsString("controlPlayerFleet")
+              && method.methodType().equalsString("(" + CampaignDevice.EVENTS + "F)V")
+          || hover && method.methodName().equalsString("o00000")
+              && method.methodType().equalsString("(F" + CampaignDevice.EVENTS + ")V");
       mb.transformCode(body, (b, e) -> {
+        if (picking && e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEVIRTUAL
+            && i.owner().name().equalsString("com/fs/starfarer/campaign/CampaignEngine")
+            && i.name().equalsString("getViewport")
+            && i.type().equalsString("()Lcom/fs/starfarer/combat/CombatViewport;")) {
+          b.invokestatic(provider, "sectorView", i.typeSymbol().insertParameterTypes(0, i.owner().asSymbol()));
+          projections[0]++;
+          return;
+        }
         if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC) {
           if (fullGame && i.owner().name().equalsString(DISPLAY) && i.type().equalsString("()Z")
               && (i.name().equalsString("isActive") || scroll && i.name().equalsString("isVisible"))) {
@@ -114,7 +128,9 @@ public final class InputQueries implements ClassFileTransformer {
     }));
     if (room && focus[0] != 4) throw new IllegalStateException("Expected four RC10 map window checks");
     if (transfer && centers[0] != 1) throw new IllegalStateException("Expected one RC10 transfer cursor move");
-    return changed[0] || transfer ? out : null;
+    if (projections[0] != (steering ? 3 : hover ? 1 : 0))
+      throw new IllegalStateException("Unknown RC10 campaign pointer projection");
+    return changed[0] || transfer || projections[0] != 0 ? out : null;
   }
 
   private static final String KEY = "org/lwjgl/input/Keyboard";

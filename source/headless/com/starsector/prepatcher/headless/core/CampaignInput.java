@@ -7,6 +7,8 @@ import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.api.input.InputEventClass;
 import com.fs.starfarer.api.input.InputEventType;
+import com.fs.starfarer.campaign.CampaignEngine;
+import com.fs.starfarer.combat.CombatViewport;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -53,6 +55,19 @@ public final class CampaignInput implements AutoCloseable {
     device.mouseY = Math.round(Global.getSettings().getScreenHeight() / 2);
   }
 
+  public void sectorView(float x, float y, float span) {
+    var settings = Global.getSettings();
+    float zoom = span / settings.getScreenHeight(), width = zoom * settings.getScreenWidth();
+    device.location = CampaignEngine.getInstance().getCurrentLocation();
+    device.sectorView = new CombatViewport(x - width / 2, y - span / 2, width, span);
+    device.sectorView.setViewMult(zoom);
+  }
+
+  public void clearView() {
+    device.sectorView = null;
+    device.location = null;
+  }
+
   public void reset() throws ReflectiveOperationException {
     pointer(device.mouseX, device.mouseY, true, device.active);
   }
@@ -62,6 +77,7 @@ public final class CampaignInput implements AutoCloseable {
     device.mouseX = x;
     device.mouseY = y;
     if (!reset) return;
+    clearView();
     events.clear();
     var focus = Global.getFocusManager();
     if (com.fs.state.AppDriver.getInstance().getCurrentState() instanceof com.fs.starfarer.combat.CombatState ui) {

@@ -49,16 +49,18 @@ final class PanelRenderer {
     int flags = frame.getInt(32);
     boolean flight = (flags & 512) != 0;
     float cx = frame.getFloat(12), cy = frame.getFloat(16), span = frame.getFloat(20);
-    int state = flags & (128 | 512);
+    int sector = (flags & 128) == 0 && span > 0 ? flags & MissionProtocol.SECTOR_VIEW : 0;
+    boolean view = flight || sector != 0;
+    int state = (flags & (128 | 512)) | sector;
     if (events.isEmpty() && (flags & 16) == 0 && state == previousFlags && x == pointerX && y == pointerY
-        && (!flight || cx == lastX && cy == lastY && span == lastSpan)) return null;
+        && (!view || cx == lastX && cy == lastY && span == lastSpan)) return null;
     previousFlags = state;
     pointerX = x;
     pointerY = y;
     int type = flight ? MissionProtocol.CAMPAIGN_FLIGHT : MissionProtocol.CAMPAIGN_INPUT;
-    var packet = MissionProtocol.packet(type, (flight ? 24 : 12) + events.size() * 24)
-        .putInt(flags & (16 | 128)).putInt(x).putInt(y);
-    if (flight) packet.putFloat(lastX = cx).putFloat(lastY = cy).putFloat(lastSpan = span);
+    var packet = MissionProtocol.packet(type, (view ? 24 : 12) + events.size() * 24)
+        .putInt((flags & (16 | 128)) | sector).putInt(x).putInt(y);
+    if (view) packet.putFloat(lastX = cx).putFloat(lastY = cy).putFloat(lastSpan = span);
     for (var event : events) {
       int mods = (event.isShiftDown() ? 1 : 0) | (event.isCtrlDown() ? 2 : 0)
           | (event.isAltDown() ? 4 : 0) | (event.isDoubleClick() ? 8 : 0);
