@@ -11,6 +11,7 @@ import java.lang.reflect.Method;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.BitSet;
+import java.util.HashMap;
 
 /** Capture the UI pass on the campaign thread. All device work belongs to the display process. */
 public final class PanelCommands extends DrawPass {
@@ -24,12 +25,15 @@ public final class PanelCommands extends DrawPass {
   }
 
   public int texture(int id) {
-    boolean missing = id != 0 && ShipMaterials.resource(id) == null;
-    state.missingTexture(missing);
-    if (missing) {
-      unsupported("glBindTexture without an RC10 image");
-      return 0;
-    }
+    if (id != 0 && ShipMaterials.resource(id) == null) {
+      var image = PanelImage.get(id);
+      state.missingTexture(image == null || image.rgba() == null);
+      if (image == null) {
+        unsupported("glBindTexture without a source image");
+        return 0;
+      }
+      initial.putIfAbsent(id, image);
+    } else state.missingTexture(false);
     if (id > 0) textures.set(id);
     return id;
   }
@@ -109,6 +113,7 @@ public final class PanelCommands extends DrawPass {
   }
 
   private final BitSet textures = new BitSet();
+  private final HashMap<Integer, PanelImage> initial = new HashMap<>();
   // FLC1 header and events plus the CUI1 length and optional RPL1 field share the same slot.
   private static final int PANEL_BYTES = (4 << 20) - 48 - 56 * 20 - 4 - 8 - HudCommands.MAX_RIPPLES * 64;
   public final ByteBuffer commands = ByteBuffer.allocate(PANEL_BYTES).order(ByteOrder.LITTLE_ENDIAN);
@@ -164,6 +169,7 @@ public final class PanelCommands extends DrawPass {
 
   private ByteBuffer record(Render render) throws ReflectiveOperationException {
     textures.clear();
+    initial.clear();
     var settings = com.fs.starfarer.api.Global.getSettings();
     int width = (int) settings.getScreenWidth(), height = (int) settings.getScreenHeight();
     commands.clear().putInt(0).putInt(width).putInt(height);
@@ -173,9 +179,16 @@ public final class PanelCommands extends DrawPass {
     } finally {
       end();
     }
-    // Each frame carries its own resource names. A slow display may skip any earlier frame.
+    // Include each initial binding, even if an earlier frame never reached the display.
     commands.putInt(0, commands.position());
     for (int id = textures.nextSetBit(1); id >= 0; id = textures.nextSetBit(id + 1)) {
+      var image = initial.get(id);
+      if (image != null) {
+        commands.putInt(id).putInt(~image.parameters().size());
+        image.parameters().forEach((key, value) -> commands.putInt(key).putInt(value));
+        image.write(commands);
+        continue;
+      }
       byte[] name = ShipMaterials.resource(id).getBytes(StandardCharsets.UTF_8);
       commands.putInt(id).putInt(name.length).put(name);
     }

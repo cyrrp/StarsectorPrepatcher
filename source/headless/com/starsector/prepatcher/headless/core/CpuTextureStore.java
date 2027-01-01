@@ -73,9 +73,23 @@ public final class CpuTextureStore {
     void image(int format, int width, int height, int border, int channels, int type, ByteBuffer pixels);
   }
 
-  private static volatile Upload upload;
+  @FunctionalInterface
+  interface Parameter {
+    void set(int id, int name, int value);
+  }
 
-  static void onUpload(Upload listener) { upload = listener; }
+  private static volatile Upload upload;
+  private static volatile Parameter parameter;
+
+  static void onUpload(Upload listener, Parameter sampler) {
+    parameter = sampler;
+    upload = listener;
+  }
+
+  public static void parameter(int target, int name, int value) {
+    var sampler = parameter;
+    if (sampler != null && target == 3553) sampler.set(bound(), name, value);
+  }
 
   public static boolean streaming() { return upload != null; }
 

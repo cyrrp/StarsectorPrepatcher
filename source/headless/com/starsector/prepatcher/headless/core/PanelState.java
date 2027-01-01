@@ -318,6 +318,53 @@ public final class PanelState {
     else DrawPass.unsupported("glActiveTexture(" + unit + ")");
   }
 
+  public int glGenTextures() { return PanelImage.allocate(); }
+
+  public void glGenTextures(IntBuffer names) {
+    for (int i = names.position(); i < names.limit(); ++i) names.put(i, glGenTextures());
+  }
+
+  public void glDeleteTextures(int id) {
+    if (PanelImage.get(id) == null) return;
+    PanelImage.forget(id);
+    for (int i = 0; i < state.bindings.length; ++i)
+      if (state.bindings[i] == id) {
+        state.bindings[i] = 0;
+        state.missing &= ~(1 << i);
+        if (DrawPass.current() instanceof PanelCommands panel) {
+          var out = panel.commands;
+          if (state.active != GL_TEXTURE0 + i) out.put((byte) PanelOp.glActiveTexture.ordinal()).putInt(GL_TEXTURE0 + i);
+          out.put((byte) PanelOp.glBindTexture.ordinal()).putInt(GL_TEXTURE_2D).putInt(0);
+          if (state.active != GL_TEXTURE0 + i) out.put((byte) PanelOp.glActiveTexture.ordinal()).putInt(state.active);
+        }
+      }
+  }
+
+  public void glDeleteTextures(IntBuffer names) {
+    for (int i = names.position(); i < names.limit(); ++i) glDeleteTextures(names.get(i));
+  }
+
+  private int bound() { return state.bindings[state.active - GL_TEXTURE0]; }
+
+  public void glTexParameteri(int target, int name, int value) {
+    if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name, value);
+  }
+
+  public void glTexImage2D(int target, int level, int format, int width, int height, int border,
+      int channels, int type, ByteBuffer pixels) {
+    if (DrawPass.current() instanceof PanelCommands panel && target == GL_TEXTURE_2D && level == 0
+        && (format == GL_RGBA || format == GL_RGBA8) && border == 0 && channels == GL_RGBA
+        && type == GL_UNSIGNED_BYTE && PanelImage.get(bound()) != null) {
+      var image = PanelImage.upload(bound(), width, height, pixels, panel.arrays);
+      if (image != null) {
+        missingTexture(false);
+        image.write(panel.commands.put((byte) PanelOp.upload.ordinal()));
+        return;
+      }
+    }
+    DrawPass.unsupported("glTexImage2D without complete RGBA pixels");
+  }
+
   public void glBindTexture(int target, int texture) {
     if (target == GL_TEXTURE_2D) state.bindings[state.active - GL_TEXTURE0] = texture;
   }

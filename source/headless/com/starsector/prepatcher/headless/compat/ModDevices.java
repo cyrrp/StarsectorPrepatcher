@@ -293,7 +293,7 @@ public final class ModDevices {
         case "glTexImage2D(IIIIIIIILjava/nio/ByteBuffer;)V" -> c.invokestatic(HERE, "image", type);
         // Subimage updates cannot change the allocated base-level storage.
         case "glTexSubImage2D(IIIIIIIILjava/nio/ByteBuffer;)V" -> c.pop().pop2().pop2().pop2().pop2();
-        case "glTexParameteri(III)V" -> c.pop2().pop();
+        case "glTexParameteri(III)V" -> c.invokestatic(STORE, "parameter", type);
         default -> {
           return false;
         }

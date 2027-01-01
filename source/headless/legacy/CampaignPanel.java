@@ -13,6 +13,7 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +33,7 @@ final class CampaignPanel {
   private final FloatBuffer floats = BufferUtils.createFloatBuffer(16);
   private final DoubleBuffer doubles = BufferUtils.createDoubleBuffer(16);
   private int[] ids = new int[256];
+  private final ArrayList<Integer> transientTextures = new ArrayList<>();
 
   private final int units = glGetInteger(GL13.GL_MAX_TEXTURE_UNITS);
   private final PanelInput input = new PanelInput();
@@ -109,6 +111,8 @@ final class CampaignPanel {
     try {
       render(commands);
     } finally {
+      for (int id : transientTextures) glDeleteTextures(id);
+      transientTextures.clear();
       glPopClientAttrib();
       glPopAttrib();
     }
@@ -181,6 +185,23 @@ final class CampaignPanel {
     }
   }
 
+  private static void upload(ByteBuffer data) {
+    int w = data.getInt(), h = data.getInt();
+    if (w == 0 && h == 0) return;
+    int size = Math.multiplyExact(Math.multiplyExact(w, h), 4);
+    glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+    try {
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+      glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+      glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data.slice(data.position(), size));
+      data.position(data.position() + size);
+    } finally {
+      glPopClientAttrib();
+    }
+  }
+
   private void render(ByteBuffer data) throws java.io.IOException {
     var commands = data.duplicate().order(data.order());
     commands.limit(data.getInt());
@@ -188,9 +209,18 @@ final class CampaignPanel {
     data.position(commands.limit());
     while (data.hasRemaining()) {
       int id = data.getInt(), n = data.getInt();
+      if (id >= ids.length) ids = Arrays.copyOf(ids, id * 2);
+      if (n < 0) {
+        int texture = glGenTextures();
+        transientTextures.add(texture);
+        ids[id] = texture;
+        glBindTexture(GL_TEXTURE_2D, texture);
+        for (int i = 0; i < ~n; ++i) glTexParameteri(GL_TEXTURE_2D, data.getInt(), data.getInt());
+        upload(data);
+        continue;
+      }
       String name = StandardCharsets.UTF_8.decode(data.slice(data.position(), n)).toString();
       data.position(data.position() + n);
-      if (id >= ids.length) ids = Arrays.copyOf(ids, id * 2);
       Texture texture = textures.get(name);
       if (texture == null) {
         texture = load(name);
@@ -216,6 +246,7 @@ final class CampaignPanel {
         }
         case popView -> com.fs.graphics.util.B.Õ00000();
         case drawArrays -> arrays(b);
+        case upload -> upload(b);
         case glBegin -> glBegin(b.getInt());
         case glEnd -> glEnd();
         case glColorMask -> glColorMask(b.get() != 0, b.get() != 0, b.get() != 0, b.get() != 0);

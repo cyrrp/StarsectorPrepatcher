@@ -69,7 +69,9 @@ public enum PanelOp {
   glStencilOpSeparate(20, "IIII"),
   view("FFFFF", "o00000"), screen("FFF", "o00000"), popView("", "Õ00000"),
   // Synthesized by PanelArrays at a glDrawArrays or glDrawElements call.
-  drawArrays("", null, "", 0);
+  drawArrays("", null, "", 0),
+  // Rows normalized on the owner, independent of the display's pixel store.
+  upload("", null, "", 0);
 
   static {
     if (values().length > 256) throw new IllegalStateException("Panel opcode no longer fits in a byte");

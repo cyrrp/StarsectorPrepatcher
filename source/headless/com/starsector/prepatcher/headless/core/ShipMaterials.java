@@ -40,7 +40,7 @@ public final class ShipMaterials {
     return frame == null ? FILES : frame;
   }
 
-  /** Only a full RGBA8 upload to a known RC10 texture can supersede its file. */
+  /** A full RGBA upload either replaces a world file or supplies a panel image made in memory. */
   private static synchronized void upload(int format, int width, int height, int border, int channels, int type,
       ByteBuffer pixels) {
     int id = CpuTextureStore.bound();
@@ -49,7 +49,11 @@ public final class ShipMaterials {
     if (current == null || (format != 6408 && format != 32856)
         || border != 0 || channels != 6408 || type != 5121 || pixels == null) return;
     var base = sources.get(id);
-    if (base == null || before != storage(id, base)) return;
+    if (base == null) {
+      PanelImage.upload(id, width, height, pixels, null);
+      return;
+    }
+    if (before != storage(id, base)) return;
     var storage = CpuTextureStore.image(id);
     int w = storage.width(), h = storage.height();
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || 16 + 4L * w * h > (64L << 20)
@@ -75,7 +79,8 @@ public final class ShipMaterials {
     var owner = ShipMaterials.class.describeConstable().orElseThrow();
     InitPaths.observeFiles(owner);
     TextureCapture.automatic(owner, () -> {
-      CpuTextureStore.onUpload(null);
+      CpuTextureStore.onUpload(null, null);
+      PanelImage.clear();
       current = null;
       sources = null;
       published.clear();
@@ -83,7 +88,7 @@ public final class ShipMaterials {
     sources = new ConcurrentHashMap<>();
     if (stream) {
       current = FILES;
-      CpuTextureStore.onUpload(ShipMaterials::upload);
+      CpuTextureStore.onUpload(ShipMaterials::upload, PanelImage::parameter);
     }
   }
 
@@ -144,6 +149,7 @@ public final class ShipMaterials {
       var path = file.toPath().toAbsolutePath().normalize();
       if (path.startsWith(MODS)) panelKey = "mods/" + MODS.relativize(path).toString().replace(File.separatorChar, '/');
     }
+    PanelImage.forget(id);
     var previous = entries.put(id, new Source(key, file, storage, panelKey));
     if (previous != null && current != null) forget(id, previous);
   }
