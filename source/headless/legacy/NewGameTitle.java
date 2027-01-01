@@ -26,11 +26,14 @@ class NewGameTitle extends TitleScreenState {
   static void restore(String slot, boolean canSkipTutorial) {
     var prefs = C.Ó00000().ÔO0000();
     var saves = Path.of(StarfarerSettings.oÓ0000()).toAbsolutePath().normalize();
+    // A fresh in-memory owner can return without saving or loading in this session.
+    String previous = prefs.get("continue", null);
+    if (slot.isEmpty() && previous != null) slot = Path.of(previous).getFileName().toString();
     var path = saves.resolve(slot).normalize();
     if (saves.equals(path.getParent()) && slot.equals(path.getFileName().toString())
         && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) prefs.put("continue", path.toString());
     else prefs.remove("continue");
-    prefs.putBoolean("canSkipTutorial", canSkipTutorial);
+    if (canSkipTutorial) prefs.putBoolean("canSkipTutorial", true);
   }
 
   final void loadError(String message) throws ReflectiveOperationException {

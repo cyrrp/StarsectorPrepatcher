@@ -98,14 +98,12 @@ public class CampaignRandom {
     current = previous; // RC10 declined the load and retained its original sector.
   }
 
-  static long seed() {
-    return owner().seed;
-  }
-
   // This companion file exists only in the temporary title session. Random's own
   // serialization includes its current seed and the cached nextGaussian value.
-  record SavedStreams(Path slot, long seed, String id, long start, long timestamp,
+  record SavedStreams(Path source, long seed, String id, long start, long timestamp,
       Map<String, SimulationRandomStream> streams) {
+    Path slot() { return source.getParent(); }
+
     private static Path file(Path saves, Path selected) {
       var slot = selected.normalize();
       if (!slot.isAbsolute() || !saves.equals(slot.getParent()) || !Files.isDirectory(slot, LinkOption.NOFOLLOW_LINKS))
@@ -126,8 +124,11 @@ public class CampaignRandom {
             write.writeLong(sector.getClock().getTimestamp());
             write.writeObject(owner().simulation);
           }
+          // RC10 replaces its backup on every save. An older RNG cannot follow the newer XML.
+          var backup = target.resolveSibling("campaign.rng.bak");
           if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
-            Files.move(target, target.resolveSibling("campaign.rng.bak"), StandardCopyOption.REPLACE_EXISTING);
+            Files.move(target, backup, StandardCopyOption.REPLACE_EXISTING);
+          else Files.deleteIfExists(backup);
           Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
           Files.deleteIfExists(temp);
@@ -139,7 +140,15 @@ public class CampaignRandom {
 
     static SavedStreams read(Path saves, Path selected) {
       try {
-        return read(file(saves, selected));
+        var target = file(saves, selected);
+        try {
+          return read(target);
+        } catch (IllegalStateException unavailable) {
+          // A live F9 or Load must leave the running sector intact. Only a fresh title owner
+          // can start from the backup seed, then check which XML RC10 actually selected.
+          if (active()) throw unavailable;
+          return read(target.resolveSibling("campaign.rng.bak"));
+        }
       } catch (IllegalArgumentException | IllegalStateException failure) {
         throw new CampaignCheckpoint.LoadFailure("Could not read the private campaign streams for "
             + selected.getFileName(), failure);
@@ -159,20 +168,20 @@ public class CampaignRandom {
         long start = read.readLong();
         long timestamp = read.readLong();
         var streams = (Map<String, SimulationRandomStream>) read.readObject();
-        return new SavedStreams(slot, seed, id, start, timestamp, streams);
+        return new SavedStreams(target, seed, id, start, timestamp, streams);
       } catch (IOException | ClassNotFoundException e) {
         throw new IllegalStateException("Could not restore simulation streams at " + target, e);
       }
     }
 
     long restore(CampaignEngine sector) {
-      SavedStreams source = owner().backup ? read(slot.resolve("campaign.rng.bak")) : this;
-      return source.apply(sector);
+      var expected = slot().resolve(owner().backup ? "campaign.rng.bak" : "campaign.rng");
+      return (source.equals(expected) ? this : read(expected)).apply(sector);
     }
 
     private long apply(CampaignEngine sector) {
       if (seed != owner().seed || !id.equals(sector.getSeedString()) || timestamp != sector.getClock().getTimestamp()
-          || !slot.getFileName().toString().equals(sector.getSaveDirName()))
+          || !slot().getFileName().toString().equals(sector.getSaveDirName()))
         throw new IllegalStateException("Unexpected campaign or slot");
       owner().simulation.putAll(streams);
       return start;

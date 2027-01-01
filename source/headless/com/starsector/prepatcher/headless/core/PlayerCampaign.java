@@ -4,6 +4,7 @@ import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.BattleCreationContext;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
+import com.fs.starfarer.campaign.save.CampaignGameManager;
 import com.fs.starfarer.campaign.save.LoadGameDialog;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
@@ -39,9 +40,27 @@ final class PlayerCampaign extends CampaignState {
     CampaignRandom.SavedStreams.save(saves, sector, start(sector));
   }
 
+  // F9 uses the last manually saved or loaded directory, which can differ from Continue.
+  private static final class QuickSlot extends CampaignGameManager {
+    static Path selected() { return o00000(true) ? Path.of(Õ00000).toAbsolutePath() : null; }
+  }
+
   @Override
   public void quickLoad() {
-    reload(null, super::quickLoad);
+    var slot = QuickSlot.selected();
+    if (slot == null) {
+      super.quickLoad();
+      return;
+    }
+    CampaignRandom.SavedStreams saved;
+    try {
+      saved = CampaignRandom.SavedStreams.read(saves, slot);
+    } catch (CampaignCheckpoint.LoadFailure failure) {
+      CampaignEngine.getInstance().setPaused(true);
+      showMessageDialog("Error loading saved game:\n" + failure.getMessage());
+      return;
+    }
+    reload(saved, super::quickLoad);
   }
 
   @Override
@@ -64,13 +83,11 @@ final class PlayerCampaign extends CampaignState {
 
   private void reload(CampaignRandom.SavedStreams selection, Runnable action) {
     var previous = CampaignEngine.getInstance();
-    CampaignRandom.reload(selection == null ? CampaignRandom.seed() : selection.seed(), () -> {
+    CampaignRandom.reload(selection.seed(), () -> {
       action.run();
       var next = CampaignEngine.getInstance();
       if (next == previous) return false;
-      var saved = selection == null ? CampaignRandom.SavedStreams.read(saves, saves.resolve(next.getSaveDirName()))
-          : selection;
-      restore(saved, next);
+      restore(selection, next);
       loaded = next;
       return true;
     });
