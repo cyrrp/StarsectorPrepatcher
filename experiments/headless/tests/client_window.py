@@ -34,7 +34,7 @@ def lettering(image):
 
 
 class Window:
-    def __init__(self, process, out, width, height):
+    def __init__(self, process, out, width, height, *, title="Prepatcher"):
         self.process = process
         self.out = out
         self.session = out / "session"
@@ -42,12 +42,13 @@ class Window:
         self.bounds = (0, 0, width, height)
 
         def visible():
-            matches = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "Prepatcher"],
+            matches = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", title],
                                      stdout=subprocess.PIPE, text=True).stdout.splitlines()
             return matches and matches[0]
 
-        self.id = self.wait("Vulkan window", visible, 180)
+        self.id = self.wait(title, visible, 180)
         self.x("windowfocus", self.id)
+        self.x("windowmove", self.id, 0, 0)
         self.resize(width, height)
 
     def picture(self, box=None):
@@ -98,6 +99,17 @@ class Window:
             raise RuntimeError(f"Client exited with {self.process.returncode}. See {self.out}")
 
 
+def new_game(window):
+    window.button("New Game", (1002, 334, 1136, 364), 1073, 344, timeout=180)
+    time.sleep(.8)
+    for x, y in ((928, 216), (407, 396), (769, 318), (322, 313)):
+        window.click(x, y)
+    window.button("Continue", (187, 557, 298, 582), 214, 571)
+    window.button("Career", (205, 648, 487, 672), 285, 660, pixels=500)
+    window.button("Easy", (198, 589, 257, 610), 229, 599, pixels=190)
+    window.button("Start tutorial", (308, 558, 390, 585), 252, 567)
+
+
 @contextmanager
 def client(opt, width, height, *, saves=None):
     opt.out.mkdir(parents=True, mode=0o700)
@@ -108,16 +120,23 @@ def client(opt, width, height, *, saves=None):
         cmd += ["--client", opt.client]
     if opt.library:
         cmd += ["--library", opt.library]
+    with desktop(cmd, opt.out) as process:
+        yield Window(process, opt.out, width, height)
+
+
+@contextmanager
+def desktop(cmd, out):
     # XTest must never send input to the user's desktop.
-    with (opt.out / "window.log").open("wb") as log, play.process(
+    with (out / "window.log").open("wb") as log, play.process(
         ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1920x1080x24"],
         stdout=subprocess.PIPE, stderr=log,
     ) as display:
         os.environ["DISPLAY"] = f":{int(display.stdout.readline())}"
         os.environ["SDL_AUDIODRIVER"] = "dummy"
+        os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
         with play.process(cmd, stdout=log, stderr=subprocess.STDOUT) as process:
             try:
-                yield Window(process, opt.out, width, height)
+                yield process
             finally:
                 if process.poll() is None:
                     process.send_signal(signal.SIGINT)

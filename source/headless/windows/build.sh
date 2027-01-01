@@ -36,6 +36,7 @@ compile display "$out/core.jar:$ui" \
     "$src/display/"{DisplayUI,PanelInput,PanelRenderer,Panel,RippleField}.java
 mkdir "$work/WindowsHost"
 cp "$src/quiet.properties" "$work/WindowsHost/"
+compile launcher "$ui" "$src/windows/SessionPreferences.java" "$src/launcher/GameLauncher.java"
 compile WindowsHost "$base/json.jar" "$src/windows/WindowsHost.java"
 sed 's/\r$//;s/$/\r/' "$src/windows/Play.cmd" >"$out/Play.cmd"
 

@@ -1,0 +1,50 @@
+#!/usr/bin/env -S python3 -B
+"""Desktop entry point. The agent and test CLI lives in play.py."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import launch
+import play
+
+
+def choose(game, folder):
+    core = game / "starsector-core"
+    choice = folder / "selection.json"
+    jars = launch.libraries(game)
+    packaged = play.HERE / "launcher.jar"
+    if packaged.is_file():
+        jars.insert(0, str(packaged))
+        main = "GameLauncher"
+    else:
+        main = play.HERE / "launcher/GameLauncher.java"
+    command = [game / "jdk-28+13-linux/bin/java", "-XX:+UnlockDiagnosticVMOptions",
+               "-XX:-BytecodeVerificationLocal", "-XX:-BytecodeVerificationRemote",
+               "--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.nio=ALL-UNNAMED",
+               "--enable-native-access=ALL-UNNAMED", "-Djava.library.path=../mikohime/linux",
+               "-Djava.awt.headless=false", f"-Duser.home={folder}", f"-Djava.util.prefs.userRoot={folder}",
+               f"-Djava.io.tmpdir={folder}", f"-Dlog4j.configuration={(play.HERE / 'quiet.properties').as_uri()}",
+               "-Dcom.fs.starfarer.settings.paths.mods=../mods", f"-Dcom.fs.starfarer.settings.paths.logs={folder}",
+               "-cp", ":".join(jars), main, choice]
+    env = os.environ.copy()
+    for name in ("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"):
+        env.pop(name, None)
+    subprocess.run(command, cwd=core, env=env, check=True)
+    if not choice.exists():
+        return None
+    selected = {}
+    for mid, name in json.loads(choice.read_text()):
+        path = game / "mods" / name
+        if not name or Path(name).name != name or name == ".." or path.is_symlink() or mid in selected:
+            raise ValueError(f"Invalid RC10 mod directory for {mid}")
+        selected[mid] = launch.PROJECT if mid == launch.PP else path
+    return selected
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        sys.exit("Usage: Play [game directory]")
+    game = Path(sys.argv[1]) if len(sys.argv) > 1 else play.HERE.parent
+    play.run([str(game.expanduser().resolve())], chooser=choose)

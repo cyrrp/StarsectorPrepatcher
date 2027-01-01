@@ -107,7 +107,20 @@ def check_empty_saves(work, root):
         raise ValueError("Expected an empty private saves directory before launch")
 
 
-def prepare(game, root, profile, campaign=False, extra=()):
+def libraries(game):
+    # Read the classpath as data. Never execute the installed startup script.
+    script = (game / "Starsector-Linux.sh").read_text()
+    jars = re.findall(r'^CLASSPATH\+?=":?([^"]+\.jar)"', script, re.MULTILINE)
+    jars = [jar for jar in jars if Path(jar).name not in {"fr-linux.jar", "fr.jar", "fr-resource-cache-agent.jar"}]
+    if not {"starfarer_obf.jar", "starfarer.api.jar"}.issubset(jars):
+        raise ValueError("Missing game JARs in Starsector-Linux.sh")
+    for jar in jars:
+        if not (game / "starsector-core" / jar).resolve().is_relative_to(game):
+            raise ValueError(f"Invalid jar path {jar}")
+    return jars
+
+
+def prepare(game, root, profile, campaign=False, extra=(), *, selected=None):
     """Stage private game files. Original assets are mounted read-only."""
     work = root / "set"
     core = work / "starsector-core"
@@ -132,16 +145,11 @@ def prepare(game, root, profile, campaign=False, extra=()):
     configure(config, rb'(?m)^patch\.graphicsLibPerSpriteNormalCache=(?:true|false)$',
               b"patch.graphicsLibPerSpriteNormalCache=false")
 
-    # Read the classpath as data. Never execute the desktop launcher.
-    script = (game / "Starsector-Linux.sh").read_text()
-    jars = re.findall(r'^CLASSPATH\+?=":?([^"]+\.jar)"', script, re.MULTILINE)
-    jars = [jar for jar in jars if Path(jar).name not in {"fr-linux.jar", "fr.jar", "fr-resource-cache-agent.jar"}]
-    if not {"starfarer_obf.jar", "starfarer.api.jar"}.issubset(jars):
-        raise ValueError("Missing game JARs in Starsector-Linux.sh")
+    jars = libraries(game)
     for jar in jars:
         target = (core / jar).resolve()
         source = (game / "starsector-core" / jar).resolve()
-        if not target.is_relative_to(work) or not source.is_relative_to(game):
+        if not target.is_relative_to(work):
             raise ValueError(f"Invalid jar path {jar}")
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(source, target)
@@ -158,7 +166,8 @@ def prepare(game, root, profile, campaign=False, extra=()):
         (core / name).mkdir()
         mounts.append((game / "starsector-core" / name, "/lab/set/starsector-core/" + name))
 
-    selected = select_mods(game / "mods", profile, extra)
+    if selected is None:
+        selected = select_mods(game / "mods", profile, extra)
     for mid, original in selected.items():
         if mid == PP:
             continue

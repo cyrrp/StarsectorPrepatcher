@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from client_window import HERE, client, lettering, options
+from client_window import HERE, client, lettering, new_game, options
 
 
 RESIZES = [(1024, 768), (1920, 1080), (1280, 800)]
@@ -27,17 +27,6 @@ def last_frame(journal):
         if row.startswith(b"F\t"):
             return row.decode().split("\t")
     return None
-
-
-def new_game(window):
-    window.button("New Game", (1002, 334, 1136, 364), 1073, 344, timeout=180)
-    time.sleep(.8)
-    for x, y in ((928, 216), (407, 396), (769, 318), (322, 313)):
-        window.click(x, y)
-    window.button("Continue", (187, 557, 298, 582), 214, 571)
-    window.button("Career", (205, 648, 487, 672), 285, 660, pixels=500)
-    window.button("Easy", (198, 589, 257, 610), 229, 599, pixels=190)
-    window.button("Start tutorial", (308, 558, 390, 585), 252, 567)
 
 
 def drive(window):

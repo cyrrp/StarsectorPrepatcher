@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Disposable local RC10 battle. Only trusted, already installed mods should be run. */
+/** Local RC10 client. Only trusted, already installed mods should be run. */
 public final class WindowsHost {
   private static final String PP = "starsector_prepatcher";
   private static final Set<String> MINI = Set.of(PP, "lw_lazylib", "MagicLib", "lunalib", "shaderLib", "vayramerged");
@@ -23,6 +23,7 @@ public final class WindowsHost {
   private static final String LIBRARY = "StarsectorPrepatcherHeadless.jar";
 
   private final Path game, bin;
+  private final boolean desktop;
   private final List<Path> junctions = new ArrayList<>();
   private final Set<String> extra = new LinkedHashSet<>();
   private final Set<String> bridges = new LinkedHashSet<>();
@@ -35,6 +36,7 @@ public final class WindowsHost {
     bin = Path.of(WindowsHost.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParent();
     int i = 0;
     game = (args.length > 0 && !args[0].startsWith("--") ? Path.of(args[i++]) : bin.getParent()).toRealPath();
+    desktop = i == args.length;
     while (i < args.length) {
       String key = args[i++];
       if (key.equals("--record")) { record = true; continue; }
@@ -56,13 +58,15 @@ public final class WindowsHost {
         || fullSet() && !extra.isEmpty())
       throw new IllegalArgumentException("Use core, mini, installed or pack. Extra mods require core or mini.");
     if (seed <= 0) throw new IllegalArgumentException("Expected a positive seed");
-    if (saves != null) {
-      if (record) throw new IllegalArgumentException("--record needs private saves. Omit --saves-dir to record a reproducible session.");
-      if (game.startsWith(saves)) throw new IllegalArgumentException("--saves-dir must not contain the game installation");
-      if (!Files.isDirectory(saves) || !Files.isReadable(saves) || !Files.isWritable(saves))
-        throw new IllegalArgumentException("--saves-dir requires a readable, writable directory");
-    }
     if (record && out == null) throw new IllegalArgumentException("Use --record with a fresh --out directory");
+    if (saves != null) checkSaves();
+  }
+
+  private void checkSaves() {
+    if (record) throw new IllegalArgumentException("--record needs private saves. Omit --saves-dir to record a reproducible session.");
+    if (game.startsWith(saves)) throw new IllegalArgumentException("--saves-dir must not contain the game installation");
+    if (!Files.isDirectory(saves) || !Files.isReadable(saves) || !Files.isWritable(saves))
+      throw new IllegalArgumentException("--saves-dir requires a readable, writable directory");
   }
 
   private static String text(Path path) throws IOException {
@@ -71,10 +75,44 @@ public final class WindowsHost {
 
   private boolean fullSet() { return profile.equals("installed") || profile.equals("pack"); }
 
+  private Path prepatcher() {
+    var pp = bin.resolve("StarsectorPrepatcher");
+    return Files.exists(pp) ? pp : game.resolve("mods/StarsectorPrepatcher");
+  }
+
+  private Map<String, Path> choose(Path work) throws Exception {
+    var core = game.resolve("starsector-core");
+    var file = work.resolve("selection.json");
+    var cp = new ArrayList<>(List.of(bin.resolve("launcher.jar").toString()));
+    cp.addAll(libraries());
+    var command = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
+        "-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationLocal", "-XX:-BytecodeVerificationRemote",
+        "--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.nio=ALL-UNNAMED",
+        "--enable-native-access=ALL-UNNAMED", "-Djava.library.path=../mikohime/windows",
+        "-Djava.util.prefs.PreferencesFactory=SessionPreferences", "-Djava.awt.headless=false",
+        "-Duser.home=" + work, "-Djava.io.tmpdir=" + work,
+        "-Dlog4j.configuration=" + WindowsHost.class.getResource("/quiet.properties"),
+        "-Dcom.fs.starfarer.settings.paths.mods=../mods", "-Dcom.fs.starfarer.settings.paths.logs=" + work,
+        "-cp", String.join(";", cp), "GameLauncher", file.toString()).directory(core.toFile()).inheritIO();
+    if (command.start().waitFor() != 0) throw new IOException("Unable to start the RC10 launcher");
+    if (!Files.exists(file)) return null;
+    var selected = new LinkedHashMap<String, Path>();
+    var pairs = new JSONArray(Files.readString(file));
+    var folder = game.resolve("mods");
+    for (int i = 0; i < pairs.length(); i++) {
+      var pair = pairs.getJSONArray(i);
+      String id = pair.getString(0);
+      var dir = folder.resolve(pair.getString(1)).normalize();
+      if (!folder.equals(dir.getParent()) || selected.containsKey(id))
+        throw new IOException("Invalid RC10 mod directory for " + id);
+      selected.put(id, PP.equals(id) ? prepatcher() : dir);
+    }
+    return selected;
+  }
+
   Map<String, Path> mods() throws Exception {
     var folder = game.resolve("mods");
-    var pp = bin.resolve("StarsectorPrepatcher");
-    if (Files.notExists(pp)) pp = folder.resolve("StarsectorPrepatcher");
+    var pp = prepatcher();
     if (profile.equals("core") && extra.isEmpty()) return Map.of(PP, pp);
     var enabled = new JSONObject(text(folder.resolve("enabled_mods.json"))).getJSONArray("enabledMods");
     var order = new LinkedHashMap<String, Path>();
@@ -261,7 +299,7 @@ public final class WindowsHost {
     var graphics = ripples ? mods.get("shaderLib") : null;
     if (ripples && graphics == null) throw new IllegalArgumentException("--ripples needs GraphicsLib in the battle profile");
     if (panel) mods = Map.of(PP, mods.get(PP));
-    boolean coreOnly = panel || profile.equals("core") && extra.isEmpty();
+    boolean coreOnly = mods.size() == 1 && mods.containsKey(PP);
     var core = work.resolve("starsector-core");
     for (String name : List.of("starsector-core", "tmp", "home", "mods", "logs", "screenshots", "saves", "output"))
       Files.createDirectory(work.resolve(name));
@@ -293,7 +331,7 @@ public final class WindowsHost {
       stageMod(mod.getKey(), mod.getValue(), work.resolve("mods").resolve(mod.getValue().getFileName()), panel);
     // DDSCache is not an enabled mod. Both GraphicsLib cache generation and VOpt DDS upload are off.
     Files.writeString(work.resolve("mods/enabled_mods.json"), "{\"enabledMods\":" + new JSONArray(mods.keySet()) + "}\n");
-    Files.write(work.resolve("order.txt"), loadOrder(mods));
+    Files.write(work.resolve("order.txt"), desktop ? mods.keySet() : loadOrder(mods));
 
     var home = work.resolve("home").toString();
     var tmp = work.resolve("tmp").toString();
@@ -349,8 +387,7 @@ public final class WindowsHost {
     return window.start();
   }
 
-  private int play(Path work, Path exe) throws Exception {
-    var mods = mods();
+  private int play(Path work, Path exe, Map<String, Path> mods) throws Exception {
     var child = prepare(work, mods, false);
     child.command().addAll(List.of("Play", Long.toString(seed), Boolean.toString(record)));
     if (out != null) {
@@ -436,15 +473,23 @@ public final class WindowsHost {
     }
     var exe = bin.resolve("scene-vk.exe");
     if (!Files.isRegularFile(exe)) throw new IOException("Missing " + exe);
-    System.out.println("Preparing isolated " + profile + " session");
-    System.out.println(saves == null ? "Private saves are removed when the client closes."
-        : "Using writable RC10 saves in " + saves);
     Path work = Files.createTempDirectory(temp, "ss-");
     try {
+      var mods = desktop ? choose(work) : mods();
+      if (mods == null) return;
+      if (desktop) {
+        profile = mods.size() == 1 ? "core" : "installed";
+        saves = Files.createDirectories(game.resolve("saves")).toRealPath();
+        checkSaves();
+        if (temp.startsWith(saves)) throw new IOException("Keep TEMP outside the saves directory");
+      }
+      System.out.println("Preparing " + profile + " session");
+      System.out.println(saves == null ? "Private saves are removed when the client closes."
+          : "Using writable RC10 saves in " + saves);
       var target = record ? Files.createDirectory(out.resolve("run")) : null;
       int result = -1;
       try {
-        result = play(work, exe);
+        result = play(work, exe, mods);
       } finally {
         // Keep completed input rows even when the owner fails to stop within the timeout.
         if (record) for (String name : List.of("pilot.tsv", "campaign.tsv")) {

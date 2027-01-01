@@ -44,7 +44,7 @@ def process(cmd, **kwargs):
                 child.wait()
 
 
-def host(opt, folder, exe):
+def host(opt, folder, exe, selected=None):
     import launch
     from display.host import panels
 
@@ -66,7 +66,7 @@ def host(opt, folder, exe):
     endpoint = out / "play.sock"
     log = destination / "host.log"
     print(f"Loading the RC10 menu ({opt.profile})", flush=True)
-    work, mounts, selected = launch.prepare(game, folder, opt.profile, campaign=True, extra=opt.with_mod)
+    work, mounts, selected = launch.prepare(game, folder, opt.profile, campaign=True, extra=opt.with_mod, selected=selected)
     mounts.append((game / "mikohime/linux", "/lab/set/mikohime/linux"))
     options = list(CAMPAIGN_OPTIONS)
     if opt.ripples:
@@ -153,7 +153,7 @@ def host(opt, folder, exe):
     return result
 
 
-def main():
+def main(args=None, *, chooser=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="Linux RC10 installation")
     parser.add_argument("--client", type=Path, help="Existing scene-vk executable built with --window")
@@ -166,7 +166,7 @@ def main():
     parser.add_argument("--saves-dir", type=Path, help="Read and write an existing RC10 saves directory")
     parser.add_argument("--out", type=Path, help="Keep a local session in a new directory")
     parser.add_argument("--record", action="store_true", help="Log each applied pilot input and the resulting state")
-    opt = parser.parse_args()
+    opt = parser.parse_args(args)
     if opt.record and opt.saves_dir is not None:
         parser.error("--record needs private saves. Omit --saves-dir to record a reproducible session.")
     if opt.record and not opt.out:
@@ -175,13 +175,25 @@ def main():
         parser.error("Use a positive seed within signed 64-bit range")
     with tempfile.TemporaryDirectory(prefix="flight-", dir="/tmp") as name:
         folder = Path(name)
-        return host(opt, folder, client(opt, folder))
+        selected = None
+        if chooser is not None:
+            selected = chooser(opt.game, folder)
+            if selected is None:
+                return 0
+            opt.profile = "core" if len(selected) == 1 else "pack"
+            opt.saves_dir = opt.game / "saves"
+            opt.saves_dir.mkdir(exist_ok=True)
+        return host(opt, folder, client(opt, folder), selected)
 
 
-if __name__ == "__main__":
+def run(args=None, *, chooser=None):
     try:
-        sys.exit(main())
+        sys.exit(main(args, chooser=chooser))
     except KeyboardInterrupt:
         sys.exit(130)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"Game failed: {error}")
+
+
+if __name__ == "__main__":
+    run()
