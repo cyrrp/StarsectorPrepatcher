@@ -300,7 +300,7 @@ public final class WindowsHost {
     var cmd = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
         "-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationLocal", "-XX:-BytecodeVerificationRemote",
         "-XX:ActiveProcessorCount=4", "-XX:+ExitOnOutOfMemoryError", "-Xss4m", panel ? "-Xmx3g" : "-Xmx" + switch (profile) {
-          case "core" -> coreOnly ? "2g" : "3g"; case "mini" -> "3g"; default -> "8g";
+          case "core" -> coreOnly ? "2g" : "3g"; case "mini" -> "3g"; default -> "26g";
         }));
     for (String pkg : List.of("java.nio", "sun.nio.ch", "sun.nio", "jdk.internal.ref", "java.util", "java.lang",
         "java.lang.reflect", "java.util.concurrent", "java.util.concurrent.atomic", "java.util.concurrent.locks",
@@ -316,11 +316,14 @@ public final class WindowsHost {
       if (external) cmd.add("-Dheadless.savesDir=" + saves);
       cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=" + (external ? saves : "../" + name));
     }
-    if (fullSet()) cmd.addAll(List.of("-Djava.util.Arrays.useLegacyMergeSort=true", "-Djdk.xml.maxElementDepth=0"));
+    if (fullSet()) cmd.add("-Djava.util.Arrays.useLegacyMergeSort=true");
     if (panel) {
       if (ripples) cmd.add("-Dheadless.graphics=" + graphics);
       cmd.add("-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar");
     } else {
+      cmd.add("-Djdk.xml.maxElementDepth=0");
+      if (fullSet()) cmd.addAll(List.of("-XX:+UseShenandoahGC", "-XX:ShenandoahGCMode=generational",
+          "-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication"));
       cmd.add("-DworldStreams=true");
       cmd.add("-Dheadless.openal=" + mods.get(PP).resolve("lib/windows/StarsectorPrepatcherOpenAL.dll").toAbsolutePath());
       cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + ",campaign,encounters,checkpoints"
