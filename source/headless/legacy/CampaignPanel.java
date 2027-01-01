@@ -152,6 +152,8 @@ final class CampaignPanel {
       case GL_VERTEX_ARRAY -> glVertexPointer(size, type, 0, values);
       case GL_COLOR_ARRAY -> glColorPointer(size, type, 0, values);
       case GL_TEXTURE_COORD_ARRAY -> glTexCoordPointer(size, type, 0, values);
+      case GL_NORMAL_ARRAY -> glNormalPointer(type, 0, values);
+      case GL_EDGE_FLAG_ARRAY -> glEdgeFlagPointer(0, values);
     }
   }
 
@@ -162,6 +164,8 @@ final class CampaignPanel {
       pointer(b, GL_VERTEX_ARRAY);
       pointer(b, GL_COLOR_ARRAY);
       pointer(b, GL_TEXTURE_COORD_ARRAY);
+      pointer(b, GL_NORMAL_ARRAY);
+      pointer(b, GL_EDGE_FLAG_ARRAY);
       int indexType = b.getInt();
       if (indexType == 0) glDrawArrays(mode, 0, count);
       else {

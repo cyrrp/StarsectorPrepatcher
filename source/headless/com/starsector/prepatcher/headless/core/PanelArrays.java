@@ -5,11 +5,13 @@ import static java.lang.foreign.ValueLayout.*;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.*;
+import java.util.Arrays;
 import org.lwjgl.opengl.GL11;
 
 /** Read LWJGL 2 client arrays at draw time. Copy the actual components, excluding stride padding. */
 public final class PanelArrays {
-  private static final int CLIENT_VERTEX_ARRAY_BIT = 2, VERTEX = 1, COLOR = 2, TEX = 4;
+  // Wire order, followed by the optional element indices.
+  private static final int VERTEX = 0, COLOR = 1, TEX = 2, NORMAL = 3, EDGE = 4;
   private static final int BYTE = 0x1400, UBYTE = 0x1401, SHORT = 0x1402, USHORT = 0x1403,
       INT = 0x1404, UINT = 0x1405, FLOAT = 0x1406, DOUBLE = 0x140a;
 
@@ -43,7 +45,7 @@ public final class PanelArrays {
       out.position(out.position() + n);
     }
 
-    double color(long i, int component) {
+    double normalized(long i, int component) {
       if (component == size) return 1;
       double value = get(i, component);
       if (type == FLOAT || type == DOUBLE) return value;
@@ -55,41 +57,43 @@ public final class PanelArrays {
     }
   }
 
-  private static Pointer pointer(int kind, int size, int type, int stride, Buffer data) {
+  private void pointer(int kind, int size, int type, int stride, Buffer data) {
+    pointers[kind] = null;
     if (data == null) {
       DrawPass.unsupported("GL11 VBO pointer");
-      return null;
+      return;
     }
     int bytes = switch (type) {
       case SHORT -> 2;
       case INT, FLOAT -> 4;
       case DOUBLE -> 8;
-      case BYTE, UBYTE -> kind == COLOR ? 1 : 0;
+      case BYTE -> kind == COLOR || kind == NORMAL ? 1 : 0;
+      case UBYTE -> kind == COLOR || kind == EDGE ? 1 : 0;
       case USHORT -> kind == COLOR ? 2 : 0;
       case UINT -> kind == COLOR ? 4 : 0;
       default -> 0;
     };
     if (size < (kind == VERTEX ? 2 : kind == COLOR ? 3 : 1) || size > 4 || stride < 0 || bytes == 0) {
       DrawPass.unsupported("GL11 client pointer");
-      return null;
+      return;
     }
     // LWJGL takes the current address, keeps the backing storage live, and counts the stride in bytes.
-    return new Pointer(MemorySegment.ofBuffer(data), size, type, stride == 0 ? size * bytes : stride, bytes);
+    pointers[kind] = new Pointer(MemorySegment.ofBuffer(data), size, type, stride == 0 ? size * bytes : stride, bytes);
   }
 
-  private record Saved(int mask, int enabled, Pointer vertex, Pointer color, Pointer tex, Saved previous) {}
+  private record Saved(int mask, int enabled, Pointer[] pointers, Saved previous) {}
   private Saved saved;
   private int enabled;
-  private Pointer vertex, color, tex;
+  private Pointer[] pointers = new Pointer[EDGE + 1];
 
   void reset() {
     saved = null;
     enabled = 0;
-    vertex = color = tex = null;
+    Arrays.fill(pointers, null);
   }
 
   public void glPushClientAttrib(int mask) {
-    saved = new Saved(mask, enabled, vertex, color, tex, saved);
+    saved = new Saved(mask, enabled, pointers.clone(), saved);
   }
 
   public void glPopClientAttrib() {
@@ -97,20 +101,20 @@ public final class PanelArrays {
       DrawPass.unsupported("glPopClientAttrib underflow");
       return;
     }
-    if ((saved.mask & CLIENT_VERTEX_ARRAY_BIT) != 0) {
+    if ((saved.mask & GL11.GL_CLIENT_VERTEX_ARRAY_BIT) != 0) {
       enabled = saved.enabled;
-      vertex = saved.vertex;
-      color = saved.color;
-      tex = saved.tex;
+      pointers = saved.pointers;
     }
     saved = saved.previous;
   }
 
   private static int flag(int state) {
     return switch (state) {
-      case 0x8074 -> VERTEX;
-      case 0x8076 -> COLOR;
-      case 0x8078 -> TEX;
+      case GL11.GL_VERTEX_ARRAY -> 1 << VERTEX;
+      case GL11.GL_COLOR_ARRAY -> 1 << COLOR;
+      case GL11.GL_TEXTURE_COORD_ARRAY -> 1 << TEX;
+      case GL11.GL_NORMAL_ARRAY -> 1 << NORMAL;
+      case GL11.GL_EDGE_FLAG_ARRAY -> 1 << EDGE;
       default -> {
         DrawPass.unsupported("GL11 client state " + state);
         yield 0;
@@ -121,27 +125,88 @@ public final class PanelArrays {
   public void glEnableClientState(int state) { enabled |= flag(state); }
   public void glDisableClientState(int state) { enabled &= ~flag(state); }
 
-  public void glVertexPointer(int n, int s, FloatBuffer b) { vertex = pointer(VERTEX, n, FLOAT, s, b); }
-  public void glVertexPointer(int n, int s, DoubleBuffer b) { vertex = pointer(VERTEX, n, DOUBLE, s, b); }
-  public void glVertexPointer(int n, int s, IntBuffer b) { vertex = pointer(VERTEX, n, INT, s, b); }
-  public void glVertexPointer(int n, int s, ShortBuffer b) { vertex = pointer(VERTEX, n, SHORT, s, b); }
-  public void glVertexPointer(int n, int t, int s, ByteBuffer b) { vertex = pointer(VERTEX, n, t, s, b); }
-  public void glVertexPointer(int n, int t, int s, long offset) { vertex = pointer(VERTEX, n, t, s, null); }
+  public void glVertexPointer(int n, int s, FloatBuffer b) { pointer(VERTEX, n, FLOAT, s, b); }
+  public void glVertexPointer(int n, int s, DoubleBuffer b) { pointer(VERTEX, n, DOUBLE, s, b); }
+  public void glVertexPointer(int n, int s, IntBuffer b) { pointer(VERTEX, n, INT, s, b); }
+  public void glVertexPointer(int n, int s, ShortBuffer b) { pointer(VERTEX, n, SHORT, s, b); }
+  public void glVertexPointer(int n, int t, int s, ByteBuffer b) { pointer(VERTEX, n, t, s, b); }
+  public void glVertexPointer(int n, int t, int s, long offset) { pointer(VERTEX, n, t, s, null); }
 
-  public void glColorPointer(int n, int s, FloatBuffer b) { color = pointer(COLOR, n, FLOAT, s, b); }
-  public void glColorPointer(int n, int s, DoubleBuffer b) { color = pointer(COLOR, n, DOUBLE, s, b); }
+  public void glColorPointer(int n, int s, FloatBuffer b) { pointer(COLOR, n, FLOAT, s, b); }
+  public void glColorPointer(int n, int s, DoubleBuffer b) { pointer(COLOR, n, DOUBLE, s, b); }
   public void glColorPointer(int n, boolean unsigned, int s, ByteBuffer b) {
-    color = pointer(COLOR, n, unsigned ? UBYTE : BYTE, s, b);
+    pointer(COLOR, n, unsigned ? UBYTE : BYTE, s, b);
   }
-  public void glColorPointer(int n, int t, int s, ByteBuffer b) { color = pointer(COLOR, n, t, s, b); }
-  public void glColorPointer(int n, int t, int s, long offset) { color = pointer(COLOR, n, t, s, null); }
+  public void glColorPointer(int n, int t, int s, ByteBuffer b) { pointer(COLOR, n, t, s, b); }
+  public void glColorPointer(int n, int t, int s, long offset) { pointer(COLOR, n, t, s, null); }
 
-  public void glTexCoordPointer(int n, int s, FloatBuffer b) { tex = pointer(TEX, n, FLOAT, s, b); }
-  public void glTexCoordPointer(int n, int s, DoubleBuffer b) { tex = pointer(TEX, n, DOUBLE, s, b); }
-  public void glTexCoordPointer(int n, int s, IntBuffer b) { tex = pointer(TEX, n, INT, s, b); }
-  public void glTexCoordPointer(int n, int s, ShortBuffer b) { tex = pointer(TEX, n, SHORT, s, b); }
-  public void glTexCoordPointer(int n, int t, int s, ByteBuffer b) { tex = pointer(TEX, n, t, s, b); }
-  public void glTexCoordPointer(int n, int t, int s, long offset) { tex = pointer(TEX, n, t, s, null); }
+  public void glTexCoordPointer(int n, int s, FloatBuffer b) { pointer(TEX, n, FLOAT, s, b); }
+  public void glTexCoordPointer(int n, int s, DoubleBuffer b) { pointer(TEX, n, DOUBLE, s, b); }
+  public void glTexCoordPointer(int n, int s, IntBuffer b) { pointer(TEX, n, INT, s, b); }
+  public void glTexCoordPointer(int n, int s, ShortBuffer b) { pointer(TEX, n, SHORT, s, b); }
+  public void glTexCoordPointer(int n, int t, int s, ByteBuffer b) { pointer(TEX, n, t, s, b); }
+  public void glTexCoordPointer(int n, int t, int s, long offset) { pointer(TEX, n, t, s, null); }
+
+  public void glNormalPointer(int s, ByteBuffer b) { pointer(NORMAL, 3, BYTE, s, b); }
+  public void glNormalPointer(int s, FloatBuffer b) { pointer(NORMAL, 3, FLOAT, s, b); }
+  public void glNormalPointer(int s, DoubleBuffer b) { pointer(NORMAL, 3, DOUBLE, s, b); }
+  public void glNormalPointer(int s, IntBuffer b) { pointer(NORMAL, 3, INT, s, b); }
+  public void glNormalPointer(int t, int s, ByteBuffer b) { pointer(NORMAL, 3, t, s, b); }
+  public void glNormalPointer(int t, int s, long offset) { pointer(NORMAL, 3, t, s, null); }
+  public void glEdgeFlagPointer(int s, ByteBuffer b) { pointer(EDGE, 1, UBYTE, s, b); }
+  public void glEdgeFlagPointer(int s, long offset) { pointer(EDGE, 1, UBYTE, s, null); }
+
+  public void glInterleavedArrays(int f, int s, ByteBuffer b) { interleaved(f, s, b); }
+  public void glInterleavedArrays(int f, int s, FloatBuffer b) { interleaved(f, s, b); }
+  public void glInterleavedArrays(int f, int s, DoubleBuffer b) { interleaved(f, s, b); }
+  public void glInterleavedArrays(int f, int s, IntBuffer b) { interleaved(f, s, b); }
+  public void glInterleavedArrays(int f, int s, ShortBuffer b) { interleaved(f, s, b); }
+  public void glInterleavedArrays(int f, int s, long offset) { interleaved(f, s, null); }
+
+  // GL11 specifies the layout in the order texture, colour, normal, position.
+  // A packed colour takes one float's space in the interleaved record.
+  private record Layout(int tex, int colorWords, boolean normal, int vertex) {}
+
+  private void interleaved(int format, int stride, Buffer b) {
+    var layout = switch (format) {
+      case GL11.GL_V2F -> new Layout(0, 0, false, 2);
+      case GL11.GL_V3F -> new Layout(0, 0, false, 3);
+      case GL11.GL_C4UB_V2F -> new Layout(0, 1, false, 2);
+      case GL11.GL_C4UB_V3F -> new Layout(0, 1, false, 3);
+      case GL11.GL_C3F_V3F -> new Layout(0, 3, false, 3);
+      case GL11.GL_N3F_V3F -> new Layout(0, 0, true, 3);
+      case GL11.GL_C4F_N3F_V3F -> new Layout(0, 4, true, 3);
+      case GL11.GL_T2F_V3F -> new Layout(2, 0, false, 3);
+      case GL11.GL_T4F_V4F -> new Layout(4, 0, false, 4);
+      case GL11.GL_T2F_C4UB_V3F -> new Layout(2, 1, false, 3);
+      case GL11.GL_T2F_C3F_V3F -> new Layout(2, 3, false, 3);
+      case GL11.GL_T2F_N3F_V3F -> new Layout(2, 0, true, 3);
+      case GL11.GL_T2F_C4F_N3F_V3F -> new Layout(2, 4, true, 3);
+      case GL11.GL_T4F_C4F_N3F_V4F -> new Layout(4, 4, true, 4);
+      default -> null;
+    };
+    if (layout == null || stride < 0 || b == null) {
+      DrawPass.unsupported("GL11 interleaved array format or buffer");
+      enabled = 0;
+      return;
+    }
+    var data = MemorySegment.ofBuffer(b);
+    int color = 4 * layout.tex, normal = color + 4 * layout.colorWords;
+    int vertex = normal + (layout.normal ? 12 : 0);
+    if (stride == 0) stride = vertex + 4 * layout.vertex;
+    enabled = 0;
+    if (layout.tex > 0) component(TEX, data, 0, layout.tex, stride, FLOAT);
+    if (layout.colorWords == 1) component(COLOR, data, color, 4, stride, UBYTE);
+    else if (layout.colorWords > 0) component(COLOR, data, color, layout.colorWords, stride, FLOAT);
+    if (layout.normal) component(NORMAL, data, normal, 3, stride, FLOAT);
+    component(VERTEX, data, vertex, layout.vertex, stride, FLOAT);
+  }
+
+  private void component(int kind, MemorySegment data, int offset, int size, int stride, int type) {
+    enabled |= 1 << kind;
+    pointers[kind] = offset > data.byteSize() ? null
+        : new Pointer(data.asSlice(offset), size, type, stride, type == UBYTE ? 1 : 4);
+  }
 
   public void glDrawArrays(int mode, int first, int count) { draw(mode, first, count, null); }
   public void glDrawElements(int mode, ByteBuffer b) { indexed(mode, b.remaining(), UBYTE, b); }
@@ -161,12 +226,12 @@ public final class PanelArrays {
     else draw(mode, 0, count, indices);
   }
 
-  private boolean bound(int kind) { return (enabled & kind) != 0; }
+  private boolean bound(int kind) { return (enabled & (1 << kind)) != 0; }
 
   private boolean available(long last) {
-    return (!bound(VERTEX) || vertex != null && vertex.contains(last))
-        && (!bound(COLOR) || color != null && color.contains(last))
-        && (!bound(TEX) || tex != null && tex.contains(last));
+    for (int i = 0; i < pointers.length; i++)
+      if (bound(i) && (pointers[i] == null || !pointers[i].contains(last))) return false;
+    return true;
   }
 
   private static long size(Pointer data, long count) { return data == null ? 4 : data.packedSize(count); }
@@ -201,17 +266,14 @@ public final class PanelArrays {
       return;
     }
     var out = ((PanelCommands) pass).commands;
-    var colors = bound(COLOR) ? color : null;
-    var coords = bound(TEX) ? tex : null;
-    if (9 + size(vertex, n) + size(colors, n) + size(coords, n)
-        + size(indices, count) > out.remaining()) {
+    long bytes = 9 + size(indices, count);
+    for (int i = 0; i < pointers.length; i++) bytes += size(bound(i) ? pointers[i] : null, n);
+    if (bytes > out.remaining()) {
       DrawPass.unsupported("GL11 client array range");
       return;
     }
     out.put((byte) drawArrays.ordinal()).putInt(mode).putInt(count);
-    vertex.write(out, first, n);
-    write(out, colors, first, n);
-    write(out, coords, first, n);
+    for (int i = 0; i < pointers.length; i++) write(out, bound(i) ? pointers[i] : null, first, n);
     write(out, indices, 0, count);
   }
 
@@ -222,7 +284,14 @@ public final class PanelArrays {
       DrawPass.unsupported("glArrayElement index");
       return;
     }
-    if (bound(COLOR)) GL11.glColor4d(color.color(i, 0), color.color(i, 1), color.color(i, 2), color.color(i, 3));
+    var color = pointers[COLOR];
+    var tex = pointers[TEX];
+    var normal = pointers[NORMAL];
+    var vertex = pointers[VERTEX];
+    if (bound(EDGE)) GL11.glEdgeFlag(pointers[EDGE].get(i, 0) != 0);
+    if (bound(NORMAL)) GL11.glNormal3d(normal.normalized(i, 0), normal.normalized(i, 1), normal.normalized(i, 2));
+    if (bound(COLOR)) GL11.glColor4d(color.normalized(i, 0), color.normalized(i, 1), color.normalized(i, 2),
+        color.normalized(i, 3));
     if (bound(TEX)) GL11.glTexCoord4d(tex.get(i, 0), tex.get(i, 1), tex.get(i, 2), tex.get(i, 3));
     if (bound(VERTEX)) GL11.glVertex4d(vertex.get(i, 0), vertex.get(i, 1), vertex.get(i, 2), vertex.get(i, 3));
   }
