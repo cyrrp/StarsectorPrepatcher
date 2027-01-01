@@ -39,6 +39,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 constexpr unsigned width = 1024, height = 640;
@@ -196,12 +197,6 @@ struct Scene {
                 if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
 #ifdef SCENE_WINDOW
                 if (window && !window->supported(candidate, i, outputFormat)) continue;
-                if (window && window->controls) {
-                    VkSurfaceCapabilitiesKHR caps;
-                    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(candidate,window->surface,&caps));
-                    auto size=caps.currentExtent;
-                    if (size.width && size.height) projection=renderExtent=size;
-                }
 #endif
                 gpu = candidate;
                 float priority = 1;
@@ -220,6 +215,17 @@ struct Scene {
                 create.ppEnabledExtensionNames = names;
                 check(vkCreateDevice(gpu, &create, nullptr, &device));
                 vkGetDeviceQueue(device, i, 0, &queue);
+#ifdef SCENE_WINDOW
+                if (window) {
+#ifdef VK_USE_PLATFORM_XCB_KHR
+                    // Finish X11 surface setup before allowing the window to be
+                    // closed. Destroying it during the first WSI import can lose the driver.
+                    window->create(gpu,device);
+                    window->show();
+#endif
+                    if (window->controls) projection=renderExtent=window->initialSize();
+                }
+#endif
 #ifndef VK_USE_PLATFORM_WIN32_KHR
                 if (layer==&external) external.open(*this,i,renderExtent);
 #endif

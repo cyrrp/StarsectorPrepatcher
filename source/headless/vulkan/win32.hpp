@@ -21,6 +21,13 @@ struct PlatformWindow {
         if (klass) UnregisterClassW(L"PrepatcherScene", instance);
     }
 
+    VkExtent2D clientSize() {
+        RECT r{};
+        if (!GetClientRect(id,&r)) throw Closed{};
+        if (IsIconic(id)) return {};
+        return {uint32_t(r.right),uint32_t(r.bottom)};
+    }
+
     void open(PilotInput* controller = nullptr) {
         controls = controller;
         SetProcessDPIAware();

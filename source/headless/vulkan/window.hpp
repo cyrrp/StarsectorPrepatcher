@@ -16,7 +16,7 @@ struct PlatformWindow : std::streambuf {
     char buffer[32768];
     VkSurfaceKHR surface{};
     VkExtent2D extent{};
-    bool dirty = true;
+    bool dirty = true, mapped{};
     PilotInput* controls{};
 
     ~PlatformWindow() {
@@ -36,8 +36,17 @@ struct PlatformWindow : std::streambuf {
         while (screen-- > 0) xcb_screen_next(&it);
         id = xcb_generate_id(x);
         uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | (controls ? PilotInput::mask : 0u);
-        unsigned w=controls ? std::max<int>(PilotInput::minWidth,it.data->width_in_pixels) : width;
-        unsigned h=controls ? std::max<int>(PilotInput::minHeight,it.data->height_in_pixels) : height;
+        unsigned w=width, h=height;
+        if (controls) {
+            // A window manager maximizes on a single monitor. Only an unmanaged
+            // display (e.g. the test X server) needs an explicit full-screen size.
+            auto* root=xcb_get_window_attributes_reply(x,xcb_get_window_attributes(x,it.data->root),nullptr);
+            if (!root) throw std::runtime_error("Missing X11 screen");
+            bool managed=root->all_event_masks&XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT;
+            std::free(root);
+            w=managed ? PilotInput::minWidth : std::max<int>(PilotInput::minWidth,it.data->width_in_pixels);
+            h=managed ? PilotInput::minHeight : std::max<int>(PilotInput::minHeight,it.data->height_in_pixels);
+        }
         xcb_create_window(x, XCB_COPY_FROM_PARENT, id, it.data->root, 0, 0, w, h, 0,
             XCB_WINDOW_CLASS_INPUT_OUTPUT, it.data->root_visual, XCB_CW_EVENT_MASK, &mask);
         auto atom = [&](const char* name) {
@@ -50,8 +59,6 @@ struct PlatformWindow : std::streambuf {
         protocols = atom("WM_PROTOCOLS");
         close = atom("WM_DELETE_WINDOW");
         xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, protocols, XCB_ATOM_ATOM, 32, 1, &close);
-        const char* title = controls ? "Prepatcher | Flight" : "scene-vk";
-        xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, std::strlen(title), title);
         if (controls) {
             // ICCCM WM_SIZE_HINTS, PMinSize in client pixels.
             uint32_t hints[18]{1u<<4,0,0,0,0,PilotInput::minWidth,PilotInput::minHeight};
@@ -63,10 +70,20 @@ struct PlatformWindow : std::streambuf {
             controls->init(x,id);
             keyboard.open(x);
         }
-        xcb_map_window(x, id);
         xcb_flush(x);
         input = std::cin.rdbuf(this);
         std::cin.exceptions(std::ios::badbit);
+    }
+
+    void show() {
+        const char* title = controls ? "Prepatcher | Flight" : "scene-vk";
+        xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, std::strlen(title), title);
+        xcb_map_window(x, id);
+        xcb_flush(x);
+        while (!mapped) {
+            events();
+            if (!mapped) std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        }
     }
 
     void centerCursor() {
@@ -77,6 +94,19 @@ struct PlatformWindow : std::streambuf {
             xcb_flush(x);
         }
         std::free(focus);
+    }
+
+    VkExtent2D clientSize() {
+        // A DestroyNotify can still be in transit when Vulkan reports OUT_OF_DATE.
+        // Synchronize with X before asking WSI about a window that may already be gone.
+        auto* r=xcb_get_geometry_reply(x,xcb_get_geometry(x,id),nullptr);
+        if (!r) {
+            events();
+            throw Closed{};
+        }
+        VkExtent2D size{r->width,r->height};
+        std::free(r);
+        return size;
     }
 
     void events() {
@@ -110,6 +140,7 @@ struct PlatformWindow : std::streambuf {
                     ch=keyboard.character(x,*reinterpret_cast<xcb_key_press_event_t*>(e));
                 controls->event(*e,ch);
             }
+            if (kind == XCB_MAP_NOTIFY) mapped=true;
             if (kind == XCB_CONFIGURE_NOTIFY) {
                 auto* size = reinterpret_cast<xcb_configure_notify_event_t*>(e);
                 if (controls && size->window==id &&
@@ -118,7 +149,7 @@ struct PlatformWindow : std::streambuf {
                                        std::max<unsigned>(size->height,PilotInput::minHeight)};
                     xcb_configure_window(x,id,XCB_CONFIG_WINDOW_WIDTH|XCB_CONFIG_WINDOW_HEIGHT,pixels);
                     xcb_flush(x);
-                }
+                } else if (controls && size->window==id) controls->resize(size->width,size->height);
                 if (size->width != extent.width || size->height != extent.height) dirty = true;
             }
             auto* msg = reinterpret_cast<xcb_client_message_event_t*>(e);
@@ -176,6 +207,20 @@ struct Window : PlatformWindow {
     std::vector<VkImage> images;
     uint32_t index{};
 
+    bool usable(VkExtent2D size) const {
+        return controls ? size.width>=PilotInput::minWidth && size.height>=PilotInput::minHeight
+                        : size.width && size.height;
+    }
+
+    VkExtent2D initialSize() {
+        for (;;) {
+            events();
+            auto size=clientSize();
+            if (usable(size)) return size;
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+    }
+
     void check(VkResult rc) {
         // Window loss during a present may be reported by Vulkan first.
         if (rc == VK_ERROR_SURFACE_LOST_KHR) events();
@@ -220,13 +265,19 @@ struct Window : PlatformWindow {
             vkDestroySwapchainKHR(device, chain, nullptr);
             chain = {};
         }
+        auto client=clientSize();
+        if (!usable(client)) return;
         VkSurfaceCapabilitiesKHR caps;
         check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps));
         if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
             !(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
             throw std::runtime_error("Surface does not support opaque transfers");
+        if (caps.currentExtent.width == UINT32_MAX) {
+            auto lo=caps.minImageExtent, hi=caps.maxImageExtent;
+            caps.currentExtent={std::clamp(client.width,lo.width,hi.width),std::clamp(client.height,lo.height,hi.height)};
+        }
+        if (!usable(caps.currentExtent)) return;
         extent = caps.currentExtent;
-        if (!extent.width || !extent.height) return;
         int w=int(extent.width), h=int(extent.height);
         if (controls) {
             fit={0,0,w,h};
