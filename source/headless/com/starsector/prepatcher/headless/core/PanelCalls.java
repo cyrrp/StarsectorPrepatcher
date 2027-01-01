@@ -53,6 +53,7 @@ final class PanelCalls {
       String handler = projection ? op.name() : switch (method) {
         case "glUseProgramObjectARB" -> "glUseProgram";
         case "glBindFramebufferEXT" -> "glBindFramebuffer";
+        case "glGenFramebuffersEXT" -> "glGenFramebuffers";
         default -> method;
       };
       var call = handlers.get(handler + descriptor);

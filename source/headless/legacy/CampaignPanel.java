@@ -33,6 +33,7 @@ final class CampaignPanel {
   private final DoubleBuffer doubles = BufferUtils.createDoubleBuffer(16);
   private int[] ids = new int[256];
 
+  private final int units = glGetInteger(GL13.GL_MAX_TEXTURE_UNITS);
   private final PanelInput input = new PanelInput();
   private ByteBuffer reply;
   private int previousFlags = -1, pointerX, pointerY;
@@ -86,6 +87,14 @@ final class CampaignPanel {
     var commands = frame.slice(frame.position(), bytes).order(frame.order());
     if (commands.getInt(4) != width || commands.getInt(8) != height)
       throw new IllegalArgumentException("Unexpected RC10 panel dimensions");
+    // PanelState starts afresh on each frame. Keep the display in sync even
+    // when a plugin leaves a test enabled or changes a secondary texture matrix.
+    glPushAttrib(GL_ALL_ATTRIB_BITS);
+    glMatrixMode(GL_TEXTURE);
+    for (int unit = units - 1; unit >= 0; unit--) {
+      GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+      glLoadIdentity();
+    }
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(0, width, 0, height, -4000, 4000);
@@ -95,10 +104,12 @@ final class CampaignPanel {
     glColor4f(1, 1, 1, 1);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glPushMatrix();
     glTranslatef(.01f, .01f, 0);
-    render(commands);
-    glPopMatrix();
+    try {
+      render(commands);
+    } finally {
+      glPopAttrib();
+    }
     GLListManager.nextFrame();
     reply = input(frame, events);
     return (1L << frame.getInt(36)) - 1;

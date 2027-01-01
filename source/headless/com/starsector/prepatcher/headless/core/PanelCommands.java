@@ -34,11 +34,10 @@ public final class PanelCommands {
   }
 
   public boolean blocked() { return state.blocked(); }
-  public boolean offscreen() { return state.offscreen; }
+  public boolean offscreen() { return state.offscreen(); }
 
   public static void unsupported(String operation) {
     if (warnings.add(operation)) System.err.println("[Headless] Skipped panel operation " + operation);
-    if (operation.contains(".glUniform")) current().state.program = true;
   }
 
   public int texture(int id) {

@@ -3,6 +3,11 @@ package com.starsector.prepatcher.headless.core;
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL13.*;
 import static org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM;
+import static org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING;
+import static org.lwjgl.opengl.GL30.GL_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING;
 
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -80,19 +85,31 @@ public final class PanelState {
   private final ArrayList<Attributes> attributes = new ArrayList<>();
   private int attribDepth;
 
-  boolean offscreen, program;
+  private int drawFramebuffer, readFramebuffer, program;
+  private static int nextFramebuffer;
 
-  boolean blocked() { return offscreen || program || (state.texturing & state.missing) != 0; }
+  boolean offscreen() { return drawFramebuffer != 0; }
+  boolean blocked() { return offscreen() || program != 0 || (state.texturing & state.missing) != 0; }
 
-  // Binding a private render target must not turn a subsequent glClear into a panel clear.
+  // Names only. A generated private target must stay distinct from the main panel (0).
+  public int glGenFramebuffers() {
+    PanelCommands.unsupported("glGenFramebuffers");
+    return ++nextFramebuffer;
+  }
+
+  public void glGenFramebuffers(IntBuffer names) {
+    for (int i = names.position(); i < names.limit(); ++i) names.put(i, glGenFramebuffers());
+  }
+
   public void glBindFramebuffer(int target, int name) {
-    if (target == 0x8d40 || target == 0x8ca9) offscreen = name != 0;
+    if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) drawFramebuffer = name;
+    if (target == GL_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER) readFramebuffer = name;
     if (name != 0) PanelCommands.unsupported("glBindFramebuffer");
   }
 
   public void glUseProgram(int id) {
-    program = id != 0;
-    if (program) PanelCommands.unsupported("glUseProgram");
+    program = id;
+    if (id != 0) PanelCommands.unsupported("glUseProgram");
   }
 
   private int unit() { return 1 << (state.active - GL_TEXTURE0); }
@@ -103,7 +120,7 @@ public final class PanelState {
   }
 
   void reset(int width, int height) {
-    offscreen = program = false;
+    drawFramebuffer = readFramebuffer = program = 0;
     state.texturing = 1;
     state.missing = 0;
     attribDepth = 0;
@@ -139,7 +156,9 @@ public final class PanelState {
       case GL_ACTIVE_TEXTURE -> state.active;
       case GL_MAX_TEXTURE_UNITS -> PanelCommands.textureUnits();
       case GL_TEXTURE_BINDING_2D -> state.bindings[state.active - GL_TEXTURE0];
-      case GL_CURRENT_PROGRAM -> 0; // Fixed-function panel pass.
+      case GL_CURRENT_PROGRAM -> program;
+      case GL_DRAW_FRAMEBUFFER_BINDING -> drawFramebuffer;
+      case GL_READ_FRAMEBUFFER_BINDING -> readFramebuffer;
       default -> {
         PanelCommands.unsupported("glGetInteger(" + name + ")");
         yield 0;
