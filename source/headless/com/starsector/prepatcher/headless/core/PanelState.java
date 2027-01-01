@@ -2,6 +2,8 @@ package com.starsector.prepatcher.headless.core;
 
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL13.*;
+import static org.lwjgl.opengl.GL14.*;
+import static org.lwjgl.opengl.GL20.GL_BLEND_EQUATION_ALPHA;
 import static org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM;
 import static org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER;
 import static org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING;
@@ -9,6 +11,7 @@ import static org.lwjgl.opengl.GL30.GL_FRAMEBUFFER;
 import static org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER;
 import static org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING;
 
+import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
@@ -34,7 +37,7 @@ public final class PanelState {
     final int[] scissor = new int[4], viewport = new int[4];
     final int[] bindings = new int[GL_TEXTURE31 - GL_TEXTURE0 + 1];
     int enables;
-    int src, dst, channels, argb;
+    int src, dst, srcAlpha, dstAlpha, equation, alphaEquation, channels, argb;
     float width, point, u, v, r, q;
     int mask, mode, active, missing, texturing;
 
@@ -43,6 +46,10 @@ public final class PanelState {
       if ((mask & GL_COLOR_BUFFER_BIT) != 0) {
         src = from.src;
         dst = from.dst;
+        srcAlpha = from.srcAlpha;
+        dstAlpha = from.dstAlpha;
+        equation = from.equation;
+        alphaEquation = from.alphaEquation;
         channels = from.channels;
       }
       if ((mask & GL_CURRENT_BIT) != 0) {
@@ -153,8 +160,8 @@ public final class PanelState {
   void reset(int width, int height) {
     drawFramebuffer = readFramebuffer = program = 0;
     state.texturing = 1;
-    state.src = GL_SRC_ALPHA;
-    state.dst = GL_ONE_MINUS_SRC_ALPHA;
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendEquation(GL_FUNC_ADD);
     state.channels = 15;
     state.argb = -1;
     state.u = state.v = state.r = 0;
@@ -176,6 +183,26 @@ public final class PanelState {
     glTranslatef(.01f, .01f, 0);
   }
 
+  public void glColorMask(boolean r, boolean g, boolean b, boolean alpha) {
+    state.channels = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (alpha ? 8 : 0);
+  }
+
+  public void glBlendFunc(int src, int dst) { glBlendFuncSeparate(src, dst, src, dst); }
+
+  public void glBlendFuncSeparate(int src, int dst, int srcAlpha, int dstAlpha) {
+    state.src = src;
+    state.dst = dst;
+    state.srcAlpha = srcAlpha;
+    state.dstAlpha = dstAlpha;
+  }
+
+  public void glBlendEquation(int mode) { glBlendEquationSeparate(mode, mode); }
+
+  public void glBlendEquationSeparate(int rgb, int alpha) {
+    state.equation = rgb;
+    state.alphaEquation = alpha;
+  }
+
   public boolean glIsEnabled(int cap) {
     if (cap == GL_TEXTURE_2D) return (state.texturing & unit()) != 0;
     int bit = enableBit(cap);
@@ -184,9 +211,27 @@ public final class PanelState {
     return false;
   }
 
+  public boolean glGetBoolean(int name) {
+    if (name == GL_TEXTURE_2D || enableBit(name) != 0) return glIsEnabled(name);
+    return glGetInteger(name) != 0;
+  }
+
+  public void glGetBoolean(int name, ByteBuffer out) {
+    if (name == GL_COLOR_WRITEMASK) {
+      for (int i = 0; i < 4; i++) out.put(out.position() + i, (byte) (state.channels >> i & 1));
+    } else out.put(out.position(), (byte) (glGetBoolean(name) ? 1 : 0));
+  }
+
   public int glGetInteger(int name) {
     return switch (name) {
       case GL_MATRIX_MODE -> state.mode;
+      case GL_COLOR_WRITEMASK -> state.channels & 1;
+      case GL_BLEND_SRC, GL_BLEND_SRC_RGB -> state.src;
+      case GL_BLEND_DST, GL_BLEND_DST_RGB -> state.dst;
+      case GL_BLEND_SRC_ALPHA -> state.srcAlpha;
+      case GL_BLEND_DST_ALPHA -> state.dstAlpha;
+      case GL_BLEND_EQUATION -> state.equation;
+      case GL_BLEND_EQUATION_ALPHA -> state.alphaEquation;
       case GL_CLIENT_ATTRIB_STACK_DEPTH -> DrawPass.current().arrays.depth();
       case GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_ALIGNMENT,
            GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
@@ -211,6 +256,9 @@ public final class PanelState {
   public void glGetInteger(int name, IntBuffer out) {
     if (name == GL_SCISSOR_BOX) out.put(out.position(), state.scissor);
     else if (name == GL_VIEWPORT) out.put(out.position(), state.viewport);
+    else if (name == GL_COLOR_WRITEMASK) {
+      for (int i = 0; i < 4; i++) out.put(out.position() + i, state.channels >> i & 1);
+    }
     else out.put(out.position(), glGetInteger(name));
   }
 

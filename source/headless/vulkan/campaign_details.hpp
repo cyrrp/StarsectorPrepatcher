@@ -11,7 +11,7 @@ struct CampaignDetails {
     struct Stroke {
         struct Segment { float x1,y1,x2,y2; uint32_t argb,endArgb; };
         float width;
-        bool additive;
+        uint32_t blend;
         std::vector<Segment> lines;
 
         void draw(auto append) const {
@@ -41,10 +41,8 @@ struct CampaignDetails {
     };
     struct Mesh {
         struct Vertex { float x,y,u,v; uint32_t argb; };
-        enum Blend: uint32_t { normal,additive,clear,copy,multiply,dest,replace };
         enum Topology: uint32_t { quads,strip,triangles };
-        uint32_t id;
-        Blend blend;
+        uint32_t id,blend;
         Topology topology;
         std::vector<Vertex> vertices;
 
@@ -100,10 +98,10 @@ struct CampaignDetails {
             } else if (type==6) {
                 auto& stroke=d.draw.emplace<Stroke>();
                 stroke.width=in.number();
-                auto blend=word(), n=word();
-                if (stroke.width<=0 || blend>1 || !n || n>in.remaining/24 || n>capacity-slots)
+                stroke.blend=word();
+                auto n=word();
+                if (stroke.width<=0 || !n || n>in.remaining/24 || n>capacity-slots)
                     throw std::runtime_error("Invalid DEC1 stroke");
-                stroke.additive=blend;
                 slots+=n;
                 stroke.lines.resize(n);
                 for (auto& line:stroke.lines) {
@@ -130,14 +128,14 @@ struct CampaignDetails {
             } else if (type==7) {
                 auto& mesh=d.draw.emplace<Mesh>();
                 mesh.id=word();
-                auto blend=word(), sequence=word(), n=word();
+                mesh.blend=word();
+                auto sequence=word(), n=word();
                 bool valid=sequence==Mesh::triangles ? n>=3 && n%3==0 :
                            sequence==Mesh::quads ? n>=4 && n%4==0 : sequence==Mesh::strip && n>=4 && n%2==0;
-                if (blend>Mesh::replace || !valid || n>in.remaining/20 ||
+                if (!valid || n>in.remaining/20 ||
                     n>capacity-slots || (mesh.id&mip::flag) || (mesh.id && !views.material(mesh.id)))
                     throw std::runtime_error("Invalid DEC1 mesh");
                 slots+=n;
-                mesh.blend=Mesh::Blend(blend);
                 mesh.topology=Mesh::Topology(sequence);
                 mesh.vertices.resize(n);
                 for (auto& p:mesh.vertices) p={in.number(),in.number(),in.number(),in.number(),word()};

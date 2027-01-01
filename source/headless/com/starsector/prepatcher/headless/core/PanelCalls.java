@@ -173,6 +173,8 @@ final class PanelCalls {
       Method emit = world.get(op.method + op.descriptor);
       b.aload(pass).instanceOf(WORLD).ifThen(c -> {
         if (emit != null) invoke(c.aload(pass).checkcast(WORLD), WORLD, emit, type);
+        else if (call == null && op != PanelOp.glHint)
+          c.loadConstant("world " + label).invokestatic(PASS, "unsupported", MethodTypeDesc.of(CD_void, CD_String));
         c.return_();
       });
       b.aload(pass).checkcast(PANEL).getfield(PANEL, "commands", BUFFER)

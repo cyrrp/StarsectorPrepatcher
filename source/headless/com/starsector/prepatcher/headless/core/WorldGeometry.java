@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.core;
 
 import static com.starsector.prepatcher.headless.CampaignScene.*;
 import static org.lwjgl.opengl.GL11.*;
+import static org.lwjgl.opengl.GL14.*;
 
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.combat.CombatViewport;
@@ -36,33 +37,55 @@ public final class WorldGeometry extends DrawPass {
     }
   }
 
-  public void glColorMask(boolean r, boolean g, boolean b, boolean alpha) {
-    a.channels = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (alpha ? 8 : 0);
+  private static Factor factor(int value) {
+    return switch (value) {
+      case GL_ZERO -> Factor.ZERO;
+      case GL_ONE -> Factor.ONE;
+      case GL_SRC_COLOR -> Factor.SRC_COLOR;
+      case GL_ONE_MINUS_SRC_COLOR -> Factor.INV_SRC_COLOR;
+      case GL_SRC_ALPHA -> Factor.SRC_ALPHA;
+      case GL_ONE_MINUS_SRC_ALPHA -> Factor.INV_SRC_ALPHA;
+      case GL_DST_COLOR -> Factor.DST_COLOR;
+      case GL_ONE_MINUS_DST_COLOR -> Factor.INV_DST_COLOR;
+      case GL_DST_ALPHA -> Factor.DST_ALPHA;
+      case GL_ONE_MINUS_DST_ALPHA -> Factor.INV_DST_ALPHA;
+      case GL_SRC_ALPHA_SATURATE -> Factor.SRC_ALPHA_SATURATE;
+      default -> {
+        unsupported("world blend factor " + value);
+        yield null;
+      }
+    };
   }
 
-  public void glBlendFunc(int src, int dst) { a.src = src; a.dst = dst; }
-  public void glBlendFuncSeparate(int src, int dst, int srcA, int dstA) {
-    glBlendFunc(a.channels == 8 ? srcA : src, a.channels == 8 ? dstA : dst);
+  private static Equation equation(int value) {
+    return switch (value) {
+      case GL_FUNC_ADD -> Equation.ADD;
+      case GL_FUNC_SUBTRACT -> Equation.SUBTRACT;
+      case GL_FUNC_REVERSE_SUBTRACT -> Equation.REVERSE_SUBTRACT;
+      case GL_MIN -> Equation.MIN;
+      case GL_MAX -> Equation.MAX;
+      default -> {
+        unsupported("world blend equation " + value);
+        yield null;
+      }
+    };
   }
 
   private Blend blend() {
-    int src = a.src, dst = a.dst;
-    if (!state.glIsEnabled(GL_BLEND)) {
-      src = GL_ONE;
-      dst = GL_ZERO;
-    }
     if (a.channels == 0) return null;
-    if (a.channels == 8) {
-      if (src == GL_SRC_ALPHA && dst == GL_ZERO) return Blend.ALPHA;
-      if (src == GL_ONE && dst == GL_ZERO) return Blend.COPY;
-      if (src == GL_ZERO && dst == GL_SRC_ALPHA) return Blend.MULTIPLY;
-    }
-    if (src == GL_SRC_ALPHA && dst == GL_ONE_MINUS_SRC_ALPHA) return Blend.NORMAL;
-    if (src == GL_SRC_ALPHA && dst == GL_ONE) return Blend.ADDITIVE;
-    if (src == GL_DST_ALPHA && dst == GL_ONE_MINUS_DST_ALPHA) return Blend.DESTINATION;
-    if (src == GL_ONE && dst == GL_ZERO) return Blend.REPLACE;
-    unsupported("world blend " + src + "/" + dst + " channels " + a.channels);
-    return null;
+    // Color masks may change after glBlendFuncSeparate. Resolve the two
+    // pairs at draw time and ignore the state of channels that cannot be written.
+    boolean enabled = state.glIsEnabled(GL_BLEND);
+    boolean rgb = enabled && (a.channels & 7) != 0, alpha = enabled && (a.channels & 8) != 0;
+    var src = rgb ? factor(a.src) : Factor.ONE;
+    var dst = rgb ? factor(a.dst) : Factor.ZERO;
+    var srcAlpha = alpha ? factor(a.srcAlpha) : Factor.ONE;
+    var dstAlpha = alpha ? factor(a.dstAlpha) : Factor.ZERO;
+    var color = rgb ? equation(a.equation) : Equation.ADD;
+    var opacity = alpha ? equation(a.alphaEquation) : Equation.ADD;
+    if (src == null || dst == null || srcAlpha == null || dstAlpha == null || color == null || opacity == null)
+      return null;
+    return new Blend(a.channels, src, dst, srcAlpha, dstAlpha, color, opacity);
   }
 
   public void glLineWidth(float width) { if (width > 0) a.width = width; }
@@ -141,10 +164,10 @@ public final class WorldGeometry extends DrawPass {
     for (int i = 1; i < (primitive == GL_LINE_LOOP ? n + 1 : n); i += primitive == GL_LINES ? 2 : 1) {
       var start = vertices.get(i - 1);
       var end = vertices.get(i % n);
-      if (((start.argb() | end.argb()) >>> 24) == 0 || start.x() == end.x() && start.y() == end.y()) continue;
+      if (start.x() == end.x() && start.y() == end.y()) continue;
       lines.add(new Segment(start.x(), start.y(), end.x(), end.y(), start.argb(), end.argb()));
     }
-    if (!lines.isEmpty()) target.add(new Stroke(after, a.width, blend == Blend.ADDITIVE, lines));
+    if (!lines.isEmpty()) target.add(new Stroke(after, a.width, blend, lines));
   }
 
   private void points(Blend blend) {

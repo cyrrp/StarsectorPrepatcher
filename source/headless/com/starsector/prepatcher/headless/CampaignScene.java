@@ -18,7 +18,11 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
 
   /** Extra draws immediately after the indicated number of world sprites. */
   public sealed interface Detail permits Shadow, Brackets, Ring, PlanetLayer, Strip, Stroke, Mesh, IndicatorLayer { int after(); }
-  public enum Blend { NORMAL, ADDITIVE, ALPHA, COPY, MULTIPLY, DESTINATION, REPLACE }
+  public enum Factor { ZERO, ONE, SRC_COLOR, INV_SRC_COLOR, SRC_ALPHA, INV_SRC_ALPHA, DST_ALPHA, INV_DST_ALPHA,
+    DST_COLOR, INV_DST_COLOR, SRC_ALPHA_SATURATE }
+  public enum Equation { ADD, SUBTRACT, REVERSE_SUBTRACT, MIN, MAX }
+  public record Blend(int channels, Factor src, Factor dst, Factor srcAlpha, Factor dstAlpha,
+      Equation color, Equation alpha) {}
   public enum Topology { QUADS, STRIP, TRIANGLES }
   public record Vertex(float x, float y, float u, float v, int argb) {}
   public record Mesh(int after, int id, Blend blend, Topology topology, List<Vertex> vertices) implements Detail {
@@ -31,7 +35,7 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
   public record PlanetLayer(int after) implements Detail {}
 
   public record IndicatorLayer(int after) implements Detail {}
-  public record Stroke(int after, float width, boolean additive, List<Segment> lines) implements Detail {
+  public record Stroke(int after, float width, Blend blend, List<Segment> lines) implements Detail {
     public Stroke { lines = List.copyOf(lines); }
   }
   public record Segment(float x1, float y1, float x2, float y2, int argb, int endArgb) {}

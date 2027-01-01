@@ -28,6 +28,7 @@
 #include "gl_layer.hpp"
 #endif
 #include <optional>
+#include <unordered_map>
 #include <algorithm>
 #include <vulkan/vulkan.h>
 #include <bit>
@@ -89,7 +90,8 @@ struct Scene {
     VkPipelineLayout layout{};
     VkPipeline pipeline{}, additive{};
     VkShaderModule vert{}, frag{};
-    VkPipeline globe{}, glow{}, alphaMask{}, copyAlpha{}, multiplyAlpha{}, destination{}, replace{};
+    VkPipeline globe{}, glow{}, alphaMask{}, copyAlpha{}, multiplyAlpha{}, destination{};
+    std::unordered_map<uint32_t,VkPipeline> worldPipelines;
     VkShaderModule planetVert{}, planetFrag{};
     VkExtent2D renderExtent{width,height}, projection{width,height};
     VkImage image{};
@@ -112,8 +114,8 @@ struct Scene {
     std::vector<char> packed;
     struct Run {
         uint32_t first,count;
-        bool additive;
-        enum Kind { sprite,mask,copy,multiply,dest,icon,strip,replace } kind=sprite;
+        VkPipeline pipe;
+        enum Kind { sprite,separate,icon } kind=sprite;
         uint32_t vertices=6;
     };
     std::vector<Run> runs;
@@ -137,7 +139,7 @@ struct Scene {
             vkDestroyPipeline(device, additive, nullptr);
             vkDestroyPipeline(device, globe, nullptr);
             vkDestroyPipeline(device, glow, nullptr);
-            vkDestroyPipeline(device, replace, nullptr);
+            for (auto [key,handle]:worldPipelines) vkDestroyPipeline(device,handle,nullptr);
             vkDestroyPipeline(device, alphaMask, nullptr);
             vkDestroyPipeline(device, copyAlpha, nullptr);
             vkDestroyPipeline(device, multiplyAlpha, nullptr);
@@ -549,8 +551,9 @@ struct Scene {
             // Smoke and dark beam cores alpha-blend inside the additive suffix.
             const bool add = effects ? !(style[0] == 5 && style[1] == -2) && int(style[0]) != 17 :
                 style[0] != 2 && (style[1] == -1 || style[0] == 16 || style[0] == 19 || (style[0] >= 14 && style[0] < 15));
-            if (runs.empty() || runs.back().additive != add || runs.back().first + runs.back().count != i)
-                runs.push_back({i, 1, add});
+            auto pipe=add ? additive : pipeline;
+            if (runs.empty() || runs.back().pipe != pipe || runs.back().first + runs.back().count != i)
+                runs.push_back({i, 1, pipe});
             else ++runs.back().count;
         }
     }
@@ -581,9 +584,9 @@ struct Scene {
             if (strips) blendRuns(data.data(), count - strips, count);
             uint32_t normal = count - strips - tail;
             if (mixed) blendRuns(data.data(), 0, normal);
-            else if (normal) runs.push_back({0, normal, false});
+            else if (normal) runs.push_back({0, normal, pipeline});
             if (mixed && tail) blendRuns(data.data(), normal, normal + tail, true);
-            else if (tail) runs.push_back({normal, tail, true});
+            else if (tail) runs.push_back({normal, tail, additive});
             std::memcpy(vertices, data.data(), data.size());
         }
         if (!first) uploadTime += Clock::now() - upload;
@@ -613,8 +616,9 @@ struct Scene {
             ++start;
         };
         auto append=[&](const auto& s, auto& batches, size_t prior) {
-            if (batches.size()==prior || batches.back().kind!=Run::sprite || batches.back().additive!=bool(s.additive))
-                batches.push_back({start,0,bool(s.additive)});
+            auto pipe=s.additive ? additive : pipeline;
+            if (batches.size()==prior || batches.back().kind!=Run::sprite || batches.back().pipe!=pipe)
+                batches.push_back({start,0,pipe});
             ++batches.back().count;
             tile(views->overlay(s));
         };
@@ -631,7 +635,7 @@ struct Scene {
                 append(s,runs,split);
             }
             auto strip=[&](const CampaignBand& b,float cx,float cy,float scale) {
-                runs.push_back({start,b.count,bool(b.additive),Run::strip});
+                runs.push_back({start,b.count,b.additive ? additive : pipeline,Run::separate});
                 b.draw(*views,cx,cy,scale,tile);
             };
             auto detail=details.items.begin();
@@ -642,34 +646,32 @@ struct Scene {
                 } else if (std::holds_alternative<CampaignDetails::IndicatorLayer>(d.draw)) {
                     above=runs.size();
                 } else if (auto* stroke=std::get_if<CampaignDetails::Stroke>(&d.draw)) {
-                    runs.push_back({start,uint32_t(stroke->lines.size()),stroke->additive});
+                    runs.push_back({start,uint32_t(stroke->lines.size()),worldPipeline(stroke->blend)});
                     stroke->draw(tile);
                 } else if (auto* mask=std::get_if<Views::OverlaySprite>(&d.draw)) {
                     const auto& s=terrain[d.after-1];
                     float w=mask->width*1.41f+2;
                     if (std::abs(s.x-x)>halfX+w*.5f || std::abs(s.y-y)>halfY+w*.5f) return;
                     // Isolate the source alpha, multiply it by the light mask, then blend RGB.
-                    runs.push_back({start,2,false,Run::copy});
+                    runs.push_back({start,2,copyAlpha,Run::separate});
                     tile({{{s.x,s.y,w,w},{1,0,0,1},{0,0,0,0}},{}});
                     tile(views->overlay(s));
-                    runs.push_back({start,1,false,Run::multiply});
-                    runs.push_back({start,1,false,Run::dest});
+                    runs.push_back({start,1,multiplyAlpha,Run::separate});
+                    runs.push_back({start,1,destination,Run::separate});
                     tile(views->overlay(*mask));
                 } else if (auto* ring=std::get_if<CampaignDetails::Ring>(&d.draw)) {
                     strip(ring->band,ring->x,ring->y,1);
                 } else if (auto* mesh=std::get_if<CampaignDetails::Mesh>(&d.draw)) {
-                    using Mesh=CampaignDetails::Mesh;
-                    constexpr Run::Kind blends[]{Run::strip,Run::strip,Run::mask,Run::copy,Run::multiply,Run::dest,Run::replace};
-                    runs.push_back({start,1,mesh->blend==Mesh::additive,blends[mesh->blend],mesh->indexCount()});
+                    runs.push_back({start,1,worldPipeline(mesh->blend),Run::separate,mesh->indexCount()});
                     mesh->draw(*views,tile);
                 } else if (auto* band=std::get_if<CampaignDetails::Strip>(&d.draw)) {
-                    runs.push_back({start,uint32_t(band->sections.size()-1),true,Run::strip});
+                    runs.push_back({start,uint32_t(band->sections.size()-1),additive,Run::separate});
                     band->draw(*views,tile);
                 } else {
                     auto& mark=std::get<CampaignDetails::Brackets>(d.draw);
                     auto brackets=[&](uint32_t color,bool glow) {
                         auto tint=Planets::color(color);
-                        runs.push_back({start,1,glow});
+                        runs.push_back({start,1,glow ? additive : pipeline});
                         tile({{{mark.x,mark.y,mark.size,mark.size},{1,0,glow?25.5f:25.f,0},{tint[0],tint[1],tint[2],tint[3]}},{}});
                     };
                     brackets(mark.color,false);
@@ -692,17 +694,17 @@ struct Scene {
                 until(p.first);
                 if (p.mask.id) {
                     float d=2*std::max(p.destination.width,p.destination.height);
-                    runs.push_back({start,2,false,Run::mask});
+                    runs.push_back({start,2,alphaMask,Run::separate});
                     tile({{{p.x,p.y,d,d},{1,0,0,1},{0,0,0,0}},{}});
                     tile(views->overlay(p.mask));
-                    runs.push_back({start,1,false,Run::dest});
+                    runs.push_back({start,1,destination,Run::separate});
                     tile(views->overlay(p.destination));
                 }
                 if (!p.icon.current.empty()) {
                     p.icon.prepare(*views,(x-p.x)/p.scale,(y-p.y)/p.scale,span/p.scale,1,projection);
                     for (auto& pass:p.icon.world) pass.push.tint[3]*=p.alpha;
                     for (auto& pass:p.icon.above) pass.push.tint[3]*=p.alpha;
-                    runs.push_back({i,0,false,Run::icon});
+                    runs.push_back({i,0,VK_NULL_HANDLE,Run::icon});
                 }
                 until(p.bandsAt);
                 for (auto& band:p.bands) strip(band,p.x,p.y,p.scale);
@@ -716,8 +718,8 @@ struct Scene {
         auto n=sky.draw(dst,capacity+overlayLimit-start,*views,atlasSize.width,atlasSize.height,x,y,span,projection);
         auto tiles=sky.tiles();
         skyRuns=n>tiles ? 2 : 1;
-        runs.insert(runs.begin(), {start,tiles,false});
-        if (n>tiles) runs.insert(runs.begin()+1, {start+tiles,n-tiles,true});
+        runs.insert(runs.begin(), {start,tiles,pipeline});
+        if (n>tiles) runs.insert(runs.begin()+1, {start+tiles,n-tiles,additive});
     }
 
     void shader(std::filesystem::path path, VkShaderModule& out) {
@@ -731,14 +733,7 @@ struct Scene {
         check(vkCreateShaderModule(device, &info, nullptr, &out));
     }
 
-    void graphics(std::filesystem::path dir) {
-        shader(dir / (atlas ? "atlas.vert.spv" : "scene.vert.spv"), vert);
-        shader(dir / (overlayLimit ? "flight.frag.spv" : atlas ? "atlas.frag.spv" : "scene.frag.spv"), frag);
-        VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Planets::Push)};
-        VkPipelineLayoutCreateInfo lc{.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            .setLayoutCount=atlas ? 1u : 0u, .pSetLayouts=&bindings,
-            .pushConstantRangeCount=1, .pPushConstantRanges=&camera};
-        check(vkCreatePipelineLayout(device, &lc, nullptr, &layout));
+    void pipelineInfo(auto use) {
         VkPipelineShaderStageCreateInfo stages[] = {
             {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage=VK_SHADER_STAGE_VERTEX_BIT, .module=vert, .pName="main"},
             {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage=VK_SHADER_STAGE_FRAGMENT_BIT, .module=frag, .pName="main"}};
@@ -776,50 +771,91 @@ struct Scene {
             .dynamicStateCount=2, .pDynamicStates=states};
         if (window) info.pDynamicState=&dynamic;
 #endif
-        check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline));
-        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &additive));
-        if (overlayLimit) {
-            // JumpPoint.render first replaces only alpha, then blends destination RGB by that alpha.
-            auto saved=blend;
-            blend.colorWriteMask=VK_COLOR_COMPONENT_A_BIT;
-            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
-            blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
-            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&alphaMask));
-            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
-            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&copyAlpha));
-            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
-            blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
-            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&multiplyAlpha));
-            blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-            blend.srcColorBlendFactor=VK_BLEND_FACTOR_DST_ALPHA;
-            blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
-            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&destination));
-            blend=saved;
-            blend.blendEnable=VK_FALSE;
-            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&replace));
-            blend=saved;
-        }
-        if (layer->active()) {
-            shader(dir / "gl_layer.vert.spv", layer->vert);
-            shader(dir / (layer==&panels ? "panel.frag.spv" : "gl_layer.frag.spv"), layer->frag);
-            layer->graphics(info);
-            if (layer==&panels) panels.effects(*this,dir,info);
-        }
-        if (overlayLimit) {
-            shader(dir/"planet.vert.spv",planetVert);
-            shader(dir/"planet.frag.spv",planetFrag);
-            stages[0].module=planetVert;
-            stages[1].module=planetFrag;
-            vertices={.sType=VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-            raster.cullMode=VK_CULL_MODE_BACK_BIT;
-            raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;
-            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&glow));
-            blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&globe));
-        }
+        use(info,blend,stages,vertices,raster);
+    }
+
+    // DEC1 gives one set of write channels and separate color/alpha factors and
+    // equations per draw. Build only combinations actually used by this client.
+    VkPipeline worldPipeline(uint32_t key) {
+        if (auto found=worldPipelines.find(key);found!=worldPipelines.end()) return found->second;
+        constexpr VkBlendFactor factors[]{VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,
+            VK_BLEND_FACTOR_SRC_COLOR,VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,
+            VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            VK_BLEND_FACTOR_DST_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,
+            VK_BLEND_FACTOR_DST_COLOR,VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR,VK_BLEND_FACTOR_SRC_ALPHA_SATURATE};
+        constexpr VkBlendOp ops[]{VK_BLEND_OP_ADD,VK_BLEND_OP_SUBTRACT,VK_BLEND_OP_REVERSE_SUBTRACT,
+                                  VK_BLEND_OP_MIN,VK_BLEND_OP_MAX};
+        auto factor=[&](unsigned shift) {
+            unsigned i=key>>shift & 15;
+            if (i>=std::size(factors)) throw std::runtime_error("Invalid DEC1 blend factor");
+            return factors[i];
+        };
+        unsigned rgb=key>>20 & 15, alpha=key>>24;
+        if (!(key & 15) || rgb>=std::size(ops) || alpha>=std::size(ops))
+            throw std::runtime_error("Invalid DEC1 blend operation");
+        VkPipelineColorBlendAttachmentState mode{.blendEnable=VK_TRUE,
+            .srcColorBlendFactor=factor(4),.dstColorBlendFactor=factor(8),.colorBlendOp=ops[rgb],
+            .srcAlphaBlendFactor=factor(12),.dstAlphaBlendFactor=factor(16),.alphaBlendOp=ops[alpha],
+            .colorWriteMask=key & 15};
+        auto& handle=worldPipelines[key];
+        pipelineInfo([&](auto& info,auto& blend,auto&...) {
+            blend=mode;
+            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&handle));
+        });
+        return handle;
+    }
+
+    void graphics(std::filesystem::path dir) {
+        shader(dir / (atlas ? "atlas.vert.spv" : "scene.vert.spv"), vert);
+        shader(dir / (overlayLimit ? "flight.frag.spv" : atlas ? "atlas.frag.spv" : "scene.frag.spv"), frag);
+        VkPushConstantRange camera{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Planets::Push)};
+        VkPipelineLayoutCreateInfo lc{.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount=atlas ? 1u : 0u, .pSetLayouts=&bindings,
+            .pushConstantRangeCount=1, .pPushConstantRanges=&camera};
+        check(vkCreatePipelineLayout(device, &lc, nullptr, &layout));
+        pipelineInfo([&](auto& info,auto& blend,auto& stages,auto& vertices,auto& raster) {
+            check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline));
+            blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &additive));
+            if (overlayLimit) {
+                // JumpPoint.render first replaces only alpha, then blends destination RGB by that alpha.
+                auto saved=blend;
+                blend.colorWriteMask=VK_COLOR_COMPONENT_A_BIT;
+                blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+                blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+                check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&alphaMask));
+                blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+                check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&copyAlpha));
+                blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+                blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+                check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&multiplyAlpha));
+                blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+                blend.srcColorBlendFactor=VK_BLEND_FACTOR_DST_ALPHA;
+                blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+                check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&destination));
+                blend=saved;
+            }
+            if (layer->active()) {
+                shader(dir / "gl_layer.vert.spv", layer->vert);
+                shader(dir / (layer==&panels ? "panel.frag.spv" : "gl_layer.frag.spv"), layer->frag);
+                layer->graphics(info);
+                if (layer==&panels) panels.effects(*this,dir,info);
+            }
+            if (overlayLimit) {
+                shader(dir/"planet.vert.spv",planetVert);
+                shader(dir/"planet.frag.spv",planetFrag);
+                stages[0].module=planetVert;
+                stages[1].module=planetFrag;
+                vertices={.sType=VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+                raster.cullMode=VK_CULL_MODE_BACK_BIT;
+                raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;
+                check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&glow));
+                blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&globe));
+            }
+        });
     }
 
     void sampleAtlas(VkCommandBuffer cmd) {
@@ -966,10 +1002,7 @@ struct Scene {
                     vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
                     continue;
                 }
-                auto pipe=run.kind==Run::replace ? replace : run.kind==Run::mask ? alphaMask : run.kind==Run::dest ? destination :
-                          run.kind==Run::copy ? copyAlpha : run.kind==Run::multiply ? multiplyAlpha :
-                          run.additive ? additive : pipeline;
-                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,run.pipe);
                 vkCmdDraw(cmd,run.vertices,run.count,0,run.first);
             }
         };
@@ -1014,7 +1047,7 @@ struct Scene {
             vkCmdBindVertexBuffers(cmd,0,1,&instances,&offset);
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
             for (auto run : foreground) {
-                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,run.additive ? additive : pipeline);
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,run.pipe);
                 vkCmdDraw(cmd,run.vertices,run.count,0,run.first);
             }
             vkCmdEndRendering(cmd);

@@ -851,6 +851,12 @@ public final class PilotLink implements AutoCloseable {
     return b.putInt(4, b.position() - 8).flip();
   }
 
+  private static int blend(CampaignScene.Blend mode) {
+    return mode.channels() | mode.src().ordinal() << 4 | mode.dst().ordinal() << 8
+        | mode.srcAlpha().ordinal() << 12 | mode.dstAlpha().ordinal() << 16
+        | mode.color().ordinal() << 20 | mode.alpha().ordinal() << 24;
+  }
+
   // DEC1 inserts campaign artwork in world order, including indicators above the glow.
   private ByteBuffer details(List<CampaignScene.Detail> details, int[] starts) {
     if (details.isEmpty()) return EMPTY;
@@ -874,7 +880,7 @@ public final class PilotLink implements AutoCloseable {
         strip(b, ring.band());
       } else if (detail instanceof CampaignScene.Stroke s) {
         b.putInt(starts[i]).putInt(6).putFloat(s.width())
-            .putInt(s.additive() ? 1 : 0).putInt(s.lines().size());
+            .putInt(blend(s.blend())).putInt(s.lines().size());
         for (var line : s.lines())
           b.putFloat(line.x1()).putFloat(line.y1()).putFloat(line.x2()).putFloat(line.y2())
               .putInt(line.argb()).putInt(line.endArgb());
@@ -884,7 +890,7 @@ public final class PilotLink implements AutoCloseable {
         b.putInt(starts[i]).putInt(4);
       } else if (detail instanceof CampaignScene.Mesh m) {
         if (m.id() != 0 && !available(m.id())) continue;
-        b.putInt(starts[i]).putInt(7).putInt(m.id()).putInt(m.blend().ordinal())
+        b.putInt(starts[i]).putInt(7).putInt(m.id()).putInt(blend(m.blend()))
             .putInt(m.topology().ordinal()).putInt(m.vertices().size());
         for (var v : m.vertices())
           b.putFloat(v.x()).putFloat(v.y()).putFloat(v.u()).putFloat(v.v()).putInt(v.argb());
