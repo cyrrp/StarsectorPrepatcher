@@ -778,6 +778,12 @@ LWJGL. В диагностическом режиме локальные реа�
 к устройствам и обслуживают виртуальный ввод. По умолчанию обращение к GL или Display на любом
 этапе делает запуск неуспешным. Результаты произвольных шейдеров на CPU не вычисляются.
 
+В профиле с модами [GameResources](../../source/headless/com/starsector/prepatcher/headless/core/GameResources.java)
+позволяет RC10 и плагинам создать `CampaignEngine` при загрузке ресурсов. Создание
+временного движка до чтения `aptitude_data.csv` оставляет в `CharacterStats` пустой
+список навыков до конца процесса. После `ResourceLoaderState.init(Map)` проверяются
+наличие фракции игрока и привязка `Global.getFactory()` к текущему движку.
+
 В режиме `--no-stubs` классы LWJGL загружаются из JAR игры без замены. Заглушки, их счётчики
 и агент их установки исключаются из сборки. Наблюдатель вызовов отрисовки остаётся в обоих
 режимах. [StartupDevice](../../source/headless/com/starsector/prepatcher/headless/core/StartupDevice.java)

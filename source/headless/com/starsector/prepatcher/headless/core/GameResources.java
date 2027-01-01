@@ -198,9 +198,9 @@ public final class GameResources {
     if (started) throw new IllegalStateException("Resource loading already started");
     started = true;
     Class.forName("com.fs.starfarer.F.B").getMethod("Object").invoke(null);
-    // Avoid caching an empty faction manager before the spec store is ready.
-    if (content) Global.setFactory(new CampaignEngine());
-    else if (!campaign) CampaignEngine.getInstance();
+    // Constructing even a temporary campaign engine before RC10 loads aptitude_data.csv
+    // makes CharacterStats cache an empty aptitude list for the entire process.
+    if (!content && !campaign) CampaignEngine.getInstance();
     new ResourceLoaderState().init(AppDriver.getInstance().getSession());
     if (content) {
       var sector = CampaignEngine.getInstance();
