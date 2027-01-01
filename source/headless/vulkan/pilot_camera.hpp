@@ -18,7 +18,7 @@ struct DisplayClock {
     // grows, prefer a fresh start near the endpoint.
     bool newPair(int from,int tick,bool fits,uint32_t presented,Time now) {
         auto shown=std::exchange(retainedAt,presented);
-        if (tick<0 || !fits) return true;
+        if (from<0 || tick<0 || !fits) return true;
         if (shown==presented) return false;
         double step=std::chrono::duration<double>(now-drawn).count()*rate;
         double slack=std::max(.1*step,.125*(tick-from-3));
@@ -29,7 +29,7 @@ struct DisplayClock {
         double dt=std::chrono::duration<double>(now-drawn).count();
         double interval=std::chrono::duration<double>(now-changed).count();
         double advance=double(tick)-last;
-        if (cut || last<0 || from>=tick || double(tick)-from>8 || advance<0 || advance>8 ||
+        if (cut || last<0 || from>=tick || double(tick)-from>8 || advance<0 ||
             dt<0 || dt>.15 || (advance && interval-dt>.15)) {
             drawn=changed=now;
             last=cut ? -1 : tick;
@@ -40,6 +40,9 @@ struct DisplayClock {
         constexpr double pace=60; // CampaignPlay.pace, including title and combat
         int prior=last;
         drawn=now;
+        // A burst can span older poses that no longer belong to the pair.
+        // Relearn the pace without skipping the continuous tail.
+        if (advance>8) history=error=0;
         if (advance && interval>0) {
             // Let early and late deliveries cancel over wall time. Relearn the
             // rate on sustained drift, without snapping phase to the last tick.

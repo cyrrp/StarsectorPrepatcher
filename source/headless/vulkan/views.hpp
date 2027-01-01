@@ -1308,6 +1308,9 @@ public:
                         time = event->time;
                 }
             }
+            // Extending a pair across a time multiplier change can lower the
+            // interpolated game time even when the presentation tick advanced.
+            time = std::max(time, previousPose);
             auto end = std::partition_point(first, events.end(), [&](auto& a) { return a.time <= time; });
             incoming = {first, end};
         }
@@ -1414,8 +1417,8 @@ public:
             if (batch.size() + sampled.size() == capacity) clipped = true;
             else render(r);
         }
-        // The live reader builds endpoint indices before the clock selects a pose.
-        auto trails = index && pilot && interval && !interval->steps.empty()
+        // Indexing a burst must not consume delayed heads before a pose is selected.
+        auto trails = index && interval && !interval->steps.empty()
             ? nullptr : (target ? *target : *this).trailsAt(time);
         if (trails) trails->draw(time, [&](float x, float y, float tx, float ty, float w, float tw,
                                            float r, float g, float b, float alpha, float blend) {

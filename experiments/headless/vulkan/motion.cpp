@@ -88,6 +88,8 @@ static void burst(float scale,int held) {
     DisplayClock clock;
     Views previous,current;
     send(current,pose(0));
+    if (!clock.newPair(-1,0,true,0,{})) throw std::runtime_error("Missing initial pose");
+    clock.sample(-1,0,{}); // Last frame before all four packets arrive.
     for (int tick : {3,6,9,10}) {
         auto packet=pose(tick,scale);
         if (clock.newPair(previous.tick(),current.tick(),previous.covers(packet),1,{}))
@@ -96,6 +98,9 @@ static void burst(float scale,int held) {
         if (!previous.continuous(current)) throw std::runtime_error("Missed usable snapshot");
     }
     if (previous.tick()!=held) throw std::runtime_error("Premature or late snapshot replacement");
+    auto now=DisplayClock::Time{}+std::chrono::milliseconds(16);
+    if (clock.sample(previous.tick(),current.tick(),now)>=1)
+        throw std::runtime_error("Skipped the final continuous part of a burst");
 }
 
 int main() {

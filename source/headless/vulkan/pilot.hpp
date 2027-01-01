@@ -950,7 +950,7 @@ struct Pilot {
                 bool scrolling=input.tactical && input.focused;
                 int idle=!title && state.paused && !scrolling && (!viewOffset.active() || input.tactical) ? 80 : 8;
                 int spent=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
-                if (spent<idle) {
+                if (spent<idle && input.queue.empty()) {
                     stream.wait(*scene.window,!sending.empty(),idle-spent);
                 }
             }
