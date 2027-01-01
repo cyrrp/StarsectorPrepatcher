@@ -36,6 +36,21 @@ def main():
         for log in logs:
             print("Replaying", log, flush=True)
             with log.open("rb") as stream:
+                # Only the active owner can have been interrupted mid-write. Archived logs
+                # are already closed and the next owner depends on their exact contents.
+                if log.parent == opt.run and stream.seek(0, 2):
+                    stream.seek(-1, 2)
+                    partial = stream.read(1) != b"\n"
+                    stream.seek(0)
+                    if partial:
+                        with tempfile.TemporaryFile() as complete:
+                            for row in stream:
+                                if row.endswith(b"\n"):
+                                    complete.write(row)
+                            print("Interrupted campaign journal, excluding the unterminated final row", file=sys.stderr)
+                            complete.seek(0)
+                            subprocess.run(cmd, stdin=complete, check=True)
+                        continue
                 subprocess.run(cmd, stdin=stream, check=True)
 
 

@@ -190,7 +190,10 @@ final class CampaignPlay implements AutoCloseable {
         System.out.printf("Campaign location frame=%d name=%s%n", frame, location.getName());
       }
       var camera = camera();
-      if (log != null) log.write(frame(snapshot, camera) + "\n");
+      if (log != null) {
+        log.write(frame(snapshot, camera) + "\n");
+        log.flush();
+      }
       if (session.titleReady()) return;
       capture.advance(engine, camera);
       var scene = capture.snapshot(engine, frame);

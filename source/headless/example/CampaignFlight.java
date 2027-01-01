@@ -45,7 +45,10 @@ final class CampaignFlight implements CampaignSession.Flight {
   private void check(String actual, String expected) throws java.io.IOException {
     if (replay != null && !actual.equals(expected))
       throw new AssertionError("Campaign battle divergence\nrecorded " + expected + "\nreplayed " + actual);
-    if (log != null) log.write(actual + "\n");
+    if (log != null) {
+      log.write(actual + "\n");
+      log.flush();
+    }
   }
 
   @Override public void run(long seed, FleetMission mission) throws Exception {
