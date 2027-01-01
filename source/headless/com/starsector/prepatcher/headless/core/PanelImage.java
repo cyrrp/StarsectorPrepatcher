@@ -23,8 +23,10 @@ record PanelImage(int width, int height, ByteBuffer rgba, Map<Integer, Integer> 
   }
 
   static void parameter(int id, int name, int value) {
-    var image = images.get(id);
-    if (image == null || Integer.valueOf(value).equals(image.parameters.get(name))) return;
+    // A mod can set the sampler before defining level zero, outside a draw pass.
+    if (id <= 0 || ShipMaterials.resource(id) != null) return;
+    var image = images.getOrDefault(id, EMPTY);
+    if (Integer.valueOf(value).equals(image.parameters.get(name))) return;
     var params = new HashMap<>(image.parameters);
     params.put(name, value);
     images.put(id, new PanelImage(image.width, image.height, image.rgba, Map.copyOf(params)));

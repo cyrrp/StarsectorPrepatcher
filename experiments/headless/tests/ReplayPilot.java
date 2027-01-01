@@ -24,7 +24,7 @@ public final class ReplayPilot {
   }
 
   static void load() throws Exception {
-    ShipMaterials.select();
+    ShipMaterials.select(true);
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
     // Esc selects its ship preview from unlocked Codex entries, consuming battle RNG.
     com.fs.starfarer.api.impl.codex.CodexDataV2.init();
