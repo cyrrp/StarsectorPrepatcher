@@ -52,6 +52,13 @@ def host(opt, folder, exe):
     destination = (opt.out or folder / "session").expanduser().resolve()
     if destination.exists() or destination.is_relative_to(game) or folder.is_relative_to(game):
         raise ValueError("Use a new private session folder outside the game")
+    saves = opt.saves_dir
+    if saves is not None:
+        saves = saves.expanduser().resolve(strict=True)
+        if not saves.is_dir() or not os.access(saves, os.R_OK | os.W_OK | os.X_OK):
+            raise ValueError("--saves-dir requires a readable, writable directory")
+        if destination.is_relative_to(saves) or folder.is_relative_to(saves):
+            raise ValueError("Keep session files outside --saves-dir")
     destination.mkdir(parents=True, mode=0o700)
     out = destination / "run"
     endpoint = out / "play.sock"
@@ -67,7 +74,7 @@ def host(opt, folder, exe):
     argv = [str(opt.seed), str(opt.record).lower()]
     cmd = launch.program(work, mounts, opt.profile, PLAY_SOURCES[0], options=options,
                          sources=PLAY_SOURCES[1:], args=argv,
-                         output=out, client=True, library=opt.library)
+                         output=out, client=True, library=opt.library, saves=saves)
     try:
         with ExitStack() as stack:
             assets = (path for mid, path in selected.items() if mid != launch.PP)
@@ -85,7 +92,8 @@ def host(opt, folder, exe):
                 if sim.poll() is not None:
                     raise RuntimeError("The game ended before the client connected")
                 time.sleep(.05)
-            print("Select New Game, Missions or Tutorials. Private saves are removed when the client closes.", flush=True)
+            print("Private saves are removed when the client closes." if saves is None
+                  else f"Using writable RC10 saves in {saves}", flush=True)
             window = stack.enter_context(process([exe, "--play", endpoint.name, "/proc/self/fd/0"],
                                                  cwd=endpoint.parent, stdin=mapping))
             sector = 1
@@ -153,9 +161,12 @@ def main():
     parser.add_argument("--profile", choices=["core", "mini", "pack"], default="mini")
     parser.add_argument("--with-mod", action="append", default=[], help="Additional enabled mod ID")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--saves-dir", type=Path, help="Read and write an existing RC10 saves directory")
     parser.add_argument("--out", type=Path, help="Keep a local session in a new directory")
     parser.add_argument("--record", action="store_true", help="Log each applied pilot input and the resulting state")
     opt = parser.parse_args()
+    if opt.record and opt.saves_dir is not None:
+        parser.error("--record needs private saves. Omit --saves-dir to record a reproducible session.")
     if opt.record and not opt.out:
         parser.error("--record requires --out")
     if not 0 < opt.seed < 2**63:

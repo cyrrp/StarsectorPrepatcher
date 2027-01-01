@@ -35,15 +35,19 @@ public class NewCampaign {
     return checkStage(root);
   }
 
+  static boolean externalSaves() {
+    return HeadlessAgent.hasPilotInput() && System.getProperty("headless.savesDir") != null;
+  }
+
   static Path checkStage(Path root) throws Exception {
-    Path saves = root.resolve("saves");
+    Path saves = externalSaves() ? Path.of(System.getProperty("headless.savesDir")) : root.resolve("saves");
     Path actual = Path.of((String) StarfarerSettings.class.getMethod("oÓ0000").invoke(null)).toRealPath();
     if (!Files.isSameFile(Path.of(""), root.resolve("starsector-core")) || !actual.equals(saves)
         || !Files.isDirectory(saves, LinkOption.NOFOLLOW_LINKS)) {
-      throw new IllegalStateException("Expected private save directory");
+      throw new IllegalStateException("Unexpected RC10 save directory");
     }
     try (var all = Files.walk(saves)) {
-      if (all.anyMatch(Files::isSymbolicLink)) throw new IllegalStateException("Link in private saves");
+      if (all.anyMatch(Files::isSymbolicLink)) throw new IllegalStateException("Link in save directory");
     }
     return saves;
   }
@@ -118,7 +122,7 @@ public class NewCampaign {
 
   private CampaignState initializeState(Path privateRoot) throws Exception {
     Path stage = Objects.requireNonNull(privateRoot).toAbsolutePath().normalize();
-    checkStage(stage);
+    var saves = checkStage(stage);
     CampaignCreation.require(CampaignGameManager.class);
     requireDevice(CampaignState.class);
     claim();
@@ -128,7 +132,7 @@ public class NewCampaign {
     if (title == null) initialize(plugins);
     if (CampaignCreation.checkpoints() && title == null) title = new TitleScreenState();
     var state = new CampaignState();
-    if (HeadlessAgent.hasPilotInput()) PlayerCampaign.attach(state, stage.resolve("saves"));
+    if (HeadlessAgent.hasPilotInput()) PlayerCampaign.attach(state, saves);
     state.init(driver.getSession());
     if (HeadlessAgent.hasPilotInput()) driver.addState(state);
     @SuppressWarnings("unchecked") // RC10 declares a raw map even for the built-in string session keys.

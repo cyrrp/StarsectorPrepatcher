@@ -264,7 +264,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         factory -> factory.create(game, privateRoot));
   }
 
-  /** Open an existing private slot without creating a character or generating another sector. */
+  /** Open an existing slot without creating a character or generating another sector. */
   public static CampaignSession loadPlayerCampaign(Path slot, Path privateRoot) throws Exception {
     if (!checkpoints) throw new IllegalStateException("Campaign checkpoints not enabled");
     var saves = NewCampaign.checkStage(privateRoot.toAbsolutePath().normalize());

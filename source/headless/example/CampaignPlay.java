@@ -58,10 +58,10 @@ final class CampaignPlay implements AutoCloseable {
 
   static Path slot(String name) throws IOException {
     // RC10 Delete compares File names with the original relative path.
-    var root = Path.of("../saves");
+    var root = Path.of(com.fs.starfarer.settings.StarfarerSettings.oÓ0000());
     var child = root.resolve(name).normalize();
     if (!root.equals(child.getParent()) || !name.equals(child.getFileName().toString()))
-      throw new IOException("Expected one private slot name");
+      throw new IOException("Expected one slot name");
     return child;
   }
 
@@ -82,11 +82,11 @@ final class CampaignPlay implements AutoCloseable {
         return backToTitle(link, refused.getMessage());
       }
       header = Play.windowRecord() + removed + "L2\t" + name + "\n";
-      System.out.println("Loaded private sector " + name);
+      System.out.println("Loaded sector " + name);
     } else {
       var game = (TitleOwner.NewGame) choice;
       header = creation == null ? null : creation.accept(removed, game.character());
-      System.out.println("Creating private sector seed=" + game.character().getSeed());
+      System.out.println("Creating sector seed=" + game.character().getSeed());
       session = HeadlessAgent.startPlayerCampaign(game, Path.of(".."));
     }
     try (var log = journal == null ? null : Files.newBufferedWriter(journal);

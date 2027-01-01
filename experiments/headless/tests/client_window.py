@@ -99,10 +99,11 @@ class Window:
 
 
 @contextmanager
-def client(opt, width, height):
+def client(opt, width, height, *, saves=None):
     opt.out.mkdir(parents=True, mode=0o700)
     cmd = [sys.executable, "-B", HEADLESS / "play.py", opt.game, "--profile", "core", "--game",
-           "--record", "--seed", "42", "--out", opt.out / "session"]
+           "--seed", "42", "--out", opt.out / "session"]
+    cmd += ["--record"] if saves is None else ["--saves-dir", saves]
     if opt.client:
         cmd += ["--client", opt.client]
     if opt.library:

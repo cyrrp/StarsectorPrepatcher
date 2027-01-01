@@ -26,7 +26,7 @@ import java.util.UUID;
 public class CampaignRandom {
   private static volatile CampaignRandom current;
   private final Thread owner = Thread.currentThread();
-  private final long seed;
+  private long seed;
   protected final Map<String, SimulationRandomStream> generation = new TreeMap<>();
   protected Map<String, SimulationRandomStream> reload;
   protected final Map<String, SimulationRandomStream> simulation = new TreeMap<>();
@@ -98,8 +98,7 @@ public class CampaignRandom {
     current = previous; // RC10 declined the load and retained its original sector.
   }
 
-  // This companion file exists only in the temporary title session. Random's own
-  // serialization includes its current seed and the cached nextGaussian value.
+  // Random's own serialization includes its current seed and the cached nextGaussian value.
   record SavedStreams(Path source, long seed, String id, long start, long timestamp,
       Map<String, SimulationRandomStream> streams) {
     Path slot() { return source.getParent(); }
@@ -107,7 +106,7 @@ public class CampaignRandom {
     private static Path file(Path saves, Path selected) {
       var slot = selected.normalize();
       if (!slot.isAbsolute() || !saves.equals(slot.getParent()) || !Files.isDirectory(slot, LinkOption.NOFOLLOW_LINKS))
-        throw new IllegalArgumentException("Expected a private campaign slot");
+        throw new IllegalArgumentException("Expected one campaign slot");
       return slot.resolve("campaign.rng");
     }
 
@@ -150,7 +149,7 @@ public class CampaignRandom {
           return read(target.resolveSibling("campaign.rng.bak"));
         }
       } catch (IllegalArgumentException | IllegalStateException failure) {
-        throw new CampaignCheckpoint.LoadFailure("Could not read the private campaign streams for "
+        throw new CampaignCheckpoint.LoadFailure("Could not read the campaign streams for "
             + selected.getFileName(), failure);
       }
     }
@@ -158,6 +157,12 @@ public class CampaignRandom {
     @SuppressWarnings("unchecked")
     private static SavedStreams read(Path target) {
       var slot = target.getParent();
+      if (NewCampaign.externalSaves() && Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+        // An ordinary RC10 save has no random streams. Only the slot name is
+        // known until the original loader has produced the sector.
+        long seed = derive(0, slot.getFileName().toString());
+        return new SavedStreams(target, seed, null, 0, 0, null);
+      }
       try (var read = new ObjectInputStream(Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS))) {
         read.setObjectInputFilter(ObjectInputFilter.Config.createFilter(TreeMap.class.getName() + ";"
             + SimulationRandomStream.class.getName() + ";" + Random.class.getName() + ";!*"));
@@ -179,7 +184,16 @@ public class CampaignRandom {
       return (source.equals(expected) ? this : read(expected)).apply(sector);
     }
 
+    private static long derive(long time, String name) {
+      return Math.max(1L, SimulationRandomStream.named(time, name).digest() & Long.MAX_VALUE);
+    }
+
     private long apply(CampaignEngine sector) {
+      if (streams == null) {
+        long time = sector.getClock().getTimestamp();
+        owner().seed = derive(time, sector.getSeedString());
+        return time;
+      }
       if (seed != owner().seed || !id.equals(sector.getSeedString()) || timestamp != sector.getClock().getTimestamp()
           || !slot().getFileName().toString().equals(sector.getSaveDirName()))
         throw new IllegalStateException("Unexpected campaign or slot");

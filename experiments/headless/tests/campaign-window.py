@@ -2,10 +2,14 @@
 """Exercise New Game, the tutorial, resize, F5/F9 and fresh owners in one Linux Vulkan window."""
 import argparse
 import base64
+import hashlib
+import re
 import struct
 import subprocess
 import sys
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from client_window import HERE, client, lettering, options
 
@@ -23,6 +27,17 @@ def last_frame(journal):
         if row.startswith(b"F\t"):
             return row.decode().split("\t")
     return None
+
+
+def new_game(window):
+    window.button("New Game", (1002, 334, 1136, 364), 1073, 344, timeout=180)
+    time.sleep(.8)
+    for x, y in ((928, 216), (407, 396), (769, 318), (322, 313)):
+        window.click(x, y)
+    window.button("Continue", (187, 557, 298, 582), 214, 571)
+    window.button("Career", (205, 648, 487, 672), 285, 660, pixels=500)
+    window.button("Easy", (198, 589, 257, 610), 229, 599, pixels=190)
+    window.button("Start tutorial", (308, 558, 390, 585), 252, 567)
 
 
 def drive(window):
@@ -54,14 +69,7 @@ def drive(window):
                     lambda: lettering(window.picture((1019, 216, 1135, 251))) > 260, 120)
         window.picture().save(window.out / f"title-{number}.png")
 
-    window.button("New Game", (1002, 334, 1136, 364), 1073, 344, timeout=180)
-    time.sleep(.8)
-    for x, y in ((928, 216), (407, 396), (769, 318), (322, 313)):
-        window.click(x, y)
-    window.button("Continue", (187, 557, 298, 582), 214, 571)
-    window.button("Career", (205, 648, 487, 672), 285, 660, pixels=500)
-    window.button("Easy", (198, 589, 257, 610), 229, 599, pixels=190)
-    window.button("Start tutorial", (308, 558, 390, 585), 252, 567)
+    new_game(window)
     welcome = stop("DIALOG", timeout=180)
     if not welcome[8].endswith(".TutorialWelcomeDialogPluginImpl"):
         raise RuntimeError(f"Unexpected tutorial dialog {welcome[8]}")
@@ -137,8 +145,88 @@ def drive(window):
     return run
 
 
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
+
+
+def ordinary(opt):
+    # The only writable library in this test is a temporary directory, including
+    # the damaged primary used to exercise RC10's own backup selection.
+    opt.out.mkdir(parents=True, mode=0o700)
+    with TemporaryDirectory(prefix="Слоты RC10 ", dir=opt.out) as folder:
+        saves = Path(folder)
+        for turn in ("new", "load", "backup", "import"):
+            run = argparse.Namespace(**vars(opt))
+            run.out = opt.out / turn
+            with client(run, 1280, 800, saves=saves) as window:
+                def logged(needle, count=1):
+                    window.wait(needle, lambda: window.host.read_text(errors="replace").count(needle) >= count, 180)
+
+                if turn == "new":
+                    new_game(window)
+                    logged("TutorialWelcomeDialogPluginImpl sprites=")
+                    time.sleep(.8)
+                    window.x("key", "1")
+                    time.sleep(.7)
+                    window.click(241, 570)
+                    logged("stop=READY", 2)
+                    window.x("key", "space")
+                    logged("stop=PAUSE")
+                    saved = re.search(r"Campaign frame=\d+ time=(\d+) stop=PAUSE", window.host.read_text()).group(1)
+                    if int(saved) <= 0:
+                        raise RuntimeError("The campaign clock did not advance before saving")
+                else:
+                    window.button("Load Game", (995, 362, 1135, 389), 1040, 381, timeout=180)
+                    time.sleep(.9)
+                    window.click(535, 141)
+                    window.button("Load slot", (461, 680, 554, 710), 496, 696, pixels=90)
+                    stamp = "0" if turn == "import" else saved
+                    logged(f"Campaign frame=0 time={stamp} stop=PAUSE")
+                window.wait("stock logistics", lambda: lettering(window.picture((0, 683, 234, 795))) > 5900)
+                window.picture().save(run.out / "loaded.png")
+                if turn in ("new", "load"):
+                    window.x("key", "F5")
+                    logged("Time quicksaving:")
+                    window.x("key", "F9")
+                    logged(f"elapsedMs={saved}, stop=PAUSE, paused=true")
+                    time.sleep(.8)
+                window.x("key", "Escape")
+                logged("stop=MENU")
+                window.button("Exit to menu", (790, 500, 871, 530), 799, 505, pixels=140)
+                window.confirm_exit()
+                window.wait("title", lambda: lettering(window.picture((995, 362, 1135, 389))) > 200, 120)
+                window.quit()
+            slots = list(saves.glob("save_*/descriptor.xml"))
+            if len(slots) != 1:
+                raise RuntimeError(f"Unexpected RC10 save files in {turn}")
+            slot = slots[0].parent
+            primary = slot / "campaign.xml"
+            streams = slot / "campaign.rng"
+            if turn == "new":
+                original = (digest(primary), digest(streams))
+            elif turn == "import":
+                if streams.exists() or digest(primary) != original[0]:
+                    raise RuntimeError("Loading changed the ordinary RC10 save")
+            elif (digest(slot / "campaign.xml.bak"), digest(slot / "campaign.rng.bak")) != original:
+                raise RuntimeError("The second save did not preserve the matching XML and RNG")
+            if turn == "load":
+                primary.write_text("<damaged/>", encoding="utf-8")
+            elif turn == "backup":
+                # Import the first RC10 XML in isolation, as if saved by the original launcher.
+                (slot / "campaign.xml.bak").replace(primary)
+                (slot / "descriptor.xml.bak").replace(slot / "descriptor.xml")
+                streams.unlink()
+                (slot / "campaign.rng.bak").unlink()
+    print(f"PASS temporary RC10 XML and RNG across four launches including backup recovery and import in {opt.out}")
+
+
 def main():
-    opt = options(argparse.ArgumentParser(description=__doc__))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-saves", action="store_true", help="Exercise --saves-dir in a temporary directory")
+    opt = options(parser)
+    if opt.check_saves:
+        return ordinary(opt)
     with client(opt, 1280, 800) as window:
         run = drive(window)
     cmd = [sys.executable, "-B", HERE / "replay-campaign.py", opt.game, run, "--profile", "core"]

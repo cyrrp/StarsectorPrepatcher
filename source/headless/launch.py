@@ -177,13 +177,15 @@ def prepare(game, root, profile, campaign=False, extra=()):
     return work, mounts, selected
 
 
-def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=None, timeout=None):
+def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=None, timeout=None, saves=None):
     args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session",
             "--cap-drop", "ALL", "--clearenv", "--tmpfs", "/tmp", "--proc", "/proc",
             "--dev", "/dev", "--dir", "/home", "--hostname", "lab"]
     for path in ("/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", "/etc/fonts", "/etc/localtime"):
         args += ["--ro-bind", path, path]
     args += ["--bind", str(work), "/lab/set"]
+    if saves is not None:
+        args += ["--bind", str(saves), "/lab/saves"]
     if output is not None:
         args += ["--bind", str(output), "/lab/set/output"]
     for source, target in mounts:
@@ -199,7 +201,7 @@ def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=No
 
 
 def program(work, mounts, profile, entry, *, sources=(), options=(), client=False, vm_args=(), args=(),
-            output=None, timeout=None, library=None, read_catalog=None, write_catalog=False):
+            output=None, timeout=None, library=None, read_catalog=None, write_catalog=False, saves=None):
     """Run a host in the unnamed package. Compile only the files supplied by the caller."""
     if not entry.stem.replace("$", "_").isidentifier():
         raise ValueError(f"Expected a Java main class name, got {entry.name}")
@@ -239,7 +241,11 @@ def program(work, mounts, profile, entry, *, sources=(), options=(), client=Fals
     if output is not None:
         output.mkdir(parents=True)
     flags = ["-DworldStreams=true"] if "campaign" in options else []
-    cmd = sandbox(work, [*mounts, (host, "/lab/host")], profile, output=output, timeout=timeout)
+    if saves is not None:
+        if not client or "checkpoints" not in options:
+            raise ValueError("Only Play can mount an external save directory")
+        flags += ["-Dheadless.savesDir=/lab/saves", "-Dcom.fs.starfarer.settings.paths.saves=/lab/saves"]
+    cmd = sandbox(work, [*mounts, (host, "/lab/host")], profile, output=output, timeout=timeout, saves=saves)
     return [*cmd, entry.stem, ",".join(options), edition,
             "client" if client else "none", *flags, *vm_args, "--", *args]
 

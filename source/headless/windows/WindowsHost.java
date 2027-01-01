@@ -29,7 +29,7 @@ public final class WindowsHost {
   private String profile = "core";
   private long seed = 42;
   private boolean record, ripples;
-  private Path out;
+  private Path out, saves;
 
   WindowsHost(String[] args) throws Exception {
     bin = Path.of(WindowsHost.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParent();
@@ -47,6 +47,7 @@ public final class WindowsHost {
         case "--seed" -> seed = Long.parseLong(value);
         case "--with-mod" -> extra.add(value);
         case "--mod-agent" -> bridges.add(value);
+        case "--saves-dir" -> saves = Path.of(value).toRealPath();
         case "--out" -> out = Path.of(value).toAbsolutePath().normalize();
         default -> throw new IllegalArgumentException("Unknown option " + key);
       }
@@ -55,6 +56,11 @@ public final class WindowsHost {
         || fullSet() && !extra.isEmpty())
       throw new IllegalArgumentException("Use core, mini, installed or pack. Extra mods require core or mini.");
     if (seed <= 0) throw new IllegalArgumentException("Expected a positive seed");
+    if (saves != null) {
+      if (record) throw new IllegalArgumentException("--record needs private saves. Omit --saves-dir to record a reproducible session.");
+      if (!Files.isDirectory(saves) || !Files.isReadable(saves) || !Files.isWritable(saves))
+        throw new IllegalArgumentException("--saves-dir requires a readable, writable directory");
+    }
     if (record && out == null) throw new IllegalArgumentException("Use --record with a fresh --out directory");
   }
 
@@ -305,7 +311,9 @@ public final class WindowsHost {
         "-Djava.library.path=" + game.resolve("mikohime/windows")));
     cmd.add("-Djava.util.prefs.PreferencesFactory=SessionPreferences");
     for (String name : List.of("mods", "logs", "saves", "screenshots")) {
-      cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=../" + name);
+      boolean external = !panel && saves != null && name.equals("saves");
+      if (external) cmd.add("-Dheadless.savesDir=" + saves);
+      cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=" + (external ? saves : "../" + name));
     }
     if (fullSet()) cmd.addAll(List.of("-Djava.util.Arrays.useLegacyMergeSort=true", "-Djdk.xml.maxElementDepth=0"));
     if (panel) {
@@ -414,15 +422,19 @@ public final class WindowsHost {
   void run() throws Exception {
     Path temp = Path.of(System.getProperty("java.io.tmpdir")).toRealPath();
     if (temp.startsWith(game)) throw new IOException("TEMP must be outside the game");
+    if (saves != null && temp.startsWith(saves)) throw new IOException("Keep TEMP outside --saves-dir");
     if (out != null) {
       if (out.getParent() == null || out.getParent().toRealPath().startsWith(game))
         throw new IOException("Choose a fresh --out directory outside the game");
+      if (saves != null && out.getParent().toRealPath().startsWith(saves))
+        throw new IOException("Keep session files outside --saves-dir");
       Files.createDirectory(out);
     }
     var exe = bin.resolve("scene-vk.exe");
     if (!Files.isRegularFile(exe)) throw new IOException("Missing " + exe);
     System.out.println("Preparing isolated " + profile + " session");
-    System.out.println("Private saves are removed when the client closes.");
+    System.out.println(saves == null ? "Private saves are removed when the client closes."
+        : "Using writable RC10 saves in " + saves);
     Path work = Files.createTempDirectory(temp, "ss-");
     try {
       var target = record ? Files.createDirectory(out.resolve("run")) : null;
