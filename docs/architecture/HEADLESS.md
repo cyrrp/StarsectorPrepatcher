@@ -981,6 +981,14 @@ ShipRecoverySpecial$ShipCondition,float,boolean)V` для орбит облом�
 метода вместо неявного `Misc.random` в штатную перегрузку с третьим аргументом
 `Random`. Чужие вызовы этой перегрузки, явные генераторы и автономный хост
 сохраняют свои источники. Вызов во время боя получает исходный генератор.
+В частной интерактивной кампании после боя `FleetEncounterContext` использует
+поток каждого метода для единственного чтения `Misc.random` перед проверкой
+`salvageRandom` в `lootWeapons(FleetMemberAPI,ShipVariantAPI,boolean,float,boolean)V`,
+`lootHullMods(FleetMemberAPI,ShipVariantAPI,float)V`,
+`lootWings(FleetMemberAPI,ShipVariantAPI,boolean,float)V`,
+`handleCargoLooting(List,boolean)V` и `generatePlayerLoot(List,boolean)V`.
+Этот выбор дополняет общие правила RNG тех же методов. Штатные `salvageRandom`
+и `SALVAGE_SEED` сохраняют приоритет. Глобальное поле `Misc.random` не меняется.
 В `ShipNameStore.o00000(Ship,String,List)` и перегрузке для `FleetMember` к этим броскам
 относится выбор имени. Если в перегрузке для `FleetMember` задан генератор группы,
 предварительный бросок RC10 остаётся в `Math.random()`. Его результат отбрасывается,

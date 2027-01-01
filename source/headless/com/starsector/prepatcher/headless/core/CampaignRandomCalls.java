@@ -247,18 +247,21 @@ public class CampaignRandomCalls implements ClassFileTransformer {
         changed[0] = true;
         return;
       }
-      if (name.equals("com/fs/starfarer/api/impl/campaign/FleetEncounterContext")
-          && method.equals("addPotentialOfficer") && owner.methodType().equalsString("()V")) {
-        verifyPromotion(body, name);
-        mb.transformCode(body, (b, e) -> {
-          b.with(e);
-          if (e instanceof FieldInstruction f && miscRandom(f)) b.ldc(key + "/direct").invokestatic(runtime, "direct",
-              sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"));
-        });
-        changed[0] = true;
-        return;
+      CodeTransform choices = new Choices(name, method, key, changed);
+      if (name.equals("com/fs/starfarer/api/impl/campaign/FleetEncounterContext")) {
+        String desc = owner.methodType().stringValue();
+        boolean promotion = method.equals("addPotentialOfficer") && desc.equals("()V");
+        if (promotion || HeadlessAgent.hasPilotInput() && loot(method, desc)) {
+          verifySalvageSource(body, name, promotion);
+          choices = choices.andThen((b, e) -> {
+            b.with(e);
+            if (e instanceof FieldInstruction f && miscRandom(f)) b.ldc(key + "/direct").invokestatic(runtime, "direct",
+                sig("(Ljava/util/Random;Ljava/lang/String;)Ljava/util/Random;"));
+          });
+          changed[0] = true;
+        }
       }
-      mb.transformCode(body, new Choices(name, method, key, changed));
+      mb.transformCode(body, choices);
     }));
     return changed[0] ? out : null;
   }
@@ -277,20 +280,32 @@ public class CampaignRandomCalls implements ClassFileTransformer {
     if (count[0] != expected) throw new IllegalStateException("Unexpected RC10 draw count in " + key);
   }
 
-  // RC10 selects the fallback before testing salvageRandom. Only replace the fallback
-  // reference, leaving the explicit override, tutorial gate, probability and draw intact.
-  private static void verifyPromotion(CodeModel body, String owner) {
+  private static boolean loot(String method, String desc) {
+    final String ship = "(Lcom/fs/starfarer/api/fleet/FleetMemberAPI;Lcom/fs/starfarer/api/combat/ShipVariantAPI;";
+    return switch (method) {
+      case "generatePlayerLoot", "handleCargoLooting" -> desc.equals("(Ljava/util/List;Z)V");
+      case "lootWeapons" -> desc.equals(ship + "ZFZ)V");
+      case "lootHullMods" -> desc.equals(ship + "F)V");
+      case "lootWings" -> desc.equals(ship + "ZF)V");
+      default -> false;
+    };
+  }
+
+  // RC10 first takes Misc.random, then may override it with the explicit salvage generator.
+  private static void verifySalvageSource(CodeModel body, String owner, boolean promotion) {
     var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
     int sources = 0;
     for (int j = 0; j < ops.size(); j++) {
       if (!(ops.get(j) instanceof FieldInstruction f && miscRandom(f))) continue;
       sources++;
-      if (j + 13 >= ops.size() || !(ops.get(j + 1) instanceof StoreInstruction slot && slot.opcode() == Opcode.ASTORE)
+      if (j + 7 >= ops.size() || !(ops.get(j + 1) instanceof StoreInstruction slot && slot.opcode() == Opcode.ASTORE)
           || ops.get(j + 2).opcode() != Opcode.ALOAD_0 || !salvage(ops.get(j + 3), owner)
           || ops.get(j + 4).opcode() != Opcode.IFNULL || ops.get(j + 5).opcode() != Opcode.ALOAD_0
           || !salvage(ops.get(j + 6), owner)
-          || !(ops.get(j + 7) instanceof StoreInstruction use && use.slot() == slot.slot())
-          || !(ops.get(j + 8) instanceof InvokeInstruction test
+          || !(ops.get(j + 7) instanceof StoreInstruction use && use.slot() == slot.slot()))
+        throw new IllegalStateException("Unknown salvage RNG source");
+      if (!promotion) continue;
+      if (j + 13 >= ops.size() || !(ops.get(j + 8) instanceof InvokeInstruction test
               && test.owner().asInternalName()
                   .equals("com/fs/starfarer/api/impl/campaign/tutorial/TutorialMissionIntel")
               && test.name().equalsString("isTutorialInProgress") && test.type().equalsString("()Z"))
@@ -301,7 +316,7 @@ public class CampaignRandomCalls implements ClassFileTransformer {
               && draw.name().equalsString("nextFloat") && draw.type().equalsString("()F")))
         throw new IllegalStateException("Unknown officer promotion RNG");
     }
-    if (sources != 1) throw new IllegalStateException("Expected one officer promotion RNG");
+    if (sources != 1) throw new IllegalStateException("Expected one implicit salvage RNG");
   }
 
   private static boolean salvage(Instruction instruction, String owner) {
