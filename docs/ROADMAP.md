@@ -35,6 +35,12 @@
 
 ## Отложенные конфликты локального клиента
 
+- [ ] **BoxUtil.** В главном меню `BoxConfigGUI` получает изображение кнопки
+  `BUtil_ConfigButton.png` через `CommonUtil.getRawPixels` в обход каталога текстур
+  RC10. В `--refit` кнопка открывает настройки, но остаётся без значка. При разборе
+  текстур панелей проверить также `BUtil_FeaturesIcon.png` и расположение открытой
+  панели после уменьшения окна с 1920×1080 до 1024×768.
+
 - [ ] **Hydrofoil 1.24 и Combat Background Enhanced.** При активном
   `foilerTerrain` с `terrainHijackCBEAsteroids` метод
   `CombatLogicScript.buildAsteroidSwapMap` перезаписывает через `glTexImage2D`
