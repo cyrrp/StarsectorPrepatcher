@@ -179,6 +179,7 @@ public final class PanelCommands extends DrawPass {
     } finally {
       end();
     }
+    state.closeMatrices(this);
     // Include each initial binding, even if an earlier frame never reached the display.
     commands.putInt(0, commands.position());
     for (int id = textures.nextSetBit(1); id >= 0; id = textures.nextSetBit(id + 1)) {

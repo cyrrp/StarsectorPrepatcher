@@ -377,7 +377,12 @@ public final class PanelState {
   public void glPopAttrib() {
     if (attribDepth == 0) return;
     var saved = attributes.get(--attribDepth);
+    int previous = state.active;
     state.copy(saved, saved.mask);
+    // Select the restored unit before the recorded pop. Mesa can otherwise
+    // restore GL_ACTIVE_TEXTURE while still pushing the previous unit's matrix.
+    if (state.mode == GL_TEXTURE && state.active != previous && DrawPass.current() instanceof PanelCommands panel)
+      panel.reserve(5).put((byte) PanelOp.glActiveTexture.ordinal()).putInt(state.active);
   }
 
   private MatrixStack textureMatrix() {
@@ -393,6 +398,26 @@ public final class PanelState {
       default -> model;
     };
   }
+
+  // GL_ALL_ATTRIB_BITS leaves matrix stacks untouched. The owner
+  // already tracks each depth, including RC10 projections and texture units.
+  void closeMatrices(PanelCommands panel) {
+    closeMatrix(panel, GL_MODELVIEW, model);
+    closeMatrix(panel, GL_PROJECTION, projection);
+    for (int i = 0; i < textures.length; i++) {
+      if (textures[i] == null || textures[i].depth == 0) continue;
+      panel.reserve(5).put((byte) PanelOp.glActiveTexture.ordinal()).putInt(GL_TEXTURE0 + i);
+      closeMatrix(panel, GL_TEXTURE, textures[i]);
+    }
+  }
+
+  private static void closeMatrix(PanelCommands panel, int mode, MatrixStack stack) {
+    if (stack.depth == 0) return;
+    var out = panel.reserve(5 + stack.depth).put((byte) PanelOp.glMatrixMode.ordinal()).putInt(mode);
+    for (int i = 0; i < stack.depth; i++) out.put((byte) PanelOp.glPopMatrix.ordinal());
+  }
+
+  public boolean emptyMatrixStack() { return stack().depth == 0; }
 
   public void glMatrixMode(int mode) { state.mode = mode; }
   public void glPushMatrix() { stack().push(); }

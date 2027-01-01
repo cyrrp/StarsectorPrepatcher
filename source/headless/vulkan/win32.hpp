@@ -54,7 +54,6 @@ struct PlatformWindow {
             throw std::runtime_error("Cannot size Win32 window");
         ShowWindow(id, controls ? SW_SHOWMAXIMIZED : SW_SHOW);
         events();
-        if (controls) controls->focused=GetForegroundWindow()==id && GetFocus()==id;
     }
 
     void attach(VkInstance api) {
@@ -97,6 +96,15 @@ struct PlatformWindow {
         }
         if (failure) std::rethrow_exception(failure);
         if (closed) throw Closed{};
+        // Foreground activation can finish after WM_SETFOCUS while ShowWindow
+        // is returning. Reconcile only after dispatching the ordered edges.
+        if (controls) {
+            bool active=GetForegroundWindow()==id && GetFocus()==id && !IsIconic(id);
+            if (controls->focused!=active) {
+                focus(id,active);
+                syncCursor();
+            }
+        }
         // A maximized work area minus the caption can be smaller than ptMinTrackSize.
         if (controls && dirty && IsZoomed(id)) {
             auto size=clientSize();
@@ -187,23 +195,34 @@ private:
         }
     }
 
+    void releaseButtons(HWND hwnd) {
+        captured=false;
+        controls->blur();
+        wheel=0;
+        if (GetCapture()==hwnd) ReleaseCapture();
+    }
+
+    void focus(HWND hwnd, bool active) {
+        controls->focused=active;
+        if (!active) {
+            releaseButtons(hwnd);
+            return;
+        }
+        for (unsigned scan=1; scan<=88; ++scan) {
+            UINT vk=MapVirtualKeyW(scan,MAPVK_VSC_TO_VK_EX);
+            if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan));
+        }
+    }
+
     void input(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         using P = PilotInput;
         constexpr WPARAM buttons = MK_LBUTTON | MK_MBUTTON | MK_RBUTTON;
         // A lost release can leave us with capture even though no button is down.
         bool lostRelease = msg == WM_MOUSEMOVE && captured && !(w & buttons);
-        if (msg == WM_KILLFOCUS || (msg == WM_CAPTURECHANGED && (captured || l)) || lostRelease) {
-            if (msg == WM_KILLFOCUS) controls->focused=false;
-            captured = false;
-            controls->blur();
-            wheel = 0;
-            if (GetCapture() == hwnd) ReleaseCapture();
-        } else if (msg == WM_SETFOCUS) {
-            controls->focused=true;
-            for (unsigned scan=1; scan<=88; ++scan) {
-                UINT vk = MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX);
-                if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan));
-            }
+        if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) {
+            focus(hwnd, msg == WM_SETFOCUS);
+        } else if ((msg == WM_CAPTURECHANGED && (captured || l)) || lostRelease) {
+            releaseButtons(hwnd);
         } else if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP) {
             bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             int k = key(HIWORD(l)&511);

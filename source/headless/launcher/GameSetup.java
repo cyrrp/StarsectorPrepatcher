@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -18,6 +19,10 @@ public final class GameSetup {
 
   private GameSetup() {}
 
+  static String text(Path path) throws IOException {
+    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8).replaceFirst("^\ufeff", "");
+  }
+
   static void saveFormat(Path game, Path target) throws IOException {
     var installed = game.resolve(CONFIG);
     if (!Files.isRegularFile(installed)) return;
@@ -36,7 +41,7 @@ public final class GameSetup {
     var ordered = new LinkedHashSet<Path>();
     var missing = new LinkedHashSet<>(enabled);
     boolean linux = script.getFileName().toString().endsWith(".sh");
-    for (String line : Files.readAllLines(script)) {
+    for (String line : text(script).lines().toList()) {
       String arg = line.strip();
       if (linux && arg.endsWith("\\")) arg = arg.substring(0, arg.length() - 1).stripTrailing();
       if (arg.length() > 1 && arg.startsWith("\"") && arg.endsWith("\""))

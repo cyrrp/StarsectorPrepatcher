@@ -861,7 +861,8 @@ struct Scene {
     bool acquireTarget(VkExtent2D expected={}) {
         auto matched=window->acquire(gpu,device,expected);
         auto size=window->inputSize();
-        if (!window->chain || (expected.width && (expected.width!=size.width || expected.height!=size.height)))
+        // The GL panel and input continue at the last valid size when minimized.
+        if (!window->usable(size) || (expected.width && (expected.width!=size.width || expected.height!=size.height)))
             return matched;
         if (renderExtent.width==size.width && renderExtent.height==size.height) return matched;
         glbridge::releaseImage(device,image,texture,view);

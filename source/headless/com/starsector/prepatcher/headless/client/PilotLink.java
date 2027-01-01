@@ -397,7 +397,7 @@ public final class PilotLink implements AutoCloseable {
     return b.flip();
   }
 
-  private void enqueue(ByteBuffer action) throws IOException {
+  private void enqueue(ByteBuffer action) {
     if (!actions.isEmpty()) {
       var batch = MissionProtocol.appendInput(actions.getLast(), action);
       if (batch != null) {
@@ -405,7 +405,6 @@ public final class PilotLink implements AutoCloseable {
         action = batch;
       }
     }
-    if (actions.size() >= 64) throw new IOException("Pilot action backlog");
     actions.addLast(action);
   }
 

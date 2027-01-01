@@ -156,6 +156,9 @@ final class PanelCalls {
     b.astore(pass);
     if (call != null) {
       var owner = call.getDeclaringClass().describeConstable().orElseThrow();
+      if (op == PanelOp.glPopMatrix)
+        b.aload(pass).getfield(PASS, "state", owner)
+            .invokevirtual(owner, "emptyMatrixStack", MethodTypeDesc.of(CD_boolean)).ifThen(CodeBuilder::return_);
       b.aload(pass).getfield(PASS, call.getDeclaringClass() == PanelState.class ? "state" : "arrays", owner);
       invoke(b, owner, call, type);
     }

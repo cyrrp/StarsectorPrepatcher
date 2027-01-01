@@ -16,7 +16,7 @@ public final class WindowsHost {
   // LoadingUtils drops CR and treats # outside double quotes as a comment through LF.
   private static final Pattern COMMENTS = Pattern.compile("(\"[^\"\\n]*\"?)|#[^\\n]*");
   private static JSONObject descriptor(Path path) throws Exception {
-    return new JSONObject(COMMENTS.matcher(text(path).replace("\r", "")).replaceAll("$1"));
+    return new JSONObject(COMMENTS.matcher(GameSetup.text(path).replace("\r", "")).replaceAll("$1"));
   }
   private static final String OPTIONS = "indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs";
   private static final int RESTART = 42;
@@ -69,10 +69,6 @@ public final class WindowsHost {
       throw new IllegalArgumentException("--saves-dir requires a readable, writable directory");
   }
 
-  private static String text(Path path) throws IOException {
-    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8).replaceFirst("^\ufeff", "");
-  }
-
   private boolean fullSet() { return profile.equals("installed") || profile.equals("pack"); }
 
   private Path prepatcher() {
@@ -114,7 +110,7 @@ public final class WindowsHost {
     var folder = game.resolve("mods");
     var pp = prepatcher();
     if (profile.equals("core") && extra.isEmpty()) return Map.of(PP, pp);
-    var enabled = new JSONObject(text(folder.resolve("enabled_mods.json"))).getJSONArray("enabledMods");
+    var enabled = new JSONObject(GameSetup.text(folder.resolve("enabled_mods.json"))).getJSONArray("enabledMods");
     var order = new LinkedHashMap<String, Path>();
     for (int i = 0; i < enabled.length(); i++) {
       if (!(enabled.get(i) instanceof String id) || id.isEmpty() || order.containsKey(id))
@@ -244,7 +240,7 @@ public final class WindowsHost {
 
   // Read only the class path. Never execute an installed launcher or inherit its Java agents.
   List<String> libraries() throws IOException {
-    var line = Pattern.compile("(?m)^-classpath[ \\t]+([^\\r\\n]+)").matcher(text(game.resolve("Miko_Simple.txt")));
+    var line = Pattern.compile("(?m)^-classpath[ \\t]+([^\\r\\n]+)").matcher(GameSetup.text(game.resolve("Miko_Simple.txt")));
     if (!line.find()) throw new IOException("Expected RC10 -classpath in Miko_Simple.txt");
     var jars = new ArrayList<String>();
     for (String name : line.group(1).strip().split(";")) {
@@ -273,7 +269,7 @@ public final class WindowsHost {
   }
 
   private String gameHeap() throws IOException {
-    var heap = Pattern.compile("(?im)^\\h*-Xmx([0-9]+[mg])\\h*$").matcher(text(game.resolve("Miko_Simple.txt")));
+    var heap = Pattern.compile("(?im)^\\h*-Xmx([0-9]+[mg])\\h*$").matcher(GameSetup.text(game.resolve("Miko_Simple.txt")));
     return heap.find() ? heap.group(1) : "26g";
   }
 

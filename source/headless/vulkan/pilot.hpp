@@ -77,7 +77,7 @@ struct Pilot {
         // Deliver the inactive edge alone. Preserve any keys queued after FocusIn.
         f.count=loss ? 0 : input.collect(f.events,flight);
         // Actions are only queued while active. Focus may since have moved on.
-        bool inactive=loss || (!input.focused && !f.count);
+        bool inactive=loss || (!input.focused && input.queue.empty());
         f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0) | (flight ? 512 : 0);
         bool& shown=input.tactical && !video.active ? shownMap : shownHud;
         bool playing=flight && views.tick()>=0;
@@ -695,8 +695,7 @@ struct Pilot {
         if (matched) return true;
         // An older click can arrive in the same OS poll as a resize. Let the old
         // panel consume that batch, without presenting it into a different surface.
-        if (!input.queue.empty() && scene.window->chain &&
-                panelSize.width==extent.width && panelSize.height==extent.height) {
+        if (!input.queue.empty() && panelSize.width==extent.width && panelSize.height==extent.height) {
             submitLayer(state.tick/60.f);
             scene.panels.receive();
             checkMissionDisplay();
