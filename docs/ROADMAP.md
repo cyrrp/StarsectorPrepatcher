@@ -47,6 +47,10 @@
   `AN-3015394057426479320` метод `AoTDDataInserter.getFallbackSystem` запрашивает
   отсутствующую спецификацию звезды `Helia`. Проверить выбор запасной системы
   и наличие спецификации в графической RC10 с тем же набором модов.
+- [ ] **Hazard Mining Incorporated 0.5.0e.** В секторе `AN-3015389915958620859`
+  `HMIThemeGenerator.setUpMansaSystem` создаёт кольцо «Khalifa Remnant» с нулевыми
+  радиусом и периодом. В RC10 угол становится `NaN` и `RingBand.writeReplace`
+  прерывает сохранение. Проверить выбор орбиты в следующей версии мода.
 - [ ] **Orders Button Patch (AshLib UI only).** В сочетании с Ashes of the Domain
   при закрытии Command кнопка Orders остаётся привязана к удалённой Colonies.
   RC10 останавливается с ошибкой расположения виджетов. Проверить порядок замены
