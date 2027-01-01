@@ -412,7 +412,7 @@ public final class Play {
       input.poll();
       var scene = scope.title(seed);
       var menu = new TitleOwner(new PanelCommands());
-      scene.attach();
+      scene.attach(menu);
       if (error != null) menu.loadError(error);
       link.nebula(CombatBackground.nebula());
       link.background(null, ShipMaterials::publish);
@@ -422,7 +422,7 @@ public final class Play {
         while (link.connected() && result == null) {
           var command = CampaignPlay.poll(link, CAMPAIGN_INPUT);
           if (command != null) {
-            if (command.getInt(0) == WINDOW) GameResources.resize(menu, command.getInt(4), command.getInt(8));
+            if (command.getInt(0) == WINDOW) menu.resize(command.getInt(4), command.getInt(8));
             else CampaignPlay.controls(input, command, CAMPAIGN_INPUT);
           }
           // TitleScreenState traverses the screen before processing input and advancing the demo.

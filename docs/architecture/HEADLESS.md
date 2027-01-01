@@ -1691,7 +1691,17 @@ Vulkan берёт RGB. Пиксели между процессами через
 замещает приборы клиента. Без подключения адаптеров окно и симуляция работают без OpenGL.
 
 В режиме `--refit` [владелец меню](../../source/headless/com/starsector/prepatcher/headless/core/TitleOwner.java)
-запускает `TitleScreenState.prepare`. Созданный игрой демонстрационный `CombatEngine`
+регистрирует в `AppDriver` экземпляр самого `TitleScreenState` и вызывает `prepare`.
+Моды могут искать поля вроде `titleWidget` в объявившем их классе текущего состояния.
+После `PanelCalls` и `TitleClipboard` [обработчики меню](../../source/headless/com/starsector/prepatcher/headless/core/TitleActions.java)
+добавляют одну пару проверок на входе в методы `com.fs.starfarer.title.TitleScreenState`
+`menuItemSelected(Lcom/fs/starfarer/title/ooOO$o$o;)V` и
+`dialogDismissed(Lcom/fs/starfarer/ui/oo0<O×253>;I)V`. Обе точки обязательны до открытия меню.
+Только при обработке ввода и продвижении своего экрана владелец принимает выбор
+Tutorials, Continue, подтверждённый Load Game или завершение New Game. Остальные
+события проходят через исходные методы. До перехода повторное подтверждение игнорируется.
+
+Созданный игрой демонстрационный `CombatEngine`
 работает в headless с отдельными реестром, потоками RNG и часами. На каждом кадре
 [проекция меню](../../source/headless/com/starsector/prepatcher/headless/core/TitleProjection.java)
 обновляет звёзды и штатный viewport. До ввода и `TitleScreenState.advance`

@@ -26,13 +26,15 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.lwjgl.util.vector.Vector2f;
 
 /** The stock title screen, including its mission preview and new-game dialogs, belongs to the owner. */
-public final class TitleOwner extends TitleScreenState {
+public final class TitleOwner {
   public sealed interface Choice {}
   public record NewGame(long seed, byte[] character) implements Choice {}
   public record Load(String slot) implements Choice {}
   public record Briefing(MissionSelection mission) implements Choice {}
   public enum Exit implements Choice { INSTANCE }
 
+  private static final ScopedValue<TitleOwner> CURRENT = ScopedValue.newInstance();
+  final TitleScreenState screen = new TitleScreenState();
   private final AtomicLong sequence;
   private final long before;
   private final Field accepted = TitleScreenState.class.getDeclaredField("nextMission");
@@ -40,19 +42,29 @@ public final class TitleOwner extends TitleScreenState {
       .filter(m -> m.getName().equals("advance") && m.getParameterCount() == 2 && m.getParameterTypes()[0] == float.class)
       .findFirst().orElseThrow();
   private final Class<?> type = advance.getParameterTypes()[1];
-  private final Method process = TitleScreenState.class.getDeclaredMethod("processInput", type, float.class);
-  private final TitleProjection projection = new TitleProjection(this);
+  private final Method process = method("processInput", type, float.class);
+  private final TitleProjection projection = new TitleProjection(screen);
   private final PanelCommands panel;
   private Choice pending;
 
   public void clearMenu(boolean campaign) throws ReflectiveOperationException {
-    Global.getFocusManager().clear();
-    if (campaign) onStateTransition("Campaign State");
-    // The title demo also advances the source of salvage seeds.
-    sequence.set(before);
+    try {
+      Global.getFocusManager().clear();
+      if (campaign) method("onStateTransition", String.class).invoke(screen, "Campaign State");
+    } finally {
+      // The title demo also advances the source of salvage seeds.
+      sequence.set(before);
+    }
+  }
+
+  private static Method method(String name, Class<?>... types) throws ReflectiveOperationException {
+    var method = TitleScreenState.class.getDeclaredMethod(name, types);
+    method.setAccessible(true);
+    return method;
   }
 
   public TitleOwner(PanelCommands panel) throws Exception {
+    TitleActions.require();
     this.panel = panel;
     var seeds = Misc.class.getDeclaredField("seedUniquifier");
     seeds.setAccessible(true);
@@ -60,15 +72,18 @@ public final class TitleOwner extends TitleScreenState {
     before = sequence.get();
     accepted.setAccessible(true);
     advance.setAccessible(true);
-    process.setAccessible(true);
     var keys = Class.forName("com.fs.starfarer.title.Oo" + "O".repeat(254) + ".B");
     keys.getMethod("return").invoke(null);
     keys.getMethod("o00000").invoke(null);
     StarfarerSettings.class.getMethod("new", String.class, boolean.class).invoke(null, "renderVersionAndIdle", false);
-    init(AppDriver.getInstance().getSession());
-    GameResources.activate(this, GameState.TITLE);
-    prepare();
-    getFader().fadeIn();
+    screen.init(AppDriver.getInstance().getSession());
+    GameResources.activate(screen, GameState.TITLE);
+    method("prepare").invoke(screen);
+    screen.getFader().fadeIn();
+  }
+
+  public void resize(int width, int height) throws ReflectiveOperationException {
+    GameResources.resize(screen, width, height);
   }
 
   public Vector2f center() {
@@ -77,30 +92,34 @@ public final class TitleOwner extends TitleScreenState {
 
   public ByteBuffer draw() throws ReflectiveOperationException {
     projection.prepare();
-    return panel.capture(() -> projection.render(getFader().getBrightness()));
+    return panel.capture(() -> projection.render(screen.getFader().getBrightness()));
+  }
+
+  Choice step(List<InputEventAPI> events, float dt) throws ReflectiveOperationException {
+    return ScopedValue.where(CURRENT, this).call(() -> traverse(events, dt));
   }
 
   @SuppressWarnings("unchecked")
-  Choice step(List<InputEventAPI> events, float dt) throws ReflectiveOperationException {
+  private Choice traverse(List<InputEventAPI> events, float dt) throws ReflectiveOperationException {
     var batch = (List<InputEventAPI>) type.getConstructor().newInstance();
     batch.addAll(events);
     CampaignInput.beginFrame();
-    if (getNextState() == null) {
+    if (screen.getNextState() == null) {
       Global.getFocusManager().processInput(batch);
-      process.invoke(this, batch, dt);
+      process.invoke(screen, batch, dt);
     }
-    if (getNextState() != null && getFader().isIdle()) {
-      if (accepted.get(this) instanceof MissionDefinitionAPI mission) {
+    if (screen.getNextState() != null && screen.getFader().isIdle()) {
+      if (accepted.get(screen) instanceof MissionDefinitionAPI mission) {
         AppDriver.getInstance().getSession().put("missionPlayed", mission.getClass().getMethod("getSpec").invoke(mission));
         return new Briefing(MissionSelection.preview(mission));
       }
-      if ("AppDriver.EXIT_STATE".equals(getNextState())) return Exit.INSTANCE;
+      if ("AppDriver.EXIT_STATE".equals(screen.getNextState())) return Exit.INSTANCE;
     }
     if (dt != 0f) {
-      advance.invoke(this, dt, batch);
-      getFader().advance(dt);
+      advance.invoke(screen, dt, batch);
+      screen.getFader().advance(dt);
     }
-    return pending instanceof Briefing && !getFader().isIdle() ? null : pending;
+    return pending instanceof Briefing && !screen.getFader().isIdle() ? null : pending;
   }
 
   public static void restore(String slot, boolean canSkipTutorial) {
@@ -118,55 +137,52 @@ public final class TitleOwner extends TitleScreenState {
 
   public void loadError(String message) throws ReflectiveOperationException {
     pending = null;
-    var show = TitleScreenState.class.getDeclaredMethod("showMessageDialog", String.class);
-    show.setAccessible(true);
-    show.invoke(this, "Error loading saved game:\n" + message);
+    method("showMessageDialog", String.class).invoke(screen, "Error loading saved game:\n" + message);
   }
 
-  private void load(String slot) {
-    pending = new Load(slot);
-  }
-
-  @Override
-  public void menuItemSelected(ooOO.o.o item) {
-    if (pending != null) return;
+  public static boolean menuItemSelected(TitleScreenState screen, ooOO.o.o item) {
+    if (!CURRENT.isBound()) return false;
+    var owner = CURRENT.get();
+    if (owner.screen != screen) return false;
+    if (owner.pending != null) return true;
     var tutorial = MissionSelection.tutorial(item.name());
     if (tutorial != null) {
       // Defer the stock factory to the battle seed, preserving the ordinary title fade.
       AppDriver.getInstance().getSession().remove("missionPlayed");
-      pending = new Briefing(tutorial);
-      goToState(com.fs.starfarer.combat.CombatState.STATE_ID);
-      return;
+      owner.pending = new Briefing(tutorial);
+      screen.goToState(com.fs.starfarer.combat.CombatState.STATE_ID);
+      return true;
     }
-    if (item != ooOO.o.o.OO0000) {
-      super.menuItemSelected(item);
-      return;
-    }
+    if (item != ooOO.o.o.OO0000) return false;
     // Continue. The original handler would immediately deserialize the sector here.
     var directory = C.Ó00000().ÔO0000().get("continue", null);
-    if (directory != null) load(Path.of(directory).getFileName().toString());
+    if (directory != null) owner.pending = new Load(Path.of(directory).getFileName().toString());
+    return true;
   }
 
-  @Override
-  public void dialogDismissed(com.fs.starfarer.ui.oo0OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO dialog, int result) {
-    if (pending != null) return;
+  public static boolean dialogDismissed(TitleScreenState screen, Object dialog, int result) {
+    if (!CURRENT.isBound()) return false;
+    var owner = CURRENT.get();
+    if (owner.screen != screen) return false;
+    if (owner.pending != null) return true;
     if (result == 0 && dialog instanceof LoadGameDialog load) {
       var selected = load.getSelectedData();
-      if (selected != null) load(selected.getSaveDir().getName());
-      else super.dialogDismissed(dialog, 1);
-      return;
+      if (selected == null) {
+        screen.dialogDismissed(load, 1);
+        return true;
+      }
+      owner.pending = new Load(selected.getSaveDir().getName());
+      return true;
     }
     // When no skill points remain RC10 calls this method recursively with the same final dialog.
-    if (result != 0 || !dialog.getClass().getName().equals("com.fs.starfarer.campaign.save.super")) {
-      super.dialogDismissed(dialog, result);
-      return;
-    }
+    if (result != 0 || !dialog.getClass().getName().equals("com.fs.starfarer.campaign.save.super")) return false;
     try {
       var cc = (OOoO) dialog.getClass().getMethod("getGameData").invoke(dialog);
       var serializer = CampaignGameManager.class.getMethod("new", String.class)
           .invoke(null, CampaignGameManager.õ00000);
       String xml = (String) serializer.getClass().getMethod("toXML", Object.class).invoke(serializer, cc);
-      pending = new NewGame(cc.getSeed(), xml.getBytes(StandardCharsets.UTF_8));
+      owner.pending = new NewGame(cc.getSeed(), xml.getBytes(StandardCharsets.UTF_8));
+      return true;
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException("Could not accept RC10 character", e);
     }

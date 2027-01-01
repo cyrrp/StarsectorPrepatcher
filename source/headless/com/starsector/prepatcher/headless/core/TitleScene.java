@@ -22,8 +22,8 @@ public final class TitleScene {
   }
 
   /** Claim the engine created by TitleScreenState.prepare, before the first menu frame. */
-  public void attach() throws ReflectiveOperationException {
-    if (!(Global.getCombatEngine() instanceof CombatEngine engine) || !(engine.getCombatUI() instanceof TitleOwner))
+  public void attach(TitleOwner title) throws ReflectiveOperationException {
+    if (!(Global.getCombatEngine() instanceof CombatEngine engine) || engine.getCombatUI() != title.screen)
       throw new IllegalStateException("Prepared RC10 title engine required");
     session = new CombatSession(engine, registry, true, events);
     CombatRandom.deployed();

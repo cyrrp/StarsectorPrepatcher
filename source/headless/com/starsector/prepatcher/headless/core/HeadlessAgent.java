@@ -225,8 +225,11 @@ public final class HeadlessAgent implements ClassFileTransformer {
     runtime.register(instrumentation, runtime.battle() != null && events,
         new InputQueries(pilot ? PilotControls.class.describeConstable().orElseThrow() : null, pilot && campaignMode));
     if (pilot) {
-      if (campaignMode) instrumentation.addTransformer(new HeadlessAgent(PanelCalls::apply), true);
-      if (campaignMode) instrumentation.addTransformer(new HeadlessAgent(TitleClipboard::apply), true);
+      if (campaignMode) {
+        instrumentation.addTransformer(new HeadlessAgent(PanelCalls::apply), true);
+        instrumentation.addTransformer(new HeadlessAgent(TitleClipboard::apply), true);
+        instrumentation.addTransformer(new HeadlessAgent(TitleActions::apply), true);
+      }
       instrumentation.addTransformer(new HeadlessAgent(PilotSounds::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotMessages::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotStatuses::apply), true);
