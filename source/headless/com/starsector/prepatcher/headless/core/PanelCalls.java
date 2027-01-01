@@ -3,6 +3,7 @@ package com.starsector.prepatcher.headless.core;
 import static java.lang.constant.ConstantDescs.*;
 
 import java.lang.classfile.*;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodType;
@@ -10,22 +11,25 @@ import java.lang.reflect.AccessFlag;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /** One dispatch at the LWJGL boundary. The original methods remain live outside a drawing pass. */
 final class PanelCalls {
   private static final String GL = "org/lwjgl/opengl/";
   private static final String PROJECTION = "com/fs/graphics/util/B";
+  private static final String LISTS = "com/fs/graphics/util/GLListManager";
   private static final ClassDesc PANEL = PanelCommands.class.describeConstable().orElseThrow();
   private static final ClassDesc PASS = DrawPass.class.describeConstable().orElseThrow();
   private static final ClassDesc WORLD = WorldGeometry.class.describeConstable().orElseThrow();
   private static final ClassDesc BUFFER = ClassDesc.of("java.nio.ByteBuffer");
   private static final Map<String, Method> handlers = handlers(PanelState.class, PanelArrays.class);
   private static final Map<String, Method> world = handlers(WorldGeometry.class);
-  private static volatile boolean gl11, projections;
+  private static volatile boolean gl11, projections, lists;
 
   static void require() {
-    if (!gl11 || !projections) throw new IllegalStateException("RC10 panel recorder not installed");
+    if (!gl11 || !projections || !lists) throw new IllegalStateException("RC10 panel recorder not installed");
   }
 
   private static Map<String, Method> handlers(Class<?>... types) {
@@ -41,6 +45,7 @@ final class PanelCalls {
   }
 
   static byte[] apply(ClassLoader loader, String name, byte[] input) {
+    if (LISTS.equals(name)) return displayLists(input);
     boolean projection = PROJECTION.equals(name);
     if (!projection && !name.startsWith(GL)) return PanelDisplay.apply(loader, name, input);
     var cf = ClassFile.of();
@@ -79,6 +84,36 @@ final class PanelCalls {
     });
     if (projection) projections = true;
     if (name.equals(GL + "GL11")) gl11 = true;
+    return result;
+  }
+
+  private static byte[] displayLists(byte[] input) {
+    var cf = ClassFile.of();
+    var model = cf.parse(input);
+    String token = "L" + LISTS + "$GLListToken;";
+    var entries = Set.of("callList(" + token + ")Z", "beginList()" + token, "endList()V");
+    var guards = new HashSet<MethodModel>();
+    for (var m : model.methods()) {
+      if (!entries.contains(m.methodName().stringValue() + m.methodType().stringValue())) continue;
+      var code = m.code().orElseThrow().elementStream().filter(Instruction.class::isInstance).iterator();
+      if (code.next() instanceof FieldInstruction field && field.opcode() == Opcode.GETSTATIC
+          && field.owner().asInternalName().equals(LISTS) && field.name().equalsString("suspend")
+          && field.type().equalsString("Z")
+          && code.next() instanceof Instruction branch && branch.opcode() == Opcode.IFEQ)
+        guards.add(m);
+    }
+    if (guards.size() != entries.size()) throw new IllegalStateException("Missing RC10 display list guards");
+    var result = cf.transformClass(model, ClassTransform.transformingMethodBodies(guards::contains,
+        CodeTransform.ofStateful(() -> new CodeTransform() {
+          private boolean first = true;
+          public void accept(CodeBuilder b, CodeElement e) {
+            if (first && e instanceof Instruction) {
+              b.invokestatic(PASS, "suspendLists", MethodTypeDesc.of(CD_boolean));
+              first = false;
+            } else b.with(e);
+          }
+        })));
+    lists = true;
     return result;
   }
 

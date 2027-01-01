@@ -15,6 +15,10 @@ public abstract sealed class DrawPass permits PanelCommands, WorldGeometry {
 
   public static DrawPass current() { return pass.get(); }
 
+  // RC10's planet preview clears the flag between the surface and clouds.
+  // Enforce suspension where the manager actually decides whether to use a list.
+  public static boolean suspendLists() { return GLListManager.suspend || current() != null; }
+
   public static void unsupported(String operation) {
     if (warnings.add(operation)) System.err.println("[Headless] Skipped drawing operation " + operation);
   }

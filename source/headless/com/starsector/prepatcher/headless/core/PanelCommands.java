@@ -51,6 +51,7 @@ public final class PanelCommands extends DrawPass {
   public PanelCommands() throws ReflectiveOperationException {
     Class.forName("org.lwjgl.opengl.GL11", false, getClass().getClassLoader());
     Class.forName("com.fs.graphics.util.B", false, getClass().getClassLoader());
+    Class.forName("com.fs.graphics.util.GLListManager", false, getClass().getClassLoader());
     HeadlessAgent.checkTransformations();
     PanelCalls.require();
     dim = CampaignState.class.getDeclaredMethod("dimBackground", float.class, float.class, float.class);
