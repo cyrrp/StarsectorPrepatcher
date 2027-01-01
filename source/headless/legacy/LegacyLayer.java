@@ -22,7 +22,7 @@ public final class LegacyLayer implements AutoCloseable {
     private boolean started, running, closed;
 
     private LegacyLayer(int fd, int device) {
-        open0(fd, device, size);
+        open0(fd, device);
     }
 
     /** Takes ownership of a connected SOCK_SEQPACKET fd. Device is the EGL device index. */
@@ -38,7 +38,8 @@ public final class LegacyLayer implements AutoCloseable {
         started = running = true;
         try {
             for (long sequence = 1; ; ++sequence) {
-                int n = begin0(input);
+                // begin0 also accepts a replacement surface before this frame.
+                int n = begin0(input, size);
                 if (n < 0) break;
                 var packet = input.slice(0, n).asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
                 if (!end0(callback.draw(sequence, size[0], size[1], packet))) break;
@@ -56,8 +57,8 @@ public final class LegacyLayer implements AutoCloseable {
         closed = true;
     }
 
-    private static native void open0(int fd, int device, int[] size);
-    private static native int begin0(ByteBuffer input);
+    private static native void open0(int fd, int device);
+    private static native int begin0(ByteBuffer input, int[] size);
     private static native boolean end0(long mask);
     private static native void close0();
 }

@@ -14,17 +14,31 @@ import org.magiclib.bounty.ui.InteractiveUIPanelPlugin;
 public final class FlightLayer implements LegacyLayer.Callback {
   private static final long GUIDE = 1L << 56, PAUSE = 1L << 57, MAP = 1L << 58;
   private final Button guide, map, chart, resume;
-  private final Button back = new Button(767, 117, 103, 26, GUIDE, null);
+  private final boolean hud;
+  private int width, height;
+  private final Button back = new Button(103, 26, GUIDE, null);
 
   public FlightLayer() { this(false); }
 
   FlightLayer(boolean hud) {
+    this.hud = hud;
     // The full-size Vulkan hit regions would hide parts of RC10's instruments.
-    guide = hud ? new Button(12, 5, 72, 22, GUIDE, "F1 help") : new Button(16, 16, 218, 24, GUIDE, null);
-    map = hud ? new Button(88, 5, 78, 22, MAP, "Tab map") : new Button(842, 16, 166, 200, MAP, null);
-    chart = hud ? new Button(88, 5, 78, 22, MAP, "Tab back") : new Button(16, 53, 117, 24, MAP, null);
-    resume = hud ? new Button(170, 5, 74, 22, PAUSE, "Resume") : new Button(402, 542, 220, 82, PAUSE, null);
+    guide = hud ? new Button(72, 22, GUIDE, "F1 help") : new Button(218, 24, GUIDE, null);
+    map = hud ? new Button(78, 22, MAP, "Tab map") : new Button(166, 200, MAP, null);
+    chart = hud ? new Button(78, 22, MAP, "Tab back") : new Button(117, 24, MAP, null);
+    resume = hud ? new Button(74, 22, PAUSE, "Resume") : new Button(220, 82, PAUSE, null);
   }
+
+  private void layout(int width, int height) {
+    this.width = width;
+    this.height = height;
+    guide.place(hud ? 12 : 16, height - (hud ? 5 : 16));
+    map.place(hud ? 88 : width - 182, height - (hud ? 5 : 16));
+    chart.place(hud ? 88 : 16, height - (hud ? 5 : 53));
+    resume.place(hud ? 170 : width / 2 - 110, hud ? height - 5 : 98);
+    back.place(width / 2 + 255, height - height / 2 + 203);
+  }
+
   private float last;
   private long consumed;
 
@@ -35,18 +49,21 @@ public final class FlightLayer implements LegacyLayer.Callback {
 
     final com.fs.starfarer.ui.d label;
 
-    Button(int x, int top, int w, int h, long action, String text) {
+    Button(int w, int h, long action, String text) {
       box = new OO0O(w, h);
-      box.setLocation(x, 640 - top - h);
-      panel.positionChanged(box);
       panel.setEatAllClicks(true);
       this.action = action;
       label = text == null ? null : new com.fs.starfarer.ui.d(text, "graphics/fonts/victor14.fnt",
           new java.awt.Color(160, 230, 245), true);
-      if (label != null) {
-        label.autoSize();
-        label.getPosition().setLocation(x + (w - label.getWidth()) / 2, box.getY() + (h - label.getHeight()) / 2);
-      }
+      if (label != null) label.autoSize();
+    }
+
+    void place(int x, int top) {
+      box.setLocation(x, top - box.getHeight());
+      panel.positionChanged(box);
+      if (label != null)
+        label.getPosition().setLocation(x + (box.getWidth() - label.getWidth()) / 2,
+            box.getY() + (box.getHeight() - label.getHeight()) / 2);
     }
 
     void draw(List<InputEventAPI> events, float dt, float x, float y) {
@@ -124,6 +141,9 @@ public final class FlightLayer implements LegacyLayer.Callback {
     float now = packet.getFloat(), cx = packet.getFloat(), cy = packet.getFloat(), span = packet.getFloat();
     float x = packet.getFloat(), y = packet.getFloat();
     int flags = packet.getInt(), count = packet.getInt();
+    if (packet.getInt() != width || packet.getInt() != height)
+      throw new IllegalArgumentException("Unexpected FLC1 dimensions");
+    if (this.width != width || this.height != height) layout(width, height);
     if (count < 0 || count > 56 || tick < 0 || !(span > 0) || !Float.isFinite(now + cx + cy + x + y))
       throw new IllegalArgumentException("Invalid layer context");
     List<InputEventAPI> events = new ArrayList<>(count);

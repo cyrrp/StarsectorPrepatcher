@@ -16,6 +16,7 @@ import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.FleetMission;
 import com.starsector.prepatcher.headless.core.FleetOrders;
+import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.MissionSelection;
 import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
@@ -287,6 +288,10 @@ public final class Play {
   void action(ByteBuffer command) throws IOException, ReflectiveOperationException {
     var engine = CombatEngine.getInstance();
     int action = command.getInt(command.position());
+    if (action == WINDOW) {
+      resize(command);
+      return;
+    }
     if (action == ORDERS) {
       command.getInt();
       FleetOrders.apply(command);
@@ -392,6 +397,28 @@ public final class Play {
     System.out.printf("Deployed %s reserve=%d%n", entries, CombatEngine.getInstance().getPlayerFleetManager().getReserves().size());
   }
 
+  static void resize(ByteBuffer size) throws ReflectiveOperationException {
+    var ui = (com.fs.starfarer.combat.CombatState) CombatEngine.getInstance().getCombatUI();
+    GameResources.resize(ui, size.getInt(4), size.getInt(8));
+  }
+
+  static String windowRecord() {
+    var settings = Global.getSettings();
+    return "W\t" + (int) settings.getScreenWidth() + "\t" + (int) settings.getScreenHeight() + "\n";
+  }
+
+  private static ByteBuffer choice(PilotLink link, boolean deployment, BufferedWriter log)
+      throws IOException, ReflectiveOperationException {
+    for (ByteBuffer data; (data = link.awaitAction()) != null;) {
+      if (data.getInt(0) != WINDOW) return data;
+      if (deployment) {
+        record(log, 0, data);
+        resize(data);
+      } else GameResources.screen(data.getInt(4), data.getInt(8));
+    }
+    return null;
+  }
+
   private static boolean launch(String[] args) throws Exception {
     long seed = Long.parseLong(args[0]);
     float distance = Float.parseFloat(args[3]);
@@ -406,6 +433,12 @@ public final class Play {
             : PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode);
         var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv"),
             java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) : null) {
+      if (window != null) {
+        var size = window.awaitAction();
+        if (size == null) return false;
+        if (size.getInt(0) != WINDOW) throw new IOException("Expected initial client dimensions");
+        GameResources.initialWindow(size.getInt(4), size.getInt(8));
+      }
       var order = Files.readAllLines(Path.of("../order.txt"));
       if (refit) HeadlessAgent.loadMenu(order);
       else HeadlessAgent.loadPilot(order);
@@ -416,7 +449,7 @@ public final class Play {
       for (;;) {
         MissionSelection plan = null;
         if (refit) {
-          var request = window.awaitAction();
+          var request = choice(window, false, log);
           if (request == null) break;
           if (request.getInt(0) == NEW_GAME || request.getInt(0) == LOAD_GAME) {
             if (!started) TextureCapture.stream(window::image);
@@ -424,9 +457,10 @@ public final class Play {
             restart = CampaignPlay.launch(window, request, log == null ? null : out.resolve("campaign.tsv"));
             break;
           }
+          if (log != null) log.write("0\t" + windowRecord());
           record(log, 0, request);
           plan = selection(request);
-        }
+        } else if (window != null && log != null) log.write("0\t" + windowRecord());
         try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
           var hud = refit || mode.equals("--hud") ? new HudSnapshot(refit) : null;
           if (hud != null) PilotStatuses.listen(hud::maintain);
@@ -449,7 +483,7 @@ public final class Play {
               for (var member : reserves) dialog.putInt(mission.fleet().indexOf(member));
               HudSnapshot.terrain(dialog);
               window.dialog(dialog.flip());
-              var command = window.awaitAction();
+              var command = choice(window, true, log);
               if (command == null) break;
               record(log, 0, command);
               deploy(mission, command);

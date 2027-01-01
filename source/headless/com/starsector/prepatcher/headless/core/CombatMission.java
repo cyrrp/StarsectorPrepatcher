@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.GameState;
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.fleet.*;
 import com.fs.starfarer.api.mission.*;
@@ -108,7 +109,9 @@ public final class CombatMission {
     var panel = CombatState.class.getDeclaredField("widgetPanel");
     panel.setAccessible(true);
     war.set(ui, war.getType().getConstructor(CombatState.class, panel.getType()).newInstance(ui, panel.get(ui)));
-    ce.getViewport().set(-512, -384, 1024, 768);
+    var settings = Global.getSettings();
+    float width = settings.getScreenWidth(), height = settings.getScreenHeight();
+    ce.getViewport().set(-width / 2, -height / 2, width, height);
     ce.getViewport().setScale(1f);
     return ui;
   }

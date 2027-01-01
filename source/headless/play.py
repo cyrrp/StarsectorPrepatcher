@@ -107,6 +107,8 @@ def host(opt, folder, exe):
                                  saves=work / "saves" if opt.refit else None)
         panels = mode, mapping
         argv.extend(["--local-ui", mode])
+    elif not opt.serve:
+        argv.append("--local-ui")
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
                          sources=[HERE / "example/HudSnapshot.java", HERE / "example/CampaignPlay.java",
                                   HERE / "example/CampaignFlight.java"], args=argv,

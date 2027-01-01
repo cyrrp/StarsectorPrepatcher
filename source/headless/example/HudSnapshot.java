@@ -20,6 +20,7 @@ import com.starsector.prepatcher.headless.client.MissionProtocol.Part;
 import com.starsector.prepatcher.headless.client.PilotLink;
 import com.starsector.prepatcher.headless.core.CombatRegistry;
 import com.starsector.prepatcher.headless.core.FleetOrders;
+import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.HudCommands.Ripple;
 import com.starsector.prepatcher.headless.core.PilotStatuses.Row;
 import com.starsector.prepatcher.headless.core.PilotVisibility;
@@ -113,7 +114,7 @@ final class HudSnapshot {
 
   // Repeat a complete list across dropped frames, including the 150 ms interpolation interval.
   static final class Ripples {
-    private static final int RINGS = 40;
+    private static final int RINGS = HudCommands.MAX_RIPPLES;
     static final int MAX_BYTES = 8 + RINGS * 64;
     private record Wave(float start, Ripple r) {}
     private final ArrayDeque<Wave> waves = new ArrayDeque<>();

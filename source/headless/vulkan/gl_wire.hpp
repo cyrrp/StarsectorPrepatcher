@@ -15,7 +15,8 @@ namespace glbridge {
 // Local Linux SOCK_SEQPACKET. GL announces the device, Vulkan returns a dedicated
 // RGBA8 allocation (offset zero) and two binary semaphores. Reply{0,0} confirms import.
 // Reply{0,1} means that the Java host has finished loading its panels.
-// Subsequent messages are sequence + optional bytes and one Reply per frame.
+// A zero sequence prefixes every Offer, including a replacement after a resize.
+// Frames use positive, consecutive sequence numbers, optional bytes and one Reply each.
 using UUID = std::array<uint8_t,16>;
 struct Device { UUID gpu, driver; bool operator==(const Device&) const = default; };
 struct Offer { Device id; uint64_t bytes; uint32_t width, height; };
@@ -99,7 +100,7 @@ public:
         }
         ssize_t got = recvmsg(socket, &m, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
         if (got < 0) return -1;
-        if (files) {
+        if (files && m.msg_controllen) {
             auto* h = CMSG_FIRSTHDR(&m);
             if (!h || h->cmsg_level != SOL_SOCKET || h->cmsg_type != SCM_RIGHTS) return -1;
             size_t bytes = h->cmsg_len - CMSG_LEN(0);

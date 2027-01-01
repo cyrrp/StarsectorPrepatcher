@@ -369,7 +369,10 @@ public final class PilotLink implements AutoCloseable {
   public void changeScene() throws IOException {
     int next;
     synchronized (actions) {
-      actions.clear();
+      // The window survives a jump or F9. A resize queued while RC10 was loading
+      // belongs to the window, even when the keys on either side belonged to the old scene.
+      actions.removeIf(input -> !(input instanceof MissionAction action
+          && action.command().getInt(0) == MissionProtocol.WINDOW));
       next = ++scene;
     }
     barrier(buffer(12).putInt(0x31545352).putInt(4).putInt(next).flip()); // RST1
@@ -629,13 +632,18 @@ public final class PilotLink implements AutoCloseable {
         return;
       }
       b.flip();
-      if (missions && b.getInt(0) == MISSION) {
+      if (b.getInt(0) == MISSION) {
         int length = b.getInt(4);
         if (length < 4 || length > 65536) throw new IOException("Invalid mission packet");
         var data = buffer(length);
         while (data.hasRemaining()) if (commands.read(data) < 0) throw new EOFException("Incomplete mission action");
+        boolean window = data.getInt(0) == MissionProtocol.WINDOW;
+        if (window) {
+          if (length != 12 || data.getInt(4) < 1024 || data.getInt(8) < 768)
+            throw new IOException("Invalid window dimensions");
+        } else if (!missions) throw new IOException("Mission action outside the menu");
         synchronized (actions) {
-          if (b.getInt(8) != scene) continue;
+          if (!window && b.getInt(8) != scene) continue;
           enqueue(new MissionAction(data.flip()));
         }
         LockSupport.unpark(owner);
@@ -741,7 +749,6 @@ public final class PilotLink implements AutoCloseable {
       files();
     }
     if (sky == null) return null;
-    if (sky.stars().size() > 256) throw new IOException("Too many background stars");
     // A material without a backing file cannot be referenced. Keep a clean HUD in that case.
     if (!available(sky.id())) {
       System.err.println("Pilot background unavailable for texture " + sky.id());

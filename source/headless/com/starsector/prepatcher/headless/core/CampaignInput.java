@@ -53,6 +53,10 @@ public final class CampaignInput implements AutoCloseable {
     device.mouseY = Math.round(Global.getSettings().getScreenHeight() / 2);
   }
 
+  public void reset() throws ReflectiveOperationException {
+    pointer(device.mouseX, device.mouseY, true, device.active);
+  }
+
   public void pointer(int x, int y, boolean reset, boolean active) throws ReflectiveOperationException {
     device.active = active;
     device.mouseX = x;

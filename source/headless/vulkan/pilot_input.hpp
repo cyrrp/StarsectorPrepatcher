@@ -13,13 +13,13 @@
 #include <vector>
 
 struct PilotInput {
+    static constexpr int minWidth=1024, minHeight=768;
     // Retain X11 evdev codes and event numbers on the pilot/legacy boundary.
     enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion };
-    struct Pixel { int x,y; };
     struct Event {
         int kind, detail, x, y, state;
         uint16_t character{};
-        Pixel pixel{}, campaign{};
+        int bottom{};
         bool resized{};
     };
 #ifndef VK_USE_PLATFORM_WIN32_KHR
@@ -31,14 +31,9 @@ struct PilotInput {
     uint32_t held{};
     std::deque<uint8_t> changes;
     bool paused = true, tactical{}, help{}, muted{}, quit{}, center{};
-    float mouseX = 512, mouseY = 320, dragX{}, dragY{};
+    int width{}, height{};
+    float mouseX{}, mouseY{}, dragX{}, dragY{};
     std::vector<int8_t> scroll;
-
-    struct Fit { int x,y,w,h; };
-    static Fit fit(int w, int h) {
-        int fittedWidth=std::clamp(h*1024/640,1,w), fittedHeight=std::clamp(w*640/1024,1,h);
-        return {(w-fittedWidth)/2,(h-fittedHeight)/2,fittedWidth,fittedHeight};
-    }
 
     // PIN2 sends a complete held state and preserves event order, even a
     // modifier and a number key that both went down and up in one frame.
@@ -69,15 +64,11 @@ struct PilotInput {
     bool route{}, stock{}, cancelPanel{}, awaitingScene{}, focused=true;
     std::deque<Event> queue;
     size_t routed{};
-    Pixel sectorPointer() const {
-        return positioned ? project(lastX,lastY,1280,800) : Pixel{640,400};
-    }
-    size_t collect(LegacyEvent* dst, bool sector=false, bool encounter=false) {
+    size_t collect(LegacyEvent* dst, bool encounter=false) {
         routed=std::min<size_t>(56,queue.size());
         for (size_t i=0;i<routed;i++) {
             auto& k=queue[i];
-            auto p=sector ? k.campaign : k.pixel;
-            dst[i]={k.kind,k.detail,p.x,(sector ? 799 : 639)-p.y,int32_t(k.state | uint32_t(k.character)<<16)};
+            dst[i]={k.kind,k.detail,k.x,k.bottom,int32_t(k.state | uint32_t(k.character)<<16)};
             // Panels can change on mouse-down. In a campaign battle RC10 can
             // also switch panels on a key press or on button release.
             bool button=(k.kind==buttonDown || k.kind==buttonUp) && k.detail<=3;
@@ -95,7 +86,7 @@ struct PilotInput {
             if (e.kind==keyDown || e.kind==keyUp) {
                 if ((flight || e.kind==keyUp) && (e.detail==58 || e.detail==110)) key(e,e.kind==keyDown);
             } else {
-                pointer(e.x,e.y,e.pixel);
+                pointer(e.x,e.y);
                 if (flight && e.kind!=motion) {
                     if (e.detail==2) dragging=e.kind==buttonDown && inside && !e.resized;
                     if (inside && e.kind==buttonDown && (e.detail==4 || e.detail==5))
@@ -116,7 +107,7 @@ struct PilotInput {
             auto kind=queue.front().kind;
             if (!(mask & (1ull<<i)) || kind==keyUp || kind==buttonUp || kind==motion)
                 event(queue.front(),true);
-            else if (kind==buttonDown) pointer(queue.front().x,queue.front().y,queue.front().pixel);
+            else if (kind==buttonDown) pointer(queue.front().x,queue.front().y);
             queue.pop_front();
         }
         routed=0;
@@ -196,15 +187,13 @@ struct PilotInput {
 
     void event(Event e, bool dispatch=false) {
         auto kind=e.kind;
-        if (!dispatch) {
-            e.pixel=project(e.x,e.y);
-            if (route) e.campaign=project(e.x,e.y,1280,800);
-        }
         if (awaitingScene) {
-            if (kind!=keyDown && kind!=keyUp) pointer(e.x,e.y,e.pixel);
+            if (kind!=keyDown && kind!=keyUp) pointer(e.x,e.y);
             return;
         }
         if (route && !dispatch) {
+            // RC10's mouse origin is at the bottom. Keep the height at the time of this event.
+            e.bottom=height-1-e.y;
             if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state)
                 queue.back()=e;
             else queue.push_back(e);
@@ -213,7 +202,7 @@ struct PilotInput {
         if (kind == keyDown || kind == keyUp) {
             key(e, kind == keyDown);
         } else {
-            pointer(e.x,e.y,e.pixel);
+            pointer(e.x,e.y);
             if (kind==motion) return;
             bool press = kind == buttonDown;
             if (e.detail == 2) dragging = press && inside && !e.resized;
@@ -227,17 +216,18 @@ struct PilotInput {
     }
 
     void resize(unsigned w, unsigned h) {
-        if (!w || !h) return;
-        viewport=fit(w,h);
+        if (!w || !h || (int(w)==width && int(h)==height)) return;
+        width=int(w);
+        height=int(h);
         cancelDrag();
         // An older queued middle-button press must not restart a cancelled drag.
         for (auto& e:queue) e.resized=true;
-        if (positioned) pointer(lastX,lastY,project(lastX,lastY));
+        if (positioned) pointer(lastX,lastY);
+        else { mouseX=width/2; mouseY=height/2; }
     }
     void heldOnFocus(int k) { down[k] = 1; }
 
 private:
-    Fit viewport{0,0,1024,640};
     int lastX{},lastY{};
     bool dragging{}, inside{}, positioned{};
     uint8_t down[256]{};
@@ -247,10 +237,10 @@ private:
         auto hit=[&](int x,int y,int w,int h) {
             return mouseX>=x && mouseX<x+w && mouseY>=y && mouseY<y+h;
         };
-        if (help ? hit(767,117,103,26) : hit(16,16,218,24)) help=!help;
+        if (help ? hit(width/2+255,height/2-203,103,26) : hit(16,16,218,24)) help=!help;
         else if (help) return true;
-        else if (tactical ? hit(16,53,117,24) : hit(842,16,166,200)) toggle(false);
-        else if (!tactical && paused && hit(402,542,220,82)) toggle(true);
+        else if (tactical ? hit(16,53,117,24) : hit(width-182,16,166,200)) toggle(false);
+        else if (!tactical && paused && hit(width/2-110,height-98,220,82)) toggle(true);
         else return false;
         return true;
     }
@@ -278,18 +268,11 @@ private:
         for (auto& state : down) if (state) state = 1;
     }
 
-    // Match gl_layer.frag at physical pixel centers. Keep out-of-bounds events
-    // outside the panel, including negative coordinates in the letterbox bars.
-    Pixel project(int x,int y,int w=1024,int h=640) const {
-        return {int(std::floor((x-viewport.x+.5)*w/viewport.w)),
-                int(std::floor((y-viewport.y+.5)*h/viewport.h))};
-    }
-
-    void pointer(int x,int y,Pixel p) {
+    void pointer(int x,int y) {
         lastX=x;
         lastY=y;
-        inside=p.x>=0 && p.y>=0 && p.x<1024 && p.y<640;
-        float nx=std::clamp(p.x,0,1023), ny=std::clamp(p.y,0,639);
+        inside=x>=0 && y>=0 && x<width && y<height;
+        float nx=std::clamp(x,0,std::max(width-1,0)), ny=std::clamp(y,0,std::max(height-1,0));
         if (dragging) { dragX += nx-mouseX; dragY += ny-mouseY; }
         mouseX = nx; mouseY = ny; positioned = true;
     }

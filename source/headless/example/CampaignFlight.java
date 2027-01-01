@@ -1,5 +1,6 @@
 import static com.starsector.prepatcher.headless.client.MissionProtocol.*;
 
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.client.CombatSignals;
@@ -96,7 +97,9 @@ final class CampaignFlight implements CampaignSession.Flight {
       var engine = CombatEngine.getInstance();
       var view = engine.getViewport();
       var position = engine.getPlayerShip().getLocation();
-      view.set(position.x - 512, position.y - 320, 1024, 640);
+      var settings = Global.getSettings();
+      float width = settings.getScreenWidth(), height = settings.getScreenHeight();
+      view.set(position.x - width / 2, position.y - height / 2, width, height);
       view.setViewMult(1f);
       long deadline = System.nanoTime();
       CombatSession session = null;
@@ -124,12 +127,20 @@ final class CampaignFlight implements CampaignSession.Flight {
             encoded = Base64.getEncoder().encodeToString(bytes);
           }
         }
-        if (packet != null) {
+        if (packet != null && packet.getInt(0) == WINDOW) {
+          var center = view.getCenter();
+          float z = view.getViewMult();
+          ui.resize(packet.getInt(4), packet.getInt(8));
+          width = settings.getScreenWidth();
+          height = settings.getScreenHeight();
+          view.set(center.x - width*z/2, center.y - height*z/2, width*z, height*z);
+          view.setViewMult(z);
+        } else if (packet != null) {
           CampaignPlay.controls(input, packet, CAMPAIGN_FLIGHT);
-          float x = packet.getFloat(16), y = packet.getFloat(20), z = packet.getFloat(24) / 640;
+          float x = packet.getFloat(16), y = packet.getFloat(20), z = packet.getFloat(24) / height;
           if (!(z >= .01f && z <= 1000 && Math.abs(x) <= 1_000_000 && Math.abs(y) <= 1_000_000))
             throw new IllegalArgumentException("Invalid combat viewport");
-          view.set(x - 512*z, y - 320*z, 1024*z, 640*z);
+          view.set(x - width*z/2, y - height*z/2, width*z, height*z);
           view.setViewMult(z);
         }
         var events = input.poll();

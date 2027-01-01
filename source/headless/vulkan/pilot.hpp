@@ -11,6 +11,7 @@ extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*,
 // POS2 carries a cockpit, WPN1, optional JET2, SHD1 and SHOT, then a complete HLV5. Input stays responsive during partial frames.
 struct Pilot {
     PilotInput input;
+    int width{}, height{};
     PilotAudio sound;
     PilotHUD hud;
     PilotCamera viewOffset;
@@ -56,7 +57,7 @@ struct Pilot {
     struct LayerFrame {
         uint32_t type=0x31434c46, tick{};
         float elapsed{},x{},y{},span{},mouseX{},mouseY{};
-        uint32_t flags{}, count{};
+        uint32_t flags{}, count{}, width{}, height{};
         PilotInput::LegacyEvent events[56]{};
     } layerFrame;
 
@@ -74,18 +75,14 @@ struct Pilot {
         if (!dialog.empty()) f.flags|=64;
         if (missions && !input.focused) f.flags|=128;
         bool sector=panel==Panel::Sector;
-        f.count=input.collect(f.events,sector,panel==Panel::Encounter);
+        f.width=width;
+        f.height=height;
+        f.count=input.collect(f.events,panel==Panel::Encounter);
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         auto events=std::as_bytes(std::span{&f,1}).first(used);
         if (sector || panel==Panel::Encounter) {
-            if (sector) {
-                auto pointer=input.sectorPointer();
-                f.mouseX=pointer.x;
-                f.mouseY=799-pointer.y;
-            } else {
-                f.mouseX=input.mouseX;
-                f.mouseY=height-1-input.mouseY;
-            }
+            f.mouseX=input.mouseX;
+            f.mouseY=height-1-input.mouseY;
             f.flags=(f.flags&(16|128))|(sector ? 256 : 512);
             layerBytes.resize(used+campaignUI.size());
             std::memcpy(layerBytes.data(),events.data(),used);
@@ -636,7 +633,7 @@ struct Pilot {
         if (!input.tactical && !input.help && !encounterDialog) {
             for (auto step : input.scroll) viewOffset.wheel(step);
             viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,dt,sx,sy,
-                               panel==Panel::Encounter ? height : 768);
+                               height);
         }
         input.scroll.clear();
     }
@@ -652,8 +649,7 @@ struct Pilot {
 
     // One writer for panel actions and flight controls. A short local write cannot split
     // an action across two PIN3 packets or leave pointers into the next panel frame.
-    void forward() {
-        auto body=scene.layer->response();
+    void forward(std::span<const std::byte> body) {
         if (body.empty()) return;
         if (body.size()<4 || body.size()>65536) throw std::runtime_error("Invalid mission command");
         std::array<uint32_t,8> header{0x314e534d,uint32_t(body.size()),generation};
@@ -663,6 +659,14 @@ struct Pilot {
         sending.insert(sending.end(),p,p+body.size());
     }
 
+    void forward() { forward(scene.layer->response()); }
+
+    void windowSize() {
+        std::array<int32_t,3> size{12,width,height}; // MSN1 WINDOW
+        forward(std::as_bytes(std::span{size}));
+        flush();
+    }
+
     void transmit(bool quit) {
         bool writable=sending.empty() || quit;
         // A gesture can change pause and issue an order together. Flush both
@@ -670,12 +674,9 @@ struct Pilot {
         if (!quit && missions && input.route) forward();
         if (writable) {
             auto now=Clock::now();
-            // The RC10 device has 1024 x 768 logical pixels. The flight image
-            // shows its middle 640 rows. Use the same pixel-to-world math as RC10.
             float scale=zoom/height;
-            float left=state.cameraX-512*scale, bottom=state.cameraY-384*scale;
-            float x=left+std::clamp(int(input.mouseX),0,1023)*scale;
-            float y=bottom+(703-std::clamp(int(input.mouseY),0,639))*scale;
+            float left=state.cameraX-width*.5f*scale, bottom=state.cameraY-height*.5f*scale;
+            float x=left+input.mouseX*scale, y=bottom+(height-1-input.mouseY)*scale;
             bool moved=!input.paused && (command.x!=x || command.y!=y ||
                 command.left!=left || command.bottom!=bottom || command.scale!=scale);
             if (!quit && input.changes.empty() && input.held==command.held &&
@@ -705,10 +706,21 @@ struct Pilot {
         }
     }
 
+    void acquire() {
+        scene.acquireTarget();
+        auto extent=scene.projection;
+        if (width==int(extent.width) && height==int(extent.height)) return;
+        hud.width=width=int(extent.width);
+        hud.height=height=int(extent.height);
+        windowSize();
+        if (views.tick()<0) zoom=height;
+    }
+
     void campaign() {
+        acquire();
         scene.snapshot({});
         scene.overlay({},state.cameraX,state.cameraY,state.span,&views,{},terrain,{},sprites);
-        scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,1);
+        scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,1,scene.projection);
         submitLayer(state.tick/60.f);
         scene.draw(state.cameraX,state.cameraY,state.span);
         checkMissionDisplay();
@@ -718,6 +730,7 @@ struct Pilot {
     }
 
     void prepare() {
+        acquire();
         state.span=zoom;
         state.mouseX=input.mouseX;
         state.mouseY=input.mouseY;
@@ -747,6 +760,10 @@ struct Pilot {
         scene.readback=false;
         scene.window.emplace().open(&input);
         scene.open();
+        hud.width=width=int(scene.projection.width);
+        hud.height=height=int(scene.projection.height);
+        windowSize();
+        zoom=height;
         scene.dynamicAtlas=true;
         scene.flightAtlas(views);
         scene.resources(capacity);
@@ -777,6 +794,7 @@ struct Pilot {
                     sent=sequence=acknowledged=0;
                     command={};
                     if (!stream.reconnect(path,*scene.window)) return 0;
+                    windowSize();
                     discardInput();
                     panel=Panel::Menu;
                 }
@@ -791,6 +809,7 @@ struct Pilot {
                     prepare();
                     continue;
                 }
+                acquire();
                 if (!frames) {
                     if (!missions) input.blur();
                     input.help=false;
@@ -821,7 +840,7 @@ struct Pilot {
                 auto foreground=std::span(sprites);
                 if (state.tactical || state.help) foreground={};
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
-                scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,interpolate ? t : 1);
+                scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,interpolate ? t : 1,scene.projection);
                 if (stock || input.route)
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);

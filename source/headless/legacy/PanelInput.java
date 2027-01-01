@@ -17,7 +17,7 @@ final class PanelInput {
   private final ByteBuffer mouseEvents = state(Mouse.class, "readBuffer");
   private final byte[] heldKeys = new byte[keys.capacity()], heldButtons = new byte[buttons.capacity()];
   private final int[] indices = new int[56];
-  private int lastX, lastY, panelHeight;
+  private int lastX, lastY, panelWidth, panelHeight;
   private boolean positioned;
 
   private static ByteBuffer state(Class<?> device, String name) throws ReflectiveOperationException {
@@ -76,7 +76,7 @@ final class PanelInput {
     // button record at a time to preserve its position among the window events.
     mouseEvents.clear().put((byte) value).put((byte) (type == InputEventType.MOUSE_DOWN ? 1 : 0))
         .putInt(x).putInt(y).putInt(0).putLong(System.nanoTime()).flip();
-    // The logical radar and the edges of fitted panels can lie outside the hidden Display.
+    // Preserve off-window coordinates during release and drag events.
     boolean clip = Mouse.isClipMouseCoordinatesToWindow();
     Mouse.setClipMouseCoordinatesToWindow(false);
     try {
@@ -158,29 +158,21 @@ final class PanelInput {
     };
   }
 
-  // DisplayUI samples the scaled panel at the center of each FLC1 pixel.
-  private static int pixel(double position, int source, int fitted) {
-    return (int) Math.floor((position + .5) * source / fitted);
-  }
-
-  List<InputEventAPI> read(ByteBuffer packet, int left, int width, int height) throws ReflectiveOperationException {
+  List<InputEventAPI> read(ByteBuffer packet, int width, int height) throws ReflectiveOperationException {
     int flags = packet.getInt(32);
-    int logicalWidth = (flags & 256) != 0 ? 1280 : 1024;
-    int fittedHeight = (flags & 256) != 0 ? 800 : 640;
     if ((flags & 16) != 0) reset();
-    // Tab can switch between the flight crop and the fitted map without
-    // a mouse event. Reproject the window pointer before polling the map.
-    if (panelHeight != height) positioned = false;
+    // Refresh the pointer even if the window changed size without a motion event.
+    if (panelWidth != width || panelHeight != height) positioned = false;
+    panelWidth = width;
     panelHeight = height;
     poll.invoke(null);
     int count = packet.getInt(36);
     if (count < 0 || count > indices.length) throw new IllegalArgumentException("Invalid input count");
-    packet.position(40);
+    packet.position(DisplayUI.EVENTS);
     var events = new ArrayList<InputEventAPI>(count);
     for (int i = 0; i < count; ++i) {
       int kind = packet.getInt(), detail = packet.getInt();
-      int x = pixel(packet.getInt() - left, logicalWidth, width);
-      int y = pixel(packet.getInt(), height, fittedHeight);
+      int x = packet.getInt(), y = packet.getInt();
       int mods = packet.getInt();
       if ((flags & 128) != 0) continue;
       indices[events.size()] = i;
@@ -201,8 +193,8 @@ final class PanelInput {
     if (!positioned) {
       // The map polls the pointer for edge scrolling even on empty frames.
       // This position is not a motion event. Keep the first delta after a reset zero.
-      lastX = pixel(packet.getFloat(24) - left, logicalWidth, width);
-      lastY = pixel(packet.getFloat(28), height, fittedHeight);
+      lastX = Math.round(packet.getFloat(24));
+      lastY = Math.round(packet.getFloat(28));
     }
     // Restore the caches after every hidden device poll. RC10 reads them
     // directly for scroll tracks, map edge scrolling and held controls.

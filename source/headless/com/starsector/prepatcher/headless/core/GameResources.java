@@ -4,6 +4,11 @@ import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.starfarer.api.*;
 import com.fs.starfarer.api.ui.FocusManagerAPI;
+import com.fs.starfarer.api.campaign.InteractionDialogAPI;
+import com.fs.starfarer.combat.CombatState;
+import com.fs.starfarer.ui.interfacenew;
+import com.fs.starfarer.ui.newui.Y;
+import java.lang.reflect.Field;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.loading.ResourceLoaderState;
 import com.fs.state.AppDriver;
@@ -25,6 +30,16 @@ public final class GameResources {
 
   private final boolean content;
   private boolean started;
+  private static int initialWidth, initialHeight;
+
+  /** Called before configuring RC10 in the local client and when replaying its window input. */
+  public static void initialWindow(int width, int height) {
+    if (width < 1024 || height < 768) throw new IllegalArgumentException("Invalid client area");
+    initialWidth = width;
+    initialHeight = height;
+  }
+
+  static boolean hasWindowSize() { return initialWidth != 0; }
 
   private GameResources(boolean content) {
     this.content = content;
@@ -65,7 +80,8 @@ public final class GameResources {
     Global.setSettings((SettingsAPI) s.getMethod("new_super").invoke(null));
     Global.setFocusManager((FocusManagerAPI) Class.forName("com.fs.starfarer.ui.W").getMethod("o00000").invoke(null));
     s.getMethod("o00000", float.class, int.class).invoke(null, 1f, 0);
-    screen(1024, 768);
+    if (hasWindowSize()) screen(initialWidth, initialHeight);
+    else screen(1024, 768); // autonomous harness and recordings predating window input
     var sound = Class.forName("com.fs.starfarer.combat.CombatMain$3").getDeclaredConstructor();
     sound.setAccessible(true);
     Global.setSoundPlayer((SoundPlayerAPI) sound.newInstance());
@@ -85,6 +101,79 @@ public final class GameResources {
         || settings.getScreenWidthPixels() != width || settings.getScreenHeightPixels() != height
         || settings.getScreenScaleMult() != 1f)
       throw new IllegalStateException("Unexpected screen dimensions at 1x");
+  }
+
+  /** Reflow RC10's existing children. Only full-screen panels follow their parent in size. */
+  public static boolean resize(interfacenew panel, int width, int height) throws ReflectiveOperationException {
+    var settings = Global.getSettings();
+    if (settings.getScreenWidth() != width || settings.getScreenHeight() != height) screen(width, height);
+    if (panel.getWidth() == width && panel.getHeight() == height) return false;
+    layout(panel, width, height);
+    return true;
+  }
+
+  private static void layout(interfacenew panel, int width, int height) {
+    float w = panel.getWidth(), h = panel.getHeight();
+    panel.setSize(width, height);
+    // Y.sizeChanged re-adds its background at the top of an already populated dialog.
+    if (panel instanceof Y dialog) dialog.sendToBottomWithinItself(dialog.getBg());
+    if (panel instanceof InteractionDialogAPI dialog && dialog.getOptionPanel() instanceof com.fs.starfarer.ui.newui.O options) {
+      // The window fits whole 29-pixel option rows below the text and prompt.
+      float available = (height - dialog.getTextHeight()) * .5f + dialog.getYOffset() - 50;
+      options.getParent().getParent().setHeight(29 * (int) (available / 29));
+    }
+    for (var child : panel.getChildrenCopy()) {
+      if (!(child instanceof interfacenew nested) || child.getWidth() != w || child.getHeight() != h) continue;
+      // The centered mission results always occupy 1024 x 768, even when that equals the old window.
+      if (!(nested instanceof com.fs.starfarer.combat.C.A)) layout(nested, width, height);
+    }
+  }
+
+  private static Field field(Class<?> type, String name) throws ReflectiveOperationException {
+    var field = type.getDeclaredField(name);
+    field.setAccessible(true);
+    return field;
+  }
+
+  private static void effects(Object owner, Class<?> type, String scanlines, String noise, int width, int height)
+      throws ReflectiveOperationException {
+    ((com.fs.starfarer.o0OO.F) field(type, scanlines).get(owner)).o00000(width, height);
+    var texture = field(type, noise).get(owner);
+    texture.getClass().getMethod("Ò00000", float.class, float.class).invoke(texture, width, height);
+  }
+
+  /** Keep selection, focus and map coordinates while moving the existing combat panels. */
+  public static void resize(CombatState ui, int width, int height) throws ReflectiveOperationException {
+    if (!resize(ui.getWidgetPanel(), width, height)) return;
+    var room = ui.getWarroom();
+    if (room == null) return;
+    // The direct HUD attaches only the map pane, leaving its war room outside the root panel.
+    if (room.getWidth() != width || room.getHeight() != height) room.setSize(width, height);
+    room.getObjectiveWidget().getPosition().setLocation(width - 270, height - 270);
+    var orders = field(room.getClass(), "õöOo00");
+    ((interfacenew) orders.get(room)).setWidth(width - 40);
+    effects(room, room.getClass(), "OöOo00", "ööOo00", width, height);
+  }
+
+  /** The fixed 1024 x 768 title, mission preview and refit are centered, even at their minimum size. */
+  public static void resize(com.fs.starfarer.title.TitleScreenState title, int width, int height)
+      throws ReflectiveOperationException {
+    var root = title.getScreenPanel();
+    if (root.getWidth() == width && root.getHeight() == height) return;
+    resize(title.getOverlayPanelForCodex(), width, height);
+    root.setSize(width, height);
+    var dialogs = Y.class.getSuperclass();
+    for (var child : root.getChildrenCopy()) {
+      if (!dialogs.isInstance(child)) continue;
+      var shield = (interfacenew) dialogs.getMethod("getInterceptor").invoke(child);
+      shield.setSize(width, height);
+      if (child instanceof Y full) layout(full, width, height);
+    }
+    // TitleScreenState.prepare uses the unscaled viewport for windowed rendering.
+    var type = com.fs.starfarer.title.TitleScreenState.class;
+    field(type, "worldCoordsScreenWidthAtZoomOne").setFloat(title, width);
+    field(type, "worldCoordsScreenHeightAtZoomOne").setFloat(title, height);
+    effects(title, type, "scanlines", "noise", width, height);
   }
 
   /** A detached refit preview can ask for the player ship before the first transfer manager exists. */

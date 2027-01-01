@@ -45,7 +45,7 @@ final class CombatHud {
   private final Ship enemy;
   private int playerId;
   private final LinkedHashMap<Integer, CombatFleetManager.O0> units = new LinkedHashMap<>();
-  private final int width, height;
+  private int width, height;
   private final Field selected, capacity, vent;
   private final Object normal, venting;
   private final Method messageStep, messageDraw, fadeArc, switchArc, pivot;
@@ -150,6 +150,13 @@ final class CombatHud {
     var screen = type.getMethod("ö00000", boolean.class);
     screen.invoke(damage, false);
     screen.invoke(status, false);
+  }
+
+  void resize(int width, int height) throws ReflectiveOperationException {
+    this.width = width;
+    this.height = height;
+    GameResources.resize(ui, width, height);
+    if (objective != null) objective.getPosition().setLocation(width - O.WIDTH - 20, height - O.HEIGHT - 20);
   }
 
   private Ship member(int id, int owner, int slot) throws IllegalAccessException {
@@ -664,21 +671,19 @@ final class CombatHud {
     }
     var map = ui.getWarroom().getMapDisplay();
     engine.getPlayerPOVFog().updateVisibility();
-    int rows = org.lwjgl.opengl.Display.getHeight();
-    my += (rows - height) / 2;
     mapInput.navigate(map, (int) mx, (int) my, (int) wheel);
     if (dx != 0 || dy != 0) {
-      var center = map.computeWorldLocation(width / 2f - dx, rows / 2f + dy);
+      var center = map.computeWorldLocation(width / 2f - dx, height / 2f + dy);
       map.centerOn(center.x, center.y);
     }
     // Zoom and fading continue on the presentation clock, including while paused.
     long now = System.nanoTime();
     map.advance(mapTime == 0 ? .25f : Math.clamp((now - mapTime) * 1e-9f, 0f, .1f));
     mapTime = now;
-    glViewport(0, 0, width, rows);
+    glViewport(0, 0, width, height);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    glOrtho(0, width, 0, rows, -1000, 1000);
+    glOrtho(0, width, 0, height, -1000, 1000);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     // Warroom uses destination alpha as a temporary fog mask.
@@ -700,7 +705,7 @@ final class CombatHud {
     float mx = packet.getFloat(24), my = packet.getFloat(28);
     int flags = packet.getInt(32), events = packet.getInt(36);
     require(events >= 0 && events <= 56 && span > 0 && Float.isFinite(cx + cy + span + mx + my));
-    if (!fleet) packet.position(40 + events * 20);
+    if (!fleet) packet.position(DisplayUI.payload(packet));
     if ((flags & 8) != 0 || !packet.hasRemaining()) return;
     require(packet.getInt() == 0x31445548);
     int size = packet.getInt();
@@ -824,12 +829,7 @@ final class CombatHud {
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     messageDraw.invoke(ui.getMessageWidget(), 20f, height - 20f, 1f);
-    if (fleet) {
-      glPushMatrix();
-      glTranslatef(0, height - org.lwjgl.opengl.Display.getHeight(), 0);
-      ui.getWarroom().getObjectiveWidget().renderJustFP(1f);
-      glPopMatrix();
-    }
+    if (fleet) ui.getWarroom().getObjectiveWidget().renderJustFP(1f);
     if (instruments) {
       if (showPoints) objective.renderJustFP(1f);
       // CombatState dims the bottom-left panel as the target approaches it.

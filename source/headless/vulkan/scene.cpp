@@ -90,7 +90,7 @@ struct Scene {
     VkShaderModule vert{}, frag{};
     VkPipeline globe{}, glow{}, alphaMask{}, copyAlpha{}, multiplyAlpha{}, destination{};
     VkShaderModule planetVert{}, planetFrag{};
-    VkExtent2D renderExtent{width,height};
+    VkExtent2D renderExtent{width,height}, projection{width,height};
     VkImage image{};
     VkImageView view{};
     VkBuffer instances{}, pixels{};
@@ -196,6 +196,12 @@ struct Scene {
                 if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
 #ifdef SCENE_WINDOW
                 if (window && !window->supported(candidate, i, outputFormat)) continue;
+                if (window && window->controls) {
+                    VkSurfaceCapabilitiesKHR caps;
+                    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(candidate,window->surface,&caps));
+                    auto size=caps.currentExtent;
+                    if (size.width && size.height) projection=renderExtent=size;
+                }
 #endif
                 gpu = candidate;
                 float priority = 1;
@@ -215,9 +221,9 @@ struct Scene {
                 check(vkCreateDevice(gpu, &create, nullptr, &device));
                 vkGetDeviceQueue(device, i, 0, &queue);
 #ifndef VK_USE_PLATFORM_WIN32_KHR
-                if (layer==&external) external.open(*this,i,{width,height});
+                if (layer==&external) external.open(*this,i,renderExtent);
 #endif
-                if (panels.active()) panels.open(*this,i,{width,height});
+                if (panels.active()) panels.open(*this,i,renderExtent);
                 VkCommandPoolCreateInfo commands{.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex=i};
                 check(vkCreateCommandPool(device, &commands, nullptr, &pool));
                 const auto bits = families[i].timestampValidBits;
@@ -483,7 +489,7 @@ struct Scene {
     void resources(uint32_t extra = 0) {
         overlayLimit = extra;
         if (atlas) stride += 4 * sizeof(float);
-        buffer(instances, upload, stride * (capacity + extra + (extra ? FlightBackground::slots : 0)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+        buffer(instances, upload, stride * (capacity + extra), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
                (atlas ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0));
         if (atlas) {
             // Damage tiles read hulls. Each campaign strip segment reads the next radial pair.
@@ -589,7 +595,7 @@ struct Scene {
             auto split=runs.size();
             // span is the visible height in world units. The sum of half-sizes
             // bounds either axis of a rotated sprite even while panning on pause.
-            float halfY=span*.5f, halfX=halfY*width/height;
+            float halfY=span*.5f, halfX=halfY*projection.width/projection.height;
             for (auto& s : nebula) {
                 if (std::abs(s.x-x)>halfX+s.width*.5f || std::abs(s.y-y)>halfY+s.height*.5f) continue;
                 if (start+terrain.size()+indicators.size()+jumps.slots+details.slots>=capacity+overlayLimit) throw std::runtime_error("Cloud batch too large");
@@ -653,7 +659,7 @@ struct Scene {
                     tile(views->overlay(p.destination));
                 }
                 if (!p.icon.current.empty()) {
-                    p.icon.prepare(*views,(x-p.x)/p.scale,(y-p.y)/p.scale,span/p.scale,1);
+                    p.icon.prepare(*views,(x-p.x)/p.scale,(y-p.y)/p.scale,span/p.scale,1,projection);
                     for (auto& pass:p.icon.world) pass.push.tint[3]*=p.alpha;
                     for (auto& pass:p.icon.above) pass.push.tint[3]*=p.alpha;
                     runs.push_back({i,0,false,Run::icon});
@@ -676,7 +682,7 @@ struct Scene {
         indicatorRuns=runs.size()-afterWorld;
         skyRuns=0;
         if (!views || !sky.id) return;
-        auto n=sky.draw(dst,*views,atlasSize.width,atlasSize.height,x,y,span);
+        auto n=sky.draw(dst,capacity+overlayLimit-start,*views,atlasSize.width,atlasSize.height,x,y,span,projection);
         auto tiles=sky.tiles();
         skyRuns=n>tiles ? 2 : 1;
         runs.insert(runs.begin(), {start,tiles,false});
@@ -737,7 +743,7 @@ struct Scene {
         constexpr VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
         VkPipelineDynamicStateCreateInfo dynamic{.sType=VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
             .dynamicStateCount=2, .pDynamicStates=states};
-        if (window && layer==&panels) info.pDynamicState=&dynamic;
+        if (window) info.pDynamicState=&dynamic;
 #endif
         check(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline));
         blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -822,13 +828,17 @@ struct Scene {
 #ifdef SCENE_WINDOW
     void acquireTarget() {
         window->acquire(gpu,device);
-        // Only the standalone external GL display exports the entire 1024x640 world image.
-        if (!window->chain || layer!=&panels) return;
+        if (!window->chain) return;
         VkExtent2D size{uint32_t(window->fit.w),uint32_t(window->fit.h)};
         if (renderExtent.width==size.width && renderExtent.height==size.height) return;
         glbridge::releaseImage(device,image,texture,view);
         renderExtent=size;
+        if (window->controls) projection=size;
         makeTarget();
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+        if (layer==&external) external.resize(*this);
+        else
+#endif
         panels.resize(*this);
     }
 #endif
@@ -841,7 +851,8 @@ struct Scene {
             check(vkResetFences(device, 1, &ready));
         }
 #ifdef SCENE_WINDOW
-        if (window) acquireTarget();
+        // Interactive frames acquire before recording input, camera and the panel request.
+        if (window && !window->controls) acquireTarget();
 #endif
         VkCommandBufferBeginInfo begin{.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -865,7 +876,7 @@ struct Scene {
         VkRenderingInfo rendering{.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,
             .renderArea={{0,0},renderExtent}, .layerCount=1, .colorAttachmentCount=1, .pColorAttachments=&color};
 #ifdef SCENE_WINDOW
-        if (window && layer==&panels) {
+        if (window) {
             VkViewport vp{0,0,float(renderExtent.width),float(renderExtent.height),0,1};
             vkCmdSetViewport(cmd,0,1,&vp);
             vkCmdSetScissor(cmd,0,1,&rendering.renderArea);
@@ -875,7 +886,7 @@ struct Scene {
         if (atlas) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &instances, &offset);
-        Camera camera{x, y, 2 * height / (span * width), -2 / span, span / height};
+        Camera camera{x, y, 2 * projection.height / (span * projection.width), -2 / span, span / projection.height};
         auto spheres=[&](const std::vector<Planets::Pass>& passes) {
             for (auto& pass : passes) {
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pass.add ? glow : globe);
@@ -923,7 +934,7 @@ struct Scene {
                 vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
         }
         if (overlayCount) {
-            Camera screen{width*.5f, height*.5f, 2.f/width, 2.f/height, 1};
+            Camera screen{projection.width*.5f,projection.height*.5f,2.f/projection.width,2.f/projection.height,1};
             vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(screen), &screen);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             vkCmdDraw(cmd, 6, overlayCount, 0, capacity);

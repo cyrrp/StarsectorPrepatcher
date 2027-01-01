@@ -45,6 +45,7 @@ bool extension(const char* name) {
 
 class Host {
     Channel peer;
+    Device id{};
     void *display{}, *context{};
     GLuint object{}, texture{}, fbo{}, ready{}, painted{}, depth{};
     PFNGLWAITSEMAPHOREEXTPROC wait{};
@@ -91,21 +92,36 @@ public:
         int n=0;
         glGetIntegerv(GL_NUM_DEVICE_UUIDS_EXT,&n);
         require(n==1,"ambiguous GL device UUID");
-        Device id{};
         proc<PFNGLGETUNSIGNEDBYTEI_VEXTPROC>("glGetUnsignedBytei_vEXT")(GL_DEVICE_UUID_EXT,0,id.gpu.data());
         proc<PFNGLGETUNSIGNEDBYTEVEXTPROC>("glGetUnsignedBytevEXT")(GL_DRIVER_UUID_EXT,id.driver.data());
         glcheck("GL UUID");
         require(peer.send(id),"send GL device");
         Offer offer{};
         Handles files;
-        require(peer.receive(offer,15000,{},&files)==0,"Vulkan offer unavailable");
-        require(offer.id==id && offer.width && offer.height && offer.bytes,"incompatible layer");
+        uint64_t marker{};
+        auto data=std::as_writable_bytes(std::span{&offer,1});
+        require(peer.receive(marker,15000,data,&files)==int(data.size()) && !marker,"Vulkan offer unavailable");
+        wait=proc<PFNGLWAITSEMAPHOREEXTPROC>("glWaitSemaphoreEXT");
+        signal=proc<PFNGLSIGNALSEMAPHOREEXTPROC>("glSignalSemaphoreEXT");
+        install(offer,files);
+    }
+
+    void install(const Offer& offer, Handles& files) {
+        require(offer.id==id && offer.width && offer.height && offer.bytes && files.fd[0]>=0,"incompatible layer");
+        if (fbo) {
+            // Previous GL work completed before the frame reply. Keep the context and widget resources.
+            glDeleteFramebuffers(1,&fbo);
+            glDeleteRenderbuffers(1,&depth);
+            glDeleteTextures(1,&texture);
+            proc<PFNGLDELETEMEMORYOBJECTSEXTPROC>("glDeleteMemoryObjectsEXT")(1,&object);
+            GLuint semaphores[]{ready,painted};
+            proc<PFNGLDELETESEMAPHORESEXTPROC>("glDeleteSemaphoresEXT")(2,semaphores);
+            glcheck("GL surface release");
+        }
         size[0]=offer.width;
         size[1]=offer.height;
         ready=importSemaphore(files.fd[1]);
         painted=importSemaphore(files.fd[2]);
-        wait=proc<PFNGLWAITSEMAPHOREEXTPROC>("glWaitSemaphoreEXT");
-        signal=proc<PFNGLSIGNALSEMAPHOREEXTPROC>("glSignalSemaphoreEXT");
         proc<PFNGLCREATEMEMORYOBJECTSEXTPROC>("glCreateMemoryObjectsEXT")(1,&object);
         GLint yes=GL_TRUE;
         proc<PFNGLMEMORYOBJECTPARAMETERIVEXTPROC>("glMemoryObjectParameterivEXT")(object,GL_DEDICATED_MEMORY_OBJECT_EXT,&yes);
@@ -131,8 +147,20 @@ public:
         require(!painting,"unpaired layer begin");
         if (!sequence && !peer.send(Reply{0,1})) return -1;
         uint64_t number{};
-        int n=peer.receive(number,-1,bytes);
-        if (n<0) return -1;
+        int n;
+        for (;;) {
+            Handles files;
+            n=peer.receive(number,-1,bytes,&files);
+            if (n<0) return -1;
+            if (number) {
+                require(files.fd[0]<0,"unexpected layer descriptors");
+                break;
+            }
+            Offer offer{};
+            require(n==int(sizeof offer),"malformed replacement surface");
+            std::memcpy(&offer,bytes.data(),sizeof offer);
+            install(offer,files);
+        }
         require(number==++sequence,"unexpected layer sequence");
         const GLenum dest=GL_LAYOUT_COLOR_ATTACHMENT_EXT;
         wait(ready,0,nullptr,1,&texture,&dest);
@@ -186,19 +214,21 @@ void fail(JNIEnv* env, const std::exception& e) {
 }
 }
 
-JNIEXPORT void JNICALL Java_LegacyLayer_open0(JNIEnv* env,jclass,jint fd,jint index,jintArray size) try {
-    glbridge::require(!current && size && env->GetArrayLength(size)==2,"invalid display registration");
+JNIEXPORT void JNICALL Java_LegacyLayer_open0(JNIEnv* env,jclass,jint fd,jint index) try {
+    glbridge::require(!current,"invalid display registration");
     auto host=std::make_unique<Host>();
     host->open(fd,index);
-    env->SetIntArrayRegion(size,0,2,host->size);
-    if (!env->ExceptionCheck()) current=host.release();
+    current=host.release();
 } catch (const std::exception& e) { fail(env,e); }
 
-JNIEXPORT jint JNICALL Java_LegacyLayer_begin0(JNIEnv* env,jclass,jobject buffer) try {
+JNIEXPORT jint JNICALL Java_LegacyLayer_begin0(JNIEnv* env,jclass,jobject buffer,jintArray size) try {
+    glbridge::require(size && env->GetArrayLength(size)==2,"invalid layer dimensions");
     glbridge::require(current && buffer && env->GetDirectBufferCapacity(buffer)==glbridge::maxBytes,"invalid packet buffer");
     auto p=static_cast<std::byte*>(env->GetDirectBufferAddress(buffer));
     glbridge::require(p,"missing packet buffer");
-    return current->begin({p,glbridge::maxBytes});
+    int n=current->begin({p,glbridge::maxBytes});
+    if (n>=0) env->SetIntArrayRegion(size,0,2,current->size);
+    return n;
 } catch (const std::exception& e) { fail(env,e); return -1; }
 
 JNIEXPORT jboolean JNICALL Java_LegacyLayer_end0(JNIEnv* env,jclass,jlong mask) try {

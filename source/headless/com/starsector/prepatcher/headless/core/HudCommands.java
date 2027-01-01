@@ -8,6 +8,7 @@ import java.util.List;
 
 /** Optional, single-step HUD command capture on the combat owner thread. */
 public final class HudCommands {
+  public static final int MAX_RIPPLES = 40;
   /** World anchor, two pixel offsets (+Y up), pixel width and straight 0xRRGGBBAA. */
   public record Line(float x, float y, float dx1, float dy1, float dx2, float dy2, float width, int rgba) {}
 

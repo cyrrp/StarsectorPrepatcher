@@ -8,7 +8,6 @@ struct FlightBackground {
         uint32_t id, argb;
         float x, y, size, parallax;
     };
-    static constexpr uint32_t limit=256, slots=1+4*limit;
     uint32_t id{}, argb{};
     float screenW{}, screenH{}, w{}, h{}, offsetX{}, offsetY{};
     std::vector<Star> stars;
@@ -47,9 +46,9 @@ struct FlightBackground {
         w=in.number(); h=in.number();
         offsetX=in.number(); offsetY=in.number();
         auto count=in.template get<uint32_t>();
-        if (!views.material(id) || screenW<width || screenH<height || w<screenW || h<screenH ||
+        if (!views.material(id) || screenW<=0 || screenH<=0 || w<=0 || h<=0 ||
             w>65536 || h>65536 || offsetX<0 || offsetY<0 ||
-            offsetX>w-screenW || offsetY>h-screenH || count>limit)
+            offsetX>w || offsetY>h || count>capacity || count>in.remaining/24)
             throw std::runtime_error("Invalid BKG1 projection");
         stars.clear();
         stars.reserve(count);
@@ -64,44 +63,52 @@ struct FlightBackground {
         }
     }
 
-    uint32_t draw(std::byte* dst, const Views& views, float atlasW, float atlasH,
-                  float x, float y, float span) const {
+    uint32_t draw(std::byte* dst, uint32_t available, const Views& views, float atlasW, float atlasH,
+                  float x, float y, float span, VkExtent2D viewport) const {
         struct Quad { Instance item; float uv[4]; };
         static_assert(sizeof(Quad)==64);
         uint32_t count=0;
-        float screen=moving ? std::min(screenH,screenW*height/width) : height;
-        float across=screen*width/height;
+        auto [width,height]=viewport;
+        float screen=height, across=width;
         float pixel=span/screen;
+        auto emit=[&](const auto& item) {
+            static_assert(sizeof(item)==sizeof(Quad));
+            if (count==available) throw std::runtime_error("Background batch too large");
+            std::memcpy(dst+count*sizeof(item),&item,sizeof(item));
+            ++count;
+        };
         auto put=[&](uint32_t color, float cx, float cy, float sx, float sy,
                      float u, float v, float du, float dv, float radius=0) {
             Quad q{{{x+cx*pixel,y+cy*pixel,sx*pixel,sy*pixel},{1,0,8,radius},
                     {((color>>16)&255)/255.f,((color>>8)&255)/255.f,(color&255)/255.f,(color>>24)/255.f}},
                    {u/atlasW,v/atlasH,(u+du)/atlasW,(v+dv)/atlasH}};
-            std::memcpy(dst+count*sizeof(q),&q,sizeof(q));
-            ++count;
+            emit(q);
         };
         // renderBG draws at llBG - offset, cancelling the projection's llBG.
-        // Match Sprite.renderNoBlendOrRotate's .001 inset and center-crop at 1:1.
+        // RC10 chooses the crop on texture replacement. Keep it through a resize
+        // and fit the same image uniformly when the window outgrows the sprite.
         auto& r=*views.material(id);
         float ix=.001f*std::bit_ceil(r.w), iy=.001f*std::bit_ceil(r.h);
+        float fit=std::max({1.f,across/w,screen/h});
+        float wide=std::max(across,w*fit), high=std::max(screen,h*fit);
+        float left=std::clamp(offsetX+(screenW-across)*.5f,0.f,wide-across);
+        float bottom=std::clamp(offsetY+(screenH-screen)*.5f,0.f,high-screen);
         if (warp.empty()) {
-            float dx=(r.w-2*ix)/w, dy=(r.h-2*iy)/h;
-            float left=offsetX+(screenW-across)*.5f, bottom=offsetY+(screenH-screen)*.5f;
+            float dx=(r.w-2*ix)/wide, dy=(r.h-2*iy)/high;
             put(argb,0,0,across,screen,r.x+ix+left*dx,r.y+r.h-iy-(bottom+screen)*dy,across*dx,screen*dy);
         } else {
             // WarpingSpriteRenderer uses fifteen quad strips with a fixed outer edge.
             auto point=[&](uint32_t i,uint32_t j) {
                 Shift d=i && i<15 && j && j<15 ? warp[(i-1)*14+j-1] : Shift{};
-                return Shift{x+(w/15*i+d.x-offsetX-screenW*.5f)*pixel,
-                             y+(h/15*j+d.y-offsetY-screenH*.5f)*pixel};
+                return Shift{x+(wide/15*i+d.x-left-across*.5f)*pixel,
+                             y+(high/15*j+d.y-bottom-screen*.5f)*pixel};
             };
             for (uint32_t i=0;i<15;i++) for (uint32_t j=0;j<15;j++) {
                 auto a=point(i,j), b=point(i+1,j), c=point(i+1,j+1), d=point(i,j+1);
                 Quad q{{{a.x,a.y,b.x,b.y},{c.x,c.y,8.5f,0},
                         {d.x,d.y,float(argb & 0xffffff),float(15*i+j)}},
                        {r.x/atlasW,(r.y+iy)/atlasH,(r.x+r.w-ix)/atlasW,(r.y+r.h)/atlasH}};
-                std::memcpy(dst+count*sizeof(q),&q,sizeof(q));
-                ++count;
+                emit(q);
             }
         }
 
@@ -114,8 +121,7 @@ struct FlightBackground {
                 float cy=s.y-(y-screenH*.5f)*s.parallax-screenH*.5f;
                 if (std::abs(cx)*2<across+s.size && std::abs(cy)*2<screen+s.size) {
                     auto star=views.overlay({s.id,s.argb,1,x+cx*pixel,y+cy*pixel,0,s.size*pixel,s.size*pixel,0,0,1,1});
-                    std::memcpy(dst+count*sizeof(star),&star,sizeof(star));
-                    ++count;
+                    emit(star);
                 }
                 continue;
             }
@@ -129,15 +135,12 @@ struct FlightBackground {
             float edge=radius+.5f;
             float u=t.w-2*edge, v=t.h-2*edge;
             if (u<=0 || v<=0) continue;
-            auto star=[&](float a,float b) {
-                if (std::abs(a)*2<across+sx && std::abs(b)*2<screen+sy)
+            float xmax=(across+sx)*.5f, ymax=(screen+sy)*.5f;
+            float x0=cx-std::floor((cx+xmax)/screenW)*screenW;
+            float y0=cy-std::floor((cy+ymax)/screenH)*screenH;
+            for (float a=x0;a<xmax;a+=screenW)
+                for (float b=y0;b<ymax;b+=screenH)
                     put(s.argb,a,b,sx*u/t.w,sy*v/t.h,t.x+edge,t.y+edge,u,v,radius);
-            };
-            star(cx,cy);
-            float wrapX=cx-std::copysign(screenW,cx), wrapY=cy-std::copysign(screenH,cy);
-            star(wrapX,cy);
-            star(cx,wrapY);
-            star(wrapX,wrapY);
         }
         return count;
     }

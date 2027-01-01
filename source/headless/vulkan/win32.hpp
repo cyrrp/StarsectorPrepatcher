@@ -23,6 +23,7 @@ struct PlatformWindow {
 
     void open(PilotInput* controller = nullptr) {
         controls = controller;
+        SetProcessDPIAware();
         WNDCLASSW wc{};
         wc.lpfnWndProc = dispatch;
         wc.hInstance = instance;
@@ -30,13 +31,19 @@ struct PlatformWindow {
         wc.lpszClassName = L"PrepatcherScene";
         klass = RegisterClassW(&wc);
         RECT r{0,0,width,height};
+        if (controls) {
+            RECT work{};
+            if (!SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)) throw std::runtime_error("No desktop work area");
+            r.right=std::max<LONG>(PilotInput::minWidth,(work.right-work.left)*3/4);
+            r.bottom=std::max<LONG>(PilotInput::minHeight,(work.bottom-work.top)*3/4);
+        }
         if (!klass || !AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE))
             throw std::runtime_error("Cannot initialize Win32 window");
         id = CreateWindowExW(0, wc.lpszClassName, controls ? L"Prepatcher | Loading" : L"scene-vk",
             WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right-r.left, r.bottom-r.top,
             nullptr, nullptr, instance, this);
         if (!id) throw std::runtime_error("Cannot create Win32 window");
-        ShowWindow(id, SW_SHOW);
+        ShowWindow(id, controls ? SW_SHOWMAXIMIZED : SW_SHOW);
         events();
     }
 
@@ -76,6 +83,16 @@ private:
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, LONG_PTR(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams));
         auto* self = reinterpret_cast<PlatformWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self) try {
+            if (self->controls && msg == WM_GETMINMAXINFO) {
+                RECT r{0,0,PilotInput::minWidth,PilotInput::minHeight};
+                if (!AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE))
+                    throw std::runtime_error("Cannot set Win32 minimum size");
+                auto& bounds=*reinterpret_cast<MINMAXINFO*>(l);
+                bounds.ptMinTrackSize={r.right-r.left,r.bottom-r.top};
+                bounds.ptMaxSize.x=std::max(bounds.ptMaxSize.x,bounds.ptMinTrackSize.x);
+                bounds.ptMaxSize.y=std::max(bounds.ptMaxSize.y,bounds.ptMinTrackSize.y);
+                return 0;
+            }
             if (msg == WM_CLOSE || msg == WM_DESTROY) {
                 self->closed = true;
                 return 0;

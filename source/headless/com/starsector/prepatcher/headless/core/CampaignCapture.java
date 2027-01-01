@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.headless.core;
 
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
 import com.starsector.prepatcher.headless.CampaignScene;
@@ -12,20 +13,11 @@ import org.lwjgl.util.vector.Vector2f;
 public final class CampaignCapture {
   private final CampaignContacts contacts = new CampaignContacts();
   private final Method center;
-  private final float width, height;
   private boolean skip;
 
   public CampaignCapture(CampaignState state) throws ReflectiveOperationException {
     center = CampaignState.class.getDeclaredMethod("getViewCenter");
     center.setAccessible(true);
-    width = dimension(state, "worldCoordsScreenWidthAtZoomOne");
-    height = dimension(state, "worldCoordsScreenHeightAtZoomOne");
-  }
-
-  private static float dimension(CampaignState state, String name) throws ReflectiveOperationException {
-    var field = CampaignState.class.getDeclaredField(name);
-    field.setAccessible(true);
-    return field.getFloat(state);
   }
 
   public record Camera(float x, float y, float zoom) {}
@@ -39,7 +31,8 @@ public final class CampaignCapture {
     skip = engine.isSkipNextRender();
     CampaignBackground.advance(engine, camera.x, camera.y);
     if (!engine.getViewport().isExternalControl()) {
-      float w = width * camera.zoom, h = height * camera.zoom;
+      var settings = Global.getSettings();
+      float w = settings.getScreenWidth() * camera.zoom, h = settings.getScreenHeight() * camera.zoom;
       engine.setViewport(camera.x - w / 2, camera.y - h / 2, w, h);
     }
     // Market info can suppress one world pass. CampaignEngine.render consumes this request.

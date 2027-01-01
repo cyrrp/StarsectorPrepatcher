@@ -3,8 +3,9 @@
 #include <string>
 #include <string_view>
 
-// Draw after the scene in a 1024 x 640, Y-down camera. All colors use normal alpha.
+// Draw after the scene in Y-down window pixels. All colors use normal alpha.
 struct PilotHUD {
+    int width{}, height{};
     struct Line { float x,y,dx1,dy1,dx2,dy2,width; uint32_t rgba; };
     struct Ship { uint32_t id; int32_t owner; float x,y,facing,hp,flux; uint32_t flags; };
     struct Group { std::string name; int ammo; float ready; uint32_t flags; };
@@ -33,6 +34,7 @@ private:
     static constexpr float rad = std::numbers::pi_v<float>/180;
     struct Paint {
         std::vector<Instance>& out;
+        int width, height;
         void quad(float x, float y, float w, float h, Color c, float alpha=1, float u=1, float v=0) {
             if (out.size() < capacity && w>0 && h>0)
                 out.push_back({{x,y,w,h},{u,v,0,0},{(c>>16)/255.f, ((c>>8)&255)/255.f, (c&255)/255.f,alpha}});
@@ -125,24 +127,24 @@ private:
         }
         void vessel(const State& s,const Ship& p) {
             bool danger=p.hp<s.maxHP*.25f, hot=p.flux>=s.maxFlux*.9f && s.maxFlux>0;
-            panel(16,464,312,160,danger?red:mint);
+            panel(16,height-176,312,160,danger?red:mint);
             // Twin fins mark the controlled ship on all displays.
-            for (int j:{0,6}) line(33+j,491,40+j,477,mint,4);
-            text(58,478,name(s.shipName,20),white);
-            box(32,502,280,1,grid);
-            text(32,513,"HULL",danger?red:mint);
-            right(312,513,number(p.hp)+" / "+number(s.maxHP),white);
-            bar(533,p.hp,s.maxHP,danger?red:mint);
-            text(32,554,"FLUX",hot?red:blue);
-            right(312,554,number(p.flux)+" / "+number(s.maxFlux),hot?red:white);
-            bar(574,p.flux,s.maxFlux,blue,s.hardFlux);
-            text(32,596,"HARD "+number(s.hardFlux),gold);
-            right(312,596,number(s.speed)+" SU/S",white);
+            for (int j:{0,6}) line(33+j,height-149,40+j,height-163,mint,4);
+            text(58,height-162,name(s.shipName,20),white);
+            box(32,height-138,280,1,grid);
+            text(32,height-127,"HULL",danger?red:mint);
+            right(312,height-127,number(p.hp)+" / "+number(s.maxHP),white);
+            bar(height-107,p.hp,s.maxHP,danger?red:mint);
+            text(32,height-86,"FLUX",hot?red:blue);
+            right(312,height-86,number(p.flux)+" / "+number(s.maxFlux),hot?red:white);
+            bar(height-66,p.flux,s.maxFlux,blue,s.hardFlux);
+            text(32,height-44,"HARD "+number(s.hardFlux),gold);
+            right(312,height-44,number(s.speed)+" SU/S",white);
             bool on=p.flags&2;
             auto status=p.flags&1?"PHASED":on?"SHIELD ON":"SHIELD OFF";
-            box(16,430,158,28,ink);
-            box(16,430,3,28,p.flags&3?blue:grid);
-            text(30,437,status,p.flags&3?blue:muted);
+            box(16,height-210,158,28,ink);
+            box(16,height-210,3,28,p.flags&3?blue:grid);
+            text(30,height-203,status,p.flags&3?blue:muted);
         }
         void target(const State& s,const Ship& player,float back) {
             const auto& t=s.target;
@@ -167,11 +169,11 @@ private:
             right(312,166,number(p.flux)+" / "+number(t.maxFlux),white);
             bar(186,p.flux,t.maxFlux,blue);
             // Follow the displayed hull, independently of turret aim and the mouse.
-            float scale=640/s.span;
+            float scale=height/s.span;
             float dx=(p.x+back*t.dx-s.cameraX)*scale,dy=(s.cameraY-p.y-back*t.dy)*scale;
-            float edge=std::max(std::abs(dx)/490,std::abs(dy)/298);
+            float edge=std::max(std::abs(dx)/(width*.5f-22),std::abs(dy)/(height*.5f-22));
             if (edge>1) {
-                float x=512+dx/edge,y=320+dy/edge;
+                float x=width*.5f+dx/edge,y=height*.5f+dy/edge;
                 float norm=std::hypot(dx,dy);
                 dx/=norm; dy/=norm;
                 for (int j:{-1,1}) {
@@ -181,7 +183,7 @@ private:
                 }
                 return;
             }
-            float x=512+dx,y=320+dy,r=std::max(16.f,t.radius*scale+6);
+            float x=width*.5f+dx,y=height*.5f+dy,r=std::max(16.f,t.radius*scale+6);
             for (int i:{-1,1}) for (int j:{-1,1}) {
                 float a=x+i*r,b=y+j*r;
                 line(a,b,a-i*11,b,gold,2);
@@ -191,30 +193,30 @@ private:
         void groups(const State& s) {
             int n=std::min<int>(10,s.groups.size());
             if (!n) return;
-            int y=624-44-35*n;
-            panel(706,y,302,624-y,gold);
-            text(720,y+13,"WEAPONS",white);
-            right(960,y+13,"AMMO",muted);
+            int y=height-16-44-35*n;
+            panel(width-318,y,302,height-16-y,gold);
+            text(width-304,y+13,"WEAPONS",white);
+            right(width-64,y+13,"AMMO",muted);
             y+=37;
             for (int i=0;i<n;++i,y+=35) {
                 const auto& g=s.groups[i];
                 bool chosen=i==s.selected, disabled=g.flags&2;
                 Color tone=disabled?red:chosen?gold:muted;
                 if (chosen) {
-                    box(707,y,300,32,0x624925,.86f);
-                    box(706,y,4,32,gold);
+                    box(width-317,y,300,32,0x624925,.86f);
+                    box(width-318,y,4,32,gold);
                 }
-                box(719,y+4,23,23,chosen?gold:grid);
-                text(726,y+8,std::to_string((i+1)%10),chosen?ink:white);
-                text(753,y+4,name(g.name,12),chosen && !disabled?white:tone);
+                box(width-305,y+4,23,23,chosen?gold:grid);
+                text(width-298,y+8,std::to_string((i+1)%10),chosen?ink:white);
+                text(width-271,y+4,name(g.name,12),chosen && !disabled?white:tone);
                 auto ammo=disabled?"OFF":g.ammo<0?"INF":g.ammo>99999?"9999+":std::to_string(g.ammo);
-                right(960,y+4,ammo,disabled||!g.ammo?red:tone);
+                right(width-64,y+4,ammo,disabled||!g.ammo?red:tone);
                 if (g.flags&1) {
-                    box(973,y+3,22,22,plate);
-                    text(979,y+7,"A",mint);
+                    box(width-51,y+3,22,22,plate);
+                    text(width-45,y+7,"A",mint);
                 }
-                box(753,y+23,207,3,grid);
-                if (!disabled) box(753,y+23,std::round(207*std::clamp(g.ready,0.f,1.f)),3,tone);
+                box(width-271,y+23,207,3,grid);
+                if (!disabled) box(width-271,y+23,std::round(207*std::clamp(g.ready,0.f,1.f)),3,tone);
             }
         }
         void ring(float x,float y,float r,Color color,int steps=40) {
@@ -234,7 +236,7 @@ private:
             if (mine) line(left,top,x+dx,y+dy,color,2);
         }
         void radar(const State& s,const Ship* player,bool large) {
-            const int r=large?240:69, cx=large?512:925, cy=large?320:99;
+            const int r=large?240:69, cx=large?width/2:width-99, cy=large?height/2:99;
             float size=std::max(1.f,s.arena);
             // The tactical map covers the arena. Radar follows the pilot at local range.
             bool local=!large && player && player->hp>0;
@@ -242,11 +244,11 @@ private:
             if (local) size=std::min(size,std::max(2000.f,s.span*2.5f));
             float scale=2*r/size;
             if (large) {
-                box(0,0,1024,640,ink,.96f);
-                panel(246,18,532,604,mint);
-                text(272,41,"TACTICAL",white,3);
-                right(752,47,number(size)+" SU",muted);
-            } else panel(842,16,166,200,mint);
+                box(0,0,width,height,ink,.96f);
+                panel(cx-266,cy-302,532,604,mint);
+                text(cx-240,cy-279,"TACTICAL",white,3);
+                right(cx+240,cy-273,number(size)+" SU",muted);
+            } else panel(width-182,16,166,200,mint);
             int x=cx-r, y=cy-r;
             for (int i=0;i<=8;i++) {
                 int d=std::round(i*r*.25f);
@@ -262,7 +264,8 @@ private:
             ring(cx,cy,r*.94f,grid,large?104:48);
             border(x,y,r*2+1,r*2+1,grid);
             auto rel=[&](float v) { return std::clamp(scale*v,-float(r),float(r)); };
-            float a=rel(s.cameraX-ox-s.span*.8f),b=rel(s.cameraX-ox+s.span*.8f);
+            float half=s.span*.5f*width/height;
+            float a=rel(s.cameraX-ox-half),b=rel(s.cameraX-ox+half);
             float c=rel(-s.cameraY+oy-s.span*.5f),d=rel(-s.cameraY+oy+s.span*.5f);
             if (b>a && d>c) border(cx+a,cy+c,std::max(2.f,b-a),std::max(2.f,d-c),0x497e8b);
             int friends=0, enemies=0;
@@ -291,21 +294,22 @@ private:
                 if (p.hp>0 && p.id!=s.player && p.owner>=0 && p.owner<2) drawShip(p,false);
             if (player && player->hp>0) drawShip(*player,true);
             if (large) {
-                text(272,580,"YOU",mint);
-                text(374,580,"ALLY "+std::to_string(friends),blue);
-                right(752,580,"HOSTILE "+std::to_string(enemies),red);
+                text(cx-240,cy+260,"YOU",mint);
+                text(cx-138,cy+260,"ALLY "+std::to_string(friends),blue);
+                right(cx+240,cy+260,"HOSTILE "+std::to_string(enemies),red);
             } else {
-                key(855,179,50,"TAB",mint);
-                right(994,184,"MAP",muted);
+                key(width-169,179,50,"TAB",mint);
+                right(width-30,184,"MAP",muted);
             }
         }
         void guide() {
-            box(0,0,1024,640,ink,.94f);
-            panel(133,90,758,460,mint);
-            text(163,119,"FLIGHT CONTROLS",white,3);
-            key(767,117,43,"F1",mint);
-            text(823,122,"BACK",muted);
-            box(163,158,699,1,grid);
+            box(0,0,width,height,ink,.94f);
+            int x0=width/2-379, y0=height/2-230;
+            panel(x0,y0,758,460,mint);
+            text(x0+30,y0+29,"FLIGHT CONTROLS",white,3);
+            key(x0+634,y0+27,43,"F1",mint);
+            text(x0+690,y0+32,"BACK",muted);
+            box(x0+30,y0+68,699,1,grid);
             constexpr std::string_view commands[][2]={
                 {"W / S","Thrust / reverse"},{"A / D","Turn"},{"Q / E","Strafe"},{"SHIFT","Face cursor"},
                 {"C","Brake"},{"F","Ship system"},{"V","Vent flux"},{"TAB","Tactical map"},
@@ -314,16 +318,16 @@ private:
                 {"T","View target"},{"U","Autopilot"}
             };
             for (int i=0;i<18;++i) {
-                int x=163+i/9*365, y=176+i%9*34;
+                int x=x0+30+i/9*365, y=y0+86+i%9*34;
                 key(x,y,82,commands[i][0],mint);
                 text(x+98,y+5,commands[i][1],white);
             }
-            box(163,484,699,1,grid);
-            key(163,504,62,"ESC",gold);
-            text(241,509,"Exit battle",muted);
-            key(465,504,40,"R",gold);
-            text(521,509,"Lock / clear",white);
-            right(861,509,"A = AUTOFIRE",mint);
+            box(x0+30,y0+394,699,1,grid);
+            key(x0+30,y0+414,62,"ESC",gold);
+            text(x0+108,y0+419,"Exit battle",muted);
+            key(x0+332,y0+414,40,"R",gold);
+            text(x0+388,y0+419,"Lock / clear",white);
+            right(x0+728,y0+419,"A = AUTOFIRE",mint);
         }
         void cursor(float x,float y,bool pointer) {
             if (pointer) {
@@ -366,12 +370,12 @@ private:
                 }
                 if (!s.tactical && !lost) target(s,*p,back);
                 if (s.autopilot && !lost && !s.tactical) {
-                    panel(430,16,164,28,mint);
-                    center(512,23,"AUTOPILOT - U",mint);
+                    panel(width/2-82,16,164,28,mint);
+                    center(width/2,23,"AUTOPILOT - U",mint);
                 }
                 if (lost || s.paused) {
                     Color accent=lost?red:gold;
-                    int x=s.tactical?900:512, y=s.tactical?293:lost?260:542;
+                    int x=s.tactical?width/2+388:width/2, y=s.tactical?height/2-27:lost?height/2-60:height-98;
                     panel(x-110,y,220,82,accent);
                     center(x,y+16,lost?"SHIP LOST":"PAUSED",accent,3);
                     center(x,y+52,lost?"ESC EXIT":"SPACE RESUME",white);
@@ -382,18 +386,18 @@ private:
     };
 public:
     void lines(const State& s,std::vector<Instance>& out,std::span<const Line> records) {
-        Paint p{out};
+        Paint p{out,width,height};
         for (auto& l : records) {
-            float x=512+(l.x-s.cameraX)*(640/s.span), y=320-(l.y-s.cameraY)*(640/s.span);
+            float x=width*.5f+(l.x-s.cameraX)*(height/s.span), y=height*.5f-(l.y-s.cameraY)*(height/s.span);
             p.line(x+l.dx1,y-l.dy1,x+l.dx2,y-l.dy2,l.rgba>>8,l.width,(l.rgba&255)/255.f);
         }
     }
     void loading(std::vector<Instance>& out,bool missions,int phase) {
-        Paint p{out};
-        p.panel(301,255,422,130,mint);
-        p.center(512,278,"LOADING",white,3);
-        p.center(512,322,missions?"MISSIONS":"PREPARING BATTLE",muted);
-        for (int i=0;i<24;i++) p.box(370+i*12,357,9,3,(phase+24-i)%24<5 ? mint : grid);
+        Paint p{out,width,height};
+        p.panel(width/2-211,height/2-65,422,130,mint);
+        p.center(width/2,height/2-42,"LOADING",white,3);
+        p.center(width/2,height/2+2,missions?"MISSIONS":"PREPARING BATTLE",muted);
+        for (int i=0;i<24;i++) p.box(width/2-142+i*12,height/2+37,9,3,(phase+24-i)%24<5 ? mint : grid);
     }
-    void draw(const State& s,std::vector<Instance>& out,float back=0) { Paint{out}.draw(s,back); }
+    void draw(const State& s,std::vector<Instance>& out,float back=0) { Paint{out,width,height}.draw(s,back); }
 };

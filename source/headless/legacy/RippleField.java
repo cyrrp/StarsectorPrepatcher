@@ -24,7 +24,8 @@ import org.lwjgl.util.vector.Vector2f;
 /** One desktop GL compatibility context. Only GPU resources survive a snapshot. */
 @SuppressWarnings("try")
 final class RippleField implements AutoCloseable {
-  private static final int W = 1024, H = 640, FRAMES = 60;
+  private static final int FRAMES = 60;
+  private int width, height;
   private final Method normalization;
   private final int[] sprites = new int[FRAMES];
   private int program, target, field;
@@ -67,18 +68,28 @@ final class RippleField implements AutoCloseable {
         }
         sprites[i] = texture(256, 256, pixels.flip());
       }
-      field = texture(W, H, null);
       target = glGenFramebuffers();
-      glBindFramebuffer(GL_FRAMEBUFFER, target);
-      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, field, 0);
-      if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-        throw new IllegalStateException("Incomplete tangent framebuffer");
     } catch (ReflectiveOperationException failure) {
       close();
       throw new IOException("Cannot load GraphicsLib shader API", failure);
     } catch (IOException | RuntimeException | Error failure) {
       close();
       throw failure;
+    }
+  }
+
+  void resize(int w, int h) {
+    if (w == width && h == height) return;
+    try (var ignored = new State()) {
+      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+      glBindFramebuffer(GL_FRAMEBUFFER, target);
+      if (field != 0) glDeleteTextures(field);
+      field = texture(w, h, null);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, field, 0);
+      if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        throw new IllegalStateException("Incomplete tangent framebuffer");
+      width = w;
+      height = h;
     }
   }
 
@@ -107,11 +118,12 @@ final class RippleField implements AutoCloseable {
     if (!Float.isFinite(elapsed) || !Float.isFinite(cx) || !Float.isFinite(cy)
         || !Float.isFinite(span) || span <= 0 || entries.remaining() % 64 != 0 || entries.remaining() > 40*64)
       throw new IllegalArgumentException("Invalid ripple snapshot");
-    if (!out.isDirect() || out.isReadOnly() || out.remaining() != W*H*4)
-      throw new IllegalArgumentException("Expected 1024x640 RGBA field");
+    if (!out.isDirect() || out.isReadOnly() || out.remaining() != width*height*4)
+      throw new IllegalArgumentException("Unexpected RGBA field dimensions");
     if (!entries.hasRemaining()) return 0;
     var b = entries.slice().order(ByteOrder.LITTLE_ENDIAN);
     var rings = new ArrayList<Ring>(b.remaining()/64);
+    float half = span * .5f * width / height;
     float max = 0;
     while (b.hasRemaining()) {
       for (int i = 0; i < 60; i += 4)
@@ -125,7 +137,7 @@ final class RippleField implements AutoCloseable {
       int flipped = b.getInt();
       if ((flipped & ~1) != 0) throw new IllegalArgumentException("Invalid ripple flip");
       if (age < 0 || frame < 0 || frame >= FRAMES || power <= 0 || size <= 0
-          || Math.abs(x-cx) > span*.8f+size || Math.abs(y-cy) > span*.5f+size) continue;
+          || Math.abs(x-cx) > half+size || Math.abs(y-cy) > span*.5f+size) continue;
       max = Math.max(max, power);
       rings.add(new Ring(x, y, size, power, (int)frame, from, to, width, flipped));
     }
@@ -134,7 +146,7 @@ final class RippleField implements AutoCloseable {
     try (var ignored = new State()) {
       var range = (Vector2f)normalization.invoke(null, 0f, max/span);
       glBindFramebuffer(GL_FRAMEBUFFER, target);
-      glViewport(0, 0, W, H);
+      glViewport(0, 0, width, height);
       glDisable(GL_DITHER); glDisable(GL_SCISSOR_TEST); glDisable(GL_FRAMEBUFFER_SRGB);
       glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST);
       glColorMask(true, true, true, true);
@@ -145,7 +157,7 @@ final class RippleField implements AutoCloseable {
       // Stronger rings overwrite weaker rings only where the shader emits coverage.
       glEnable(GL_ALPHA_TEST);
       glAlphaFunc(GL_GREATER, 0);
-      glOrtho(cx-span*.8f, cx+span*.8f, cy-span*.5f, cy+span*.5f, -1, 1);
+      glOrtho(cx-half, cx+half, cy-span*.5f, cy+span*.5f, -1, 1);
       for (Ring r : rings.reversed()) {
         glUniform1f(scale, r.power/span);
         glUniform1f(flip, r.flipped == 0 ? 1f : -1f);
@@ -164,7 +176,7 @@ final class RippleField implements AutoCloseable {
       glPixelStorei(GL_PACK_ROW_LENGTH, 0);
       glPixelStorei(GL_PACK_SKIP_ROWS, 0);
       glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-      glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, out);
+      glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, out);
       return range.x;
     } catch (ReflectiveOperationException failure) {
       throw new IllegalStateException("GraphicsLib normalization failed", failure);

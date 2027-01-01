@@ -10,7 +10,11 @@ public final class MissionProtocol {
 
   // MSN1, including the accepted briefing in the pilot journal.
   public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, CONTINUE = 6, DISMISS = 7,
-      NEW_GAME = 8, CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10, LOAD_GAME = 11;
+      NEW_GAME = 8, CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10, LOAD_GAME = 11, WINDOW = 12;
+
+  public static ByteBuffer window(int width, int height) {
+    return packet(WINDOW, 8).putInt(width).putInt(height).flip();
+  }
 
   public static final int COMBAT_PANEL = 0x31495543; // CUI1
 

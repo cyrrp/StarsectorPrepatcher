@@ -4,6 +4,7 @@ import static com.fs.starfarer.api.combat.CollisionClass.*;
 import static com.fs.starfarer.api.input.InputEventClass.*;
 import static com.fs.starfarer.api.input.InputEventType.*;
 
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.WeaponAPI.AIHints;
 import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.api.input.InputEventClass;
@@ -68,12 +69,12 @@ public final class PilotControls {
 
   public static int x() {
     var state = device.get();
-    return state == null ? 512 : state.atOrigin ? 0 : state.mouseX;
+    return state == null ? (int) Global.getSettings().getScreenWidth() / 2 : state.atOrigin ? 0 : state.mouseX;
   }
 
   public static int y() {
     var state = device.get();
-    return state == null ? 384 : state.atOrigin ? 0 : state.mouseY;
+    return state == null ? (int) Global.getSettings().getScreenHeight() / 2 : state.atOrigin ? 0 : state.mouseY;
   }
 
   void begin(CombatEngine engine, int held, float x, float y, float llx, float lly, float zoom) {
@@ -89,7 +90,8 @@ public final class PilotControls {
       width = v.getVisibleWidth();
       height = v.getVisibleHeight();
       scale = v.getViewMult();
-      v.set(llx, lly, 1024 * zoom, 768 * zoom);
+      var settings = Global.getSettings();
+      v.set(llx, lly, settings.getScreenWidth() * zoom, settings.getScreenHeight() * zoom);
     }
     inputDevice.mouseX = Math.round(v.convertWorldXtoScreenX(x));
     inputDevice.mouseY = Math.round(v.convertWorldYtoScreenY(y));

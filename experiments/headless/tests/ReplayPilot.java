@@ -1,6 +1,8 @@
 import com.starsector.prepatcher.headless.client.PilotLink.Control;
+import com.starsector.prepatcher.headless.client.MissionProtocol;
 import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.CombatSession;
+import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import java.io.BufferedReader;
@@ -23,6 +25,11 @@ public final class ReplayPilot {
 
   static void replay(String[] args, BufferedReader rows, String first) throws Exception {
     long seed = Long.parseLong(args[0]);
+    if (first.startsWith("0\tW\t")) {
+      var size = first.split("\t");
+      GameResources.screen(Integer.parseInt(size[2]), Integer.parseInt(size[3]));
+      first = rows.readLine();
+    }
     try (var scope = StandaloneBattle.open()) {
       var actual = new StringWriter();
       var output = new BufferedWriter(actual);
@@ -31,7 +38,12 @@ public final class ReplayPilot {
       if (args.length == 1) {
         var mission = scope.mission(seed, Play.selection(action(first, 0)));
         if (mission.awaitingDeployment()) {
-          var deployment = rows.readLine();
+          String deployment;
+          while ((deployment = rows.readLine()) != null) {
+            var command = action(deployment, 0);
+            if (command.getInt(0) != MissionProtocol.WINDOW) break;
+            Play.resize(command);
+          }
           if (deployment == null) {
             System.out.printf("PASS pilot ticks=0 rng=%016x awaiting deployment%n", CombatRandom.fingerprint());
             return;
@@ -91,10 +103,14 @@ public final class ReplayPilot {
 
   public static void main(String[] args) {
     try {
-      HeadlessAgent.loadPilot(Files.readAllLines(Path.of("../order.txt")));
       try (var rows = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
         var line = rows.readLine();
         if (line == null) throw new AssertionError("Empty pilot input");
+        if (line.startsWith("0\tW\t")) {
+          var size = line.split("\t");
+          GameResources.initialWindow(Integer.parseInt(size[2]), Integer.parseInt(size[3]));
+        }
+        HeadlessAgent.loadPilot(Files.readAllLines(Path.of("../order.txt")));
         do {
           replay(args, rows, line);
         } while ((line = rows.readLine()) != null);

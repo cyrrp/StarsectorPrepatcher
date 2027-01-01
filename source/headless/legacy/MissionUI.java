@@ -77,11 +77,16 @@ final class MissionUI {
     void accept() { onStateTransition(CombatState.STATE_ID); }
   }
 
+  void resize(int width, int height) throws ReflectiveOperationException {
+    if (title != null) GameResources.resize(title, width, height);
+    if (hud != null) hud.resize(width, height);
+  }
+
   boolean fullScreen(ByteBuffer frame) {
     int flags = frame.getInt(32);
     if ((flags & 512) != 0) return false;
     if ((flags & (2 | 8)) != 0 || ui != null && ui.isShowingDialog()) return true;
-    return (flags & 64) != 0 && frame.getInt(44 + 20 * frame.getInt(36)) != MESSAGES;
+    return (flags & 64) != 0 && frame.getInt(DisplayUI.payload(frame) + 4) != MESSAGES;
   }
   ByteBuffer reply() { return reply; }
   boolean done() { return done; }
@@ -126,7 +131,7 @@ final class MissionUI {
     reply = packet(SELECT, selected.remaining()).put(selected).flip();
   }
 
-  private void enterCombat() throws Exception {
+  private void enterCombat(int width, int height) throws Exception {
     // Load the accepted fleet into the UI's own engine. No combat init, deployment or AI steps here.
     title.accept();
     title = null;
@@ -137,7 +142,7 @@ final class MissionUI {
     var own = engine.getPlayerFleetManager();
     managers.set(managers.indexOf(own), new DisplayFleet(own));
     ui = new DisplayState();
-    hud = new CombatHud(ui, 1024, 640);
+    hud = new CombatHud(ui, width, height);
     for (var page : nebula) hud.nebula(page);
     nebula.clear();
     var room = CombatState.class.getDeclaredField("warroom");
@@ -293,7 +298,7 @@ final class MissionUI {
     opening = true;
   }
 
-  private void chart(float dt) throws Exception {
+  private void chart(float dt, int height) throws Exception {
     var engine = CombatEngine.getInstance();
     // Only the war room queues objects here (placement and removal of waypoints).
     engine.executeRemoves();
@@ -301,7 +306,7 @@ final class MissionUI {
     ui.getWidgetPanel().advance(dt);
     GL14.glBlendEquation(GL14.GL_FUNC_ADD);
     ui.getWarroom().renderBelowCombatWidgets();
-    hud.messages(768, dt);
+    hud.messages(height, dt);
     if (!ui.isHideHud() || ui.isShowingDialog()) {
       ui.getWarroom().renderAboveCombatWidgets();
       ui.getWidgetPanel().render(1f);
@@ -389,7 +394,7 @@ final class MissionUI {
     return mask | displayState();
   }
 
-  long draw(ByteBuffer frame, int left, int width, int height) throws Exception {
+  long draw(ByteBuffer frame, int width, int height) throws Exception {
     reply = null;
     if (frame.getInt(0) != 0x31434c46) throw new IllegalArgumentException("Expected FLC1");
     int flags = frame.getInt(32), count = frame.getInt(36);
@@ -398,7 +403,7 @@ final class MissionUI {
       if (pane == Global.getFocusManager().getAllEventsFocusOwner() && (pane.isDragging() || pane.isBoxSelecting()))
         input.cancelMapDrag(pane.isDragging() ? 1 : 0);
     }
-    var events = input.read(frame, left, width, height);
+    var events = input.read(frame, width, height);
     long mask = (1L << count) - 1;
     long now = System.nanoTime();
     float dt = Math.clamp((now - last) * 1e-9f, 0f, .05f);
@@ -406,7 +411,7 @@ final class MissionUI {
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     boolean sector = (flags & 256) != 0;
-    glOrtho(0, sector ? 1280 : 1024, 0, height, -4000, 4000);
+    glOrtho(0, width, 0, height, -4000, 4000);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     glEnable(GL_TEXTURE_2D);
@@ -458,7 +463,7 @@ final class MissionUI {
         GLListManager.nextFrame();
         return mask;
       }
-      enterCombat();
+      enterCombat(width, height);
     }
     boolean notification = command != null && command.getInt(0) == MESSAGES;
     if (command != null && !notification) {
@@ -488,7 +493,7 @@ final class MissionUI {
     if ((flags & 128) != 0 || waiting && !opening) mask |= displayState();
     else mask = controls(events, waiting);
     if (map || modal) {
-      if (map) chart(dt);
+      if (map) chart(dt, height);
       else {
         ui.getWidgetPanel().advance(dt);
         ui.getWidgetPanel().render(1f);

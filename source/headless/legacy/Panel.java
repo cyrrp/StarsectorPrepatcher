@@ -23,7 +23,7 @@ import java.util.concurrent.locks.LockSupport;
 
 /** LWJGL 2 owner of the display side of mapped_layer.hpp. Exactly one request may be outstanding. */
 public final class Panel {
-  private static final int HEADER = 64, MAX_MESSAGE = 4 << 20, PIXELS = 1280 * 800 * 4, FIELD = 1024 * 640 * 4;
+  private static final int HEADER = 64, MAX_MESSAGE = 4 << 20;
   private static final String GRAPHICS = System.getProperty("headless.graphics");
   private static final VarHandle WORD = MethodHandles.byteBufferViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
@@ -68,14 +68,22 @@ public final class Panel {
     }
   }
 
-  private static void run(ByteBuffer slot, String[] args) throws Throwable {
+  private static void run(ByteBuffer slot, FileChannel file, String[] args) throws Throwable {
     boolean windows = java.io.File.separatorChar == '\\';
     long id = windows ? java.util.concurrent.ThreadLocalRandom.current().nextLong() : 0;
     try (var request = windows ? new WinEvent(id, "-request") : null;
-         var reply = windows ? new WinEvent(id, "-reply") : null) {
+         var reply = windows ? new WinEvent(id, "-reply") : null;
+         var output = windows ? FileChannel.open(Path.of(args[0] + ".rgba"), StandardOpenOption.CREATE_NEW,
+             StandardOpenOption.READ, StandardOpenOption.WRITE) : null;
+         var pixels = new Pixels(windows ? output : file, windows ? 0 : HEADER + MAX_MESSAGE)) {
       if (windows) slot.putLong(32, id);
       try {
-        serve(slot, Arrays.copyOfRange(args, 2, args.length), args[1], request, reply);
+        // The window supplies its actual client area before RC10 builds the first screen.
+        while ((int) WORD.getAcquire(slot, 12) == 0) {
+          if ((int) WORD.getAcquire(slot, 20) != 0) return;
+          LockSupport.parkNanos(1_000_000L);
+        }
+        serve(slot, pixels, Arrays.copyOfRange(args, 2, args.length), args[1], request, reply);
       } finally {
         if (reply != null) {
           WORD.setRelease(slot, 8, -1);
@@ -92,7 +100,7 @@ public final class Panel {
   private static float distortion(RippleField shader, ByteBuffer input, ByteBuffer field) {
     int flags = input.getInt(32);
     if ((flags & (2 | 4 | 8 | 256)) != 0) return 0;
-    int start = 40 + input.getInt(36) * 20;
+    int start = DisplayUI.payload(input);
     if ((flags & 64) != 0) start += 4 + input.getInt(start);
     if (start == input.limit()) return 0;
     int size = (flags & 512) != 0 ? start : start + 4;
@@ -140,13 +148,46 @@ public final class Panel {
     }
   }
 
-  private static void serve(ByteBuffer slot, String[] variants, String mode,
+  // The slot belongs to this process between the request and its reply.
+  // Both views of the old pixel range must be gone before Windows can extend the file.
+  private static final class Pixels implements AutoCloseable {
+    private final FileChannel file;
+    private final long offset;
+    private Arena arena;
+    private int width, height;
+    private ByteBuffer rgba, field;
+
+    Pixels(FileChannel file, long offset) {
+      this.file = file;
+      this.offset = offset;
+    }
+
+    void resize(int w, int h, RippleField shader) throws java.io.IOException {
+      if (w == width && h == height) return;
+      close();
+      int bytes = Math.multiplyExact(Math.multiplyExact(w, h), 4);
+      arena = Arena.ofConfined();
+      var data = file.map(FileChannel.MapMode.READ_WRITE, offset, shader == null ? bytes : 2L * bytes, arena);
+      rgba = data.asSlice(0, bytes).asByteBuffer();
+      if (shader != null) {
+        field = data.asSlice(bytes, bytes).asByteBuffer();
+        shader.resize(w, h);
+      }
+      width = w;
+      height = h;
+    }
+
+    @Override public void close() {
+      if (arena != null) arena.close();
+      arena = null;
+    }
+  }
+
+  private static void serve(ByteBuffer slot, Pixels pixels, String[] variants, String mode,
       WinEvent request, WinEvent reply) throws Throwable {
     var paste = request == null && mode.equals("--refit") ? new Paste(slot) : null;
-    try (var ui = new DisplayUI(variants, mode, paste);
+    try (var ui = new DisplayUI(variants, mode, paste, slot.getInt(HEADER + 40), slot.getInt(HEADER + 44));
          var shader = GRAPHICS == null ? null : new RippleField(Path.of(GRAPHICS))) {
-      var rgba = slot.slice(HEADER + MAX_MESSAGE, PIXELS);
-      var field = shader == null ? null : slot.slice(HEADER + MAX_MESSAGE + PIXELS, FIELD);
       int completed = 0, distorted = 0;
       WORD.setRelease(slot, 8, 1);
       System.out.println("Display ready " + org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
@@ -158,11 +199,15 @@ public final class Panel {
           continue;
         }
         int size = slot.getInt(12);
-        if (size < 40 || size > MAX_MESSAGE) throw new IllegalArgumentException("Invalid input packet");
+        if (size < DisplayUI.EVENTS || size > MAX_MESSAGE) throw new IllegalArgumentException("Invalid input packet");
         var input = slot.slice(HEADER, size).order(ByteOrder.LITTLE_ENDIAN);
-        long mask = ui.draw(input, rgba);
+        int width = input.getInt(40), height = input.getInt(44);
+        if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid window dimensions");
+        ui.resize(width, height);
+        pixels.resize(width, height, shader);
+        long mask = ui.draw(input, pixels.rgba);
         if (shader != null) {
-          float scale = distortion(shader, input, field);
+          float scale = distortion(shader, input, pixels.field);
           slot.putFloat(44, scale);
           if (scale > 0) distorted++;
         }
@@ -181,10 +226,11 @@ public final class Panel {
 
   public static void main(String[] args) {
     try (var file = FileChannel.open(Path.of(args[0]), StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-      if (file.size() != HEADER + MAX_MESSAGE + PIXELS + (GRAPHICS == null ? 0 : FIELD))
+      if (file.size() != HEADER + MAX_MESSAGE)
         throw new IllegalArgumentException("Invalid panel mapping");
       var slot = file.map(FileChannel.MapMode.READ_WRITE, 0, file.size()).order(ByteOrder.LITTLE_ENDIAN);
-      run(slot, args);
+      if ((slot.getInt(60) != 0) != (GRAPHICS != null)) throw new IllegalArgumentException("Inconsistent ripple field");
+      run(slot, file, args);
     } catch (Throwable failure) {
       failure.printStackTrace();
       System.exit(1);

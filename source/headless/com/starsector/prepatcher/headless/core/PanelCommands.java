@@ -81,8 +81,8 @@ public final class PanelCommands {
   }
 
   private final BitSet textures = new BitSet();
-  // The mapped slot also carries the FLC1 header and up to 56 original input events.
-  private static final int PANEL_BYTES = (4 << 20) - 40 - 56 * 20;
+  // FLC1 header and events plus the CUI1 length and optional RPL1 field share the same slot.
+  private static final int PANEL_BYTES = (4 << 20) - 48 - 56 * 20 - 4 - 8 - HudCommands.MAX_RIPPLES * 64;
   private final ByteBuffer commands = ByteBuffer.allocate(PANEL_BYTES).order(ByteOrder.LITTLE_ENDIAN);
   private final Method dim;
   private final Field alpha;

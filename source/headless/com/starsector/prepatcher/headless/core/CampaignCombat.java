@@ -63,6 +63,11 @@ public final class CampaignCombat {
     return field;
   }
 
+  /** Retain the active deployment, selection and map while moving the existing RC10 widgets. */
+  public void resize(int width, int height) throws ReflectiveOperationException {
+    GameResources.resize(ui, width, height);
+  }
+
   public boolean opening() { return mission.awaitingDeployment(); }
   public boolean map() { return ui.isShowingCommandUI(); }
   public boolean dialog() { return ui.isShowingDialog(); }

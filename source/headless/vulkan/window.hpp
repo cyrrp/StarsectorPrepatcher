@@ -36,7 +36,9 @@ struct PlatformWindow : std::streambuf {
         while (screen-- > 0) xcb_screen_next(&it);
         id = xcb_generate_id(x);
         uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | (controls ? PilotInput::mask : 0u);
-        xcb_create_window(x, XCB_COPY_FROM_PARENT, id, it.data->root, 0, 0, width, height, 0,
+        unsigned w=controls ? std::max<int>(PilotInput::minWidth,it.data->width_in_pixels) : width;
+        unsigned h=controls ? std::max<int>(PilotInput::minHeight,it.data->height_in_pixels) : height;
+        xcb_create_window(x, XCB_COPY_FROM_PARENT, id, it.data->root, 0, 0, w, h, 0,
             XCB_WINDOW_CLASS_INPUT_OUTPUT, it.data->root_visual, XCB_CW_EVENT_MASK, &mask);
         auto atom = [&](const char* name) {
             auto* reply = xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, std::strlen(name), name), nullptr);
@@ -51,6 +53,13 @@ struct PlatformWindow : std::streambuf {
         const char* title = controls ? "Prepatcher | Flight" : "scene-vk";
         xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, std::strlen(title), title);
         if (controls) {
+            // ICCCM WM_SIZE_HINTS, PMinSize in client pixels.
+            uint32_t hints[18]{1u<<4,0,0,0,0,PilotInput::minWidth,PilotInput::minHeight};
+            xcb_change_property(x,XCB_PROP_MODE_REPLACE,id,XCB_ATOM_WM_NORMAL_HINTS,
+                                XCB_ATOM_WM_SIZE_HINTS,32,18,hints);
+            // A window manager selects the usable monitor area, including its decorations.
+            xcb_atom_t maximize[]{atom("_NET_WM_STATE_MAXIMIZED_VERT"),atom("_NET_WM_STATE_MAXIMIZED_HORZ")};
+            xcb_change_property(x,XCB_PROP_MODE_REPLACE,id,atom("_NET_WM_STATE"),XCB_ATOM_ATOM,32,2,maximize);
             controls->init(x,id);
             keyboard.open(x);
         }
@@ -103,6 +112,13 @@ struct PlatformWindow : std::streambuf {
             }
             if (kind == XCB_CONFIGURE_NOTIFY) {
                 auto* size = reinterpret_cast<xcb_configure_notify_event_t*>(e);
+                if (controls && size->window==id &&
+                        (size->width<PilotInput::minWidth || size->height<PilotInput::minHeight)) {
+                    uint32_t pixels[]={std::max<unsigned>(size->width,PilotInput::minWidth),
+                                       std::max<unsigned>(size->height,PilotInput::minHeight)};
+                    xcb_configure_window(x,id,XCB_CONFIG_WINDOW_WIDTH|XCB_CONFIG_WINDOW_HEIGHT,pixels);
+                    xcb_flush(x);
+                }
                 if (size->width != extent.width || size->height != extent.height) dirty = true;
             }
             auto* msg = reinterpret_cast<xcb_client_message_event_t*>(e);
@@ -156,7 +172,7 @@ struct Window : PlatformWindow {
     static constexpr VkFormat surfaceFormat = VK_FORMAT_B8G8R8A8_UNORM;
     VkSwapchainKHR chain{};
     VkSemaphore acquired{};
-    PilotInput::Fit fit{};
+    struct Fit { int x,y,w,h; } fit{};
     std::vector<VkImage> images;
     uint32_t index{};
 
@@ -211,7 +227,15 @@ struct Window : PlatformWindow {
             throw std::runtime_error("Surface does not support opaque transfers");
         extent = caps.currentExtent;
         if (!extent.width || !extent.height) return;
-        fit=PilotInput::fit(int(extent.width),int(extent.height));
+        int w=int(extent.width), h=int(extent.height);
+        if (controls) {
+            fit={0,0,w,h};
+            controls->resize(w,h);
+        } else {
+            // The offline stream has a fixed projection and keeps its aspect ratio.
+            int fw=std::clamp(h*int(width)/int(height),1,w), fh=std::clamp(w*int(height)/int(width),1,h);
+            fit={(w-fw)/2,(h-fh)/2,fw,fh};
+        }
         VkSwapchainCreateInfoKHR info{.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
             .surface=surface, .minImageCount=caps.minImageCount, .imageFormat=surfaceFormat,
             .imageColorSpace=VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, .imageExtent=extent, .imageArrayLayers=1,
@@ -259,7 +283,6 @@ struct Window : PlatformWindow {
                              0, 0, nullptr, 0, nullptr, 1, &dst);
         // Fit the camera image without changing world proportions on window resize.
         int w = int(extent.width), h = int(extent.height);
-        static_assert(width == 1024 && height == 640);
         auto [x0, y0, fittedWidth, fittedHeight] = fit;
         if (w != fittedWidth || h != fittedHeight) {
             VkClearColorValue black{{0,0,0,1}};

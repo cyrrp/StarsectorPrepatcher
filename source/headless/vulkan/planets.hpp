@@ -99,7 +99,8 @@ struct Planets {
         return tint;
     }
 
-    void prepare(const Views& views,float x,float y,float span,float t) {
+    void prepare(const Views& views,float x,float y,float span,float t,VkExtent2D viewport) {
+        auto [width,height]=viewport;
         backdrop.clear();
         world.clear();
         above.clear();

@@ -199,6 +199,59 @@ public final class CampaignSession {
     return CampaignMessage.read(state);
   }
 
+  /** Keep the live sector, interaction plugin, focus and ability slots across a window resize. */
+  public void resize(int width, int height) throws ReflectiveOperationException {
+    if (interactive == null) throw new IllegalStateException("Expected an interactive campaign");
+    if (!GameResources.resize(state.getScreenPanel(), width, height)) return;
+    GameResources.resize(state.getOverlayPanelForCodex(), width, height);
+    state.getMessageDisplay().setSize(width, 20);
+    resizeMap(state.getCore());
+
+    // The core constructor creates the radar even when the screen is too narrow to attach it.
+    var core = state.getCore();
+    float side = Math.min(200, width - 935);
+    core.getCourse().setSize(side + 25, side).inBR(-5, side + 20);
+    var field = com.fs.starfarer.ui.newui.oOOo.class.getDeclaredField("õÒô000");
+    field.setAccessible(true);
+    var radar = (com.fs.starfarer.ui.interfacenew) field.get(core);
+    if (side < 100 || !Global.getSettings().getBoolean("showCampaignRadar")) {
+      if (radar.getParent() != null) core.remove(radar);
+      return;
+    }
+    if (radar.getParent() == null) {
+      var background = core.getChildrenCopy().getFirst();
+      core.add(radar);
+      core.ensureCompRendersAbove(radar, background);
+      radar.getFader().setDuration(.25f, .25f);
+    }
+    radar.setSize(side, side).inBR(35, 10);
+    radar.setSlideData(0, -side - 100, .25f, .25f);
+    // W.afterSizeFirstChanged builds these two widgets just once.
+    var parts = radar.getChildrenCopy();
+    parts.getFirst().setSize(side - 27, side - 27);
+    parts.getLast().setSize(side + 50, 16);
+  }
+
+  private static void resizeMap(com.fs.starfarer.ui.newui.oOOo core) throws ReflectiveOperationException {
+    var map = core.getCurrentTab();
+    if (!(map instanceof com.fs.starfarer.api.ui.SectorMapAPI)) return;
+    float w = core.computePanelWidth(true), h = core.computePanelHeight(true);
+    float oldW = map.getWidth(), dh = h - map.getHeight();
+    var scroller = (com.fs.starfarer.ui.interfacenew) map.getClass().getMethod("getScroller").invoke(map);
+    var type = scroller.getClass();
+    float x = (float) type.getMethod("getXOffset").invoke(scroller) + (w - oldW) / 2;
+    float y = (float) type.getMethod("getYOffset").invoke(scroller) - dh / 2;
+    // Keep the open tab, map zoom and filters. Resize its border, heading and scroll area in place.
+    float top = Math.clamp(core.getHeight() - core.getButtons().getHeight() - h - 2, 2, 16);
+    map.getParent().setSize(w + 2, h + 2).inTR((core.getWidth() - w - 2) / 2, top);
+    map.setSize(w, h);
+    scroller.setSize(w, scroller.getHeight() + dh);
+    for (var child : map.getChildrenCopy())
+      if (child != scroller && child.getWidth() == oldW) child.setSize(w, child.getHeight());
+    type.getMethod("setOffset", float.class, float.class).invoke(scroller, x, y);
+    type.getMethod("clampAndRecompute").invoke(scroller);
+  }
+
   void interactive() throws ReflectiveOperationException {
     interactive = new Interactive(input.getClass());
     state.getFader().fadeIn();

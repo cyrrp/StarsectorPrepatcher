@@ -268,7 +268,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static void beginPlayerCampaign() throws Exception {
     if (!menuReady || CombatRandom.local() != null) throw new IllegalStateException("Expected an idle title session");
     menuReady = false;
-    GameResources.screen(1280, 800);
+    if (!GameResources.hasWindowSize()) GameResources.screen(1280, 800);
     GameResources.registerShuttle();
   }
 

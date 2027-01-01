@@ -374,7 +374,8 @@ public final class WindowsHost {
     var file = work.resolve("output/panel.bin");
     if (refit || legacy || hud) {
       try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-        data.write(java.nio.ByteBuffer.allocate(1), 64 + (4 << 20) + 1280 * 800 * 4 + (ripples ? 1024 * 640 * 4 : 0) - 1);
+        data.write(java.nio.ByteBuffer.allocate(1), 64 + (4 << 20) - 1);
+        if (ripples) data.write(java.nio.ByteBuffer.wrap(new byte[]{1}), 60);
       }
       var panel = prepare(Files.createDirectory(work.resolve("ui")), mods, true);
       var mode = refit ? "--refit" : hud ? "--hud" : "--panel";

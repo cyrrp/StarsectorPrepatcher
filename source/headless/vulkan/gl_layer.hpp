@@ -15,6 +15,7 @@ class Layer : public Overlay {
     VkSemaphore ready{},painted{};
     uint32_t family{};
     uint64_t seq{};
+    uint64_t replacement{};
     uint64_t mask{};
     bool loaded{};
     VkSemaphore waits[2]{};
@@ -60,7 +61,11 @@ class Layer : public Overlay {
         checkVk(vkCreateSemaphore(dev,&sc,nullptr,&painted));
         return rq.size;
     }
-    void sendOffer(const Offer& offer) {
+    void releaseSemaphores() {
+        vkDestroySemaphore(dev,std::exchange(ready,{}),nullptr);
+        vkDestroySemaphore(dev,std::exchange(painted,{}),nullptr);
+    }
+    bool sendOffer(const Offer& offer) {
         auto getMem=reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev,"vkGetMemoryFdKHR"));
         auto getSem=reinterpret_cast<PFN_vkGetSemaphoreFdKHR>(vkGetDeviceProcAddr(dev,"vkGetSemaphoreFdKHR"));
         require(getMem&&getSem,"missing export functions");
@@ -71,8 +76,8 @@ class Layer : public Overlay {
         checkVk(getSem(dev,&si,&h.fd[1]));
         si.semaphore=painted; checkVk(getSem(dev,&si,&h.fd[2]));
         Reply ack{};
-        require(peer.send(offer,{},&h) && peer.receive(ack,5000)==0 && !ack.sequence && !ack.mask,
-                "GL image import not acknowledged");
+        return peer.send(uint64_t{},std::as_bytes(std::span{&offer,1}),&h)
+            && peer.receive(ack,loaded ? 250 : 5000)==0 && !ack.sequence && !ack.mask;
     }
 private:
     // The widget must see the actual RGB below it. Send this frame, including scene primitives,
@@ -88,11 +93,12 @@ private:
         constexpr auto color=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         constexpr auto src=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,dst=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         constexpr VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        bool reuse=seq && !replacement;
         VkImageMemoryBarrier barriers[]={
             {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,
                  color,src,ignored,ignored,source,range},
-            {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,seq?VkAccessFlags(VK_ACCESS_SHADER_READ_BIT):0u,VK_ACCESS_TRANSFER_WRITE_BIT,
-                 seq?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,dst,ignored,ignored,image,range}};
+            {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,reuse?VkAccessFlags(VK_ACCESS_SHADER_READ_BIT):0u,VK_ACCESS_TRANSFER_WRITE_BIT,
+                 reuse?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,dst,ignored,ignored,image,range}};
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,barriers);
         int32_t w=size.width,h=size.height;
@@ -109,6 +115,11 @@ private:
         checkVk(vkResetCommandPool(dev,pool,0));
         VkCommandBufferBeginInfo begin{.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
         checkVk(vkBeginCommandBuffer(cmd,&begin));
+        // A fresh command buffer does not inherit the scene's dynamic viewport and scissor.
+        VkViewport viewport{0,0,float(size.width),float(size.height),0,1};
+        VkRect2D bounds{{0,0},size};
+        vkCmdSetViewport(cmd,0,1,&viewport);
+        vkCmdSetScissor(cmd,0,1,&bounds);
     }
 public:
     static constexpr const char* deviceExtensions[] = {
@@ -171,14 +182,31 @@ public:
         require(props.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT, "scene cannot blit");
         vkGetPhysicalDeviceFormatProperties(gpu,format,&props);
         require(props.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_DST_BIT, "GL layer cannot receive blit");
-        sendOffer({id,allocate(gpu,size),size.width,size.height});
+        require(sendOffer({id,allocate(gpu,size),size.width,size.height}),"GL image import not acknowledged");
+    }
+    // Called after the previous submission fence. The GL thread may still be loading
+    // widgets. Offer only the final extent when the next callback is actually needed.
+    template<class Scene>
+    void resize(Scene& scene) {
+        if (!active()) return;
+        releaseSemaphores();
+        releaseImage(dev,image,memory,view);
+        replacement=allocate(scene.gpu,scene.renderExtent);
+        bindImage();
     }
 
     void draw(VkQueue queue, VkCommandPool pool, VkCommandBuffer cmd, VkImage source, VkRenderingInfo rendering) override {
-        prefill(queue,pool,cmd,source,rendering.renderArea.extent);
+        auto size=rendering.renderArea.extent;
         mask=0;
-        Reply ack{};
         auto bytes=std::exchange(packet,{});
+        if (replacement && !sendOffer({id,replacement,size.width,size.height})) {
+            std::cerr << "GL display disconnected during resize to " << size.width << "x" << size.height << '\n';
+            peer.close();
+            return;
+        }
+        prefill(queue,pool,cmd,source,size);
+        replacement=0;
+        Reply ack{};
         if (!peer.send(++seq,bytes) || peer.receive(ack,seq==1?3000:250)!=0 || ack.sequence!=seq) {
             // The original scene is intact. Never submit an unsignalled external wait.
             std::cerr << "GL display disconnected at frame " << seq << '\n';
@@ -206,7 +234,7 @@ public:
     void close() override {
         peer.close();
         if (!dev) return;
-        vkDestroySemaphore(dev,ready,nullptr); vkDestroySemaphore(dev,painted,nullptr);
+        releaseSemaphores();
         release();
     }
 };

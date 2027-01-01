@@ -50,7 +50,7 @@ struct PilotCamera {
 
     // XPAN anchors the view to the target. Project the cursor onto the
     // direction back to the player before applying RC10's nonlinear pan.
-    void advance(float mx,float my,float dt,float sx=0,float sy=0,float height=640) {
+    void advance(float mx,float my,float dt,float sx,float sy,float height) {
         dt=std::min(dt,1.f/30);
         float z=factor(), pan=2*z;
         if (focused) {

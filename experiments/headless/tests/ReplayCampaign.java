@@ -1,5 +1,6 @@
 import com.starsector.prepatcher.headless.core.CampaignCapture;
 import com.starsector.prepatcher.headless.core.CampaignSession;
+import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import java.io.BufferedReader;
@@ -15,6 +16,10 @@ import java.util.Base64;
 public final class ReplayCampaign {
   private static void run(BufferedReader rows) throws Exception {
     var header = rows.readLine().split("\t", 3);
+    if (header[0].equals("W")) {
+      GameResources.initialWindow(Integer.parseInt(header[1]), Integer.parseInt(header[2]));
+      header = rows.readLine().split("\t", 3);
+    }
     ShipMaterials.select();
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
     CampaignSession session;

@@ -65,5 +65,7 @@ def panels(game, root, mode, variants, legacy=False, graphics=None, assets=(), *
                   "xvfb-run", "-a", "-e", "/dev/stderr", "-s", "-screen 0 1280x1024x24 +extension GLX -nolisten tcp"]
     # Both processes reopen the same anonymous panel slot through their standard input.
     slot = os.fdopen(os.memfd_create("panel.bin"), "w+b")
-    slot.truncate(64 + (4 << 20) + 1280 * 800 * 4 + (1024 * 640 * 4 if graphics else 0))
+    slot.truncate(64 + (4 << 20))
+    if graphics:
+        os.pwrite(slot.fileno(), (1).to_bytes(4, "little"), 60)
     return slot, [*cmd, mode, *variants]

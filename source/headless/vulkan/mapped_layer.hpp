@@ -20,19 +20,56 @@ namespace glbridge {
 // One local mapping shared by the Vulkan process and the LWJGL display JVM.
 // Reuse the slot only after its reply. The receiver can use a different physical GPU.
 class MappedLayer final : public Overlay {
-    static constexpr size_t header=64, limit=4<<20, pixels=1280*800*4, fieldBytes=1024*640*4,
-                            baseBytes=header+limit+pixels;
-    VkExtent2D panel{1024,640};
-    size_t bytes{};
+    static constexpr size_t header=64, limit=4<<20, control=header+limit;
+    VkExtent2D panel{};
+    size_t pixels{};
+    bool ripples{};
     WarpPass field;
 #ifdef VK_USE_PLATFORM_XCB_KHR
     xcb_window_t window{};
 #endif
-    bool layoutSize(int64_t length) {
-        if (length!=baseBytes && length!=baseBytes+fieldBytes) return false;
-        bytes=size_t(length);
-        return true;
+    // The control block stays mapped for the lifetime of the two processes.
+    // The receiver releases its pixel view before requesting a different extent.
+    std::byte* rgba{};
+    std::string pixelPath;
+    void unmapPixels() {
+        if (!rgba) return;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        UnmapViewOfFile(rgba);
+#else
+        munmap(rgba-header,header+pixels*(ripples?2:1));
+#endif
+        rgba=nullptr;
     }
+
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    static std::byte* mapFile(const char* path,size_t bytes,bool output) {
+        auto file=CreateFileA(path,output ? GENERIC_READ : GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if (file==INVALID_HANDLE_VALUE) return nullptr;
+        LARGE_INTEGER size{};
+        auto mapping=GetFileSizeEx(file,&size) && uint64_t(size.QuadPart)>=bytes ?
+            CreateFileMappingW(file,nullptr,output ? PAGE_READONLY : PAGE_READWRITE,0,0,nullptr) : nullptr;
+        CloseHandle(file);
+        if (!mapping) return nullptr;
+        auto data=MapViewOfFile(mapping,output ? FILE_MAP_READ : FILE_MAP_ALL_ACCESS,0,0,bytes);
+        CloseHandle(mapping);
+        return static_cast<std::byte*>(data);
+    }
+#else
+    static std::byte* mapFile(const char* path,size_t bytes,bool output) {
+        int fd=::open(path,(output ? O_RDONLY : O_RDWR)|O_CLOEXEC);
+        if (fd<0) return nullptr;
+        // The pixel region follows the control block in the same memfd. Map from a page boundary.
+        size_t offset=output ? limit : 0;
+        if (output) bytes+=header;
+        struct stat st{};
+        void* addr=fstat(fd,&st)==0 && uint64_t(st.st_size)>=offset+bytes ?
+            mmap(nullptr,bytes,output ? PROT_READ : PROT_READ|PROT_WRITE,MAP_SHARED,fd,offset) : MAP_FAILED;
+        ::close(fd);
+        return addr==MAP_FAILED ? nullptr : static_cast<std::byte*>(addr)+(output?header:0);
+    }
+#endif
     std::byte* slot{};
     int32_t sequence{};
     bool loading{};
@@ -57,6 +94,7 @@ class MappedLayer final : public Overlay {
     void disconnect() {
         if (!slot) return;
         publish(20,1);
+        unmapPixels();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         if (request) {
             SetEvent(request);
@@ -66,7 +104,7 @@ class MappedLayer final : public Overlay {
         request=replyEvent=nullptr;
         UnmapViewOfFile(slot);
 #else
-        munmap(slot,bytes);
+        munmap(slot,control);
 #endif
         slot=nullptr;
         answer={};
@@ -103,34 +141,24 @@ class MappedLayer final : public Overlay {
         if (n<0 || n>65536) throw std::runtime_error("Invalid panel response");
         answer={slot+header,size_t(n)};
         std::memcpy(&mask,slot+24,8);
-        std::memcpy(cpu,slot+header+limit,panel.width*panel.height*4);
+        if (!rgba) {
+            rgba=mapFile(pixelPath.c_str(),pixels*(ripples?2:1),true);
+            if (!rgba) throw std::runtime_error("Cannot map panel pixels");
+        }
+        std::memcpy(cpu,rgba,pixels);
         return true;
     }
 public:
     void connect(const char* path) {
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-        // The JVM passes an ASCII filename relative to the private session directory.
-        auto file=CreateFileA(path,GENERIC_READ | GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-        if (file==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open panel mapping");
-        LARGE_INTEGER size{};
-        auto mapping=GetFileSizeEx(file,&size) && layoutSize(size.QuadPart) ?
-                CreateFileMappingW(file,nullptr,PAGE_READWRITE,0,0,nullptr) : nullptr;
-        CloseHandle(file);
-        if (!mapping) throw std::runtime_error("Invalid panel mapping");
-        slot=static_cast<std::byte*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,bytes));
-        CloseHandle(mapping);
-        if (slot) publish(40,static_cast<int32_t>(GetCurrentProcessId()));
-#else
-        int fd=::open(path,O_RDWR|O_CLOEXEC);
-        if (fd<0) throw std::runtime_error("Cannot open panel mapping");
-        struct stat st{};
-        void* addr= fstat(fd,&st)==0 && layoutSize(st.st_size) ?
-            mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0) : MAP_FAILED;
-        ::close(fd);
-        if (addr!=MAP_FAILED) slot=static_cast<std::byte*>(addr);
-#endif
+        slot=mapFile(path,control,false);
         if (!slot) throw std::runtime_error("Cannot map panel");
+        pixelPath=path;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        // Windows cannot extend a file that has a live mapping. Keep only the pixels separate.
+        pixelPath+=".rgba";
+        publish(40,static_cast<int32_t>(GetCurrentProcessId()));
+#endif
+        ripples=read(60)!=0;
     }
     bool active() const override { return slot; }
     bool running() override {
@@ -157,30 +185,50 @@ public:
     std::span<const std::byte> response() const override { return answer; }
     void frame(std::span<const std::byte> bytesIn, bool startup=false) override {
         if (bytesIn.size()>limit) throw std::runtime_error("Oversized panel input");
-        uint32_t flags{};
-        if (bytesIn.size()>=36) std::memcpy(&flags,bytesIn.data()+32,4);
-        panel=flags&256 ? VkExtent2D{1280,800} : VkExtent2D{1024,640};
-        loading=startup;
+        VkExtent2D size{};
+        if (bytesIn.size()>=48) std::memcpy(&size,bytesIn.data()+40,sizeof size);
+        if (size.width!=panel.width || size.height!=panel.height)
+            throw std::runtime_error("FLC1 does not match the acquired window");
+        loading=startup || !rgba;
         packet=bytesIn;
+    }
+    void releaseUpload() {
+        if (cpu) vkUnmapMemory(dev,upload);
+        cpu=nullptr;
+        vkDestroyBuffer(dev,std::exchange(stage,{}),nullptr);
+        vkFreeMemory(dev,std::exchange(upload,{}),nullptr);
     }
     template<class Scene>
     void open(Scene& scene,uint32_t,VkExtent2D size) {
-        if (size.width!=1024 || size.height!=640) throw std::runtime_error("Unexpected panel size");
         dev=scene.device;
 #ifdef VK_USE_PLATFORM_XCB_KHR
         window=scene.window->id;
 #endif
         premultiplied=true;
-        scene.makeImage({1280,800,1},VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,image,memory,view);
-        scene.buffer(stage,upload,pixels,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        checkVk(vkMapMemory(dev,upload,0,VK_WHOLE_SIZE,0,&cpu));
+        resize(scene);
+        // Sequence zero supplies geometry for RC10 before it constructs any widgets.
+        std::memcpy(slot+header+40,&size,sizeof size);
+        publish(12,48);
     }
     template<class Scene,class Path>
     void effects(Scene& scene,const Path& dir,VkGraphicsPipelineCreateInfo info) {
-        if (bytes>baseBytes) field.open(scene,dir,info);
+        if (ripples) field.open(scene,dir,info);
     }
     template<class Scene>
-    void resize(Scene& scene) { field.resize(scene); }
+    void resize(Scene& scene) {
+        if (!active()) return;
+        unmapPixels();
+        releaseUpload();
+        releaseImage(dev,image,memory,view);
+        panel=scene.renderExtent;
+        pixels=size_t(panel.width)*panel.height*4;
+        scene.makeImage({panel.width,panel.height,1},VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,image,memory,view);
+        scene.buffer(stage,upload,pixels,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        checkVk(vkMapMemory(dev,upload,0,VK_WHOLE_SIZE,0,&cpu));
+        initialized=false;
+        bindImage();
+        field.resize(scene);
+    }
     bool receive() {
         mask=0;
         if (exchange()) return true;
@@ -189,10 +237,10 @@ public:
         return false;
     }
     bool distort(VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) {
-        if (bytes==baseBytes) return false;
+        if (!ripples) return false;
         float scale;
         std::memcpy(&scale,slot+44,4);
-        return field.draw(cmd,source,rendering,scale,{slot+baseBytes,fieldBytes});
+        return field.draw(cmd,source,rendering,scale,{rgba+pixels,pixels});
     }
     void draw(VkQueue,VkCommandPool,VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) override {
         constexpr auto ignored=VK_QUEUE_FAMILY_IGNORED;
@@ -215,7 +263,7 @@ public:
         auto attachment=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT|attachment,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|attachment,
                              0,0,nullptr,0,nullptr,2,ready);
-        compose(cmd,rendering,false,panel);
+        compose(cmd,rendering);
         initialized=true;
     }
     void sync(VkSubmitInfo&) override {}
@@ -223,9 +271,7 @@ public:
         disconnect();
         field.close();
         if (!dev) return;
-        if (cpu) vkUnmapMemory(dev,upload);
-        vkDestroyBuffer(dev,stage,nullptr);
-        vkFreeMemory(dev,upload,nullptr);
+        releaseUpload();
         release();
     }
     ~MappedLayer() { close(); }

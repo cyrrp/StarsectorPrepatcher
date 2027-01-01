@@ -1,5 +1,6 @@
 import static com.starsector.prepatcher.headless.client.MissionProtocol.*;
 
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.input.InputEventType;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
@@ -71,6 +72,7 @@ final class CampaignPlay implements AutoCloseable {
     try (var log = journal == null ? null : Files.newBufferedWriter(journal);
         var pilot = new CampaignPlay(session)) {
       if (log != null) {
+        log.write(Play.windowRecord());
         log.write(header + "\n");
         log.flush();
       }
@@ -141,14 +143,17 @@ final class CampaignPlay implements AutoCloseable {
   }
 
   void controls(ByteBuffer packet) throws ReflectiveOperationException, IOException {
-    controls(input, packet, CAMPAIGN_INPUT);
+    if (packet.getInt(0) == WINDOW) session.resize(packet.getInt(4), packet.getInt(8));
+    else controls(input, packet, CAMPAIGN_INPUT);
   }
 
   CampaignSession.Snapshot fight(CampaignSession.Flight flight) throws Exception {
-    input.pointer(640, 400, true, true);
+    input.reset();
     input.close();
     var result = session.fight(flight);
-    input.pointer(640, 400, true, true);
+    var settings = Global.getSettings();
+    session.resize((int) settings.getScreenWidth(), (int) settings.getScreenHeight());
+    input.reset();
     input.poll();
     return result;
   }
@@ -162,7 +167,7 @@ final class CampaignPlay implements AutoCloseable {
   static ByteBuffer poll(PilotLink link, int type) throws IOException {
     while (link.poll() instanceof PilotLink.MissionAction action) {
       var command = action.command();
-      if (command.getInt(0) == type) return command;
+      if (command.getInt(0) == type || command.getInt(0) == WINDOW) return command;
       if (command.getInt(0) != CAMPAIGN_INPUT && command.getInt(0) != CAMPAIGN_FLIGHT)
         throw new IOException("Unexpected action during campaign");
     }
