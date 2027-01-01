@@ -41,7 +41,7 @@ struct Pilot {
     enum class Panel { Waiting, Sampling, Title, Sector, Encounter, NewOwner };
     Panel panel=Panel::Waiting;
     uint32_t generation{};
-    bool encounterDialog{};
+    bool encounterDialog{}, shownHud{}, shownMap{};
     struct {
         uint32_t source{};
         float x{}, y{}, dx{}, dy{};
@@ -69,19 +69,25 @@ struct Pilot {
         f.span=state.span;
         f.mouseX=input.mouseX;
         f.mouseY=height-1-input.mouseY;
-        auto reset=std::exchange(input.reset,PilotInput::Reset::None);
+        auto reset=input.takeReset();
         bool loss=reset==PilotInput::Reset::Inactive;
         bool flight=panel==Panel::Encounter;
-        f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (!input.focused || loss ? 128 : 0) | (flight ? 512 : 0);
         f.width=width;
         f.height=height;
         // Deliver the inactive edge alone. Preserve any keys queued after FocusIn.
         f.count=loss ? 0 : input.collect(f.events,flight);
+        // Actions are only queued while active. Focus may since have moved on.
+        bool inactive=loss || (!input.focused && !f.count);
+        f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0) | (flight ? 512 : 0);
+        bool& shown=input.tactical && !video.active ? shownMap : shownHud;
+        bool playing=flight && views.tick()>=0;
+        bool initial=playing && !shown && !encounterDialog;
+        if (initial) shown=true;
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         layerBytes.resize(used+campaignUI.size());
         std::memcpy(layerBytes.data(),&f,used);
         std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
-        scene.panels.frame(layerBytes,!flight || views.tick()<0);
+        scene.panels.frame(layerBytes,!playing || initial);
     }
 
     struct Bytes {
@@ -333,7 +339,7 @@ struct Pilot {
         campaignUI.clear();
         panelSize={};
         panel=next;
-        encounterDialog=false;
+        encounterDialog=shownHud=shownMap=false;
         video={};
         views=Views{};
         previous=Views{};

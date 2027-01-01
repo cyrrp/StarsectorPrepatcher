@@ -14,7 +14,7 @@
 struct PilotInput {
     static constexpr int minWidth=1024, minHeight=768;
     // Retain X11 evdev codes and event numbers in FLC1 on both platforms.
-    enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion };
+    enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion, focusLoss };
     struct Event {
         int kind, detail, x, y, state;
         uint16_t character{};
@@ -50,7 +50,7 @@ struct PilotInput {
             auto& k=queue[i];
             // Handle adjacent keys in one RC10 frame. The next mouse action
             // belongs to the panel selected by that group of keys.
-            if (k.width!=queue.front().width || k.height!=queue.front().height ||
+            if (k.kind==focusLoss || k.width!=queue.front().width || k.height!=queue.front().height ||
                     (encounter && i && queue[i-1].kind<=keyUp && k.kind>keyUp)) {
                 routed=i;
                 break;
@@ -68,7 +68,10 @@ struct PilotInput {
     void ownerEvents(bool flight, bool video=false) {
         for (size_t i=0;i<routed;i++) {
             const auto& e=queue.front();
-            if (e.kind==keyDown || e.kind==keyUp) {
+            if (e.kind==focusLoss) {
+                cancelDrag();
+                scroll.clear();
+            } else if (e.kind==keyDown || e.kind==keyUp) {
                 if (e.kind==keyUp) down[e.detail]=0;
                 else if (flight && !down[e.detail]) {
                     if (e.detail==58) muted=!muted;
@@ -127,14 +130,31 @@ struct PilotInput {
         dragX=dragY=0;
     }
 
+    Reset takeReset() {
+        auto edge=reset;
+        reset=Reset::None;
+        if (!queue.empty() && queue.front().kind==focusLoss) {
+            queue.pop_front();
+            cancelDrag();
+            scroll.clear();
+            edge=Reset::Inactive;
+        }
+        return edge;
+    }
+
     void blur() {
         // A fast focus round trip is still a loss. The next scene starts from
         // its own sample and must not inherit a pause from the previous one.
-        if (scene==Scene::Waiting) reset=Reset::Clear;
-        else if (!focused) reset=Reset::Inactive;
-        else if (reset==Reset::None) reset=Reset::Clear;
-        routed=0;
-        queue.clear();
+        if (scene==Scene::Waiting) {
+            reset=Reset::Clear;
+            routed=0;
+            queue.clear();
+        } else if (queue.empty()) {
+            reset=Reset::Inactive;
+        } else if (queue.back().kind!=focusLoss) {
+            // Complete the input accepted before this edge in its own client area.
+            queue.push_back({focusLoss,0,0,0,0,0,eventWidth,eventHeight});
+        }
         paused = true;
         cancelDrag();
         scroll.clear();
