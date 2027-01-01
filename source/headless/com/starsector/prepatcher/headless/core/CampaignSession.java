@@ -147,7 +147,8 @@ public final class CampaignSession {
     firstTick = tick = previous == null ? 0 : previous.tick();
     priorInputs = previous == null ? 0 : previous.marketInputs();
     priorDeliveries = previous == null ? 0 : previous.marketDeliveries();
-    start = engine.getClock().getTimestamp() - (previous == null ? 0 : previous.elapsedMs());
+    start = state instanceof PlayerCampaign player ? player.start(engine)
+        : engine.getClock().getTimestamp() - (previous == null ? 0 : previous.elapsedMs());
     resolveFleet(stop());
   }
 
@@ -204,21 +205,34 @@ public final class CampaignSession {
   }
 
   /** One native campaign UI frame, including paused frames. In this mode tick counts UI frames,
-   * and elapsedMs follows the sector clock. Supply the game's own input events in order. */
-  public Snapshot frame(List<InputEventAPI> events) throws ReflectiveOperationException {
-    boundary();
-    if (interactive == null || stop() == Stop.TRANSITION
+   * and elapsedMs follows the sector clock. Use the returned owner for the next frame: a
+   * successful quickload replaces the sector while retaining the same CampaignState. */
+  public CampaignSession frame(List<InputEventAPI> events) throws ReflectiveOperationException {
+    var previous = snapshot();
+    if (interactive == null || previous.stop() == Stop.TRANSITION
         && (!(state instanceof PlayerCampaign player) || !player.fadingToBattle()))
       throw new IllegalStateException("Expected an active interactive campaign");
     int next = Math.incrementExact(tick);
     busy = true;
     long before = CampaignState.frame;
-    interactive.process(state, events);
+    var batch = interactive.process(state, events);
+    var current = this;
+    // The loader has finished its zero-duration engine pass. Claim the new generation
+    // before RC10 advances the first ordinary group, including any fast iterations.
+    var loaded = state instanceof PlayerCampaign player ? player.takeLoadedSector() : null;
+    if (loaded != null) {
+      current = new CampaignSession(state, loaded, previous);
+      if (markets.generation() == current.markets.generation())
+        throw new IllegalStateException("Unchanged market generation");
+      current.busy = true;
+      current.interactive = interactive;
+    }
+    interactive.advance(state, batch);
     if (CampaignState.frame != before + 1) throw new IllegalStateException("Unexpected RC10 campaign frame");
-    markets.acceptFrame(next - firstTick);
-    tick = next;
-    busy = false;
-    return snapshot();
+    current.markets.acceptFrame(next - current.firstTick);
+    current.tick = next;
+    current.busy = false;
+    return current;
   }
 
   private static final class Interactive {
@@ -237,7 +251,7 @@ public final class CampaignSession {
     }
 
     @SuppressWarnings("unchecked")
-    void process(CampaignState state, List<InputEventAPI> events) throws ReflectiveOperationException {
+    Object process(CampaignState state, List<InputEventAPI> events) throws ReflectiveOperationException {
       var batch = (List<InputEventAPI>) inputs.newInstance();
       batch.addAll(events);
       CampaignInput.beginFrame();
@@ -246,6 +260,10 @@ public final class CampaignSession {
         Global.getFocusManager().processInput(batch);
         process.invoke(state, batch, 1f / 60);
       }
+      return batch;
+    }
+
+    void advance(CampaignState state, Object batch) throws ReflectiveOperationException {
       advance.invoke(state, 1f / 60, batch);
       state.getFader().advance(1f / 60);
     }

@@ -1,6 +1,16 @@
 package com.starsector.prepatcher.headless.core;
 
+import com.fs.starfarer.campaign.CampaignEngine;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
+import java.io.IOException;
+import java.io.ObjectInputFilter;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +31,7 @@ public class CampaignRandom {
   protected Map<String, SimulationRandomStream> reload;
   protected final Map<String, SimulationRandomStream> simulation = new TreeMap<>();
   protected Map<String, SimulationRandomStream> active = generation;
+  boolean backup;
   private boolean inEncounter;
   private String contact;
   protected Random tradePicker;
@@ -63,6 +74,109 @@ public class CampaignRandom {
   private static void enterReload(CampaignRandom scope) {
     scope.phaseSeed = SimulationRandomStream.mix(scope.seed ^ 0x72656c6f6164L);
     scope.active = scope.reload = new TreeMap<>();
+  }
+
+  static boolean loading() {
+    return active() && current.active == current.reload;
+  }
+
+  static void reload(long seed, java.util.function.BooleanSupplier load) {
+    if (!simulating()) throw new IllegalStateException("Expected an active sector for reload");
+    var previous = owner();
+    var next = HeadlessAgent.profile().worldRandom(seed);
+    current = next;
+    try {
+      enterReload(next);
+      if (load.getAsBoolean()) {
+        enterSimulation();
+        return;
+      }
+    } catch (RuntimeException | Error failure) {
+      current = previous;
+      throw failure;
+    }
+    current = previous; // RC10 declined the load and retained its original sector.
+  }
+
+  static long seed() {
+    return owner().seed;
+  }
+
+  // This companion file exists only in the temporary title session. Random's own
+  // serialization includes its current seed and the cached nextGaussian value.
+  record SavedStreams(Path slot, long seed, String id, long start, long timestamp,
+      Map<String, SimulationRandomStream> streams) {
+    private static Path file(Path saves, Path selected) {
+      var slot = selected.normalize();
+      if (!slot.isAbsolute() || !saves.equals(slot.getParent()) || !Files.isDirectory(slot, LinkOption.NOFOLLOW_LINKS))
+        throw new IllegalArgumentException("Expected a private campaign slot");
+      return slot.resolve("campaign.rng");
+    }
+
+    static void save(Path saves, CampaignEngine sector, long start) {
+      var target = file(saves, saves.resolve(sector.getSaveDirName()));
+      try {
+        var temp = Files.createTempFile(target.getParent(), "campaign.rng", ".tmp");
+        try {
+          try (var write = new ObjectOutputStream(Files.newOutputStream(temp))) {
+            write.writeUTF(sector.getSaveDirName());
+            write.writeLong(owner().seed);
+            write.writeUTF(sector.getSeedString());
+            write.writeLong(start);
+            write.writeLong(sector.getClock().getTimestamp());
+            write.writeObject(owner().simulation);
+          }
+          if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
+            Files.move(target, target.resolveSibling("campaign.rng.bak"), StandardCopyOption.REPLACE_EXISTING);
+          Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+          Files.deleteIfExists(temp);
+        }
+      } catch (IOException e) {
+        throw new UncheckedIOException("Could not save simulation streams at " + target, e);
+      }
+    }
+
+    static SavedStreams read(Path saves, Path selected) {
+      try {
+        return read(file(saves, selected));
+      } catch (IllegalArgumentException | IllegalStateException failure) {
+        throw new CampaignCheckpoint.LoadFailure("Could not read the private campaign streams for "
+            + selected.getFileName(), failure);
+      }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static SavedStreams read(Path target) {
+      var slot = target.getParent();
+      try (var read = new ObjectInputStream(Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS))) {
+        read.setObjectInputFilter(ObjectInputFilter.Config.createFilter(TreeMap.class.getName() + ";"
+            + SimulationRandomStream.class.getName() + ";" + Random.class.getName() + ";!*"));
+        if (!read.readUTF().equals(slot.getFileName().toString()))
+          throw new IllegalStateException("Simulation streams belong to a different slot");
+        long seed = read.readLong();
+        String id = read.readUTF();
+        long start = read.readLong();
+        long timestamp = read.readLong();
+        var streams = (Map<String, SimulationRandomStream>) read.readObject();
+        return new SavedStreams(slot, seed, id, start, timestamp, streams);
+      } catch (IOException | ClassNotFoundException e) {
+        throw new IllegalStateException("Could not restore simulation streams at " + target, e);
+      }
+    }
+
+    long restore(CampaignEngine sector) {
+      SavedStreams source = owner().backup ? read(slot.resolve("campaign.rng.bak")) : this;
+      return source.apply(sector);
+    }
+
+    private long apply(CampaignEngine sector) {
+      if (seed != owner().seed || !id.equals(sector.getSeedString()) || timestamp != sector.getClock().getTimestamp()
+          || !slot.getFileName().toString().equals(sector.getSaveDirName()))
+        throw new IllegalStateException("Unexpected campaign or slot");
+      owner().simulation.putAll(streams);
+      return start;
+    }
   }
 
   public static void enterSimulation() {

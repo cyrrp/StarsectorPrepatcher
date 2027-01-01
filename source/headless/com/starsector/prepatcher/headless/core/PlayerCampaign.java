@@ -2,16 +2,84 @@ package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.BattleCreationContext;
+import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
+import com.fs.starfarer.campaign.save.LoadGameDialog;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.state.AppDriver;
+import java.nio.file.Path;
 import java.util.concurrent.Callable;
 
 /** RC10 constructs the combat map inside a dialog action, before the campaign fade finishes. */
 final class PlayerCampaign extends CampaignState {
+  private final Path saves;
+  private CampaignEngine loaded;
   private CombatRandom streams;
   private CombatEngine combat;
+
+  private Long start;
+
+  long start(CampaignEngine sector) {
+    if (start == null) start = sector.getClock().getTimestamp();
+    return start;
+  }
+
+  void restore(CampaignRandom.SavedStreams saved, CampaignEngine sector) {
+    start = saved.restore(sector);
+  }
+
+  PlayerCampaign(Path saves) {
+    this.saves = saves;
+  }
+
+  void saved() {
+    var sector = CampaignEngine.getInstance();
+    CampaignRandom.SavedStreams.save(saves, sector, start(sector));
+  }
+
+  @Override
+  public void quickLoad() {
+    reload(null, super::quickLoad);
+  }
+
+  @Override
+  public void dialogDismissed(com.fs.starfarer.ui.oo0OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO dialog, int result) {
+    if (result == 0 && getDialogType() == CampaignState.o.Ô00000 && dialog instanceof LoadGameDialog load
+        && load.getSelectedData() != null) {
+      CampaignRandom.SavedStreams saved;
+      try {
+        saved = CampaignRandom.SavedStreams.read(saves, load.getSelectedData().getSaveDir().getAbsoluteFile().toPath());
+      } catch (CampaignCheckpoint.LoadFailure failure) {
+        super.dialogDismissed(dialog, 1);
+        showMessageDialog("Error loading saved game:\n" + failure.getMessage());
+        return;
+      }
+      reload(saved, () -> super.dialogDismissed(dialog, result));
+    } else {
+      super.dialogDismissed(dialog, result);
+    }
+  }
+
+  private void reload(CampaignRandom.SavedStreams selection, Runnable action) {
+    var previous = CampaignEngine.getInstance();
+    CampaignRandom.reload(selection == null ? CampaignRandom.seed() : selection.seed(), () -> {
+      action.run();
+      var next = CampaignEngine.getInstance();
+      if (next == previous) return false;
+      var saved = selection == null ? CampaignRandom.SavedStreams.read(saves, saves.resolve(next.getSaveDirName()))
+          : selection;
+      restore(saved, next);
+      loaded = next;
+      return true;
+    });
+  }
+
+  CampaignEngine takeLoadedSector() {
+    var next = loaded;
+    loaded = null;
+    return next;
+  }
 
   @Override
   public void startBattle(BattleCreationContext context) {

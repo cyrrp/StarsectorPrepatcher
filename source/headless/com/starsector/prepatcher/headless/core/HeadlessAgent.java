@@ -9,7 +9,6 @@ import java.security.ProtectionDomain;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
 /** Entry point for an isolated combat or campaign host. Install before Prepatcher in a fresh RC10 process. */
@@ -252,11 +251,25 @@ public final class HeadlessAgent implements ClassFileTransformer {
   public static CampaignSession startPlayerCampaign(long seed, byte[] character, Path privateRoot) throws Exception {
     Objects.requireNonNull(character);
     Objects.requireNonNull(privateRoot);
+    beginPlayerCampaign();
+    return startCampaign(profile.worldRandom(seed),
+        factory -> factory.create(() -> NewCampaign.Rc10.read(seed, character), privateRoot));
+  }
+
+  /** Open an existing private slot without creating a character or generating another sector. */
+  public static CampaignSession loadPlayerCampaign(Path slot, Path privateRoot) throws Exception {
+    if (!checkpoints) throw new IllegalStateException("Campaign checkpoints not enabled");
+    var saves = NewCampaign.checkStage(privateRoot.toAbsolutePath().normalize());
+    var saved = CampaignRandom.SavedStreams.read(saves, slot);
+    beginPlayerCampaign();
+    return startCampaign(profile.worldRandom(saved.seed()), factory -> factory.load(saved, privateRoot));
+  }
+
+  private static void beginPlayerCampaign() throws Exception {
     if (!menuReady || CombatRandom.local() != null) throw new IllegalStateException("Expected an idle title session");
     menuReady = false;
     GameResources.screen(1280, 800);
     GameResources.registerShuttle();
-    return startCampaign(profile.worldRandom(seed), () -> NewCampaign.Rc10.read(seed, character), privateRoot);
   }
 
   static boolean hasPilotInput() {
@@ -270,16 +283,21 @@ public final class HeadlessAgent implements ClassFileTransformer {
     Objects.requireNonNull(privateRoot);
     var world = profile.worldRandom(seed);
     load(expectedOrder, world.getClass(), false);
-    return startCampaign(world, NewCampaign.configured(seed, configure), privateRoot);
+    var character = NewCampaign.configured(seed, configure);
+    return startCampaign(world, factory -> factory.create(character, privateRoot));
   }
 
-  private static CampaignSession startCampaign(CampaignRandom world, Callable<CharacterCreationData> character,
-      Path privateRoot) throws Exception {
+  @FunctionalInterface
+  private interface Sector {
+    CampaignSession open(NewCampaign factory) throws Exception;
+  }
+
+  private static CampaignSession startCampaign(CampaignRandom world, Sector sector) throws Exception {
     CampaignRandom.activate(world);
     try {
       if (profile.hostility) HostilitySums.start();
       var factory = profile.newCampaign();
-      var session = factory.create(character, privateRoot);
+      var session = sector.open(factory);
       if (pilotInput) session.interactive();
       CampaignRandom.enterSimulation();
       check();

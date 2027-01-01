@@ -36,7 +36,7 @@ public class NewCampaign {
     return checkStage(root);
   }
 
-  private static Path checkStage(Path root) throws Exception {
+  static Path checkStage(Path root) throws Exception {
     Path saves = root.resolve("saves");
     Path actual = Path.of((String) StarfarerSettings.class.getMethod("oÓ0000").invoke(null)).toRealPath();
     if (!Files.isSameFile(Path.of(""), root.resolve("starsector-core")) || !actual.equals(saves)
@@ -79,6 +79,36 @@ public class NewCampaign {
   }
 
   final CampaignSession create(Callable<CharacterCreationData> character, Path privateRoot) throws Exception {
+    var state = initializeState(privateRoot);
+    var cc = character.call();
+    generate(ModManager.getInstance().getEnabledModPlugins(), cc, state);
+    attach(state);
+    var engine = CampaignEngine.getInstance();
+    prepare(state, engine);
+    return new CampaignSession(state, engine);
+  }
+
+  final CampaignSession load(CampaignRandom.SavedStreams saved, Path privateRoot) throws Exception {
+    CampaignRandom.enterReload();
+    var state = initializeState(privateRoot);
+    var driver = AppDriver.getInstance();
+    GameResources.activate(title, GameState.TITLE);
+    CampaignEngine.resetInstance();
+    String error = CampaignGameManager.o00000(saved.slot().toString(), state, state);
+    if (error != null && !Global.LOADING_SAVE && !CampaignEngine.hasInstance())
+      throw new CampaignCheckpoint.LoadFailure(error, null);
+    if (error != null || Global.LOADING_SAVE || !CampaignEngine.hasInstance()
+        || driver.getCurrentState() != title || Global.getCurrentState() != GameState.TITLE)
+      throw new IllegalStateException("Incomplete campaign load, manager result=" + error);
+    var engine = CampaignEngine.getInstance();
+    if (engine.getCampaignUI() != state || engine != Global.getSector() || engine != Global.getFactory())
+      throw new IllegalStateException("Unexpected private sector");
+    ((PlayerCampaign) state).restore(saved, engine);
+    prepare(state, engine);
+    return new CampaignSession(state, engine);
+  }
+
+  private CampaignState initializeState(Path privateRoot) throws Exception {
     Path stage = Objects.requireNonNull(privateRoot).toAbsolutePath().normalize();
     checkStage(stage);
     CampaignCreation.require(CampaignGameManager.class);
@@ -89,18 +119,13 @@ public class NewCampaign {
     var plugins = ModManager.getInstance().getEnabledModPlugins();
     initialize(plugins);
     if (CampaignCreation.checkpoints() && title == null) title = new TitleScreenState();
-    CampaignState state = HeadlessAgent.hasPilotInput() ? new PlayerCampaign() : new CampaignState();
+    CampaignState state = HeadlessAgent.hasPilotInput() ? new PlayerCampaign(stage.resolve("saves")) : new CampaignState();
     state.init(driver.getSession());
     if (state instanceof PlayerCampaign) driver.addState(state);
     @SuppressWarnings("unchecked") // RC10 declares a raw map even for the built-in string session keys.
     java.util.Map<Object, Object> session = driver.getSession();
     session.put("campaign state in session", state);
-    var cc = character.call();
-    generate(plugins, cc, state);
-    attach(state);
-    var engine = CampaignEngine.getInstance();
-    prepare(state, engine);
-    return new CampaignSession(state, engine);
+    return state;
   }
 
   /** The caller explicitly chooses whether and when to save, then whether to resume the slot. */

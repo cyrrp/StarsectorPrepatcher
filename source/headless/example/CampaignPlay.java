@@ -23,10 +23,10 @@ import java.util.concurrent.locks.LockSupport;
 final class CampaignPlay implements AutoCloseable {
   private static final long PERIOD = 1_000_000_000L / 60;
   private static final InputEventType[] types = InputEventType.values();
-  private final CampaignSession session;
+  private CampaignSession session;
   private final CampaignState state = (CampaignState) AppDriver.getInstance().getCurrentState();
-  private final CampaignEngine engine = CampaignEngine.getInstance();
-  private final CampaignCapture capture;
+  private CampaignEngine engine = CampaignEngine.getInstance();
+  private CampaignCapture capture;
   private final PanelCommands panel;
   private final CampaignInput input;
 
@@ -79,7 +79,14 @@ final class CampaignPlay implements AutoCloseable {
   }
 
   CampaignSession.Snapshot advance() throws ReflectiveOperationException {
-    return session.frame(input.poll());
+    var current = session.frame(input.poll());
+    if (current != session) {
+      session = current;
+      engine = CampaignEngine.getInstance();
+      capture = new CampaignCapture(state);
+      System.out.println("Campaign reloaded " + session.snapshot());
+    }
+    return session.snapshot();
   }
 
   static void controls(CampaignInput input, ByteBuffer b, int action) throws ReflectiveOperationException, IOException {

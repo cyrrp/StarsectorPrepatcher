@@ -16,8 +16,14 @@ import com.fs.state.AppDriver;
 import java.nio.file.Files;
 import java.util.List;
 
-/** A single RC10 save in the private campaign stage. Only its own verified slot can be reopened. */
+/** The standalone checkpoint and RC10's private player save/load callbacks. */
 public class CampaignCheckpoint extends BaseModPlugin {
+  /** A rejected selection before the manager installed a replacement sector. */
+  public static final class LoadFailure extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+    LoadFailure(String message, Throwable cause) { super(message, cause); }
+  }
+
   private static CampaignCheckpoint loading;
   private final NewCampaign campaign;
   private final CampaignSave save;
@@ -216,6 +222,26 @@ public class CampaignCheckpoint extends BaseModPlugin {
     if (engine != Global.getSector() || engine != Global.getFactory() || Global.getSettings().isGeneratingNewGame())
       throw new IllegalStateException("Unexpected campaign during reload");
     return engine;
+  }
+
+  public static void saved(long time) {
+    CampaignGameManager.o00000(time);
+    if (AppDriver.getInstance().getCurrentState() instanceof PlayerCampaign player) player.saved();
+  }
+
+  // Loading from the private title and the live sector share RC10's session key.
+  // Leave the enabled list intact and dispatch each mod exactly once.
+  public static void onPlayerLoad(ModPlugin plugin, boolean backup, boolean inProgress) {
+    if (loading != null) {
+      onGameLoad(plugin, false);
+      return;
+    }
+    if (!Global.LOADING_SAVE || !CampaignRandom.loading()
+        || !(AppDriver.getInstance().getSession().get("campaign state in session") instanceof PlayerCampaign))
+      throw new IllegalStateException("Unexpected player reload dispatch");
+    if (inProgress) throw new IllegalStateException("Incomplete slot has no committed simulation streams");
+    CampaignRandom.owner().backup = backup;
+    plugin.onGameLoad(false);
   }
 
   // RC10 dispatches the enabled mods in order. Our own onGameLoad runs last, too late

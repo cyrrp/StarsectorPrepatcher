@@ -50,7 +50,9 @@ public class CampaignCreation implements ClassFileTransformer {
 
   protected byte[] saveHooks(byte[] current) {
     if (!checkpoint) return current;
-    return saveHooks(current, true, true, ClassDesc.of(CampaignCreation.class.getPackageName(), "CampaignCheckpoint"));
+    var observer = ClassDesc.of(CampaignCreation.class.getPackageName(), "CampaignCheckpoint");
+    current = detachVsync(current, SAVE, HeadlessAgent.hasPilotInput() ? observer : null);
+    return detachVsync(current, LOAD, observer, HeadlessAgent.hasPilotInput());
   }
 
   protected static byte[] saveHooks(byte[] current, boolean save, boolean load, ClassDesc observer) {
@@ -60,6 +62,10 @@ public class CampaignCreation implements ClassFileTransformer {
   }
 
   private static byte[] detachVsync(byte[] current, String descriptor, ClassDesc observer) {
+    return detachVsync(current, descriptor, observer, false);
+  }
+
+  private static byte[] detachVsync(byte[] current, String descriptor, ClassDesc observer, boolean privateLoad) {
     // Keep RC10's OutputStream frame for local 21. Inferring BufferedOutputStream
     // here would invalidate the later PP saveOutputBufferDedup transformation.
     var cf = ClassFile.of(ClassFile.StackMapsOption.DROP_STACK_MAPS);
@@ -69,25 +75,47 @@ public class CampaignCreation implements ClassFileTransformer {
         .orElseThrow();
     var frames = method.code().orElseThrow().findAttribute(Attributes.stackMapTable()).orElseThrow();
     int[] calls = {0, 0};
+    boolean[] zero = {false};
     CodeTransform vsync = (b, e) -> {
-      if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+      boolean callback = observer != null && descriptor.equals(LOAD) && e instanceof InvokeInstruction i
+          && i.opcode() == Opcode.INVOKEINTERFACE && "onGameLoad".equals(stage(i));
+      if (zero[0]) {
+        zero[0] = false;
+        if (callback) {
+          // RC10 passes false to every onGameLoad. Use the same six bytes for
+          // its backup and in-progress flags followed by the static dispatch.
+          calls[1]++;
+          b.iload(3).iload(4).invokestatic(observer, "onPlayerLoad",
+              MethodTypeDesc.ofDescriptor("(Lcom/fs/starfarer/api/ModPlugin;ZZ)V"));
+          return;
+        }
+        b.iconst_0();
+      }
+      if (privateLoad && e instanceof Instruction i && i.opcode() == Opcode.ICONST_0) {
+        zero[0] = true;
+      } else if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
           && i.owner().asInternalName().equals("org/lwjgl/opengl/Display") && i.name().equalsString("setVSyncEnabled")
           && i.type().equalsString("(Z)V")) {
         calls[0]++;
         b.pop().nop().nop(); // Same input, output and length as the original call.
-      } else if (observer != null && e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE
-          && "onGameLoad".equals(stage(i))) {
-            calls[1]++;
-            b.invokestatic(observer, "onGameLoad", MethodTypeDesc.ofDescriptor("(Lcom/fs/starfarer/api/ModPlugin;Z)V"))
-                .nop().nop();
-          } else
-        b.with(e);
+      } else if (observer != null && descriptor.equals(SAVE) && e instanceof InvokeInstruction i
+          && i.opcode() == Opcode.INVOKESTATIC && i.owner().asInternalName().equals(MANAGER)
+          && i.name().equalsString("o00000") && i.type().equalsString("(J)V")) {
+        // RC10 records the save time once, after all successful afterGameSave callbacks.
+        calls[1]++;
+        b.invokestatic(observer, "saved", i.typeSymbol());
+      } else if (callback) {
+        if (privateLoad) throw new IllegalStateException("Expected onGameLoad(false)");
+        calls[1]++;
+        b.invokestatic(observer, "onGameLoad", MethodTypeDesc.ofDescriptor("(Lcom/fs/starfarer/api/ModPlugin;Z)V"))
+            .nop().nop();
+      } else b.with(e);
     };
     byte[] result = cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m == method,
         vsync.andThen(CodeTransform.endHandler(b -> b.with(frames)))));
     if (calls[0] != 2) throw new IllegalStateException("Unexpected RC10 VSync calls " + calls[0] + " in " + descriptor);
     if (calls[1] != (observer != null ? 1 : 0))
-      throw new IllegalStateException("Unexpected RC10 reload hooks " + calls[1]);
+      throw new IllegalStateException("Unexpected RC10 checkpoint hooks " + calls[1] + " in " + descriptor);
     return result;
   }
 
