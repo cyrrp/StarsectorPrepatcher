@@ -146,10 +146,12 @@ def prepare(game, root, profile, campaign=False, extra=()):
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(source, target)
     (core / "cp").write_text(":".join(jars))
-    # Freeze the library and launcher together for the lifetime of this JVM.
-    # The host sources are staged separately. Native rendering lives outside the simulation.
-    shutil.copytree(HERE, root / "headless", ignore=shutil.ignore_patterns("__pycache__", "example", "vulkan", "legacy"))
-    shutil.copyfile(root / "headless/quiet.properties", core / "quiet.properties")
+    # Freeze the Java sources and their build scripts for every owner in the session.
+    # The display reads its own sources through /lab/ui.
+    shutil.copytree(HERE / "com", root / "headless/com")
+    for name in ("build.sh", "jvm.sh"):
+        shutil.copyfile(HERE / name, root / "headless" / name)
+    shutil.copyfile(HERE / "quiet.properties", core / "quiet.properties")
     mounts = [(game / "jdk-28+13-linux", "/jdk"), (root / "hosts", "/etc/hosts"),
               (root / "headless", "/lab/headless")]
     for name in ("data", "graphics", "sounds"):
