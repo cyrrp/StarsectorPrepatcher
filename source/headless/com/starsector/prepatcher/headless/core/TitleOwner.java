@@ -26,7 +26,7 @@ import org.lwjgl.util.vector.Vector2f;
 /** The stock title screen, including its mission preview and new-game dialogs, belongs to the owner. */
 public final class TitleOwner {
   public sealed interface Choice {}
-  public record NewGame(OOoO character) implements Choice {}
+  public record NewGame(OOoO character, TitleScreenState title) implements Choice {}
   public record Load(String slot) implements Choice {}
   public record Briefing(MissionSelection mission) implements Choice {}
   public enum Exit implements Choice { INSTANCE }
@@ -183,7 +183,7 @@ public final class TitleOwner {
     // When no skill points remain RC10 calls this method recursively with the same final dialog.
     if (result != 0 || !dialog.getClass().getName().equals("com.fs.starfarer.campaign.save.super")) return false;
     try {
-      owner.pending = new NewGame((OOoO) dialog.getClass().getMethod("getGameData").invoke(dialog));
+      owner.pending = new NewGame((OOoO) dialog.getClass().getMethod("getGameData").invoke(dialog), owner.screen);
       return true;
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException("Could not accept RC10 character", e);

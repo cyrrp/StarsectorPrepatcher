@@ -77,6 +77,15 @@ public class NewCampaign {
     return () -> Rc10.character(world, configure);
   }
 
+  final CampaignSession create(TitleOwner.NewGame game, Path privateRoot) throws Exception {
+    title = game.title();
+    return create(() -> {
+      var character = Rc10.accept(game);
+      GameResources.activate(title, GameState.TITLE);
+      return character;
+    }, privateRoot);
+  }
+
   final CampaignSession create(Callable<CharacterCreationData> character, Path privateRoot) throws Exception {
     var state = initializeState(privateRoot);
     var cc = character.call();
@@ -116,7 +125,7 @@ public class NewCampaign {
     root = stage;
     var driver = AppDriver.getInstance();
     var plugins = ModManager.getInstance().getEnabledModPlugins();
-    initialize(plugins);
+    if (title == null) initialize(plugins);
     if (CampaignCreation.checkpoints() && title == null) title = new TitleScreenState();
     var state = new CampaignState();
     if (HeadlessAgent.hasPilotInput()) PlayerCampaign.attach(state, stage.resolve("saves"));

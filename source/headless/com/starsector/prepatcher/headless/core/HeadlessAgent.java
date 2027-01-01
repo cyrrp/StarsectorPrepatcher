@@ -257,7 +257,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     Objects.requireNonNull(privateRoot);
     beginPlayerCampaign();
     return startCampaign(profile.worldRandom(game.character().getSeed()),
-        factory -> factory.create(() -> NewCampaign.Rc10.accept(game), privateRoot));
+        factory -> factory.create(game, privateRoot));
   }
 
   /** Open an existing private slot without creating a character or generating another sector. */
