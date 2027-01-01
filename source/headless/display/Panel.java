@@ -17,7 +17,7 @@ import java.util.concurrent.locks.LockSupport;
 
 /** LWJGL 2 owner of the display side of mapped_layer.hpp. Exactly one request may be outstanding. */
 public final class Panel {
-  private static final int HEADER = 64, CHUNK = 4 << 20;
+  private static final int HEADER = 128, CHUNK = 4 << 20;
   private static final String GRAPHICS = System.getProperty("headless.graphics");
   private static final VarHandle WORD = MethodHandles.byteBufferViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
@@ -139,6 +139,7 @@ public final class Panel {
   private static void serve(ByteBuffer slot, Pixels pixels,
       WinEvent request, WinEvent reply) throws Throwable {
     try (var ui = new DisplayUI(slot.getInt(HEADER + 40), slot.getInt(HEADER + 44));
+         var shared = new SharedPanel();
          var shader = GRAPHICS == null ? null : new RippleField(Path.of(GRAPHICS))) {
       int completed = 0, distorted = 0;
       ByteBuffer joined = null;
@@ -178,12 +179,21 @@ public final class Panel {
         int width = input.getInt(40), height = input.getInt(44);
         if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid window dimensions");
         ui.resize(width, height);
-        pixels.resize(width, height, shader);
-        var result = ui.draw(input, pixels.rgba);
-        if (shader != null) {
-          float scale = distortion(shader, input, pixels.field);
-          slot.putFloat(44, scale);
-          if (scale > 0) distorted++;
+        ByteBuffer result;
+        if (input.remaining() == DisplayUI.payload(input)) {
+          // Deliver the last click before a resize without producing an unused image.
+          result = ui.events(input);
+        } else {
+          int fbo = shared.begin(slot, width, height);
+          if (fbo == 0) pixels.resize(width, height, shader);
+          result = ui.draw(input, pixels.rgba, fbo);
+          if (fbo != 0) shared.publish();
+          slot.putInt(116, fbo == 0 ? 0 : 1);
+          if (shader != null) {
+            float scale = distortion(shader, input, pixels.field);
+            slot.putFloat(44, scale);
+            if (scale > 0) distorted++;
+          }
         }
         slot.putInt(16, result == null ? 0 : result.remaining());
         if (result != null) slot.slice(HEADER, 65536).put(result);

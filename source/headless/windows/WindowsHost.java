@@ -350,7 +350,11 @@ public final class WindowsHost {
           + (ripples ? ",ripples" : ""));
       cmd.addAll(agents(mods));
     }
-    cmd.addAll(List.of("-cp", String.join(";", cp)));
+    if (panel) {
+      cmd.set(0, bin.resolve("panel-gl.exe").toString());
+      cmd.add(1, Path.of(System.getProperty("java.home"), "bin").toString());
+      cmd.add("-Djava.class.path=" + String.join(";", cp));
+    } else cmd.addAll(List.of("-cp", String.join(";", cp)));
     var child = new ProcessBuilder(cmd).directory(core.toFile()).inheritIO();
     var env = child.environment();
     for (String key : List.of("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH")) env.remove(key);
@@ -380,7 +384,7 @@ public final class WindowsHost {
     Process window = null;
     var file = work.resolve("output/panel.bin");
     try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-      data.write(java.nio.ByteBuffer.allocate(1), 64 + (4 << 20) - 1);
+      data.write(java.nio.ByteBuffer.allocate(1), 128 + (4 << 20) - 1);
       if (ripples) data.write(java.nio.ByteBuffer.wrap(new byte[]{1}), 60);
     }
     var panel = prepare(Files.createDirectory(work.resolve("ui")), mods, true);

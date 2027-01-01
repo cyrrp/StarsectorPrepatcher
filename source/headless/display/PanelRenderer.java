@@ -86,9 +86,13 @@ final class PanelRenderer {
     if (attributeDepth > 0 && --attributeDepth < attributeLimit) glPopAttrib();
   }
 
-  ByteBuffer draw(ByteBuffer frame, int width, int height) throws ReflectiveOperationException, java.io.IOException {
+  ByteBuffer events(ByteBuffer frame, int width, int height) throws ReflectiveOperationException {
     if (frame.getInt(0) != 0x31434c46) throw new IllegalArgumentException("Expected FLC1");
-    var events = input.read(frame, width, height);
+    return input(frame, input.read(frame, width, height));
+  }
+
+  ByteBuffer draw(ByteBuffer frame, int width, int height) throws ReflectiveOperationException, java.io.IOException {
+    var reply = events(frame, width, height);
     int flags = frame.getInt(32);
     int bytes = (flags & 512) != 0 ? frame.getInt() : frame.remaining();
     var commands = frame.slice(frame.position(), bytes).order(frame.order());
@@ -123,7 +127,7 @@ final class PanelRenderer {
       glPopAttrib();
     }
     GLListManager.nextFrame();
-    return input(frame, events);
+    return reply;
   }
 
   private DoubleBuffer doubles(ByteBuffer b, int count) {

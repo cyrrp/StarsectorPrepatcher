@@ -201,10 +201,17 @@ struct Scene {
                 VkDeviceCreateInfo create{.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                     .pNext=&dyn, .queueCreateInfoCount=1, .pQueueCreateInfos=&q};
 #ifdef SCENE_WINDOW
-                const char* swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+                const char* extensions[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+                    VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME
+#endif
+                };
                 if (window) {
                     create.enabledExtensionCount = 1;
-                    create.ppEnabledExtensionNames = &swapchain;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+                    if (panels.offerSharing(gpu,i)) create.enabledExtensionCount=3;
+#endif
+                    create.ppEnabledExtensionNames = extensions;
                 }
 #endif
                 check(vkCreateDevice(gpu, &create, nullptr, &device));
@@ -239,7 +246,7 @@ struct Scene {
     }
 
     void allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& memory,
-                  VkMemoryPropertyFlags prefer = 0) {
+                  VkMemoryPropertyFlags prefer = 0, const void* chain=nullptr) {
         VkPhysicalDeviceMemoryProperties props;
         vkGetPhysicalDeviceMemoryProperties(gpu, &props);
         uint32_t index = props.memoryTypeCount;
@@ -250,7 +257,7 @@ struct Scene {
         }
         if (index == props.memoryTypeCount) throw std::runtime_error("No suitable memory type");
         VkMemoryAllocateInfo info{.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-            .allocationSize=req.size, .memoryTypeIndex=index};
+            .pNext=chain, .allocationSize=req.size, .memoryTypeIndex=index};
         check(vkAllocateMemory(device, &info, nullptr, &memory));
     }
 
@@ -265,18 +272,25 @@ struct Scene {
         check(vkBindBufferMemory(device, buf, mem, 0));
     }
 
-    void makeImage(VkExtent3D size, VkImageUsageFlags usage, VkImage& img, VkDeviceMemory& memory,
-                   VkImageView& iview, VkFormat imageFormat = rgbaFormat) {
-        VkImageCreateInfo target{.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType=VK_IMAGE_TYPE_2D,
+    VkDeviceSize makeImage(VkExtent3D size, VkImageUsageFlags usage, VkImage& img, VkDeviceMemory& memory,
+                           VkImageView& iview, VkFormat imageFormat = rgbaFormat, VkExternalMemoryHandleTypeFlags share = 0) {
+        VkExternalMemoryImageCreateInfo external{.sType=VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+            .handleTypes=share};
+        VkImageCreateInfo target{.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .pNext=share ? &external : nullptr, .imageType=VK_IMAGE_TYPE_2D,
             .format=imageFormat, .extent=size, .mipLevels=1, .arrayLayers=1, .samples=VK_SAMPLE_COUNT_1_BIT, .usage=usage};
         check(vkCreateImage(device, &target, nullptr, &img));
         VkMemoryRequirements req;
         vkGetImageMemoryRequirements(device, img, &req);
-        allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, memory);
+        VkMemoryDedicatedAllocateInfo dedicated{.sType=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image=img};
+        VkExportMemoryAllocateInfo transfer{.sType=VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
+            .pNext=&dedicated, .handleTypes=share};
+        allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, memory, 0, share ? &transfer : nullptr);
         check(vkBindImageMemory(device, img, memory, 0));
         VkImageViewCreateInfo iv{.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image=img,
             .viewType=VK_IMAGE_VIEW_TYPE_2D, .format=imageFormat, .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
         check(vkCreateImageView(device, &iv, nullptr, &iview));
+        return req.size;
     }
 
     void flightAtlas(Views& views) {
@@ -977,7 +991,7 @@ struct Scene {
         spheres(planets.above);
         sprites(runs.size());
         // One panel reply can supply a distortion field below the reticle and the HUD above it.
-        bool composite = panels.pending() && panels.running() && panels.receive();
+        bool composite = panels.pending() && panels.running() && panels.receive(*this);
         if (composite && panels.distort(cmd,image,rendering) && overlayCount && atlas)
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
         if (overlayCount) {
@@ -1023,6 +1037,9 @@ struct Scene {
         VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
 #ifdef SCENE_WINDOW
         if (window) window->blit(cmd, image, renderExtent, submit);
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        panels.synchronize(submit);
+#endif
 #endif
         check(vkEndCommandBuffer(cmd));
         auto submitting = Clock::now();

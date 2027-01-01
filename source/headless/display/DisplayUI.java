@@ -18,7 +18,8 @@ public final class DisplayUI implements AutoCloseable {
   static int payload(ByteBuffer frame) { return EVENTS + frame.getInt(36) * 20; }
 
   private int width, height;
-  private final Framebuffer surface, pixels;
+  private final Framebuffer surface;
+  private Framebuffer pixels;
   private final java.awt.Frame hidden;
   private final PanelRenderer panel;
   private final Coverage coverage;
@@ -51,9 +52,7 @@ public final class DisplayUI implements AutoCloseable {
       glDisable(GL_DITHER);
       coverage = new Coverage();
       surface = new Framebuffer(true, coverage);
-      pixels = new Framebuffer(false, null);
       surface.resize(width, height);
-      pixels.resize(width, height);
     } catch (Exception | Error failure) {
       close();
       throw failure;
@@ -78,7 +77,7 @@ public final class DisplayUI implements AutoCloseable {
     Display.processMessages();
     screen(width, height);
     surface.resize(width, height);
-    pixels.resize(width, height);
+    if (pixels != null) pixels.resize(width, height);
     this.width = width;
     this.height = height;
   }
@@ -247,14 +246,23 @@ public final class DisplayUI implements AutoCloseable {
     }
   }
 
+  ByteBuffer events(ByteBuffer frame) throws ReflectiveOperationException {
+    Display.processMessages();
+    return panel.events(frame, width, height);
+  }
+
   /** FLC1 in, top-left premultiplied RGBA8 out. Both buffer positions are preserved. */
   public ByteBuffer draw(ByteBuffer packet, ByteBuffer rgba) throws Exception {
+    return draw(packet, rgba, 0);
+  }
+
+  ByteBuffer draw(ByteBuffer packet, ByteBuffer rgba, int shared) throws Exception {
     packet = packet.slice().order(ByteOrder.LITTLE_ENDIAN);
     Display.processMessages();
     glBindFramebuffer(GL_FRAMEBUFFER, surface.id);
     if (packet.getInt(40) != width || packet.getInt(44) != height)
       throw new IllegalArgumentException("Unexpected FLC1 dimensions");
-    if (!rgba.isDirect() || rgba.isReadOnly() || rgba.remaining() < (long) width * height * 4)
+    if (shared == 0 && (!rgba.isDirect() || rgba.isReadOnly() || rgba.remaining() < (long) width * height * 4))
       throw new IllegalArgumentException("Invalid RGBA output");
     glViewport(0, 0, width, height);
     glDisable(GL_SCISSOR_TEST);
@@ -272,11 +280,16 @@ public final class DisplayUI implements AutoCloseable {
     }
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pixels.id);
+    if (shared == 0 && pixels == null) {
+      pixels = new Framebuffer(false, null);
+      pixels.resize(width, height);
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, shared != 0 ? shared : pixels.id);
     glColorMask(true, true, true, true);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
     coverage.resolve(width, height);
+    if (shared != 0) return reply;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pixels.id);
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return reply;

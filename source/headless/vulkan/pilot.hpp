@@ -79,9 +79,9 @@ struct Pilot {
         PilotInput::PanelEvent events[56]{};
     } layerFrame;
 
-    void submitLayer(float time) {
+    void submitLayer(float time,bool present=true) {
         auto& f=layerFrame;
-        rates.sample(panel==Panel::Sector ? campaignSteps : state.tick,scene.window->presented);
+        if (present) rates.sample(panel==Panel::Sector ? campaignSteps : state.tick,scene.window->presented);
         f.tps=rates.tps;
         f.fps=rates.fps;
         f.elapsed=time;
@@ -103,12 +103,12 @@ struct Pilot {
             | (flight ? 512 : panel==Panel::Sector ? 256 : 0) | (showRates ? 1024 : 0);
         bool& shown=input.tactical && !video.active ? shownMap : shownHud;
         bool playing=flight && views.tick()>=0;
-        bool initial=playing && !shown;
+        bool initial=present && playing && !shown;
         if (initial) shown=true;
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
-        layerBytes.resize(used+campaignUI.size());
+        layerBytes.resize(used+(present ? campaignUI.size() : 0));
         std::memcpy(layerBytes.data(),&f,used);
-        std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
+        if (present) std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
         scene.panels.frame(layerBytes,!playing || initial);
     }
 
@@ -722,8 +722,8 @@ struct Pilot {
         // An older click can arrive in the same OS poll as a resize. Let the old
         // panel consume that batch, without presenting it into a different surface.
         if (!input.queue.empty() && panelSize.width==extent.width && panelSize.height==extent.height) {
-            submitLayer(state.tick/60.f);
-            scene.panels.receive();
+            submitLayer(state.tick/60.f,false);
+            scene.panels.receive(scene,false);
             checkMissionDisplay();
             routeInput();
         } else {

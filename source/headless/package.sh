@@ -40,7 +40,7 @@ ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$bas
 ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
 compile display "$out/core.jar:$ui" \
     "${prefs[@]}" "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
-    "$src/display/"{DisplayUI,PanelInput,PanelRenderer,Panel,RippleField}.java
+    "$src/display/"{DisplayUI,PanelInput,SharedPanel,PanelRenderer,Panel,RippleField}.java
 
 compile launcher "$ui" "${prefs[@]}" "${launcher[@]}"
 

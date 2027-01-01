@@ -1,5 +1,8 @@
 #pragma once
 #include "gl_warp.hpp"
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+#include "win_panel.hpp"
+#endif
 #include <atomic>
 #include <cstdint>
 #include <thread>
@@ -18,7 +21,7 @@ namespace glbridge {
 // Reuse the slot only after its reply. The receiver can use a different physical GPU.
 class MappedLayer final : public Composite {
     std::span<const std::byte> packet;
-    static constexpr size_t header=64, chunk=4<<20, control=header+chunk;
+    static constexpr size_t header=128, chunk=4<<20, control=header+chunk;
     VkExtent2D panel{};
     size_t pixels{};
     bool ripples{};
@@ -75,6 +78,8 @@ class MappedLayer final : public Composite {
     bool initialized{};
 #ifdef VK_USE_PLATFORM_WIN32_KHR
     HANDLE request{}, replyEvent{};
+    SharedTarget target;
+    bool shared{};
 #endif
 
     // Pairs with VarHandle.getAcquire/setRelease in Panel.java. The owner
@@ -127,21 +132,40 @@ class MappedLayer final : public Composite {
 #endif
         return true;
     }
-    bool exchange() {
+    template<class Scene>
+    bool exchange(Scene& scene,bool present) {
         do {
             if (!transfer()) return false;
         } while (!packet.empty());
         auto n=read(16);
         if (n<0 || n>65536) throw std::runtime_error("Invalid panel response");
         answer={slot+header,size_t(n)};
+        if (!present) return true; // Input for the old geometry before a resize.
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        shared=read(116)!=0;
+        if (shared) {
+            if (!target.active()) throw std::runtime_error("Missing shared panel target");
+            if (!initialized) std::cerr<<"Drawing the panel through a shared texture\n";
+            return true;
+        }
+#endif
         if (!rgba) {
             rgba=mapFile(pixelPath.c_str(),pixels*(ripples?2:1),true);
             if (!rgba) throw std::runtime_error("Cannot map panel pixels");
+            scene.buffer(stage,upload,pixels,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            checkVk(vkMapMemory(dev,upload,0,VK_WHOLE_SIZE,0,&cpu));
         }
         std::memcpy(cpu,rgba,pixels);
         return true;
     }
 public:
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    bool offerSharing(VkPhysicalDevice gpu,uint32_t index) {
+        return active() && !ripples && target.available(gpu,index);
+    }
+
+    void synchronize(VkSubmitInfo& submit) {target.sync(submit);}
+#endif
     void connect(const char* path) {
         slot=mapFile(path,control,false);
         if (!slot) throw std::runtime_error("Cannot map panel");
@@ -181,7 +205,7 @@ public:
         if (bytesIn.size()>=48) std::memcpy(&size,bytesIn.data()+40,sizeof size);
         if (size.width!=panel.width || size.height!=panel.height)
             throw std::runtime_error("FLC1 does not match the acquired window");
-        loading=startup || !rgba;
+        loading=startup || !initialized;
         packet=bytesIn;
     }
     void releaseUpload() {
@@ -208,18 +232,30 @@ public:
         if (!active()) return;
         unmapPixels();
         releaseUpload();
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        target.reset();
+#endif
         releaseImage(dev,image,memory,view);
         panel=scene.renderExtent;
         pixels=size_t(panel.width)*panel.height*4;
-        scene.makeImage({panel.width,panel.height,1},VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,image,memory,view);
-        scene.buffer(stage,upload,pixels,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        checkVk(vkMapMemory(dev,upload,0,VK_WHOLE_SIZE,0,&cpu));
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        try {
+            target.open(scene,slot,panel,image,memory,view);
+        } catch (const std::runtime_error& failure) {
+            // The driver can reject a specific extent even if it supports the format.
+            target.reset();
+            releaseImage(dev,image,memory,view);
+            std::cerr<<"Cannot export panel texture, using mapped RGBA. "<<failure.what()<<'\n';
+        }
+#endif
+        if (!image) scene.makeImage({panel.width,panel.height,1},VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,image,memory,view);
         initialized=false;
         bindImage();
         field.resize(scene);
     }
-    bool receive() {
-        if (exchange()) return true;
+    template<class Scene>
+    bool receive(Scene& scene,bool present=true) {
+        if (exchange(scene,present)) return true;
         std::cerr << "Panel stopped responding at frame " << sequence << '\n';
         disconnect();
         return false;
@@ -231,6 +267,15 @@ public:
         return field.draw(cmd,source,rendering,scale,{rgba+pixels,pixels});
     }
     void draw(VkCommandBuffer cmd,VkImage source,VkRenderingInfo rendering) {
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        if (shared) {
+            target.acquire(cmd,image,source);
+            compose(cmd,rendering);
+            target.release(cmd,image);
+            initialized=true;
+            return;
+        }
+#endif
         constexpr auto ignored=VK_QUEUE_FAMILY_IGNORED;
         constexpr auto from=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         constexpr auto color=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -259,6 +304,9 @@ public:
         field.close();
         if (!dev) return;
         releaseUpload();
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        target.reset();
+#endif
         release();
     }
     ~MappedLayer() { close(); }

@@ -12,6 +12,12 @@ out=$(realpath "$out")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
+# Launch just the WGL process through the installation's JVM. MinGW targets
+# Win64 and only uses the Invocation API layout of the build JDK's headers.
+jdk="${JAVA_HOME:-"$game/jdk-28+13-linux"}"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -static -s -municode -Wl,--stack,8388608 \
+    -I"$jdk/include" -I"$jdk/include/linux" "$src/windows/panel-gl.cpp" -o "$out/panel-gl.exe"
+
 cd "$src/vulkan"
 "$glsl" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 for stage in vert frag; do
