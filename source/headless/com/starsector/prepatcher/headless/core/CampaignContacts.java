@@ -21,6 +21,7 @@ import com.fs.starfarer.campaign.NascentGravityWell;
 import com.fs.starfarer.campaign.RingBand;
 import com.fs.starfarer.campaign.fleet.CampaignFleet;
 import com.fs.starfarer.combat.CombatViewport;
+import com.starsector.prepatcher.headless.CampaignScene.Anchor;
 import com.starsector.prepatcher.headless.CampaignScene.Detail;
 import com.starsector.prepatcher.headless.CampaignScene.IndicatorLayer;
 import com.starsector.prepatcher.headless.CampaignScene.Jump;
@@ -31,6 +32,8 @@ import java.awt.Color;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import org.lwjgl.util.vector.Vector2f;
@@ -116,6 +119,23 @@ public final class CampaignContacts {
   }
 
   private final WorldGeometry geometry = new WorldGeometry();
+  private record Origin(int key, float x, float y) {}
+  private IdentityHashMap<BaseCampaignEntity, Origin> previous = new IdentityHashMap<>(), current = new IdentityHashMap<>();
+  private final Map<Long, Anchor> markers = new HashMap<>();
+  private int next;
+
+  private Anchor anchor(BaseCampaignEntity entity) {
+    var p = entity.getLocation();
+    var origin = current.getOrDefault(entity, previous.get(entity));
+    if (origin == null) origin = new Origin(++next, p.x, p.y);
+    var point = new Anchor(origin.key(), p.x - origin.x(), p.y - origin.y());
+    if (current.put(entity, origin) == null) {
+      // Exact world origins only. Two entities sharing a location are ambiguous.
+      long key = WorldGeometry.origin(p.x, p.y);
+      markers.put(key, markers.containsKey(key) ? null : point);
+    }
+    return point;
+  }
 
   private void entity(List<OverlaySprite> out, List<Detail> details, CampaignEngineLayers layer, BaseCampaignEntity e,
       CombatViewport camera) {
@@ -126,7 +146,8 @@ public final class CampaignContacts {
       if (!camera.isNearViewport(p, 450) || cf.isHidden() || !cf.isVisibleToPlayerFleet()) return;
       f *= sensorFade(cf);
       f *= contactFade(cf);
-      if (f > 0) geometry.draw(details, out.size(), camera, () -> cf.render(layer, camera));
+      var position = anchor(cf);
+      if (f > 0) geometry.draw(details, out.size(), camera, position, () -> cf.render(layer, camera));
       return;
     }
     if (!(e instanceof CustomCampaignEntity custom) || FIRST.get(custom) != layer || !custom.isShowInCampaign()) return;
@@ -134,7 +155,7 @@ public final class CampaignContacts {
     if (f <= 0) return;
     if (custom.getFleetForVisual() instanceof CampaignFleet) {
       if (!camera.isNearViewport(p, 450) || !identified(custom)) return;
-      geometry.draw(details, out.size(), camera, () -> custom.render(layer, camera));
+      geometry.draw(details, out.size(), camera, anchor(custom), () -> custom.render(layer, camera));
       return;
     }
     Sprite s = custom.getSprite();
@@ -145,6 +166,11 @@ public final class CampaignContacts {
   }
 
   public Scene snapshot(CampaignEngine engine) {
+    var retired = previous;
+    previous = current;
+    current = retired;
+    current.clear();
+    markers.clear();
     var camera = engine.getViewport();
     var out = new ArrayList<OverlaySprite>();
     var jumps = new ArrayList<Jump>();
@@ -161,12 +187,12 @@ public final class CampaignContacts {
         else if (item instanceof CampaignAsteroid rock && layer == CampaignEngineLayers.ASTEROIDS) {
           // Skip the recording setup for distant rocks, using the same cull as CampaignAsteroid.render.
           if (camera.isNearViewport(rock.getLocation(), rock.getRadius() + 100))
-            geometry.draw(details, out.size(), camera, () -> rock.render(layer, camera));
+            geometry.draw(details, out.size(), camera, anchor(rock), () -> rock.render(layer, camera));
         } else if (item instanceof CampaignOrbitalStation station && layer == CampaignEngineLayers.STATIONS) {
-          if (identified(station)) geometry.draw(details, out.size(), camera, () -> station.render(layer, camera));
+          if (identified(station)) geometry.draw(details, out.size(), camera, anchor(station), () -> station.render(layer, camera));
         } else if (item instanceof CampaignTerrain t && (t.getPlugin() instanceof BaseTiledTerrain
             || t.getPlugin() instanceof DebrisFieldTerrainPlugin))
-          geometry.draw(details, out.size(), camera, () -> t.render(layer, camera));
+          geometry.draw(details, out.size(), camera, null, () -> t.render(layer, camera));
         else if (item instanceof CampaignTerrain t && t.getPlugin() instanceof StarCoronaTerrainPlugin corona)
           CampaignCorona.sample(details, out.size(), corona, camera);
         else if (item instanceof BaseCampaignEntity e) entity(out, details, layer, e, camera);
@@ -174,7 +200,7 @@ public final class CampaignContacts {
     }
     boolean hide = engine.getCampaignUI() instanceof CampaignState ui && ui.isHideUI();
     details.add(new IndicatorLayer(out.size()));
-    geometry.draw(details, out.size(), camera, () -> {
+    geometry.indicators(details, out.size(), camera, markers, () -> {
       engine.getCurrentLocation().renderIndicators(camera, hide);
       for (var ping : (List<?>) PINGS.get(engine)) ((ActionIndicator) ping).render(camera);
     });

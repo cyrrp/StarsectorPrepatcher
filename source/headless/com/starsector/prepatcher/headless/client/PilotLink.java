@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
 import java.util.zip.Deflater;
 
@@ -58,7 +59,7 @@ public final class PilotLink implements AutoCloseable {
   }
   private record Dialog(ByteBuffer packet) implements Publication {}
   private record Sample(CombatFrame frame, long before, float previous, byte[] camera, CombatView.Appearance art,
-      byte[] panels, CombatView.Background stars, Materials images) implements Publication {}
+      IntUnaryOperator terrainKeys, byte[] panels, CombatView.Background stars, Materials images) implements Publication {}
 
   private final SocketChannel socket, stereo;
   private final Thread owner = Thread.currentThread(), reader, sender;
@@ -158,25 +159,26 @@ public final class PilotLink implements AutoCloseable {
     }
   }
 
-  public void publish(CombatFrame frame, byte[] camera, CombatView.Appearance art, byte[] panels) {
-    publish(frame, camera.clone(), art, panels.clone(), null);
+  public void publish(CombatFrame frame, byte[] camera, CombatView.Appearance art, IntUnaryOperator keys,
+      byte[] panels) {
+    publish(frame, camera.clone(), art, keys, panels.clone(), null);
   }
 
   /** TTL1 replaces the flight instrumentation. The title sky, fleet and panels share a single pose. */
-  public void title(CombatFrame frame, CombatView.Appearance art, CombatView.Background stars, float x, float y,
-      float width, float height, ByteBuffer panel) {
+  public void title(CombatFrame frame, CombatView.Appearance art, IntUnaryOperator keys,
+      CombatView.Background stars, float x, float y, float width, float height, ByteBuffer panel) {
     var camera = buffer(24).putInt(0x314c5454).putFloat(x).putFloat(y).putFloat(width).putFloat(height)
         .putInt(panel.remaining());
     var bytes = new byte[panel.remaining()];
     panel.get(bytes);
-    publish(frame, camera.array(), art, bytes, stars);
+    publish(frame, camera.array(), art, keys, bytes, stars);
   }
 
-  private void publish(CombatFrame frame, byte[] camera, CombatView.Appearance art, byte[] panels,
-      CombatView.Background stars) {
+  private void publish(CombatFrame frame, byte[] camera, CombatView.Appearance art, IntUnaryOperator keys,
+      byte[] panels, CombatView.Background stars) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
-    var sample = new Sample(frame, signals, elapsed, camera, art, panels, stars, materials.get());
+    var sample = new Sample(frame, signals, elapsed, camera, art, keys, panels, stars, materials.get());
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
@@ -317,25 +319,27 @@ public final class PilotLink implements AutoCloseable {
   private static final ByteBuffer EMPTY = ByteBuffer.allocate(0).asReadOnlyBuffer();
 
   /** Optional, length-delimited layer. Skip sprites whose texture could not be exported. */
-  private static void sprite(ByteBuffer b, CombatView.OverlaySprite sprite) {
+  private static void sprite(ByteBuffer b, CombatView.OverlaySprite sprite, int key) {
     var s = sprite.surface();
-    b.putInt(s.id()).putInt(sprite.argb()).putInt(sprite.additive() ? 1 : 0)
+    b.putInt(s.id()).putInt(sprite.argb()).putInt((key << 1) | (sprite.additive() ? 1 : 0))
         .putFloat(sprite.x()).putFloat(sprite.y()).putFloat(sprite.angle()).putFloat(s.width()).putFloat(s.height())
         .putFloat(s.u()).putFloat(s.v()).putFloat(s.du()).putFloat(s.dv());
   }
 
   private ByteBuffer sprites(int tag, List<CombatView.OverlaySprite> sprites) {
-    return sprites(tag, sprites, null);
+    return sprites(tag, sprites, null, null);
   }
 
-  private ByteBuffer sprites(int tag, List<CombatView.OverlaySprite> sprites, int[] starts) {
+  private ByteBuffer sprites(int tag, List<CombatView.OverlaySprite> sprites, int[] starts,
+      IntUnaryOperator keys) {
     if (sprites.isEmpty()) return EMPTY;
     if (sprites.size() > 65536) throw new IllegalArgumentException("Too many overlay sprites");
     var b = buffer(8 + sprites.size() * 48).putInt(tag).putInt(0);
     int index = 0;
     for (var s : sprites) {
-      if (available(s.surface().id())) sprite(b, s);
-      if (starts != null) starts[++index] = (b.position() - 8) / 48;
+      if (available(s.surface().id())) sprite(b, s, keys == null ? 0 : keys.applyAsInt(index));
+      ++index;
+      if (starts != null) starts[index] = (b.position() - 8) / 48;
     }
     return b.position() == 8 ? EMPTY : b.putInt(4, b.position() - 8).flip();
   }
@@ -600,8 +604,8 @@ public final class PilotLink implements AutoCloseable {
       int count = b.position();
       b.putInt(0);
       if (mask) {
-        sprite(b, jump.mask());
-        sprite(b, jump.destination());
+        sprite(b, jump.mask(), 0);
+        sprite(b, jump.destination(), 0);
       }
       if (icon) planet(b, jump.icon());
       int n = 0;
@@ -622,14 +626,18 @@ public final class PilotLink implements AutoCloseable {
         | mode.color().ordinal() << 20 | mode.alpha().ordinal() << 24;
   }
 
+  private static void anchor(ByteBuffer b, CampaignScene.Anchor point) {
+    if (point != null) b.putInt(point.key()).putFloat(point.x()).putFloat(point.y());
+  }
+
   // DEC1 inserts campaign artwork in world order, including indicators above the glow.
   private ByteBuffer details(List<CampaignScene.Detail> details, int[] starts) {
     if (details.isEmpty()) return EMPTY;
     int bytes = 8;
     for (var detail : details) {
-      if (detail instanceof CampaignScene.Mesh m) bytes += 24 + 20 * m.vertices().size();
+      if (detail instanceof CampaignScene.Mesh m) bytes += 36 + 20 * m.vertices().size();
       else if (detail instanceof CampaignScene.Strip s) bytes += 32 + 20 * s.sections().size();
-      else if (detail instanceof CampaignScene.Stroke s) bytes += 20 + 24 * s.lines().size();
+      else if (detail instanceof CampaignScene.Stroke s) bytes += 32 + 24 * s.lines().size();
       else bytes += 56;
     }
     var b = buffer(bytes).putInt(0x31434544).putInt(0);
@@ -640,8 +648,9 @@ public final class PilotLink implements AutoCloseable {
         b.putInt(starts[i]).putInt(3).putFloat(ring.x()).putFloat(ring.y());
         strip(b, ring.band());
       } else if (detail instanceof CampaignScene.Stroke s) {
-        b.putInt(starts[i]).putInt(6).putFloat(s.width())
-            .putInt(blend(s.blend())).putInt(s.lines().size());
+        b.putInt(starts[i]).putInt(s.anchor() == null ? 6 : 9);
+        anchor(b, s.anchor());
+        b.putFloat(s.width()).putInt(blend(s.blend())).putInt(s.lines().size());
         for (var line : s.lines())
           b.putFloat(line.x1()).putFloat(line.y1()).putFloat(line.x2()).putFloat(line.y2())
               .putInt(line.argb()).putInt(line.endArgb());
@@ -651,7 +660,9 @@ public final class PilotLink implements AutoCloseable {
         b.putInt(starts[i]).putInt(4);
       } else if (detail instanceof CampaignScene.Mesh m) {
         if (m.id() != 0 && !available(m.id())) continue;
-        b.putInt(starts[i]).putInt(7).putInt(m.id()).putInt(blend(m.blend()))
+        b.putInt(starts[i]).putInt(m.anchor() == null ? 7 : 10);
+        anchor(b, m.anchor());
+        b.putInt(m.id()).putInt(blend(m.blend()))
             .putInt(m.topology().ordinal()).putInt(m.vertices().size());
         for (var v : m.vertices())
           b.putFloat(v.x()).putFloat(v.y()).putFloat(v.u()).putFloat(v.v()).putInt(v.argb());
@@ -679,7 +690,7 @@ public final class PilotLink implements AutoCloseable {
     world.putInt(scene.warp().size());
     for (var v : scene.warp()) world.putFloat(v.dx()).putFloat(v.dy());
     var starts = scene.jumps().isEmpty() && scene.details().isEmpty() ? null : new int[scene.objects().size() + 1];
-    var objects = sprites(0x31524554, scene.objects(), starts);
+    var objects = sprites(0x31524554, scene.objects(), starts, null);
     var jumps = jumps(scene.jumps(), starts);
     var details = details(scene.details(), starts);
     var bodies = planets(scene.planets());
@@ -753,7 +764,7 @@ public final class PilotLink implements AutoCloseable {
         var parts = weapons(last.art.weapons());
         var jets = engines(last.art.jets());
         var ordnance = shots(last.art.shots());
-        var terrain = sprites(0x31524554, last.art.terrain()); // TER1
+        var terrain = sprites(0x32524554, last.art.terrain(), null, last.terrainKeys); // TER2
         var planets = planets(last.art.planets());
         var foreground = sprites(0x31525053, last.art.overlays()); // SPR1
         var shields = shields(last.art.shields());

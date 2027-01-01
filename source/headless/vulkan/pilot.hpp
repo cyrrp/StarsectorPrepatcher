@@ -32,7 +32,13 @@ struct Pilot {
     float arenaHeight{}, pilotX{}, pilotY{};
     float offsetX{}, offsetY{}, zoom=height;
     float playerBackX{}, playerBackY{};
-    Clock::time_point arrival{}, lastDisplay{};
+    Clock::time_point lastDisplay{};
+    DisplayClock display;
+    struct SectorView {
+        int tick=-1;
+        uint32_t steps{};
+        float x{}, y{}, span{};
+    } priorSector, currentSector;
     uint64_t frames{}, received{};
     std::vector<char> sending;
     size_t sent{};
@@ -53,6 +59,10 @@ struct Pilot {
     std::vector<std::byte> layerBytes;
     std::vector<Line> lines;
     std::vector<Views::OverlaySprite> sprites, terrain, nebula;
+    struct Center { float x, y; } priorTitle{}, currentTitle{};
+    struct TerrainPose { float x, y, angle; };
+    struct Motion { TerrainPose prior, current; size_t index; };
+    std::unordered_map<uint32_t, Motion> terrainMotion;
     struct Rates {
         Clock::time_point start{};
         uint32_t ticks{}, frames{};
@@ -207,7 +217,8 @@ struct Pilot {
         Views::OverlaySprite s{src.get<uint32_t>(),src.get<uint32_t>(),src.get<uint32_t>(),
            src.number(),src.number(),src.number(),src.number(),src.number(),
            src.number(),src.number(),src.number(),src.number()};
-        if (!s.id || (s.id & mip::flag) || !views.material(s.id) || s.additive>1 ||
+        if (!s.id || (s.id & mip::flag) || !views.material(s.id) ||
+            (s.additive>1 && std::string_view(tag)!="TER2") ||
             !(s.argb>>24) || s.width<=0 || s.height<=0 || !s.du || !s.dv)
             throw std::runtime_error(std::string("Invalid sprite in ")+tag);
         return s;
@@ -272,6 +283,40 @@ struct Pilot {
             throw std::runtime_error("Invalid map dimensions");
     }
 
+    // TER2 packs the per-battle asteroid key above the blend bit. Objectives have no key.
+    void sampleTerrain() {
+        decltype(terrainMotion) current;
+        current.reserve(terrain.size());
+        for (size_t i=0;i<terrain.size();++i) {
+            auto& s=terrain[i];
+            auto key=s.additive>>1;
+            if (!key) continue;
+            s.additive&=1;
+            TerrainPose pose{s.x,s.y,s.angle};
+            auto old=terrainMotion.find(key);
+            auto first=old==terrainMotion.end() ? pose : old->second.current;
+            if (std::hypot(pose.x-first.x,pose.y-first.y)>128.f) first=pose;
+            if (!current.emplace(key,Motion{first,pose,i}).second)
+                throw std::runtime_error("Duplicate asteroid key");
+        }
+        terrainMotion.swap(current);
+    }
+
+    // Sample immutable endpoints; a pair of poses can be presented many times.
+    void presentPose(double t) {
+        if (panel==Panel::Title) {
+            state.cameraX=std::lerp(priorTitle.x,currentTitle.x,t);
+            state.cameraY=std::lerp(priorTitle.y,currentTitle.y,t);
+        }
+        for (const auto& [key,motion]:terrainMotion) {
+            const auto& [a,b,index]=motion;
+            auto& s=terrain[index];
+            s.x=std::lerp(a.x,b.x,t);
+            s.y=std::lerp(a.y,b.y,t);
+            s.angle=t==1 ? b.angle : a.angle+std::remainder(double(b.angle)-a.angle,360.)*t;
+        }
+    }
+
     void frame(Bytes& in) {
         applyReplacements();
         uint32_t menuBytes=0;
@@ -279,6 +324,9 @@ struct Pilot {
             in.get<uint32_t>();
             state.cameraX=in.number();
             state.cameraY=in.number();
+            priorTitle=currentTitle;
+            currentTitle={state.cameraX,state.cameraY};
+            if (views.tick()<0) priorTitle=currentTitle;
             auto spanX=in.number();
             state.span=in.number();
             menuBytes=in.get<uint32_t>();
@@ -293,7 +341,8 @@ struct Pilot {
         if (before>=0) previous.retain(views);
         lines.clear();
         views.readPilot(in,[&](Bytes& src) {
-            spriteLayer(src,"TER1",terrain);
+            spriteLayer(src,"TER2",terrain);
+            sampleTerrain();
             scene.planets.read(src,views);
             spriteLayer(src,"SPR1",sprites);
             if (menuBytes) {
@@ -328,7 +377,6 @@ struct Pilot {
         views.instances(true);
         gap=before<0 ? 0 : views.tick()-before;
         state.tick=views.tick();
-        arrival=Clock::now();
         ++received;
         if (menuBytes) return;
 
@@ -366,6 +414,8 @@ struct Pilot {
         video={};
         views=Views{};
         previous=Views{};
+        display={};
+        priorSector=currentSector={};
         scene.sky={};
         scene.planets={};
         scene.jumps={};
@@ -373,6 +423,7 @@ struct Pilot {
         scene.cursorX=scene.cursorY=scene.rowHeight=0;
         sprites.clear();
         terrain.clear();
+        terrainMotion.clear();
         nebula.clear();
         state={};
         viewOffset=PilotCamera{};
@@ -403,9 +454,10 @@ struct Pilot {
         spriteLayer(in,"TER1",terrain);
         scene.jumps.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"JMP1"); });
         scene.jumps.materials([&](uint32_t id) { mipImage(id); });
-        scene.details.read(in,views,terrain.size());
+        bool first=!scene.details.pending;
+        scene.details.read(in,views,terrain.size(),128*state.span/height);
         scene.details.materials([&](uint32_t id) { mipImage(id,true); });
-        scene.planets.read(in,views);
+        scene.planets.read(in,views,first);
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s:terrain) mipImage(s.id,true);
         commands(in,Panel::Sector);
@@ -664,6 +716,7 @@ struct Pilot {
     void forward() { forward(scene.panels.response()); }
 
     void windowSize(int w,int h) {
+        display={};
         width=w;
         height=h;
         std::array<int32_t,3> size{12,width,height}; // MSN1 WINDOW
@@ -733,10 +786,26 @@ struct Pilot {
         return false;
     }
 
+    float sectorPose() {
+        if (scene.details.pending) {
+            priorSector=currentSector;
+            currentSector={int(state.tick),campaignSteps,state.cameraX,state.cameraY,state.span};
+        }
+        auto& a=priorSector;
+        auto& b=currentSector;
+        bool cut=a.steps==b.steps || a.span!=b.span || std::hypot(a.x-b.x,a.y-b.y)>128*b.span/height;
+        float t=display.sample(a.tick,b.tick,Clock::now(),cut);
+        state.cameraX=std::lerp(a.x,b.x,t);
+        state.cameraY=std::lerp(a.y,b.y,t);
+        return t;
+    }
+
     void campaign() {
+        float t=panel==Panel::Sector ? sectorPose() : 1;
+        scene.details.present(t);
         scene.snapshot({});
         scene.overlay({},state.cameraX,state.cameraY,state.span,&views,{},terrain);
-        scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,1,scene.projection);
+        scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,t,scene.projection);
         submitLayer(state.tick/60.f);
         scene.draw(state.cameraX,state.cameraY,state.span);
         checkMissionDisplay();
@@ -817,9 +886,11 @@ struct Pilot {
                     input.cancelDrag();
                     input.scroll.clear();
                 }
-                auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
-                bool interpolate=(title || !(input.paused || frozen)) && t<1 && previous.continuous(views);
-                if (!title) camera(interpolate ? 1-t : 0);
+                bool cut=(!title && (input.paused || frozen)) || !previous.continuous(views);
+                double t=display.sample(views.tick()-gap,views.tick(),Clock::now(),cut);
+                bool interpolate=t<1;
+                if (!title) camera(1-t);
+                presentPose(t);
                 float pixel = state.span/height;
                 auto packet=interpolate ? previous.instances(false,&views,t,pixel) :
                                           views.instances(false,nullptr,0,pixel);
@@ -828,7 +899,7 @@ struct Pilot {
                 if (!state.tactical) drawLines();
                 auto foreground=state.tactical ? std::span<Views::OverlaySprite>{} : std::span(sprites);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
-                scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,interpolate ? t : 1,scene.projection);
+                scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,t,scene.projection);
                 submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);
                 checkMissionDisplay();

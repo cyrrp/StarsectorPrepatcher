@@ -1,6 +1,50 @@
 #pragma once
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+
+// Estimate the pace of completed ticks, independently of screen refresh and
+// packet batching. Only the two retained poses can contribute to a frame.
+struct DisplayClock {
+    using Time = std::chrono::steady_clock::time_point;
+    Time drawn{}, changed{};
+    int last=-1;
+    double phase{}, rate{}, history{};
+
+    double sample(int from,int tick,Time now,bool cut=false) {
+        double dt=std::chrono::duration<double>(now-drawn).count();
+        double interval=std::chrono::duration<double>(now-changed).count();
+        double advance=double(tick)-last;
+        if (cut || last<0 || from>=tick || double(tick)-from>8 || advance<0 || advance>8 ||
+            dt<0 || dt>.15 || (advance && interval>.15)) {
+            drawn=changed=now;
+            last=tick;
+            phase=tick;
+            rate=history=0;
+            return 1;
+        }
+        drawn=now;
+        if (advance && interval>0) {
+            // Weight by real elapsed time. Two bundled ticks count twice.
+            // A single late tick can just miss a refresh. Larger deficits
+            // call for a fresh estimate, e.g. when simulation drops to 15 Hz.
+            if (rate*interval>advance+1.5) history=0;
+            rate=(history*rate+advance)/(history+interval);
+            history=std::min(.5,history+interval);
+            last=tick;
+            changed=now;
+        }
+        double step=dt*rate, next=phase+step;
+        if (advance) {
+            // Correct drift gradually. A steady 1:1 or slower display needs
+            // no extra tick of latency. At high FPS spread one tick over its frames.
+            double target=tick-std::max(0.,1-step);
+            next=std::lerp(next,target,interval/(.5+interval));
+        }
+        phase=std::clamp(next,std::max(phase,double(from)),double(tick));
+        return (phase-from)/(tick-from);
+    }
+};
 
 // STANDARD view from the presentation clock, independent of both ship facing
 // and combat ticks. Checked against the game's O0OO and zoomTracker.

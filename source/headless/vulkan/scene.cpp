@@ -647,12 +647,12 @@ struct Scene {
                     above=runs.size();
                 } else if (auto* stroke=std::get_if<CampaignDetails::Stroke>(&d.draw)) {
                     runs.push_back({start,uint32_t(stroke->lines.size()),worldPipeline(stroke->blend)});
-                    stroke->draw(tile);
+                    stroke->draw(tile,details.lag);
                 } else if (auto* ring=std::get_if<CampaignDetails::Ring>(&d.draw)) {
                     strip(ring->band,ring->x,ring->y,1);
                 } else if (auto* mesh=std::get_if<CampaignDetails::Mesh>(&d.draw)) {
                     runs.push_back({start,1,worldPipeline(mesh->blend),Run::separate,mesh->indexCount()});
-                    mesh->draw(*views,tile);
+                    mesh->draw(*views,tile,details.lag);
                 } else if (auto* band=std::get_if<CampaignDetails::Strip>(&d.draw)) {
                     runs.push_back({start,uint32_t(band->sections.size()-1),additive,Run::separate});
                     band->draw(*views,tile);

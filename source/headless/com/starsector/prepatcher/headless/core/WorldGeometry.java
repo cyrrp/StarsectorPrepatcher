@@ -8,6 +8,7 @@ import com.fs.starfarer.api.Global;
 import com.fs.starfarer.combat.CombatViewport;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** Resolve RC10's flat world draws on the owner. Vulkan receives world coordinates, never a GL layer. */
 public final class WorldGeometry extends DrawPass {
@@ -17,7 +18,33 @@ public final class WorldGeometry extends DrawPass {
   private int after, primitive;
   private float pixel;
 
-  void draw(List<Detail> target, int after, CombatViewport camera, Runnable render) {
+  private Anchor anchor;
+  private Map<Long, Anchor> markers;
+  private int bound;
+
+  static long origin(float x, float y) {
+    return (long) Float.floatToIntBits(x) << 32 | Integer.toUnsignedLong(Float.floatToIntBits(y));
+  }
+
+  // RC10 renders all indicators in one pass. Its matrix scope identifies the
+  // world origin without inspecting the shape, sprite order or nearest actor.
+  public void glPopMatrix() {
+    if (markers != null && state.glGetInteger(GL_MODELVIEW_STACK_DEPTH) < bound) anchor = null;
+  }
+
+  public void glTranslatef(float x, float y, float z) {
+    if (markers == null || anchor != null || a.mode != GL_MODELVIEW) return;
+    bound = state.glGetInteger(GL_MODELVIEW_STACK_DEPTH);
+    if (bound > 1) anchor = markers.get(origin(x, y));
+  }
+
+  void indicators(List<Detail> target, int after, CombatViewport camera, Map<Long, Anchor> markers, Runnable render) {
+    this.markers = markers;
+    draw(target, after, camera, null, render);
+  }
+
+  void draw(List<Detail> target, int after, CombatViewport camera, Anchor anchor, Runnable render) {
+    this.anchor = anchor;
     this.target = target;
     this.after = after;
     pixel = camera.getViewMult();
@@ -34,6 +61,8 @@ public final class WorldGeometry extends DrawPass {
       end();
       vertices.clear();
       this.target = null;
+      this.anchor = null;
+      markers = null;
     }
   }
 
@@ -167,7 +196,7 @@ public final class WorldGeometry extends DrawPass {
       if (start.x() == end.x() && start.y() == end.y()) continue;
       lines.add(new Segment(start.x(), start.y(), end.x(), end.y(), start.argb(), end.argb()));
     }
-    if (!lines.isEmpty()) target.add(new Stroke(after, a.width, blend, lines));
+    if (!lines.isEmpty()) target.add(new Stroke(after, a.width, blend, lines, anchor));
   }
 
   private void points(Blend blend) {
@@ -179,7 +208,7 @@ public final class WorldGeometry extends DrawPass {
       quads.add(new Vertex(p.x() + r, p.y() + r, p.u(), p.v(), p.argb()));
       quads.add(new Vertex(p.x() - r, p.y() + r, p.u(), p.v(), p.argb()));
     }
-    target.add(new Mesh(after, texture(), blend, Topology.QUADS, quads));
+    target.add(new Mesh(after, texture(), blend, Topology.QUADS, quads, anchor));
   }
 
   private int texture() { return (a.texturing & 1) == 0 ? 0 : a.bindings[0]; }
@@ -202,14 +231,14 @@ public final class WorldGeometry extends DrawPass {
           triangles.add(vertices.get(reverse ? i - 2 : i - 1));
           triangles.add(vertices.get(i));
         }
-        target.add(new Mesh(after, texture(), blend, Topology.TRIANGLES, triangles));
+        target.add(new Mesh(after, texture(), blend, Topology.TRIANGLES, triangles, anchor));
       }
       case GL_QUAD_STRIP, GL_QUADS, GL_TRIANGLES -> {
         int count = n - n % (primitive == GL_QUAD_STRIP ? 2 : primitive == GL_QUADS ? 4 : 3);
         if (count < (primitive == GL_TRIANGLES ? 3 : 4)) return;
         var topology = primitive == GL_QUAD_STRIP ? Topology.STRIP :
             primitive == GL_QUADS ? Topology.QUADS : Topology.TRIANGLES;
-        target.add(new Mesh(after, texture(), blend, topology, count == n ? vertices : vertices.subList(0, count)));
+        target.add(new Mesh(after, texture(), blend, topology, count == n ? vertices : vertices.subList(0, count), anchor));
       }
       default -> unsupported("world primitive " + primitive);
     }

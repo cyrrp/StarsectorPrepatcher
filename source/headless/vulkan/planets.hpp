@@ -37,8 +37,8 @@ struct Planets {
     std::vector<Body> current,previous;
 
     template<class Reader>
-    void read(Reader& in,const Views& views) {
-        previous.swap(current);
+    void read(Reader& in,const Views& views,bool retain=true) {
+        if (retain) previous.swap(current);
         current.clear();
         if (!in.startsWith("PLN1")) return;
         in.template get<uint32_t>();

@@ -120,12 +120,15 @@ final class CombatCapture {
       float flash = ((Fader) Objective.FLASH.get(objective)).getBrightness();
       centered(result, sprite, objective.getLocation(), sprite.getAngle(), alpha, flash);
     }
+    var tracker = LiveTerrain.begin(result.size() + rocks.size());
     for (var entity : rocks) {
       if (entity.getClass() != Asteroid.class) continue;
       var sprite = ((Asteroid) entity).getSprite();
       if (sprite == null || sprite.getClass() != Sprite.class) continue;
       // Asteroid.render sets the sprite angle just before renderAtCenter.
+      int index = result.size();
       centered(result, sprite, entity.getLocation(), entity.getFacing(), sprite.getAlphaMult(), 0);
+      if (tracker != null && result.size() != index) tracker.visible(entity, index);
     }
     return result;
   }

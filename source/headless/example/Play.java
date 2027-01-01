@@ -19,6 +19,7 @@ import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.Instruments;
+import com.starsector.prepatcher.headless.core.LiveTerrain;
 import com.starsector.prepatcher.headless.core.LoadingScreen;
 import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
@@ -36,6 +37,7 @@ import java.util.List;
 /** Real-time host. Timing and transport are deliberately outside CombatSession. */
 public final class Play {
   private final CombatSession battle;
+  private final LiveTerrain terrain = new LiveTerrain();
   private int player;
   private final CampaignFlight campaign;
   private final CombatSignals signals;
@@ -105,7 +107,10 @@ public final class Play {
     var panels = campaign.draw(view.elapsed(), commands.ripples());
     if (link == null) return;
     battle.events().forEach(signals::add);
-    link.publish(signals.commit(view, CombatRandom.fingerprint()), camera(), battle.appearance(commands.sprites()),
+    var frame = signals.commit(view, CombatRandom.fingerprint());
+    var camera = camera();
+    var art = terrain.capture(() -> battle.appearance(commands.sprites()));
+    link.publish(frame, camera, art, terrain.keys(),
         BattlePackets.overlay(commands.lines(), panels));
   }
 
@@ -201,6 +206,7 @@ public final class Play {
         var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
       input.bind();
       var scene = scope.title(seed);
+      var terrain = new LiveTerrain();
       var menu = new TitleOwner(new PanelCommands(), creation == null ? null : creation::begin);
       scene.attach(menu);
       if (error != null) menu.loadError(error);
@@ -218,10 +224,10 @@ public final class Play {
           if (command != null) CreationJournal.controls(input, menu, command);
           // TitleScreenState traverses the screen before processing input and advancing the demo.
           var panel = menu.draw();
-          var shot = scene.snapshot();
+          var shot = terrain.capture(scene::snapshot);
           shot.events().forEach(signals::add);
-          link.title(signals.commit(shot.view(), shot.fingerprint()), shot.appearance(), shot.sky(),
-              shot.x(), shot.y(), shot.width(), shot.height(), panel);
+          link.title(signals.commit(shot.view(), shot.fingerprint()), shot.appearance(), terrain.keys(),
+              shot.sky(), shot.x(), shot.y(), shot.width(), shot.height(), panel);
           var events = input.poll();
           try (var paste = new TitleClipboard(events, link::paste)) {
             result = scene.step(menu, events, 1f / CombatSession.TICKS_PER_SECOND);

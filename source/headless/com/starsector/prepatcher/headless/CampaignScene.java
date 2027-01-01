@@ -24,8 +24,10 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
   public record Blend(int channels, Factor src, Factor dst, Factor srcAlpha, Factor dstAlpha,
       Equation color, Equation alpha) {}
   public enum Topology { QUADS, STRIP, TRIANGLES }
+  /** Displacement since first sighting. Sensor marks never publish an absolute fleet position. */
+  public record Anchor(int key, float x, float y) {}
   public record Vertex(float x, float y, float u, float v, int argb) {}
-  public record Mesh(int after, int id, Blend blend, Topology topology, List<Vertex> vertices) implements Detail {
+  public record Mesh(int after, int id, Blend blend, Topology topology, List<Vertex> vertices, Anchor anchor) implements Detail {
     public Mesh { vertices = List.copyOf(vertices); }
   }
 
@@ -33,7 +35,7 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
   public record PlanetLayer(int after) implements Detail {}
 
   public record IndicatorLayer(int after) implements Detail {}
-  public record Stroke(int after, float width, Blend blend, List<Segment> lines) implements Detail {
+  public record Stroke(int after, float width, Blend blend, List<Segment> lines, Anchor anchor) implements Detail {
     public Stroke { lines = List.copyOf(lines); }
   }
   public record Segment(float x1, float y1, float x2, float y2, int argb, int endArgb) {}
