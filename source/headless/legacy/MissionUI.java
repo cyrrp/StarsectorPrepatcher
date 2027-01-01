@@ -112,10 +112,9 @@ final class MissionUI {
     title.getScreenPanel().advance(dt);
     title.getOverlayPanelForCodex().advance(dt);
     title.render(1f);
-    var choice = title.takeNewGame();
-    if (choice != null) {
+    reply = title.takeRequest();
+    if (reply != null) {
       generating = true;
-      reply = packet(NEW_GAME, 8 + choice.character().length).putLong(choice.seed()).put(choice.character()).flip();
       return;
     }
     var mission = (MissionDefinitionAPI) accepted.get(title);
@@ -246,15 +245,21 @@ final class MissionUI {
 
   private void dialog(ByteBuffer data) throws Exception {
     int kind = data.getInt();
-    if (kind == MENU) {
+    if (kind == MENU || kind == RESTART || kind == LOAD_ERROR) {
       input.reset();
+      if (kind == RESTART) NewGameTitle.restore(text(data), (data.getInt() & 1) != 0);
+      if (kind != MENU) CampaignEngine.resetInstance();
+      campaign = null;
+      generating = false;
+      nebula.clear();
+      opening = exiting = beforeExit = false;
       ui = null;
       orders = null;
       hud = null;
       result = null;
-      exiting = false;
       CombatEngine.destroyInstance();
       title = new Title();
+      if (kind == LOAD_ERROR) title.loadError(text(data));
       return;
     }
     if (kind == EXIT_DIALOG) {
@@ -423,12 +428,6 @@ final class MissionUI {
       reply = campaign.input(input.x(), input.y(), frame, events);
       return mask;
     }
-    if (generating) {
-      title.render(1f);
-      pointer();
-      GLListManager.nextFrame();
-      return mask;
-    }
     boolean waiting = (flags & 8) != 0;
     ByteBuffer command = null;
     if ((flags & 64) != 0) {
@@ -442,6 +441,13 @@ final class MissionUI {
         command = null;
       }
     }
+    // The title remains read-only until the owner sends its first sector or a load error.
+    if (generating && command == null) {
+      title.render(1f);
+      pointer();
+      GLListManager.nextFrame();
+      return mask;
+    }
     // Loading the simulation can outlast the title JVM. Keep the accepted
     // briefing visible until there is a deployment dialog or a first pose.
     if (title != null && accepted.get(title) != null) {
@@ -454,7 +460,10 @@ final class MissionUI {
       enterCombat();
     }
     boolean notification = command != null && command.getInt(0) == MESSAGES;
-    if (command != null && !notification) dialog(command);
+    if (command != null && !notification) {
+      dialog(command);
+      if (title != null) events.clear();
+    }
     if (title != null) {
       menu(events, dt);
       pointer();

@@ -7,6 +7,7 @@ import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.campaign.save.LoadGameDialog;
 import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
+import com.fs.starfarer.title.TitleScreenState;
 import com.fs.state.AppDriver;
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
@@ -103,8 +104,12 @@ final class PlayerCampaign extends CampaignState {
     }
   }
 
-  boolean fadingToBattle() {
-    return streams != null && !getFader().isIdle();
+  boolean fading() {
+    return (streams != null || TitleScreenState.STATE_ID.equals(getNextState())) && !getFader().isIdle();
+  }
+
+  boolean titleReady() {
+    return TitleScreenState.STATE_ID.equals(getNextState()) && getFader().isIdle();
   }
 
   boolean ready() {

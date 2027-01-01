@@ -820,6 +820,14 @@ Refit, Cargo, Map, Intel и Command, проверить повторные ще�
 При отказе до замены проверить доступность прежней игры и сообщение RC10.
 В автономном `checkpoint` дополнительные файлы потоков не создаются.
 
+Пройти Save & Exit → Continue → F9 → Exit без сохранения → Load Game → Exit →
+Missions. Проверить отмену выбора, нажатие Enter и имя слота с кириллицей.
+Между секторами должны меняться PID симуляции, сохраниться PID панели и дескриптор
+того же Vulkan-окна. Проверить журнал до и после повторного запуска и отсутствие
+слотов игрока в списке. Повторить на Windows 10 с AF_UNIX или новее. Закрыть окно
+между запусками владельцев, проверить завершение процессов и удаление частного
+каталога. Для `--hud` в Windows проверить прежние каналы stdin и stdout.
+
 Дождаться встречи с пиратами, принять бой и выбрать часть кораблей в Deploy.
 Проверить видимость карты и паузу после развёртывания, закрыть карту по Tab,
 включить автопилот на паузе, открыть и отменить вызов резерва через G.
@@ -852,12 +860,7 @@ Refit, Cargo, Map, Intel и Command, проверить повторные ще�
 
 ```bash
 python3 -B source/headless/play.py "$GAME" --profile core --refit --record --out "$OUT/new"
-python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayCampaign.java \
-    --source source/headless/example/Play.java --source source/headless/example/HudSnapshot.java \
-    --source source/headless/example/CampaignPlay.java \
-    --source source/headless/example/CampaignFlight.java --profile core --client \
-    --options campaign,encounters,checkpoints,indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \
-    < "$OUT/new/run/campaign.tsv"
+python3 -B experiments/headless/tests/replay-campaign.py "$GAME" "$OUT/new/run" --profile core
 ```
 
 В главном меню открыть Missions и выбрать A Fistful of Credits. Сверить с оригиналом

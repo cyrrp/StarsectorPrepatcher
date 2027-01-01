@@ -40,7 +40,7 @@ struct Pilot {
     std::vector<char> sending;
     size_t sent{};
     std::vector<std::byte> dialog, campaignUI;
-    enum class Panel { Menu, Waiting, Sector, Encounter };
+    enum class Panel { Menu, Waiting, Sector, Encounter, NewOwner };
     Panel panel=Panel::Menu;
     bool encounterDialog{};
     struct Prefix { uint32_t type, bytes; } prefix{};
@@ -364,9 +364,10 @@ struct Pilot {
                  <<" inputs="<<sequence<<" ack="<<acknowledged<<"\n";
     }
 
-    void clearWorld() {
+    void resetScene(Panel next) {
+        if (views.tick()>=0) logFlight();
         campaignUI.clear();
-        panel=Panel::Menu;
+        panel=next;
         encounterDialog=false;
         views=Views{};
         previous=Views{};
@@ -378,18 +379,13 @@ struct Pilot {
         sprites.clear();
         terrain.clear();
         nebula.clear();
-    }
-
-    void returnToMenu() {
-        logFlight();
-        clearWorld();
         state=PilotHUD::State{};
         viewOffset=PilotCamera{};
         frames=received=hudBytes=0;
         following=frozen=true;
         deploying=results=cockpitShown=mapShown=false;
         offsetX=offsetY=playerBackX=playerBackY=0;
-        zoom=height;
+        state.span=zoom=height;
         hudData.clear();
         lines.clear();
         input.blur();
@@ -463,9 +459,7 @@ struct Pilot {
         case 0x31495543: encounter(in); break; // CUI1 before deployment
         case 0x31545352: // RST1. Old location may have reused texture names.
             if (!missions || in.get<uint32_t>()!=0) throw std::runtime_error("Invalid scene change");
-            returnToMenu();
-            panel=Panel::Waiting;
-            state.span=height;
+            resetScene(Panel::Waiting);
             break;
         case 0x32534f50: frame(in); break;  // POS2
         case 0x31534e49: { // INS1. Same physics tick, new controls and camera.
@@ -486,13 +480,17 @@ struct Pilot {
             switch (kind.get<uint32_t>()) {
             case 1: deploying=true; break;
             case 2: results=true; break;
-            case 3: returnToMenu(); break;
+            case 3: resetScene(Panel::Menu); break;
             case 4: break; // Escape dialog
             case 5: scene.window->centerCursor(); in=kind; break;
             case 6: break; // RC10 message widget
             case 7:
                 cloudPage(kind);
                 if (panel!=Panel::Menu) in=kind;
+                break;
+            case 8: // Return from a private sector.
+            case 9: // Load refused before installing the sector.
+                resetScene(Panel::NewOwner);
                 break;
             default: throw std::runtime_error("Unknown mission dialog");
             }
@@ -754,9 +752,18 @@ struct Pilot {
                 // Events collected by wait() or still pending belong to the last displayed panel.
                 scene.window->events();
                 if (input.route && !ready) input.stopRouting();
+                if (panel==Panel::Waiting) discardInput();
                 sound.mute(input.muted);
                 sound.pause(input.paused);
                 if (!receive()) break;
+                if (panel==Panel::NewOwner) {
+                    sending.clear();
+                    sent=sequence=acknowledged=0;
+                    command={};
+                    if (!stream.reconnect(path,*scene.window)) return 0;
+                    discardInput();
+                    panel=Panel::Menu;
+                }
                 bool encounter=panel==Panel::Encounter;
                 if (panel==Panel::Waiting || panel==Panel::Sector || (encounter && views.tick()<0)) {
                     // Retain the last presented image until the new scene and panel arrive together.
@@ -825,5 +832,12 @@ struct Pilot {
         } catch (const Window::Closed&) {}
         finish();
         return 0;
+    }
+
+    // Clicks on a retained frame must never activate the next panel. Keep the
+    // physical pointer and focus, including changes while a new owner starts.
+    void discardInput() {
+        input.routed=input.queue.size();
+        input.ownerEvents(false);
     }
 };

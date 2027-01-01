@@ -11,6 +11,9 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+RESTART = 42
+FLIGHT_OPTIONS = ("indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs")
+CAMPAIGN_OPTIONS = (*FLIGHT_OPTIONS, "campaign", "encounters", "checkpoints")
 
 
 def client(opt, folder):
@@ -87,9 +90,7 @@ def host(opt, folder, exe):
     selection = "New Game and Missions" if opt.refit else f"{opt.player} and {opt.enemy}"
     print(f"Loading {selection} ({opt.profile})", flush=True)
     work, mounts, selected = launch.prepare(game, folder, opt.profile, campaign=opt.refit, extra=opt.with_mod)
-    options = ["indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs"]
-    if opt.refit:
-        options.extend(["campaign", "encounters", "checkpoints"])
+    options = list(CAMPAIGN_OPTIONS if opt.refit else FLIGHT_OPTIONS)
     argv = [str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower(), "compact"]
     panels = None
     if opt.refit or opt.hud:
@@ -102,7 +103,8 @@ def host(opt, folder, exe):
             options.append("ripples")
         mapping, gl = panel_host(game, folder / "ui", mode, variants, opt.legacy,
                                  selected["shaderLib"] if opt.ripples else None,
-                                 (path for mid, path in selected.items() if mid != launch.PP) if opt.refit else ())
+                                 (path for mid, path in selected.items() if mid != launch.PP) if opt.refit else (),
+                                 saves=work / "saves" if opt.refit else None)
         panels = mode, mapping
         argv.extend(["--local-ui", mode])
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
@@ -116,7 +118,11 @@ def host(opt, folder, exe):
                 stack.enter_context(mapping)
                 panel = stack.enter_context(process(gl, stdin=mapping, stdout=panel_log, stderr=subprocess.STDOUT))
             stream = stack.enter_context(log.open("wb"))
-            sim = stack.enter_context(process(cmd, stdout=stream, stderr=subprocess.STDOUT))
+            # Reuse the staged command, assets and private saves. Only Play gets a fresh JVM.
+            def owner():
+                return stack.enter_context(process(cmd, stdout=stream, stderr=subprocess.STDOUT))
+
+            sim = owner()
             while not endpoint.is_socket():
                 if sim.poll() is not None:
                     raise RuntimeError("The battle ended before the client connected")
@@ -129,22 +135,43 @@ def host(opt, folder, exe):
                       if opt.refit else "Space to fly or pause, F1 for controls, Esc to exit",
                       flush=True)
                 with display(opt, exe, endpoint, panels) as window:
-                    while window.poll() is None and sim.poll() is None:
+                    sector = 1
+                    closed = None
+                    while True:
+                        result = sim.poll()
+                        if opt.refit and result == RESTART:
+                            campaign = out / "campaign.tsv"
+                            if opt.record and campaign.is_file():
+                                target = out / f"sector-{sector}"
+                                target.mkdir()
+                                journal = campaign.rename(target / campaign.name)
+                                print(f"Input and state log {journal}", flush=True)
+                            if window.poll() is not None:
+                                result = 0
+                                break
+                            sector += 1
+                            sim = owner()
+                            continue
+                        if result is not None:
+                            break
+                        if window.poll() is not None:
+                            # The client may close before it connects, including during a restart.
+                            if endpoint.is_socket():
+                                result = 0
+                                break
+                            # Otherwise let the owner close its journals after QUIT.
+                            if closed is None:
+                                closed = time.monotonic()
+                            elif time.monotonic() - closed > 12:
+                                raise subprocess.TimeoutExpired(cmd, 12)
                         if panels and panel.poll() is not None and panel.returncode:
                             print(f"Display adapter stopped. See {destination / 'panel.log'}", file=sys.stderr)
                             # Notify the client even when compilation failed before Panel.main.
                             os.pwrite(mapping.fileno(), b"\xff" * 4, 8)
                             panels = None
                         time.sleep(.05)
-                    if sim.poll() is not None and sim.returncode:
-                        raise RuntimeError(f"Battle exited with status {sim.returncode}")
-                    if window.wait(timeout=8):
-                        # A lost mission panel sends QUIT before the window reports failure.
-                        # Let Play close its journal before ExitStack stops the host.
-                        if opt.refit and opt.record and (out / "pilot.tsv").is_file():
-                            sim.wait(timeout=12)
+                    if not result and window.wait(timeout=8):
                         raise RuntimeError(f"Window exited with status {window.returncode}")
-                result = sim.wait(timeout=12)
             if result:
                 raise RuntimeError(f"Battle exited with status {result}")
     except (RuntimeError, subprocess.TimeoutExpired):
@@ -153,6 +180,8 @@ def host(opt, folder, exe):
             print(stream.read().decode(errors="replace"), file=sys.stderr)
         raise
     finally:
+        if endpoint.is_socket():
+            endpoint.unlink(missing_ok=True)
         if opt.record:
             for name in ("pilot.tsv", "campaign.tsv"):
                 journal = out / name

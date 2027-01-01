@@ -210,7 +210,7 @@ public final class CampaignSession {
   public CampaignSession frame(List<InputEventAPI> events) throws ReflectiveOperationException {
     var previous = snapshot();
     if (interactive == null || previous.stop() == Stop.TRANSITION
-        && (!(state instanceof PlayerCampaign player) || !player.fadingToBattle()))
+        && (!(state instanceof PlayerCampaign player) || !player.fading()))
       throw new IllegalStateException("Expected an active interactive campaign");
     int next = Math.incrementExact(tick);
     busy = true;
@@ -361,6 +361,12 @@ public final class CampaignSession {
   public boolean battleReady() {
     boundary();
     return state instanceof PlayerCampaign player && player.ready();
+  }
+
+  /** RC10 has finished fading after the player confirmed leaving this sector. */
+  public boolean titleReady() {
+    boundary();
+    return state instanceof PlayerCampaign player && player.titleReady();
   }
 
   /** Run one engagement requested by the current dialog. The dialog owns every subsequent choice. */

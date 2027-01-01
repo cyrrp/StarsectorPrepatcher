@@ -10,13 +10,13 @@ public final class MissionProtocol {
 
   // MSN1, including the accepted briefing in the pilot journal.
   public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, CONTINUE = 6, DISMISS = 7,
-      NEW_GAME = 8, CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10;
+      NEW_GAME = 8, CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10, LOAD_GAME = 11;
 
   public static final int COMBAT_PANEL = 0x31495543; // CUI1
 
   // MUI1. Ordered notifications and dialog responses from the mission owner.
   public static final int RESERVE = 1, RESULTS = 2, MENU = 3, EXIT_DIALOG = 4, CENTER_CURSOR = 5, MESSAGES = 6,
-      NEBULA = 7;
+      NEBULA = 7, RESTART = 8, LOAD_ERROR = 9;
 
   public enum Part { TEXT, COLOR, MEMBER, UNIT, OBJECTIVE }
 
@@ -33,6 +33,11 @@ public final class MissionProtocol {
   }
 
   public static ByteBuffer signal(int action) { return packet(action, 0).flip(); }
+
+  public static ByteBuffer text(int action, String value, int trailing) {
+    var bytes = value.getBytes(StandardCharsets.UTF_8);
+    return packet(action, 4 + bytes.length + trailing).putInt(bytes.length).put(bytes);
+  }
 
   // Several display frames can arrive during a synchronous save. Retain every
   // event, the last polled pointer and the reset (if any) at the head of the batch.

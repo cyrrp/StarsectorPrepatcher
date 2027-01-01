@@ -380,7 +380,7 @@ public final class Play {
     System.out.printf("Deployed %s reserve=%d%n", entries, CombatEngine.getInstance().getPlayerFleetManager().getReserves().size());
   }
 
-  private static void launch(String[] args) throws Exception {
+  private static boolean launch(String[] args) throws Exception {
     long seed = Long.parseLong(args[0]);
     float distance = Float.parseFloat(args[3]);
     var out = Path.of("../output");
@@ -388,14 +388,16 @@ public final class Play {
     String mode = args.length > 7 ? args[7] : "";
     ShipMaterials.select();
     boolean refit = mode.equals("--refit");
+    boolean restart = false;
     try (var window = args.length <= 6 ? null : "--local-ui".equals(args[6])
             ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish, refit)
             : PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode);
-        var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv")) : null) {
+        var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv"),
+            java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) : null) {
       var order = Files.readAllLines(Path.of("../order.txt"));
       if (refit) HeadlessAgent.loadMenu(order);
       else HeadlessAgent.loadPilot(order);
-      if (window != null && !window.connected()) return;
+      if (window != null && !window.connected()) return false;
       if (textures != null) TextureCapture.publishLive(textures);
       boolean started = false;
       for (;;) {
@@ -403,10 +405,10 @@ public final class Play {
         if (refit) {
           var request = window.awaitAction();
           if (request == null) break;
-          if (request.getInt(0) == NEW_GAME) {
+          if (request.getInt(0) == NEW_GAME || request.getInt(0) == LOAD_GAME) {
             if (!started) TextureCapture.stream(window::image);
             started = true;
-            CampaignPlay.launch(window, request, log == null ? null : out.resolve("campaign.tsv"));
+            restart = CampaignPlay.launch(window, request, log == null ? null : out.resolve("campaign.tsv"));
             break;
           }
           record(log, 0, request);
@@ -472,20 +474,21 @@ public final class Play {
         ShipMaterials.nextMission();
         window.returnToMenu();
       }
-      if (!started) return;
+      if (!started) return false;
     }
     HeadlessAgent.check();
     if (textures == null) TextureCapture.finishStream();
     else TextureCapture.export(textures);
+    return restart;
   }
 
   public static void main(String[] args) {
     try {
-      launch(args);
+      // The desktop controller keeps the window, panel and private directory alive.
+      System.exit(launch(args) ? 42 : 0);
     } catch (Throwable failure) {
       failure.printStackTrace();
       System.exit(1);
     }
-    System.exit(0);
   }
 }

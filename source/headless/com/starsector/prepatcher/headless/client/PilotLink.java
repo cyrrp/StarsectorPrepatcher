@@ -85,7 +85,9 @@ public final class PilotLink implements AutoCloseable {
   private sealed interface Publication {}
   private record Sector(CampaignScene scene, ByteBuffer panel, CampaignMaterials images) implements Publication {}
   private static final class SceneChange implements Publication {
+    final ByteBuffer packet;
     volatile boolean sent;
+    SceneChange(ByteBuffer packet) { this.packet = packet; }
   }
   private enum Menu implements Publication { RETURN }
   private record Dialog(ByteBuffer packet) implements Publication {}
@@ -358,15 +360,26 @@ public final class PilotLink implements AutoCloseable {
 
   /** RC10 reuses the same texture name when replacing the sky. Finish reads of the old source first. */
   public void changeScene() throws IOException {
+    barrier(buffer(12).putInt(0x31545352).putInt(4).putInt(0).flip()); // RST1
+    resetFlight();
+  }
+
+  /** Drain the old owner's publications before the controller starts the next JVM. */
+  public void endOwner(ByteBuffer message) throws IOException {
+    if (message.getInt(0) != MissionProtocol.RESTART && message.getInt(0) != MissionProtocol.LOAD_ERROR)
+      throw new IllegalArgumentException("Expected private title transition");
+    barrier(dialogFrame(message));
+  }
+
+  private void barrier(ByteBuffer packet) throws IOException {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
-    var change = new SceneChange();
+    var change = new SceneChange(packet);
     synchronized (pending) {
       if (pending.peekLast() instanceof Sector) pending.removeLast();
       pending.addLast(change);
     }
     LockSupport.unpark(sender);
     while (!change.sent && connected()) LockSupport.park();
-    resetFlight();
   }
 
   private static ByteBuffer buffer(int bytes) {
@@ -562,9 +575,13 @@ public final class PilotLink implements AutoCloseable {
   }
 
   public void dialog(ByteBuffer payload) {
+    sendUpdate(dialogFrame(payload), false);
+  }
+
+  private ByteBuffer dialogFrame(ByteBuffer payload) {
     if (Thread.currentThread() != owner || payload.remaining() < 4 || payload.remaining() > 64000)
       throw new IllegalArgumentException("Invalid mission dialog");
-    sendUpdate(buffer(8 + payload.remaining()).putInt(DIALOG).putInt(payload.remaining()).put(payload.duplicate()).flip(), false);
+    return buffer(8 + payload.remaining()).putInt(DIALOG).putInt(payload.remaining()).put(payload.duplicate()).flip();
   }
 
   /** Refresh the pilot's controls, camera and optional stock HUD without publishing a physics tick. */
@@ -909,7 +926,7 @@ public final class PilotLink implements AutoCloseable {
         supplied.clear();
         playLoops(List.of());
         if (message instanceof SceneChange change) {
-          write(buffer(12).putInt(0x31545352).putInt(4).putInt(0).flip()); // RST1
+          write(change.packet);
           change.sent = true;
           LockSupport.unpark(owner);
         } else write(buffer(12).putInt(DIALOG).putInt(4).putInt(MissionProtocol.MENU).flip());

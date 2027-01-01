@@ -6,6 +6,7 @@ import com.fs.starfarer.campaign.CampaignState;
 import com.fs.state.AppDriver;
 import com.starsector.prepatcher.headless.client.PilotLink;
 import com.starsector.prepatcher.headless.core.CampaignCapture;
+import com.starsector.prepatcher.headless.core.CampaignCheckpoint;
 import com.starsector.prepatcher.headless.core.CampaignInput;
 import com.starsector.prepatcher.headless.core.CampaignSession;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
@@ -37,26 +38,56 @@ final class CampaignPlay implements AutoCloseable {
     input = new CampaignInput();
   }
 
-  static void launch(PilotLink link, ByteBuffer choice, Path journal) throws Exception {
-    choice.getInt();
-    long seed = choice.getLong();
-    var character = new byte[choice.remaining()];
-    choice.get(character);
-    try (var log = journal == null ? null : Files.newBufferedWriter(journal)) {
+  static CampaignSession load(String name) throws Exception {
+    var child = Path.of(name);
+    if (child.isAbsolute() || child.getNameCount() != 1 || !child.getFileName().toString().equals(name))
+      throw new IOException("Expected one private slot name");
+    return HeadlessAgent.loadPlayerCampaign(Path.of("../saves").resolve(child).toAbsolutePath().normalize(),
+        Path.of(".."));
+  }
+
+  static boolean launch(PilotLink link, ByteBuffer choice, Path journal) throws Exception {
+    CampaignSession session;
+    String header;
+    if (choice.getInt() == LOAD_GAME) {
+      var name = text(choice);
+      if (choice.hasRemaining()) throw new IOException("Trailing slot data");
+      try {
+        session = load(name);
+      } catch (CampaignCheckpoint.LoadFailure refused) {
+        link.endOwner(text(LOAD_ERROR, refused.getMessage(), 0).flip());
+        return true;
+      }
+      header = "L\t" + name;
+      System.out.println("Loaded private sector " + name);
+    } else {
+      long seed = choice.getLong();
+      var character = new byte[choice.remaining()];
+      choice.get(character);
+      System.out.println("Creating private sector seed=" + seed);
+      session = HeadlessAgent.startPlayerCampaign(seed, character, Path.of(".."));
+      header = journal == null ? null : "N\t" + seed + "\t" + Base64.getEncoder().encodeToString(character);
+    }
+    try (var log = journal == null ? null : Files.newBufferedWriter(journal);
+        var pilot = new CampaignPlay(session)) {
       if (log != null) {
-        log.write("N\t" + seed + "\t" + Base64.getEncoder().encodeToString(character) + "\n");
+        log.write(header + "\n");
         log.flush();
       }
-      System.out.println("Creating private sector seed=" + seed);
-      var session = HeadlessAgent.startPlayerCampaign(seed, character, Path.of(".."));
-      try (var pilot = new CampaignPlay(session)) {
+      try {
         pilot.run(link, log);
       } catch (CampaignFlight.Stopped stopped) {
         System.out.println(stopped.getMessage());
-      } finally {
-        HeadlessAgent.finishCampaign();
       }
+    } finally {
+      HeadlessAgent.finishCampaign();
     }
+    if (!link.connected()) return false;
+    var prefs = com.fs.starfarer.launcher.C.Ó00000().ÔO0000();
+    String current = prefs.get("continue", null);
+    String slot = current == null ? "" : Path.of(current).getFileName().toString();
+    link.endOwner(text(RESTART, slot, 4).putInt(prefs.getBoolean("canSkipTutorial", false) ? 1 : 0).flip());
+    return true;
   }
 
   @Override public void close() {
@@ -65,6 +96,10 @@ final class CampaignPlay implements AutoCloseable {
 
   CampaignCapture.Camera camera() throws ReflectiveOperationException {
     return capture.camera(state);
+  }
+
+  boolean titleReady() {
+    return session.titleReady();
   }
 
   static String frame(CampaignSession.Snapshot snapshot, CampaignCapture.Camera camera) {
@@ -156,6 +191,7 @@ final class CampaignPlay implements AutoCloseable {
       }
       var camera = camera();
       if (log != null) log.write(frame(snapshot, camera) + "\n");
+      if (session.titleReady()) return;
       capture.advance(engine, camera);
       var scene = capture.snapshot(engine, frame);
       link.sector(scene, panel.draw(state, engine), ShipMaterials::publish);

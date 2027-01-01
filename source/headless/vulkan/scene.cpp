@@ -1046,6 +1046,7 @@ int main(int argc, char** argv) try {
             } else throw std::runtime_error("Unknown display adapter");
         } else if (argc!=3) throw std::runtime_error("Expected --play ENDPOINT [MODE DISPLAY]");
 #ifdef VK_USE_PLATFORM_WIN32_KHR
+        if (!pilot.missions && std::strcmp(argv[2],"-")) throw std::runtime_error("Run Play.cmd to launch this window");
         // Resolve shaders next to the executable even on a non-ASCII installation path.
         std::wstring name(32768,L'\0');
         auto n=GetModuleFileNameW(nullptr,name.data(),DWORD(name.size()));

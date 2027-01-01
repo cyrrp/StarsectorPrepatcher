@@ -3,6 +3,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -18,6 +19,7 @@ public final class WindowsHost {
     return new JSONObject(COMMENTS.matcher(text(path).replace("\r", "")).replaceAll("$1"));
   }
   private static final String OPTIONS = "indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs";
+  private static final int RESTART = 42;
   private static final String LIBRARY = "StarsectorPrepatcherHeadless.jar";
 
   private final Path game, bin;
@@ -317,8 +319,12 @@ public final class WindowsHost {
         "-Duser.home=" + home, "-Djava.util.prefs.userRoot=" + home, "-Djava.io.tmpdir=" + tmp,
         "-Dlog4j.configuration=" + core.resolve("quiet.properties").toUri(),
         "-Djava.library.path=" + (panel ? game.resolve("mikohime/windows") : "../nonexistent")));
-    for (String name : List.of("mods", "logs", "saves", "screenshots"))
-      cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=../" + name);
+    if (refit) cmd.add("-Djava.util.prefs.PreferencesFactory=SessionPreferences");
+    for (String name : List.of("mods", "logs", "saves", "screenshots")) {
+      // The title panel loads and deletes slots from the same private saves as Play.
+      String base = panel && refit && name.equals("saves") ? "../../" : "../";
+      cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=" + base + name);
+    }
     if (fullSet()) cmd.addAll(List.of("-Djava.util.Arrays.useLegacyMergeSort=true", "-Djdk.xml.maxElementDepth=0"));
     if (panel) {
       if (ripples) cmd.add("-Dheadless.graphics=" + graphics);
@@ -332,13 +338,23 @@ public final class WindowsHost {
     cmd.addAll(List.of("-cp", String.join(";", cp)));
     var child = new ProcessBuilder(cmd).directory(core.toFile()).inheritIO();
     var env = child.environment();
-    // Both local children inherit the selection, including the Vulkan subprocess of Play.
+    // The local panel and Vulkan window use the same selection.
     if (legacy && (hud || refit)) env.put("SSP_LEGACY_HUD", "1");
     else env.remove("SSP_LEGACY_HUD");
     for (String key : List.of("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH")) env.remove(key);
     for (String key : List.of("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME")) env.put(key, home);
     env.put("TMP", tmp); env.put("TEMP", tmp); env.put("ALSOFT_DRIVERS", "null");
     return child;
+  }
+
+  private Process startWindow(Path exe, ProcessBuilder owner) throws IOException {
+    // Match Play's cwd and use a short UTF-8 address even with a deeply nested user TEMP.
+    var window = new ProcessBuilder(exe.toString(), "--play", Path.of("..", "output", "play.sock").toString(), "--refit", "../output/panel.bin")
+        .directory(owner.directory()).inheritIO();
+    window.environment().clear();
+    window.environment().putAll(owner.environment());
+    if (out != null) window.redirectErrorStream(true).redirectOutput(owner.redirectOutput());
+    return window.start();
   }
 
   private int play(Path work, Path exe) throws Exception {
@@ -348,13 +364,13 @@ public final class WindowsHost {
     child.environment().put("SSP_PILOT_OPENAL",
         mods.get(PP).resolve("lib/windows/StarsectorPrepatcherOpenAL.dll").toAbsolutePath().toString());
     child.command().addAll(List.of("Play", Long.toString(seed), player, enemy, Float.toString(distance),
-        Boolean.toString(record), "compact", exe.toString()));
+        Boolean.toString(record), "compact", refit ? "--local-ui" : exe.toString()));
     if (out != null) {
       System.out.println("Host log: " + out.resolve("host.log"));
-      child.redirectErrorStream(true).redirectOutput(out.resolve("host.log").toFile());
+      child.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(out.resolve("host.log").toFile()));
     }
 
-    Process display = null;
+    Process display = null, window = null;
     var file = work.resolve("output/panel.bin");
     if (refit || legacy || hud) {
       try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
@@ -368,28 +384,58 @@ public final class WindowsHost {
       if (out != null) panel.redirectErrorStream(true).redirectOutput(out.resolve("panel.log").toFile());
       display = panel.start();
     }
+    var endpoint = work.resolve("output/play.sock");
     try {
-      var process = child.start();
-      try {
-        // Also notify Vulkan of failures before Panel.main (for example a missing native library).
-        if (display != null) {
-          while (!process.waitFor(250, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-            if (display.isAlive()) continue;
-            if (display.exitValue() != 0) {
-              System.err.println("WGL adapter exited " + display.exitValue());
-              try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE)) {
-                data.write(java.nio.ByteBuffer.allocate(4).putInt(-1).flip(), 8);
-              }
-            }
-            break;
+      // Stage the game, mapping and saves once. Only the owner JVM changes between sectors.
+      for (int sector = 1; ; sector++) {
+        var process = child.start();
+        try {
+          if (refit && window == null) {
+            while (!Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS))
+              if (process.waitFor(50, TimeUnit.MILLISECONDS))
+                throw new IOException("Play ended before the client connected");
+            window = startWindow(exe, child);
           }
+          long closed = 0;
+          while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
+            if (window != null && !window.isAlive()) {
+              // A window can fail or close before connecting, including during a restart.
+              if (Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS)) return window.exitValue();
+              if (closed == 0) closed = System.nanoTime();
+              else if (System.nanoTime() - closed > TimeUnit.SECONDS.toNanos(12))
+                throw new IOException("Play did not close its journals");
+            }
+            // Also notify Vulkan of failures before Panel.main (for example a missing native library).
+            if (display != null && !display.isAlive()) {
+              if (display.exitValue() != 0) {
+                System.err.println("WGL adapter exited " + display.exitValue());
+                try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE)) {
+                  data.write(java.nio.ByteBuffer.allocate(4).putInt(-1).flip(), 8);
+                }
+              }
+              display = null;
+            }
+          }
+          int result = process.exitValue();
+          if (window == null) return result;
+          if (result != RESTART) {
+            if (result != 0) return result;
+            if (!window.waitFor(8, TimeUnit.SECONDS)) throw new IOException("Window did not close");
+            return window.exitValue();
+          }
+          var log = work.resolve("output/campaign.tsv");
+          if (record && Files.isRegularFile(log, LinkOption.NOFOLLOW_LINKS)) {
+            var target = Files.createDirectory(out.resolve("run/sector-" + sector));
+            Files.move(log, target.resolve("campaign.tsv"));
+          }
+          if (!window.isAlive()) return window.exitValue();
+        } finally {
+          if (process.isAlive()) process.destroyForcibly().waitFor();
         }
-        return process.waitFor();
-      } finally {
-        if (process.isAlive()) process.destroyForcibly().waitFor();
       }
     } finally {
-      if (display != null && !display.waitFor(2, java.util.concurrent.TimeUnit.SECONDS))
+      if (window != null && window.isAlive()) window.destroyForcibly().waitFor();
+      if (display != null && !display.waitFor(2, TimeUnit.SECONDS))
         display.destroyForcibly().waitFor();
     }
   }
@@ -408,9 +454,9 @@ public final class WindowsHost {
     if (refit) System.out.println("Private saves are removed when the client closes.");
     Path work = Files.createTempDirectory(temp, "ss-");
     try {
+      var target = record ? Files.createDirectory(out.resolve("run")) : null;
       int result = play(work, exe);
       if (record) {
-        var target = Files.createDirectory(out.resolve("run"));
         // A display failure still leaves the accepted inputs in the owner's journals.
         for (String name : List.of("pilot.tsv", "campaign.tsv")) {
           var log = work.resolve("output").resolve(name);

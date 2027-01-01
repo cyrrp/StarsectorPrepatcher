@@ -40,7 +40,9 @@ if [[ ! -f StarsectorPrepatcherHeadless.jar ]]; then
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$3"
 fi
 if [[ "$3" == core && "$4" == client ]]; then
-    JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set client.jar client
+    if [[ ! -f client.jar ]]; then
+        JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set client.jar client
+    fi
     cp="$cp:client.jar"
 fi
 shift 4

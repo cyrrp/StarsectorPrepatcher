@@ -15,11 +15,15 @@ import java.util.Base64;
 public final class ReplayCampaign {
   private static void run(BufferedReader rows) throws Exception {
     var header = rows.readLine().split("\t", 3);
-    if (header.length != 3 || !header[0].equals("N")) throw new AssertionError("Expected accepted character");
     ShipMaterials.select();
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
-    var session = HeadlessAgent.startPlayerCampaign(Long.parseLong(header[1]),
-        Base64.getDecoder().decode(header[2]), Path.of(".."));
+    CampaignSession session;
+    if (header.length == 3 && header[0].equals("N"))
+      session = HeadlessAgent.startPlayerCampaign(Long.parseLong(header[1]),
+          Base64.getDecoder().decode(header[2]), Path.of(".."));
+    else if (header.length == 2 && header[0].equals("L"))
+      session = CampaignPlay.load(header[1]);
+    else throw new AssertionError("Expected accepted character or private slot");
     try (var pilot = new CampaignPlay(session)) {
       CampaignSession.Snapshot snapshot = session.snapshot();
       String row = rows.readLine();
@@ -30,6 +34,10 @@ public final class ReplayCampaign {
         String actual = CampaignPlay.frame(snapshot, pilot.camera());
         if (legacy) actual = actual.substring(0, actual.lastIndexOf('\t'));
         if (!actual.equals(row)) throw new AssertionError("Campaign divergence\nrecorded " + row + "\nreplayed " + actual);
+        if (pilot.titleReady()) {
+          if (rows.readLine() != null) throw new AssertionError("Unexpected input after title transition");
+          break;
+        }
         String[] f = row.split("\t", 6);
         pilot.replayView(new CampaignCapture.Camera(Float.parseFloat(f[2]), Float.parseFloat(f[3]),
             Float.parseFloat(f[4])));
