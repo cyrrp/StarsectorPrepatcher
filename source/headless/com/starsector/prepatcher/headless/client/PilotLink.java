@@ -189,6 +189,7 @@ public final class PilotLink implements AutoCloseable {
   // Only live controls coalesce. Paused events keep their own aim point, viewport and
   // order relative to mission commands, even when Space arrives before the next poll.
   private final ArrayDeque<Input> actions = new ArrayDeque<>();
+  private int scene; // protected by actions, echoed in MSN1
   private Control input = new Control(0, 0, 0, new byte[0], 0, 0, true, 0);
   private final AtomicReference<Ack> ack = new AtomicReference<>();
   private final AtomicReference<Throwable> fault = new AtomicReference<>();
@@ -360,7 +361,12 @@ public final class PilotLink implements AutoCloseable {
 
   /** RC10 reuses the same texture name when replacing the sky. Finish reads of the old source first. */
   public void changeScene() throws IOException {
-    barrier(buffer(12).putInt(0x31545352).putInt(4).putInt(0).flip()); // RST1
+    int next;
+    synchronized (actions) {
+      actions.clear();
+      next = ++scene;
+    }
+    barrier(buffer(12).putInt(0x31545352).putInt(4).putInt(next).flip()); // RST1
     resetFlight();
   }
 
@@ -622,7 +628,10 @@ public final class PilotLink implements AutoCloseable {
         if (length < 4 || length > 65536) throw new IOException("Invalid mission packet");
         var data = buffer(length);
         while (data.hasRemaining()) if (commands.read(data) < 0) throw new EOFException("Incomplete mission action");
-        synchronized (actions) { enqueue(new MissionAction(data.flip())); }
+        synchronized (actions) {
+          if (b.getInt(8) != scene) continue;
+          enqueue(new MissionAction(data.flip()));
+        }
         LockSupport.unpark(owner);
         continue;
       }

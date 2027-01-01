@@ -42,6 +42,7 @@ struct Pilot {
     std::vector<std::byte> dialog, campaignUI;
     enum class Panel { Menu, Waiting, Sector, Encounter, NewOwner };
     Panel panel=Panel::Menu;
+    uint32_t generation{};
     bool encounterDialog{};
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
@@ -458,8 +459,11 @@ struct Pilot {
         case 0x31434553: sector(in); break; // SEC1
         case 0x31495543: encounter(in); break; // CUI1 before deployment
         case 0x31545352: // RST1. Old location may have reused texture names.
-            if (!missions || in.get<uint32_t>()!=0) throw std::runtime_error("Invalid scene change");
+            if (!missions || in.get<uint32_t>()!=generation+1) throw std::runtime_error("Invalid scene change");
+            ++generation;
+            discardInput();
             resetScene(Panel::Waiting);
+            input.awaitingScene=true;
             break;
         case 0x32534f50: frame(in); break;  // POS2
         case 0x31534e49: { // INS1. Same physics tick, new controls and camera.
@@ -639,7 +643,7 @@ struct Pilot {
         auto body=scene.layer->response();
         if (body.empty()) return;
         if (body.size()<4 || body.size()>65536) throw std::runtime_error("Invalid mission command");
-        std::array<uint32_t,8> header{0x314e534d,uint32_t(body.size())};
+        std::array<uint32_t,8> header{0x314e534d,uint32_t(body.size()),generation};
         auto p=reinterpret_cast<const char*>(header.data());
         sending.insert(sending.end(),p,p+sizeof header);
         p=reinterpret_cast<const char*>(body.data());
@@ -752,11 +756,11 @@ struct Pilot {
                 // Events collected by wait() or still pending belong to the last displayed panel.
                 scene.window->events();
                 if (input.route && !ready) input.stopRouting();
-                if (panel==Panel::Waiting) discardInput();
                 sound.mute(input.muted);
                 sound.pause(input.paused);
                 if (!receive()) break;
                 if (panel==Panel::NewOwner) {
+                    generation=0;
                     sending.clear();
                     sent=sequence=acknowledged=0;
                     command={};

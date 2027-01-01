@@ -285,9 +285,12 @@ struct Window : PlatformWindow {
     void present(VkQueue queue) {
         // Scene already waited for this submission's fence before reusing its resources.
         if (!chain) return;
+        // Drain the events that still refer to the retained image, including a slow first panel.
+        if (controls && controls->awaitingScene) events();
         VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
         auto rc = vkQueuePresentKHR(queue, &info);
+        if (controls && (rc == VK_SUCCESS || rc == VK_SUBOPTIMAL_KHR)) controls->awaitingScene=false;
         if (rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR) dirty = true;
         else check(rc);
     }

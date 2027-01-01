@@ -66,7 +66,7 @@ struct PilotInput {
     // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
     // FLC1 keeps the original X11 state in the low word and the RC10 character in the high word.
     struct LegacyEvent { int32_t type, code, x, y, modifiers; };
-    bool route{}, stock{}, cancelPanel{}, focused=true;
+    bool route{}, stock{}, cancelPanel{}, awaitingScene{}, focused=true;
     std::deque<Event> queue;
     size_t routed{};
     Pixel sectorPointer() const {
@@ -199,6 +199,10 @@ struct PilotInput {
         if (!dispatch) {
             e.pixel=project(e.x,e.y);
             if (route) e.campaign=project(e.x,e.y,1280,800);
+        }
+        if (awaitingScene) {
+            if (kind!=keyDown && kind!=keyUp) pointer(e.x,e.y,e.pixel);
+            return;
         }
         if (route && !dispatch) {
             if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state)
