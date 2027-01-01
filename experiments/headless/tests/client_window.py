@@ -1,0 +1,124 @@
+"""Private X11 desktop for the stock RC10 Vulkan client checks."""
+from contextlib import contextmanager, suppress
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+from PIL import ImageChops, ImageGrab
+
+HERE = Path(__file__).resolve().parent
+HEADLESS = HERE.parents[2] / "source/headless"
+sys.path.insert(0, str(HEADLESS))
+import play
+import launch
+
+
+def options(parser):
+    parser.add_argument("game", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--client", type=Path)
+    parser.add_argument("--library", type=Path)
+    opt = parser.parse_args()
+    opt.game = opt.game.expanduser().resolve(strict=True)
+    opt.out = opt.out.expanduser().resolve()
+    if opt.out.is_relative_to(opt.game):
+        parser.error("Use a new output directory outside the game")
+    return opt
+
+
+def lettering(image):
+    return sum(ImageChops.darker(image.getchannel("G"), image.getchannel("B")).histogram()[166:])
+
+
+class Window:
+    def __init__(self, process, out, width, height):
+        self.process = process
+        self.out = out
+        self.session = out / "session"
+        self.host = self.session / "host.log"
+        self.bounds = (0, 0, width, height)
+
+        def visible():
+            matches = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "Prepatcher"],
+                                     stdout=subprocess.PIPE, text=True).stdout.splitlines()
+            return matches and matches[0]
+
+        self.id = self.wait("Vulkan window", visible, 180)
+        self.x("windowfocus", self.id)
+        self.resize(width, height)
+
+    def picture(self, box=None):
+        return ImageGrab.grab(bbox=box or self.bounds, xdisplay=os.environ["DISPLAY"])
+
+    def wait(self, name, read, timeout=30):
+        end = time.monotonic() + timeout
+        while self.process.poll() is None and time.monotonic() < end:
+            if value := read():
+                return value
+            time.sleep(.08)
+        self.picture().save(self.out / "failure.png")
+        raise RuntimeError(f"Waiting for {name}, process status {self.process.poll()}. See {self.out}")
+
+    @staticmethod
+    def x(*args):
+        subprocess.run(["xdotool", *map(str, args)], check=True)
+
+    def resize(self, width, height):
+        self.x("windowsize", "--sync", self.id, width, height)
+        self.bounds = (0, 0, width, height)
+
+    def click(self, x, y):
+        self.x("mousemove", "--window", self.id, x, y, "sleep", ".12", "click", 1)
+
+    def button(self, name, box, x, y, *, pixels=200, timeout=30):
+        self.wait(name, lambda: lettering(self.picture(box)) > pixels, timeout)
+        time.sleep(.35)
+        self.click(x, y)
+
+    def confirm_exit(self):
+        time.sleep(.6)
+        if self.process.poll() is not None:
+            raise RuntimeError(f"Client closed before confirmation. See {self.out}")
+        self.x("key", "Return")
+        # A final motion may still be in flight when the owner sends its last frame.
+        for i in range(48):
+            self.x("mousemove", 900 + i, 525)
+            time.sleep(.01)
+
+    def quit(self):
+        w, h = self.bounds[2:]
+        x, y = w // 2, h // 2
+        # RC10 anchors the title menu to a centred 1024x768 area.
+        self.button("Quit", (x + 428, y + 104, x + 495, y + 128), x + 451, y + 116)
+        self.confirm_exit()
+        if self.process.wait(timeout=30):
+            raise RuntimeError(f"Client exited with {self.process.returncode}. See {self.out}")
+
+
+@contextmanager
+def client(opt, width, height):
+    opt.out.mkdir(parents=True, mode=0o700)
+    cmd = [sys.executable, "-B", HEADLESS / "play.py", opt.game, "--profile", "core", "--game",
+           "--record", "--seed", "42", "--out", opt.out / "session"]
+    if opt.client:
+        cmd += ["--client", opt.client]
+    if opt.library:
+        cmd += ["--library", opt.library]
+    # XTest must never send input to the user's desktop.
+    with (opt.out / "window.log").open("wb") as log, play.process(
+        ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1920x1080x24"],
+        stdout=subprocess.PIPE, stderr=log,
+    ) as display:
+        os.environ["DISPLAY"] = f":{int(display.stdout.readline())}"
+        os.environ["SDL_AUDIODRIVER"] = "dummy"
+        with play.process(cmd, stdout=log, stderr=subprocess.STDOUT) as process:
+            try:
+                yield Window(process, opt.out, width, height)
+            finally:
+                if process.poll() is None:
+                    process.send_signal(signal.SIGINT)
+                    with suppress(subprocess.TimeoutExpired):
+                        process.wait(timeout=15)

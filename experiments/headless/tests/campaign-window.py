@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Exercise New Game, the tutorial, resize, F5/F9 and fresh owners in one Linux Vulkan window."""
+import argparse
+import base64
+import struct
+import subprocess
+import sys
+import time
+
+from client_window import HERE, client, lettering, options
+
+
+RESIZES = [(1024, 768), (1920, 1080), (1280, 800)]
+
+
+def last_frame(journal):
+    try:
+        rows = journal.read_bytes().split(b"\n")
+    except FileNotFoundError:
+        return None
+    # The writer flushes each frame, but an input row may have started since then.
+    for row in reversed(rows[:-1]):
+        if row.startswith(b"F\t"):
+            return row.decode().split("\t")
+    return None
+
+
+def drive(window):
+    run = window.session / "run"
+    journal = run / "campaign.tsv"
+
+    def stop(name, *, timeout=30):
+        def read():
+            frame = last_frame(journal)
+            if frame and frame[6] == name:
+                return frame
+        return window.wait(f"campaign {name}", read, timeout)
+
+    def shown(name):
+        # The stock logistics row is dimmed during a modal dialog.
+        window.wait(name, lambda: lettering(window.picture((0, 683, 234, 795))) > 5900)
+        window.picture().save(window.out / f"{name}.png")
+
+    def back(number):
+        window.x("key", "Escape")
+        stop("MENU")
+        window.button("Exit to menu", (790, 500, 871, 530), 799, 505, pixels=140)
+        window.confirm_exit()
+        archived = run / f"sector-{number}" / journal.name
+        window.wait("archived sector", archived.is_file)
+        if last_frame(archived)[6] != "TRANSITION":
+            raise RuntimeError(f"No title transition in {archived}")
+        window.wait("Continue enabled after restart",
+                    lambda: lettering(window.picture((1019, 216, 1135, 251))) > 260, 120)
+        window.picture().save(window.out / f"title-{number}.png")
+
+    window.button("New Game", (1002, 334, 1136, 364), 1073, 344, timeout=180)
+    time.sleep(.8)
+    for x, y in ((928, 216), (407, 396), (769, 318), (322, 313)):
+        window.click(x, y)
+    window.button("Continue", (187, 557, 298, 582), 214, 571)
+    window.button("Career", (205, 648, 487, 672), 285, 660, pixels=500)
+    window.button("Easy", (198, 589, 257, 610), 229, 599, pixels=190)
+    window.button("Start tutorial", (308, 558, 390, 585), 252, 567)
+    welcome = stop("DIALOG", timeout=180)
+    if not welcome[8].endswith(".TutorialWelcomeDialogPluginImpl"):
+        raise RuntimeError(f"Unexpected tutorial dialog {welcome[8]}")
+    time.sleep(.8)
+    for width, height in RESIZES:
+        window.resize(width, height)
+        # RC10 centres the tutorial dialog. Wait for its Continue label in the new frame.
+        dx, dy = width // 2 - 640, height // 2 - 400
+        rect = (187 + dx, 557 + dy, 298 + dx, 582 + dy)
+        window.wait(f"tutorial {width}x{height}", lambda: lettering(window.picture(rect)) > 200)
+        window.picture().save(window.out / f"tutorial-{width}.png")
+    window.x("key", "1")
+    time.sleep(.7)
+    window.click(241, 570)
+    stop("READY")
+    window.x("key", "space")
+    saved = stop("PAUSE")[5]
+    shown("saved")
+    window.x("key", "F5")
+    window.wait("F5", lambda: "Time quicksaving:" in window.host.read_text(errors="replace"), 90)
+    window.x("key", "space")
+    stop("READY")
+    time.sleep(.8)
+    window.x("key", "F9", "sleep", ".25", "key", "f")
+    window.wait("F9", lambda: "Campaign reloaded Snapshot" in window.host.read_text(errors="replace"), 90)
+
+    for number, name in enumerate(("F9", "continue", "load"), 1):
+        frame = stop("PAUSE", timeout=120)
+        if frame[5] != saved or frame[11] != "true":
+            raise RuntimeError(f"{name} did not restore the paused save at {saved} ms: {frame}")
+        shown(name)
+        time.sleep(.7)
+        back(number)
+        if number == 1:
+            window.button("Continue", (1019, 216, 1135, 251), 1040, 232)
+        elif number == 2:
+            window.button("Load Game", (995, 362, 1135, 389), 1040, 381)
+            time.sleep(.9)
+            window.click(535, 141)
+            window.button("Load slot", (461, 680, 554, 710), 496, 696, pixels=90)
+    window.quit()
+
+    # The archived headers name the source of each new JVM. Verify both the slot
+    # and the very first loaded frame, even if a later frame has already paused.
+    def archive(number):
+        return (run / f"sector-{number}" / journal.name).read_bytes().splitlines()
+
+    names = []
+    for number in (2, 3):
+        rows = archive(number)
+        names.append(rows[1])
+        first = rows[2].decode().split("\t")
+        if first[:2] != ["F", "0"] or first[5:7] != [saved, "PAUSE"] or first[11] != "true":
+            raise RuntimeError(f"Incorrect first frame for sector {number}: {first}")
+    if names[0] != names[1] or not names[0].startswith(b"L2\tsave_"):
+        raise RuntimeError(f"Continue and Load did not select the same private slot: {names}")
+
+    rows = archive(1)
+    sizes = []
+    for row in rows:
+        if row.startswith(b"I\t"):
+            packet = base64.b64decode(row.split(b"\t")[2])
+            if packet.startswith(struct.pack("<I", 12)):  # MSN1 WINDOW
+                sizes.append(struct.unpack("<III", packet)[1:])
+        if b"\tCOREUI\t" in row:
+            raise RuntimeError("Fleet opened from input sent during F9")
+    if rows[0].split(b"\t")[:3] != [b"W", b"1280", b"800"] or sizes != RESIZES:
+        raise RuntimeError(f"Unexpected window sizes {rows[0]!r}, {sizes}")
+    return run
+
+
+def main():
+    opt = options(argparse.ArgumentParser(description=__doc__))
+    with client(opt, 1280, 800) as window:
+        run = drive(window)
+    cmd = [sys.executable, "-B", HERE / "replay-campaign.py", opt.game, run, "--profile", "core"]
+    if opt.library:
+        cmd.extend(["--library", opt.library])
+    log = opt.out / "replay.log"
+    with log.open("wb") as stream:
+        subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT, check=True)
+    if log.read_bytes().count(b"PASS campaign frames=") != 3:
+        raise RuntimeError(f"Expected three replayed sectors. See {log}")
+    print(f"PASS private campaign, F5/F9, Continue, Load and three replays in {opt.out}")
+
+
+if __name__ == "__main__":
+    main()
