@@ -421,7 +421,8 @@ final class MissionUI {
       }
       glPushMatrix();
       glTranslatef(.01f, .01f, 0);
-      campaign.draw(frame.slice().order(ByteOrder.LITTLE_ENDIAN));
+      int bytes = sector ? frame.remaining() : frame.getInt();
+      campaign.draw(frame.slice(frame.position(), bytes).order(ByteOrder.LITTLE_ENDIAN));
       glPopMatrix();
       pointer();
       GLListManager.nextFrame();

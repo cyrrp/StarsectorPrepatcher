@@ -72,15 +72,17 @@ struct PilotInput {
     Pixel sectorPointer() const {
         return positioned ? project(lastX,lastY,1280,800) : Pixel{640,400};
     }
-    size_t collect(LegacyEvent* dst, bool sector=false) {
+    size_t collect(LegacyEvent* dst, bool sector=false, bool encounter=false) {
         routed=std::min<size_t>(56,queue.size());
         for (size_t i=0;i<routed;i++) {
             auto& k=queue[i];
             auto p=sector ? k.campaign : k.pixel;
             dst[i]={k.kind,k.detail,p.x,(sector ? 799 : 639)-p.y,int32_t(k.state | uint32_t(k.character)<<16)};
-            // A panel can change the pause or map state on mouse-down. Resolve its
-            // action before dispatching later keys, even when both arrived together.
-            if (k.kind==buttonDown && k.detail==1) routed=i+1;
+            // Panels can change on mouse-down. In a campaign battle RC10 can
+            // also switch panels on a key press or on button release.
+            bool button=(k.kind==buttonDown || k.kind==buttonUp) && k.detail<=3;
+            if ((k.kind==buttonDown && k.detail==1) || (encounter && (k.kind==keyDown || button)))
+                routed=i+1;
         }
         return routed;
     }
@@ -91,7 +93,7 @@ struct PilotInput {
         for (size_t i=0;i<routed;i++) {
             const auto& e=queue.front();
             if (e.kind==keyDown || e.kind==keyUp) {
-                if (flight && (e.detail==58 || e.detail==110)) key(e,e.kind==keyDown);
+                if ((flight || e.kind==keyUp) && (e.detail==58 || e.detail==110)) key(e,e.kind==keyDown);
             } else {
                 pointer(e.x,e.y,e.pixel);
                 if (flight && e.kind!=motion) {

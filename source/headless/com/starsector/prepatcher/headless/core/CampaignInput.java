@@ -70,8 +70,13 @@ public final class CampaignInput implements AutoCloseable {
       }
     }
     focus.clear();
+    releaseControls();
+  }
+
+  private void releaseControls() throws ReflectiveOperationException {
     for (int i = 0; i < device.keys.length; i++)
-      if (device.keys[i]) modifiers.invoke(null, event.newInstance(KEYBOARD_EVENT, KEY_UP, x, y, i, '\0'));
+      if (device.keys[i])
+        modifiers.invoke(null, event.newInstance(KEYBOARD_EVENT, KEY_UP, device.mouseX, device.mouseY, i, '\0'));
     Arrays.fill(device.keys, false);
     Arrays.fill(device.buttons, false);
   }
@@ -102,6 +107,14 @@ public final class CampaignInput implements AutoCloseable {
   }
 
   @Override public void close() {
-    device.release();
+    // RC10 keeps Shift, Ctrl and Alt outside the device. The sector and
+    // its engagement share those statics even though their devices differ.
+    try {
+      releaseControls();
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Could not release campaign controls", e);
+    } finally {
+      device.release();
+    }
   }
 }

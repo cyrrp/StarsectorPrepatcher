@@ -88,14 +88,15 @@ public final class Panel {
     }
   }
 
-  // HUD1 has already been validated and drawn. A flight packet may include a complete RPL1 tail.
+  // Both HUD1 and the owner's combat commands may be followed by a complete RPL1.
   private static float distortion(RippleField shader, ByteBuffer input, ByteBuffer field) {
     int flags = input.getInt(32);
     if ((flags & (2 | 4 | 8 | 256)) != 0) return 0;
     int start = 40 + input.getInt(36) * 20;
     if ((flags & 64) != 0) start += 4 + input.getInt(start);
     if (start == input.limit()) return 0;
-    input.position(start + 8 + input.getInt(start + 4));
+    int size = (flags & 512) != 0 ? start : start + 4;
+    input.position(size + 4 + input.getInt(size));
     if (!input.hasRemaining()) return 0;
     if (input.getInt() != 0x314c5052 || input.getInt() != input.remaining())
       throw new IllegalArgumentException("Invalid RPL1 packet");

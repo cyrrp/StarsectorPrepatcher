@@ -47,6 +47,7 @@ public final class Play {
   private final FleetMission mission;
   private int player, sequence;
   private final HudSnapshot hud;
+  private final CampaignFlight campaign;
   private ShipAPI flagship;
   private final ShipAPI opponent;
   private final CombatSignals signals;
@@ -58,16 +59,19 @@ public final class Play {
   private Instruments deck;
   private boolean exiting, claim, ended, retreatAnnounced;
 
-  Play(StandaloneBattle.Deployment deployment, CombatSignals signals, PilotLink link, BufferedWriter log) {
+  Play(StandaloneBattle.Deployment deployment, CombatSignals signals, PilotLink link, BufferedWriter log)
+      throws ReflectiveOperationException {
     this(deployment.session(), deployment.shipIds(), signals, link, log, null, null, null);
   }
 
-  Play(CombatSession session, FleetMission mission, CombatSignals signals, PilotLink link, byte[] panel) {
-    this(session, List.of(), signals, link, null, null, mission, panel);
+  Play(CombatSession session, FleetMission mission, CombatSignals signals, PilotLink link, CampaignFlight campaign)
+      throws ReflectiveOperationException {
+    this(session, List.of(), signals, link, null, null, mission, campaign);
   }
 
   private Play(CombatSession session, List<Integer> ids, CombatSignals signals, PilotLink link,
-      BufferedWriter log, HudSnapshot hud, FleetMission mission, byte[] panel) {
+      BufferedWriter log, HudSnapshot hud, FleetMission mission, CampaignFlight campaign) throws ReflectiveOperationException {
+    this.campaign = campaign;
     this.mission = mission;
     this.hud = hud;
     battle = session;
@@ -84,7 +88,7 @@ public final class Play {
       flagship = hud == null ? null : deployed(player);
     }
     opponent = mission == null && hud != null ? deployed(ids.get(1)) : null;
-    update(HudCommands.Frame.EMPTY, panel);
+    update(HudCommands.Frame.EMPTY);
   }
 
   private static ShipAPI deployed(int id) {
@@ -161,7 +165,8 @@ public final class Play {
     deck = mission == null ? battle.instruments(player) : battle.flagshipInstruments();
   }
 
-  private byte[] panel(List<HudCommands.Ripple> ripples) {
+  private byte[] panel(List<HudCommands.Ripple> ripples) throws ReflectiveOperationException {
+    if (campaign != null) return campaign.draw(view.elapsed(), ripples);
     if (hud == null || flagship == null) return null;
     return hud.capture(view.elapsed(), flagship, contact(), deck.target() == null ? 0 : deck.target().id(), ripples);
   }
@@ -173,14 +178,15 @@ public final class Play {
     return (ship.isPhased() ? 1 : 0) | (ship.getShield() != null && ship.getShield().isOn() ? 2 : 0);
   }
 
-  private void refresh(byte[] ownerPanel) {
+  private void refresh() throws ReflectiveOperationException {
     instruments();
+    var panels = panel(List.of());
     if (link == null) return;
-    link.instruments(shipFlags(), console(), ownerPanel == null ? panel(List.of()) : ownerPanel);
+    link.instruments(shipFlags(), console(), panels);
     if (mission != null && hud != null) hud.sendMessages(link);
   }
 
-  private void update(HudCommands.Frame commands, byte[] ownerPanel) {
+  private void update(HudCommands.Frame commands) throws ReflectiveOperationException {
     if (mission != null) {
       // CombatState.traverse does this before the next iteration. Checking orders may create
       // an idle order, so it belongs to the owner and replay, even without a display.
@@ -194,24 +200,30 @@ public final class Play {
     view = battle.view();
     ship = null;
     for (var s : view.ships()) if (s.id() == player) ship = s;
+    // A campaign panel may advance internal UI state even during a replay without a window.
+    var panels = panel(commands.ripples());
     if (link == null) return;
     battle.events().forEach(signals::add);
-    byte[] panels = ownerPanel == null ? panel(commands.ripples()) : ownerPanel;
     link.publish(signals.commit(view, CombatRandom.fingerprint()), console(), battle.appearance(commands.sprites()),
         overlay(commands.lines(), panels));
     if (mission != null && hud != null) hud.sendMessages(link);
   }
 
+  String pilotState() {
+    var target = deck.target();
+    return player + "," + (target == null ? 0 : target.id()) + "," + (deck.autopilot() ? 1 : 0) + "," + deck.selected();
+  }
+
   /** RC10 already processed the campaign war room. Send only remaining events to the same ship. */
-  void fly(CampaignCombat ui, List<InputEventAPI> events, byte[] panel) throws ReflectiveOperationException {
+  void fly(CampaignCombat ui, List<InputEventAPI> events) throws ReflectiveOperationException {
     if (ui.paused()) {
       ui.fly(battle, events);
-      refresh(panel);
+      refresh();
     } else {
       var view = CombatEngine.getInstance().getViewport();
       if (link != null) PilotSounds.beginStep(view.getCenter().x, view.getCenter().y);
       var commands = HudCommands.capture(view.getLLX(), view.getLLY(), view.getViewMult(), () -> ui.fly(battle, events));
-      update(commands, panel);
+      update(commands);
     }
   }
 
@@ -220,15 +232,15 @@ public final class Play {
     byte[] edges = c.edges();
     if (c.paused()) {
       battle.pausedInput(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
-      refresh(null);
+      refresh();
     } else {
       HudCommands.Step advance = () -> battle.fly(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
       if (link == null) {
         advance.run();
-        update(HudCommands.Frame.EMPTY, null);
+        update(HudCommands.Frame.EMPTY);
       } else {
         PilotSounds.beginStep(c.llx() + 512 * c.zoom(), c.lly() + 384 * c.zoom());
-        update(HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance), null);
+        update(HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
       }
     }
     if (log != null) {
@@ -268,7 +280,7 @@ public final class Play {
     return MissionSelection.decode(command);
   }
 
-  static Play replay(FleetMission mission, CombatSession session, BufferedWriter log) {
+  static Play replay(FleetMission mission, CombatSession session, BufferedWriter log) throws ReflectiveOperationException {
     return new Play(session, List.of(), null, null, log, null, mission, null);
   }
 
@@ -299,7 +311,7 @@ public final class Play {
       return;
     }
     // The fleet and its reserve change even when no physics tick may run.
-    refresh(null);
+    refresh();
   }
 
   boolean finished() {

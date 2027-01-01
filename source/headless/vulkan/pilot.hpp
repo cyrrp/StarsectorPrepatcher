@@ -73,7 +73,7 @@ struct Pilot {
         if (!dialog.empty()) f.flags|=64;
         if (missions && !input.focused) f.flags|=128;
         bool sector=panel==Panel::Sector;
-        f.count=input.collect(f.events,sector);
+        f.count=input.collect(f.events,sector,panel==Panel::Encounter);
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         auto events=std::as_bytes(std::span{&f,1}).first(used);
         if (sector || panel==Panel::Encounter) {

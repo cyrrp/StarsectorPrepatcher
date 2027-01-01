@@ -64,10 +64,9 @@ final class HudSnapshot {
     }
   }
 
-  private static final int PANEL = 60 * 1024, RINGS = 40;
-  private final ByteBuffer b = ByteBuffer.allocate(PANEL + 8 + RINGS * 64).order(ByteOrder.LITTLE_ENDIAN);
-  private record Wave(float start, Ripple r) {}
-  private final ArrayDeque<Wave> waves = new ArrayDeque<>();
+  private static final int PANEL = 60 * 1024;
+  private final ByteBuffer b = ByteBuffer.allocate(PANEL + Ripples.MAX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+  private final Ripples ripples = new Ripples();
   private final ArrayList<Object> statusKeys = new ArrayList<>();
   private final ArrayList<Row> maintained = new ArrayList<>();
 
@@ -107,28 +106,42 @@ final class HudSnapshot {
     maintained.clear();
     labels();
     b.putInt(4, b.position() - 8);
-    if (!waves.isEmpty() || !arrivals.isEmpty()) ripples(elapsed, arrivals);
+    ripples.advance(elapsed, arrivals);
+    ripples.write(b);
     return Arrays.copyOf(b.array(), b.position());
   }
 
   // Repeat a complete list across dropped frames, including the 150 ms interpolation interval.
-  private void ripples(float elapsed, List<Ripple> arrivals) {
-    waves.removeIf(w -> {
-      float age = elapsed - w.start - .15f;
-      return w.r.frame() + age * w.r.rate() >= 60 || w.r.power() + age * w.r.slope() <= 0;
-    });
-    for (var r : arrivals) {
-      if (waves.size() == RINGS) waves.removeFirst();
-      waves.addLast(new Wave(elapsed, r));
+  static final class Ripples {
+    private static final int RINGS = 40;
+    static final int MAX_BYTES = 8 + RINGS * 64;
+    private record Wave(float start, Ripple r) {}
+    private final ArrayDeque<Wave> waves = new ArrayDeque<>();
+
+    void advance(float elapsed, List<Ripple> arrivals) {
+      if (waves.isEmpty() && arrivals.isEmpty()) return;
+      waves.removeIf(w -> {
+        float age = elapsed - w.start - .15f;
+        return w.r.frame() + age * w.r.rate() >= 60 || w.r.power() + age * w.r.slope() <= 0;
+      });
+      for (var r : arrivals) {
+        if (waves.size() == RINGS) waves.removeFirst();
+        waves.addLast(new Wave(elapsed, r));
+      }
     }
-    if (waves.isEmpty()) return;
-    b.limit(b.capacity()).putInt(0x314c5052).putInt(waves.size() * 64);
-    for (var w : waves) {
-      var r = w.r;
-      b.putFloat(w.start).putFloat(r.x()).putFloat(r.y()).putFloat(r.vx()).putFloat(r.vy())
-          .putFloat(r.size()).putFloat(r.growth()).putFloat(r.limit()).putFloat(r.power()).putFloat(r.slope())
-          .putFloat(r.frame()).putFloat(r.rate()).putFloat(r.arcStart()).putFloat(r.arcEnd())
-          .putFloat(r.attenuation()).putInt(r.flipped() ? 1 : 0);
+
+    int bytes() { return waves.isEmpty() ? 0 : 8 + waves.size() * 64; }
+
+    void write(ByteBuffer b) {
+      if (waves.isEmpty()) return;
+      b.limit(b.capacity()).putInt(0x314c5052).putInt(waves.size() * 64);
+      for (var w : waves) {
+        var r = w.r;
+        b.putFloat(w.start).putFloat(r.x()).putFloat(r.y()).putFloat(r.vx()).putFloat(r.vy())
+            .putFloat(r.size()).putFloat(r.growth()).putFloat(r.limit()).putFloat(r.power()).putFloat(r.slope())
+            .putFloat(r.frame()).putFloat(r.rate()).putFloat(r.arcStart()).putFloat(r.arcEnd())
+            .putFloat(r.attenuation()).putInt(r.flipped() ? 1 : 0);
+      }
     }
   }
 

@@ -72,7 +72,6 @@ public final class CampaignCombat {
 
   public void advance(List<InputEventAPI> events, float dt) throws ReflectiveOperationException {
     CampaignInput.beginFrame();
-    boolean dialog = dialog(), map = map();
     Global.getFocusManager().processInput(events);
     var player = engine.getPlayerShip();
     var group = arcs.Ö00000();
@@ -91,10 +90,11 @@ public final class CampaignCombat {
     Object destination = next.get(ui);
     quit = TitleScreenState.STATE_ID.equals(destination);
     finished = destination != null || !dialog() && engine.isCombatOver() && (boolean) clear.invoke(engine.getWhiteout());
+    // A previous event can open or close the map in this same batch.
     for (var event : events) {
-      if (!finished && !dialog && !dialog() && !event.isConsumed() && event.isKeyDownEvent()) controls(event);
+      if (!finished && !dialog() && !event.isConsumed() && event.isKeyDownEvent()) controls(event);
       if (event.isConsumed()) continue;
-      if (dialog || dialog() || finished || (map || map()) && !event.isControlDownEvent("C2_TOGGLE_AUTOPILOT"))
+      if (dialog() || finished || map() && !event.isControlDownEvent("C2_TOGGLE_AUTOPILOT"))
         event.consume();
     }
   }
@@ -176,7 +176,7 @@ public final class CampaignCombat {
         view.getLLY() + view.getVisibleHeight(), 1000f);
     for (var entry : engine.getShips()) {
       var ship = (Ship) entry;
-      if (fog.isVisible(ship)) ship.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
+      ship.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
       if (ship.isFighter() || ship == target || ship.isStation() || ship.isStationModule()) continue;
       if (ship == player || ship.getOwner() == engine.getPlayerId()
           && view.isNearViewport(ship.getLocation(), -ship.getCollisionRadius() * 1.25f))
