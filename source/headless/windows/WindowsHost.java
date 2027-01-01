@@ -226,6 +226,18 @@ public final class WindowsHost {
         Files.copy(source, dest.resolve(part));
       }
       if (Files.isDirectory(src.resolve("lib"))) link(src.resolve("lib"), dest.resolve("lib"));
+      var installed = game.resolve("mods/StarsectorPrepatcher/prepatcher.properties");
+      if (!panel && saves != null && Files.isRegularFile(installed) && !Files.isSameFile(installed, src.resolve("prepatcher.properties"))) {
+        // The application may bundle a newer runtime. Shared slots keep the installation's write format.
+        var config = new Properties();
+        try (var in = Files.newInputStream(installed)) {
+          config.load(in);
+        }
+        String key = "patch.zstdSaveCompression";
+        String value = config.getProperty(key, "true").strip();
+        if (value.matches("\\w+"))
+          Files.writeString(dest.resolve("prepatcher.properties"), "\n" + key + "=" + value + "\n", StandardOpenOption.APPEND);
+      }
       for (String key : List.of("followDefaultAudioDevice", "graphicsLibPerSpriteNormalCache"))
         configure(dest.resolve("prepatcher.properties"), "^patch\\." + key + "=(true|false)$", "patch." + key + "=false");
       if (!panel)

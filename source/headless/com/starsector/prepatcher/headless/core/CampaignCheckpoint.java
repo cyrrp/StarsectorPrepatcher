@@ -11,6 +11,7 @@ import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.campaign.fleet.FleetData;
 import com.fs.starfarer.campaign.fleet.CampaignFleet;
 import com.fs.starfarer.campaign.save.CampaignGameManager;
+import com.fs.starfarer.campaign.save.SaveGameData;
 import com.fs.starfarer.launcher.ModManager;
 import com.fs.state.AppDriver;
 import java.nio.file.Files;
@@ -233,10 +234,16 @@ public class CampaignCheckpoint extends BaseModPlugin {
     return player != null && player.occupied(candidate);
   }
 
-  public static void saved(long time) {
+  public static void saved(long time, boolean compressed) {
     CampaignGameManager.o00000(time);
     var player = PlayerCampaign.of(AppDriver.getInstance().getCurrentState());
-    if (player != null) player.saved();
+    if (player != null) player.saved(compressed);
+  }
+
+  public static boolean compressed(SaveGameData descriptor) {
+    boolean zip = descriptor.isCompressed();
+    if (CampaignRandom.loading()) CampaignRandom.owner().compressed = zip;
+    return zip;
   }
 
   // Loading from the private title and the live sector share RC10's session key.
@@ -248,8 +255,10 @@ public class CampaignCheckpoint extends BaseModPlugin {
     }
     if (!Global.LOADING_SAVE || !CampaignRandom.loading() || player() == null)
       throw new IllegalStateException("Unexpected player reload dispatch");
-    if (inProgress) throw new IllegalStateException("Incomplete slot has no committed simulation streams");
-    CampaignRandom.owner().backup = backup;
+    if (inProgress && !NewCampaign.externalSaves())
+      throw new IllegalStateException("Incomplete slot has no committed simulation streams");
+    // RC10 alone chooses and deserializes a fallback. Only a private replay requires a committed pair.
+    CampaignRandom.owner().saveSuffix = backup ? ".bak" : inProgress ? ".inprogress" : "";
     plugin.onGameLoad(false);
   }
 

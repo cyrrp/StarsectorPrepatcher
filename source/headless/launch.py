@@ -101,6 +101,19 @@ def configure_mod(mid, source, root, campaign):
     return source
 
 
+def game_save_settings(game, work):
+    # Keep the installation's write format for shared slots. Prepatcher interprets the value.
+    source = game / "mods/StarsectorPrepatcher/prepatcher.properties"
+    if source.is_file():
+        option = re.compile(rb"\s*patch\.zstdSaveCompression[\s:=]+\w+\s*")
+        for line in reversed(source.read_bytes().splitlines()):
+            if option.fullmatch(line):
+                target = work / "mods/StarsectorPrepatcher/prepatcher.properties"
+                with target.open("ab") as config:
+                    config.write(b"\n" + line + b"\n")
+                break
+
+
 def check_empty_saves(work, root):
     saves = work / "saves"
     if saves.resolve(strict=True) != Path(root).resolve() / "set/saves" or any(saves.iterdir()):

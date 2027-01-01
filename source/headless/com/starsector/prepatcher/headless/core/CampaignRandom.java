@@ -36,7 +36,8 @@ public class CampaignRandom {
   protected Map<String, SimulationRandomStream> reload;
   protected final Map<String, SimulationRandomStream> simulation = new TreeMap<>();
   protected Map<String, SimulationRandomStream> active = generation;
-  boolean backup;
+  boolean compressed;
+  String saveSuffix;
   private boolean inEncounter;
   private String contact;
   protected Random tradePicker;
@@ -115,28 +116,28 @@ public class CampaignRandom {
       return slot.resolve("campaign.rng");
     }
 
-    // The ordinary launcher rotates the XML without touching our files. Two saves on
+    // The ordinary launcher rotates the sector without touching our files. Two saves on
     // pause can even have identical clocks. Match the bytes RC10 wrote, compressed or not.
-    private static String checksum(Path xml) {
-      try (var input = Files.newInputStream(xml, LinkOption.NOFOLLOW_LINKS)) {
+    private static String checksum(Path payload) {
+      try (var input = Files.newInputStream(payload, LinkOption.NOFOLLOW_LINKS)) {
         var hash = MessageDigest.getInstance("SHA-256");
         input.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), hash));
         return HexFormat.of().formatHex(hash.digest());
       } catch (IOException e) {
-        throw new UncheckedIOException("Could not read " + xml, e);
+        throw new UncheckedIOException("Could not read " + payload, e);
       } catch (NoSuchAlgorithmException e) {
         throw new AssertionError(e);
       }
     }
 
-    static void save(Path saves, CampaignEngine sector, long start) {
+    static void save(Path saves, CampaignEngine sector, long start, boolean compressed) {
       var target = file(saves, saves.resolve(sector.getSaveDirName()));
       try {
         var temp = Files.createTempFile(target.getParent(), "campaign.rng", ".tmp");
         try {
           try (var write = new ObjectOutputStream(Files.newOutputStream(temp))) {
             write.writeUTF(sector.getSaveDirName());
-            write.writeUTF(checksum(target.resolveSibling("campaign.xml")));
+            write.writeUTF(checksum(target.resolveSibling(compressed ? "campaign.zip" : "campaign.xml")));
             write.writeLong(owner().seed);
             write.writeUTF(sector.getSeedString());
             write.writeLong(start);
@@ -160,20 +161,14 @@ public class CampaignRandom {
     static SavedStreams read(Path saves, Path selected) {
       try {
         var target = file(saves, selected);
-        var backup = target.resolveSibling("campaign.rng.bak");
-        if (NewCampaign.externalSaves() && Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
-          if (Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) return read(backup);
-          long seed = derive(0, target.getParent().getFileName().toString());
-          return new SavedStreams(target, null, seed, null, 0, 0, null);
-        }
-        try {
-          return read(target);
-        } catch (IllegalStateException unavailable) {
-          // A live F9 or Load must leave the running sector intact. Only a fresh title owner
-          // can start from the backup seed, then check which XML RC10 actually selected.
-          if (active()) throw unavailable;
-          return read(backup);
-        }
+        boolean external = NewCampaign.externalSaves();
+        // Live private reloads require the current streams before RC10 can replace the sector.
+        // On the title screen a fresh owner can start from the reserve and verify RC10's choice later.
+        var saved = read(target, !external && active());
+        if (saved == null) saved = read(target.resolveSibling("campaign.rng.bak"), !external);
+        if (saved != null) return saved;
+        long seed = derive(0, target.getParent().getFileName().toString());
+        return new SavedStreams(target, null, seed, null, 0, 0, null);
       } catch (IllegalArgumentException | IllegalStateException failure) {
         throw new CampaignCheckpoint.LoadFailure("Could not read the campaign streams for "
             + selected.getFileName(), failure);
@@ -181,57 +176,61 @@ public class CampaignRandom {
     }
 
     @SuppressWarnings("unchecked")
-    private static SavedStreams read(Path target) {
+    private static SavedStreams read(Path target, boolean required) {
       var slot = target.getParent();
       try (var read = new ObjectInputStream(Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS))) {
         read.setObjectInputFilter(ObjectInputFilter.Config.createFilter(TreeMap.class.getName() + ";"
             + SimulationRandomStream.class.getName() + ";" + Random.class.getName() + ";!*"));
         if (!read.readUTF().equals(slot.getFileName().toString()))
-          throw new IllegalStateException("Simulation streams belong to a different slot");
+          throw new IOException("Simulation streams belong to a different slot");
         String checksum = read.readUTF();
         long seed = read.readLong();
         String id = read.readUTF();
         long start = read.readLong();
         long timestamp = read.readLong();
-        var streams = (Map<String, SimulationRandomStream>) read.readObject();
-        if (streams == null || checksum.length() != 64 || seed <= 0)
-          throw new IllegalStateException("Incomplete campaign streams");
-        return new SavedStreams(target, checksum, seed, id, start, timestamp, streams);
-      } catch (IOException | ClassNotFoundException e) {
+        if (!(read.readObject() instanceof Map<?, ?> streams) || checksum.length() != 64 || seed <= 0
+            || streams.entrySet().stream().anyMatch(e ->
+                !(e.getKey() instanceof String) || !(e.getValue() instanceof SimulationRandomStream)))
+          throw new IOException("Incomplete campaign streams");
+        return new SavedStreams(target, checksum, seed, id, start, timestamp,
+            (Map<String, SimulationRandomStream>) streams);
+      } catch (IOException | ClassNotFoundException | RuntimeException e) {
+        // A previous client or a partial save can leave an unusable companion next to a valid RC10 slot.
+        if (!required) return null;
         throw new IllegalStateException("Could not restore simulation streams at " + target, e);
       }
     }
 
     long restore(CampaignEngine sector) {
-      boolean backup = owner().backup;
+      var scope = owner();
       boolean external = NewCampaign.externalSaves();
       if (streams != null) {
-        var hash = checksum(slot().resolve(backup ? "campaign.xml.bak" : "campaign.xml"));
+        String payload = scope.compressed ? "campaign.zip" : "campaign.xml";
+        var hash = checksum(slot().resolve(payload + scope.saveSuffix));
+        boolean backup = ".bak".equals(scope.saveSuffix);
         var paired = slot().resolve(backup ? "campaign.rng.bak" : "campaign.rng");
         var other = slot().resolve(backup ? "campaign.rng" : "campaign.rng.bak");
         for (var candidate : external ? List.of(paired, other) : List.of(paired)) {
-          if (external && Files.notExists(candidate, LinkOption.NOFOLLOW_LINKS)) continue;
-          var saved = source.equals(candidate) ? this : read(candidate);
-          if (hash.equals(saved.checksum)) return saved.apply(sector);
+          var saved = source.equals(candidate) ? this : read(candidate, !external);
+          if (saved == null || !hash.equals(saved.checksum) || !saved.id.equals(sector.getSeedString())
+              || saved.timestamp != sector.getClock().getTimestamp()
+              || !slot().getFileName().toString().equals(sector.getSaveDirName())) continue;
+          if (!external && saved.seed != scope.seed) throw new IllegalStateException("Unexpected campaign seed");
+          // A native import can start a different generation of streams in the same slot.
+          scope.seed = saved.seed;
+          scope.simulation.putAll(saved.streams);
+          return saved.start;
         }
       }
-      if (!external) throw new IllegalStateException("No matching streams for private campaign XML");
+      if (!external) throw new IllegalStateException("No matching streams for private campaign");
       // An ordinary RC10 save starts new streams only after the loader has finished.
       long time = sector.getClock().getTimestamp();
-      owner().seed = derive(time, sector.getSeedString());
+      scope.seed = derive(time, sector.getSeedString());
       return time;
     }
 
     private static long derive(long time, String name) {
       return Math.max(1L, SimulationRandomStream.named(time, name).digest() & Long.MAX_VALUE);
-    }
-
-    private long apply(CampaignEngine sector) {
-      if (seed != owner().seed || !id.equals(sector.getSeedString()) || timestamp != sector.getClock().getTimestamp()
-          || !slot().getFileName().toString().equals(sector.getSaveDirName()))
-        throw new IllegalStateException("Unexpected campaign or slot");
-      owner().simulation.putAll(streams);
-      return start;
     }
   }
 

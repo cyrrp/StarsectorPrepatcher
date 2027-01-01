@@ -75,7 +75,7 @@ public class CampaignCreation implements ClassFileTransformer {
         .filter(m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(descriptor)).findFirst()
         .orElseThrow();
     var frames = method.code().orElseThrow().findAttribute(Attributes.stackMapTable()).orElseThrow();
-    int[] calls = {0, 0};
+    int[] calls = {0, 0, 0};
     boolean[] zero = {false};
     CodeTransform vsync = (b, e) -> {
       boolean callback = observer != null && descriptor.equals(LOAD) && e instanceof InvokeInstruction i
@@ -104,7 +104,16 @@ public class CampaignCreation implements ClassFileTransformer {
           && i.name().equalsString("o00000") && i.type().equalsString("(J)V")) {
         // RC10 records the save time once, after all successful afterGameSave callbacks.
         calls[1]++;
-        b.invokestatic(observer, "saved", i.typeSymbol());
+        // Local 7 is the setting RC10 used to select the payload and build the descriptor.
+        b.iload(7).invokestatic(observer, "saved", MethodTypeDesc.ofDescriptor("(JZ)V"));
+      } else if (privateLoad && calls[2] == 0 && e instanceof InvokeInstruction i
+          && i.opcode() == Opcode.INVOKEVIRTUAL
+          && i.owner().asInternalName().equals("com/fs/starfarer/campaign/save/SaveGameData")
+          && i.name().equalsString("isCompressed") && i.type().equalsString("()Z")) {
+        // The first query after descriptor selection determines .zip vs .xml, even on a backup retry.
+        calls[2]++;
+        b.invokestatic(observer, "compressed",
+            MethodTypeDesc.ofDescriptor("(Lcom/fs/starfarer/campaign/save/SaveGameData;)Z"));
       } else if (callback) {
         if (privateLoad) throw new IllegalStateException("Expected onGameLoad(false)");
         calls[1]++;
@@ -114,6 +123,7 @@ public class CampaignCreation implements ClassFileTransformer {
     };
     byte[] result = cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> m == method,
         vsync.andThen(CodeTransform.endHandler(b -> b.with(frames)))));
+    if (privateLoad && calls[2] == 0) throw new IllegalStateException("Missing RC10 campaign format");
     if (calls[0] != 2) throw new IllegalStateException("Unexpected RC10 VSync calls " + calls[0] + " in " + descriptor);
     if (calls[1] != (observer != null ? 1 : 0))
       throw new IllegalStateException("Unexpected RC10 checkpoint hooks " + calls[1] + " in " + descriptor);

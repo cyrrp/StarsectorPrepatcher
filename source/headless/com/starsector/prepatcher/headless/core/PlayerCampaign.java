@@ -58,9 +58,9 @@ public final class PlayerCampaign {
     return Files.exists(saves.resolve(candidate), LinkOption.NOFOLLOW_LINKS);
   }
 
-  void saved() {
+  void saved(boolean compressed) {
     var sector = CampaignEngine.getInstance();
-    CampaignRandom.SavedStreams.save(saves, sector, start(sector));
+    CampaignRandom.SavedStreams.save(saves, sector, start(sector), compressed);
   }
 
   // F9 uses the last manually saved or loaded directory, which can differ from Continue.

@@ -25,7 +25,7 @@ public final class ReplayCampaign {
     ShipMaterials.select(true);
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
     // Check the effective RC10 path before any recorded title action, including Delete.
-    var saves = Path.of("../saves").toAbsolutePath().normalize();
+    var saves = Path.of("..").toRealPath().resolve("saves");
     if (!Path.of(com.fs.starfarer.settings.StarfarerSettings.oÓ0000()).toRealPath().equals(saves))
       throw new IllegalStateException("Unexpected RC10 replay save directory");
     var header = rows.readLine().split("\t");

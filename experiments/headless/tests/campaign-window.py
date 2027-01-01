@@ -180,6 +180,15 @@ def ordinary(opt):
                     window.x("key", "F9")
                     logged(f"elapsedMs={saved}, stop=PAUSE, paused=true")
                     time.sleep(.8)
+                elif turn == "import":
+                    # RC10 never touches this file. A bad companion must not block live F9 either.
+                    streams.write_bytes(b"unfinished companion")
+                    window.x("key", "F9")
+                    logged("elapsedMs=0, stop=PAUSE, paused=true")
+                    if streams.read_bytes() != b"unfinished companion":
+                        raise RuntimeError("Import modified the invalid companion")
+                    streams.unlink()
+                    time.sleep(.8)
                 window.x("key", "Escape")
                 logged("stop=MENU")
                 window.button("Exit to menu", (790, 500, 871, 530), 799, 505, pixels=140)
@@ -190,19 +199,22 @@ def ordinary(opt):
             if len(slots) != 1:
                 raise RuntimeError(f"Unexpected RC10 save files in {turn}")
             slot = slots[0].parent
-            primary = slot / "campaign.xml"
+            primary = slot / "campaign.zip"
+            if not primary.exists():
+                primary = slot / "campaign.xml"
             streams = slot / "campaign.rng"
             reserve = slot / "campaign.rng.bak"
-            backup = slot / "campaign.xml.bak"
+            backup = primary.with_name(primary.name + ".bak")
             if turn == "new":
                 original = (digest(primary), digest(streams))
             elif turn == "load":
                 if (digest(backup), digest(reserve)) != original or digest(primary) == original[0]:
-                    raise RuntimeError("Expected a second XML and the first matching XML and RNG as backup")
+                    raise RuntimeError("Expected the original payload and RNG together in the backup")
                 # Model the stock launcher overwriting the XML on pause. Its Save leaves
                 # the previous RNG at the primary path, now paired with the backup XML.
                 second = digest(primary)
                 reserve.replace(streams)
+                reserve.write_bytes(b"invalid backup")
             elif turn == "native":
                 if digest(primary) != second or digest(streams) != original[1]:
                     raise RuntimeError("Import changed files from the ordinary launcher")
@@ -219,7 +231,7 @@ def ordinary(opt):
                 reserve.unlink()
             elif streams.exists() or digest(primary) != original[0]:
                 raise RuntimeError("Loading changed the ordinary RC10 save")
-    print(f"PASS temporary RC10 XML and RNG across six launches including backup recovery and import in {opt.out}")
+    print(f"PASS temporary RC10 {primary.name} and RNG across six launches including backup recovery and import in {opt.out}")
 
 
 def main():

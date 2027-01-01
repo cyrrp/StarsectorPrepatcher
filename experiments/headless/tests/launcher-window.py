@@ -32,10 +32,11 @@ def installation(source, game):
         shutil.copyfile(file, dest / file.name)
     enabled = mods / "enabled_mods.json"
     shutil.copyfile(source / "mods" / enabled.name, enabled)
+    runtime = mods / "StarsectorPrepatcher"
+    runtime.mkdir(exist_ok=True)
+    (runtime / "prepatcher.properties").write_text("patch.zstdSaveCompression=false\n")
     if not json.loads(enabled.read_text(encoding="utf-8-sig"))["enabledMods"]:
         # Exercise an actual checkbox change even when no mods are currently enabled.
-        runtime = mods / "StarsectorPrepatcher"
-        runtime.mkdir(exist_ok=True)
         shutil.copyfile(launch.PROJECT / "mod_info.json", runtime / "mod_info.json")
         enabled.write_text(json.dumps({"enabledMods": [launch.PP]}))
     return enabled
@@ -79,7 +80,12 @@ def drive(process, out, game):
     window.confirm_exit()
     window.wait("title", lambda: lettering(window.picture((995, 362, 1135, 389))) > 200, 120)
     window.quit()
-    for name in ("campaign.xml", "campaign.rng", "descriptor.xml"):
+    payload = "campaign.zip" if (slot / "campaign.zip").exists() else "campaign.xml"
+    if payload == "campaign.xml":
+        with (slot / payload).open("rb") as stream:
+            if not stream.read(32).lstrip().startswith(b"<"):
+                raise RuntimeError("The desktop client ignored patch.zstdSaveCompression=false")
+    for name in (payload, "campaign.rng", "descriptor.xml"):
         if not (slot / name).stat().st_size:
             raise RuntimeError(f"Missing desktop save {name}")
 
