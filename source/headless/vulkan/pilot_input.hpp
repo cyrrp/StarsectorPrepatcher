@@ -64,7 +64,9 @@ struct PilotInput {
     struct LegacyEvent { int32_t type, code, x, y, modifiers; };
     enum class Scene { Direct, Waiting, Visible };
     Scene scene{};
-    bool route{}, stock{}, cancelPanel{}, focused=true;
+    enum class Reset { None, Clear, Inactive };
+    Reset reset{};
+    bool route{}, stock{}, focused=true;
     bool gameCursor() const { return scene==Scene::Visible && focused; }
     std::deque<Event> queue;
     size_t routed{};
@@ -167,7 +169,11 @@ struct PilotInput {
     }
 
     void blur() {
-        cancelPanel=true;
+        // A fast focus round trip is still a loss. The next scene starts from
+        // its own sample and must not inherit a pause from the previous one.
+        if (scene==Scene::Waiting) reset=Reset::Clear;
+        else if (!focused) reset=Reset::Inactive;
+        else if (reset==Reset::None) reset=Reset::Clear;
         routed=0;
         queue.clear();
         paused = true;

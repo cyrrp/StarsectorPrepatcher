@@ -398,6 +398,32 @@ public final class Play {
         + (units == 0 ? "" : "\t" + units) + "\n";
   }
 
+  // Sample after loading. Retain any earlier resizes in the same initial input,
+  // so neither live play nor replay has to advance a frame to reach the sample.
+  static ByteBuffer panelInfo(PilotLink link) throws IOException {
+    link.dialog(signal(PANEL_INFO));
+    var sizes = new java.util.ArrayList<ByteBuffer>();
+    for (ByteBuffer display; (display = link.awaitAction()) != null;) {
+      if (display.getInt(0) == WINDOW) {
+        sizes.add(display.position(4));
+        continue;
+      }
+      if (display.remaining() != 20 || display.getInt(0) != PANEL_INFO)
+        throw new IOException("Expected panel window state");
+      if (sizes.isEmpty()) return display;
+      var sample = packet(PANEL_INFO, 16 + 8 * sizes.size()).put(display.position(4));
+      for (var size : sizes) sample.put(size);
+      return sample.flip();
+    }
+    return null;
+  }
+
+  static void pointer(CampaignInput input, ByteBuffer sample) throws ReflectiveOperationException {
+    PanelCommands.textureUnits(sample.getInt(4));
+    input.pointer(sample.getInt(12), sample.getInt(16), false, sample.getInt(8) != 0);
+    sample.position(20);
+  }
+
   @SuppressWarnings("try")
   private static TitleOwner.Choice title(PilotLink link, long seed, ByteBuffer resume) throws Exception {
     String error = null;
@@ -417,21 +443,10 @@ public final class Play {
       link.nebula(CombatBackground.nebula());
       TitleOwner.Choice result = null;
       try {
-        link.dialog(signal(PANEL_INFO));
-        while (true) {
-          var display = link.awaitAction();
-          if (display == null) return null;
-          if (display.getInt(0) == WINDOW) {
-            menu.resize(display.getInt(4), display.getInt(8));
-            continue;
-          }
-          if (display.remaining() != 20 || display.getInt() != PANEL_INFO)
-            throw new IOException("Expected title window state");
-          PanelCommands.textureUnits(display.getInt());
-          boolean active = display.getInt() != 0;
-          input.pointer(display.getInt(), display.getInt(), false, active);
-          break;
-        }
+        var display = panelInfo(link);
+        if (display == null) return null;
+        pointer(input, display);
+        while (display.hasRemaining()) menu.resize(display.getInt(), display.getInt());
         long deadline = System.nanoTime();
         while (link.connected() && result == null) {
           var command = CampaignPlay.poll(link, CAMPAIGN_INPUT);

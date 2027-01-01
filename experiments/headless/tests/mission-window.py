@@ -43,6 +43,9 @@ def drive(window, roster, missions):
         window.click(162, 43 + 86 * index if top else 724 - 86 * (len(roster) - 1 - index))
         time.sleep(.5)
         window.button("Play Mission", (769, 737, 953, 760), 841, 747)
+        if name == "forlornhope":
+            # This mission starts immediately, without a deployment dialog.
+            window.x("windowfocus", 0)
 
         def selection():
             matches = re.findall(r"^Mission ready id=(\S+).*deploy=(true|false)",
@@ -89,7 +92,19 @@ def drive(window, roster, missions):
             window.x("key", "Return")
             combat("orders", paused | tactical)
             window.x("key", "Tab")
+        elif name == "forlornhope":
+            combat("inactive", paused)
+            current = journal.read_bytes().rsplit(b"\nB2\t", 1)[-1]
+            frames = [r.split(b"\t", 4) for r in current.splitlines() if r.startswith(b"C\t")]
+            if not frames or any(row[2:4] != [b"0", b"1"] for row in frames):
+                raise RuntimeError("Mission advanced before the window received focus")
+            window.x("windowfocus", window.id, "sleep", ".35", "key", "space")
         combat("flight", 0)
+        if name == "forlornhope":
+            window.x("windowfocus", 0, "windowfocus", window.id)
+            combat("refocused", paused)
+            window.x("key", "space")
+            combat("resumed", 0)
         window.x("key", "Tab")
         combat("map", paused | tactical)
         window.x("key", "Tab")

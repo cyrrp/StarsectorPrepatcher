@@ -43,7 +43,7 @@ struct Pilot {
     size_t sent{};
     std::vector<std::byte> resume, campaignUI;
     VkExtent2D panelSize{};
-    enum class Panel { Direct, Waiting, OpeningTitle, Title, Sector, Encounter, NewOwner };
+    enum class Panel { Direct, Waiting, Sampling, Title, Sector, Encounter, NewOwner };
     Panel panel=Panel::Direct;
     uint32_t generation{};
     bool encounterDialog{};
@@ -78,12 +78,15 @@ struct Pilot {
         f.mouseX=state.mouseX;
         f.mouseY=height-1-state.mouseY;
         f.flags=state.paused | state.tactical<<1 | state.help<<2 | state.autopilot<<5;
-        if (fullGame && std::exchange(input.cancelPanel,false)) f.flags|=16;
-        if (fullGame && !input.focused) f.flags|=128;
+        auto reset=std::exchange(input.reset,PilotInput::Reset::None);
+        bool loss=fullGame && reset==PilotInput::Reset::Inactive;
+        if (fullGame && reset!=PilotInput::Reset::None) f.flags|=16;
+        if (fullGame && (!input.focused || loss)) f.flags|=128;
         bool flight=panel==Panel::Encounter;
         f.width=width;
         f.height=height;
-        f.count=input.collect(f.events,flight);
+        // Deliver the inactive edge alone. Preserve any keys queued after FocusIn.
+        f.count=loss ? 0 : input.collect(f.events,flight);
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         auto events=std::as_bytes(std::span{&f,1}).first(used);
         if (fullGame) {
@@ -588,9 +591,9 @@ struct Pilot {
                 flush();
                 break;
             }
-            case 15: // PANEL_INFO, once RC10 has finished preparing the new menu.
-                if (panel!=Panel::Waiting) throw std::runtime_error("Unexpected title request");
-                panel=Panel::OpeningTitle;
+            case 15: // PANEL_INFO, after RC10 prepares a new menu or battle.
+                if (panel!=Panel::Waiting) throw std::runtime_error("Unexpected panel request");
+                panel=Panel::Sampling;
                 break;
             default: throw std::runtime_error("Unknown owner request");
             }
@@ -941,7 +944,7 @@ struct Pilot {
                     discardInput();
                     panel=Panel::Waiting;
                 }
-                if (panel==Panel::OpeningTitle && ready) panelInfo();
+                if (panel==Panel::Sampling && ready) panelInfo();
                 if (panel==Panel::Waiting || (fullGame && !ready)) {
                     // Hold the last presentation through a load or change of owner.
                     scene.redrawLastFrame();

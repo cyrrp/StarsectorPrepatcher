@@ -130,17 +130,24 @@ final class CampaignFlight implements CampaignSession.Flight {
               : ByteBuffer.wrap(Base64.getDecoder().decode(encoded)).order(ByteOrder.LITTLE_ENDIAN);
         } else {
           if (!link.connected()) throw new Stopped("Window closed during campaign battle");
-          packet = CampaignPlay.poll(link, CAMPAIGN_FLIGHT);
+          if (frame == 0) {
+            packet = Play.panelInfo(link);
+            if (packet == null) throw new Stopped("Window closed during deployment");
+            deadline = System.nanoTime();
+          } else packet = CampaignPlay.poll(link, CAMPAIGN_FLIGHT);
           if (log != null && packet != null) {
             var bytes = new byte[packet.remaining()];
             packet.duplicate().get(bytes);
             encoded = Base64.getEncoder().encodeToString(bytes);
           }
         }
-        if (packet != null && packet.getInt(0) == WINDOW) {
+        if (packet != null && (packet.getInt(0) == WINDOW || packet.getInt(0) == PANEL_INFO)) {
+          if (packet.getInt(0) == WINDOW) packet.position(4);
+          else if (frame == 0) Play.pointer(input, packet);
+          else throw new IllegalArgumentException("Unexpected window sample after deployment");
           var center = view.getCenter();
           float z = view.getViewMult();
-          ui.resize(packet.getInt(4), packet.getInt(8));
+          while (packet.hasRemaining()) ui.resize(packet.getInt(), packet.getInt());
           width = settings.getScreenWidth();
           height = settings.getScreenHeight();
           view.set(center.x - width*z/2, center.y - height*z/2, width*z, height*z);

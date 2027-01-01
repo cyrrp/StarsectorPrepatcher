@@ -97,9 +97,10 @@ struct PlatformWindow : std::streambuf {
 
     void syncFocus() {
         bool active=hasFocus(x,id,cursorInside);
-        if (controls->focused && !active) controls->blur();
-        if (controls->focused!=active) controls->syncKeys=active;
-        controls->focused=active;
+        if (controls->focused!=active) {
+            controls->focused=controls->syncKeys=active;
+            if (!active) controls->blur();
+        }
         syncCursor();
     }
 
