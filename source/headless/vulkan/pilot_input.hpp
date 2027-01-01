@@ -19,7 +19,7 @@ struct PilotInput {
     struct Event {
         int kind, detail, x, y, state;
         uint16_t character{};
-        int bottom{};
+        int width{}, height{};
         bool resized{};
     };
 #ifndef VK_USE_PLATFORM_WIN32_KHR
@@ -61,14 +61,21 @@ struct PilotInput {
     // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
     // FLC1 keeps the original X11 state in the low word and the RC10 character in the high word.
     struct LegacyEvent { int32_t type, code, x, y, modifiers; };
-    bool route{}, stock{}, cancelPanel{}, awaitingScene{}, focused=true;
+    enum class Scene { Direct, Waiting, Visible };
+    Scene scene{};
+    bool route{}, stock{}, cancelPanel{}, focused=true;
+    bool gameCursor() const { return scene==Scene::Visible && focused; }
     std::deque<Event> queue;
     size_t routed{};
     size_t collect(LegacyEvent* dst, bool encounter=false) {
         routed=std::min<size_t>(56,queue.size());
         for (size_t i=0;i<routed;i++) {
             auto& k=queue[i];
-            dst[i]={k.kind,k.detail,k.x,k.bottom,int32_t(k.state | uint32_t(k.character)<<16)};
+            if (k.width!=queue.front().width || k.height!=queue.front().height) {
+                routed=i;
+                break;
+            }
+            dst[i]={k.kind,k.detail,k.x,k.height-1-k.y,int32_t(k.state | uint32_t(k.character)<<16)};
             // Panels can change on mouse-down. In a campaign battle RC10 can
             // also switch panels on a key press or on button release.
             bool button=(k.kind==buttonDown || k.kind==buttonUp) && k.detail<=3;
@@ -97,10 +104,7 @@ struct PilotInput {
     }
 
     void resume(uint64_t mask) {
-        // Mission surfaces return RC10's resulting pause and map state, even for
-        // changes initiated by a dialog or a widget with no new physical event.
-        bool mission=mask & (1ull<<62);
-        if (!routed && !mission) return;
+        if (!routed) return;
         for (size_t i=0;i<routed;i++) {
             auto kind=queue.front().kind;
             if (!(mask & (1ull<<i)) || kind==keyUp || kind==buttonUp || kind==motion)
@@ -109,12 +113,6 @@ struct PilotInput {
             queue.pop_front();
         }
         routed=0;
-        if (mission) {
-            if (mask & (1ull<<58)) help=!help;
-            if (tactical != bool(mask & (1ull<<57))) toggle(false);
-            paused=!focused || (mask & (1ull<<56));
-            return;
-        }
         if (mask & (1ull<<56)) help=!help;
         if (mask & (1ull<<57)) toggle(true);
         if (mask & (1ull<<58)) toggle(false);
@@ -140,10 +138,7 @@ struct PilotInput {
             if (k.event == id) event(Event{kind, k.detail, k.event_x, k.event_y, k.state, character});
             return;
         }
-        if (kind == XCB_CONFIGURE_NOTIFY) {
-            auto& size = reinterpret_cast<const xcb_configure_notify_event_t&>(e);
-            if (size.window == id) resize(size.width, size.height);
-        } else if (kind == XCB_FOCUS_IN) {
+        if (kind == XCB_FOCUS_IN) {
             syncKeys = reinterpret_cast<const xcb_focus_in_event_t&>(e).event == id;
             if (syncKeys) focused=true;
         } else if (kind == XCB_KEYMAP_NOTIFY && syncKeys) {
@@ -185,14 +180,16 @@ struct PilotInput {
 
     void event(Event e, bool dispatch=false) {
         auto kind=e.kind;
-        if (awaitingScene) {
+        if (scene==Scene::Waiting) {
             if (kind!=keyDown && kind!=keyUp) pointer(e.x,e.y);
             return;
         }
         if (route && !dispatch) {
-            // RC10's mouse origin is at the bottom. Keep the height at the time of this event.
-            e.bottom=height-1-e.y;
-            if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state)
+            // The first event in a new client area follows its WINDOW, even in a single OS poll.
+            e.width=width;
+            e.height=height;
+            if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state
+                    && queue.back().width==width && queue.back().height==height)
                 queue.back()=e;
             else queue.push_back(e);
             return;
@@ -214,7 +211,7 @@ struct PilotInput {
     }
 
     void resize(unsigned w, unsigned h) {
-        if (!w || !h || (int(w)==width && int(h)==height)) return;
+        if (w<minWidth || h<minHeight || (int(w)==width && int(h)==height)) return;
         width=int(w);
         height=int(h);
         cancelDrag();

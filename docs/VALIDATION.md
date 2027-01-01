@@ -798,13 +798,28 @@ python3 -B source/headless/play.py "$GAME" --profile mini --refit --record --out
 В New Game проверить смену раскладки в поле имени, ввод с Shift, выделение,
 Backspace, вставку Ctrl+V и кнопку вставки идентификатора сектора. Сверить
 допустимые символы со штатным полем RC10. При отмене вернуться в Title.
+С собственным источником буфера обмена проверить число чтений. Ctrl+V вне поля,
+переключение фокуса до вставки и обычный щелчок не запрашивают содержимое.
+Явная вставка в активное поле и кнопка Paste запрашивают его по одному разу.
+При потере фокуса до получения ответа текст не вставляется. Проверить отсутствие
+непринятых данных в файлах журнала.
 При 1280×800 щелчок в (641, 401) должен дать (641, 398) в `FLC1` и панели RC10.
 Проверить углы и изменение размера между нажатием и отпусканием мыши.
+В A Fistful of Credits при Deploy дать одним пакетом событий щелчок в (302, 410)
+от верхнего левого угла и смену размера с 1024×768 до 1140×768. При щелчке
+до смены размера выбирается Milk Run за 3 очка, после смены размера Stranger II
+за 4. При двух щелчках с изменением размера между ними суммарная стоимость равна 7.
+При сворачивании и долгой смене размеров во время создания сектора проверить
+очередь команд и первое доступное изображение, курсор и фокус после загрузки.
 Запустить окно при 1024×768 и 1920×1080. Проверить нижнюю границу при попытке
 уменьшить окно, затем 1366×768, нечётные размеры и 3840×2160. Сопоставить
 положение и резкость надписей после изменения размера с запуском при тех же
 размерах. Сохранить фокус ввода, текст и вариант оснащения на открытых панелях.
 Проверить изменения на экранах Deploy, Tab, G, Results и во время паузы.
+При входе в сектор уменьшить окно и вернуть исходный размер ещё до первого
+кадра сектора. Сравнить весь сохранённый кадр, включая последние строку и столбец.
+С `--refit --legacy` сверить штатную панель RC10 без дополнительных кнопок.
+Прямой `--hud --legacy` по-прежнему должен показывать кнопки MagicLib.
 На Windows перенести окно между мониторами с разным DPI в обычном и развёрнутом
 виде. Сверить клиентские пиксели и позицию кнопок со штатным интерфейсом при том
 же размере. В X11 сравнить первое сообщение размера с областью после размещения
@@ -908,6 +923,30 @@ Shift, Ctrl и Alt и проверить отпускание модификат
 ```bash
 python3 -B source/headless/play.py "$GAME" --profile core --refit --record --out "$OUT/new"
 python3 -B experiments/headless/tests/replay-campaign.py "$GAME" "$OUT/new/run" --profile core
+```
+
+На главном экране сопоставить с оригинальным RC10 положение камеры, пролёт
+кораблей, вновь появляющиеся звёзды, планеты, экранные полосы, панели и курсор.
+Проверить неподвижную до старта мышь, уход из окна с зажатой кнопкой и возврат
+фокуса. В `--refit` графическая JVM должна воспроизводить кадры без создания
+`CombatEngine` и `CampaignEngine`. Перед входом в одну и ту же кампанию выдержать
+разные интервалы в меню, отдельно сыграть миссию. Сравнить первую встречу,
+отпечатки боя и повтор через F5 и F9. При открытии Esc в бою проверить выбор
+иллюстрации по открытым записям кодекса и повторить с закрытием и повторным входом.
+
+В Tutorials последовательно выбрать оба урока управления и Fleet Command.
+Сравнить с оригиналом имена кораблей, указатель и движение камеры над подсказкой
+и вне её. В Fleet Command открыть подкрепления, выбрать All, развернуть корабли
+на паузе, дать приказ Capture и перейти в полёт. Проверить неподвижность
+физики при продвижении урока на паузе, выход в меню, повторный вход и повтор
+`pilot.tsv`. В фабрике Fleet Command должны измениться ровно три вызова
+`Math.random()D`. На `core` и `mini` выполнить также проверку без окна.
+
+```bash
+python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/TutorialCheck.java \
+    --profile core --client \
+    --options indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs,campaign,encounters,checkpoints \
+    -- 42
 ```
 
 В главном меню открыть Missions и выбрать A Fistful of Credits. Сверить с оригиналом
@@ -1078,17 +1117,20 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPi
     -- 42 hammerhead_Balanced lasher_Standard 880 < "$OUT/flight/run/pilot.tsv"
 ```
 
-Для записи Missions передать только seed. Действия `M` между тактами включают брифинг
-с изменённым оснащением, развёртывание, приказы и выход. Для каждого завершённого боя
-сопоставить всю строку результата `R`. Следующий брифинг из того же файла начинает новый
-бой в той же JVM.
+Для записи Missions или Tutorials передать только seed. После `W` и принятого
+выбора `M` сопоставить начальный seed `B` и каждый кадр `C` по тем же критериям,
+что для боя кампании. Проверить неизменность имён кораблей и оснащения. В миссии
+после Continue сопоставить всю строку результата `R`. В уроках она отсутствует.
+Повторить несколько вылетов в одной JVM, включая смену размера на экране результатов.
+Для старых записей без `B` проверить путь с действиями `M` между тактами,
+включая развёртывание, приказы и выход, с прежними параметрами загрузки.
 
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPilot.java \
     --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java \
     --source source/headless/example/CampaignFlight.java --source source/headless/example/HudSnapshot.java \
     --profile mini --client \
-    --options indexed-assets,workers=3,queries,fr-plugin-order,defer-trails,defer-arcs \
+    --options indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs,campaign,encounters,checkpoints \
     -- 42 < "$OUT/refit/run/pilot.tsv"
 ```
 
@@ -1098,7 +1140,7 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPi
 R и T по союзнику, подкрепления из доступного резерва и чтение панели на каждом такте.
 Если за десять минут симуляции нет исхода, проверка завершает бой через тот же запрос
 и подтверждение выхода, что и при Esc. Такой результат помечен `natural=false`.
-Сравнить штатную сводку и восстановленную из пакета панель по победителю, точному
+Сравнить штатную сводку и запись `R` по победителю, точному
 значению оценки, обеим строкам, статусам и очкам обеих ведомостей. Запущенные
 истребители без строк в ведомости не входят в сравнение. Затем `ReplayPilot`
 воспроизводит полученный журнал без чтения панели. В For the Greater Ludd сверить
@@ -1109,7 +1151,7 @@ R и T по союзнику, подкрепления из доступного
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/MissionReplayCheck.java \
     --source experiments/headless/tests/ReplayPilot.java --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java \
     --source source/headless/example/CampaignFlight.java \
-    --source source/headless/example/HudSnapshot.java --source source/headless/legacy/MissionResult.java \
+    --source source/headless/example/HudSnapshot.java \
     --profile core --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \
     -- afistfulofcredits predatororprey direstraits forthegreaterlud

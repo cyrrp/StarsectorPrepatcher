@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.core;
 
 import static com.fs.starfarer.api.combat.CollisionClass.*;
 
+import com.fs.graphics.Sprite;
 import com.fs.graphics.util.B;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.CombatEngineLayers;
@@ -23,6 +24,7 @@ import org.lwjgl.util.vector.Vector2f;
 /** The live campaign encounter's own war room, dialogs and HUD. The host still steps CombatSession. */
 public final class CampaignCombat {
   private static final int ESCAPE = 1;
+  private final Sprite cursor = pointer("blue"), allyCursor = pointer("red");
   private final FleetMission mission;
   private final CombatEngine engine;
   private final CombatState ui;
@@ -30,6 +32,7 @@ public final class CampaignCombat {
   private final Method escape, messageStep, messageDraw, pivot, arcStep, waypointStep, waypointDraw, clear;
   private final A arcs;
   private final Object waypoints;
+  private final boolean standalone;
   private boolean quit, finished;
   private Object videoSource;
   private int videoSequence;
@@ -37,6 +40,7 @@ public final class CampaignCombat {
   public CampaignCombat(FleetMission mission) throws ReflectiveOperationException {
     this.mission = mission;
     engine = CombatEngine.getInstance();
+    standalone = TitleScreenState.STATE_ID.equals(engine.getStateToReturnTo());
     ui = (CombatState) engine.getCombatUI();
     hideHud = field("hideHud");
     next = field("nextState");
@@ -59,6 +63,13 @@ public final class CampaignCombat {
     }
   }
 
+  static Sprite pointer(String color) {
+    var suffix = Global.getSettings().getScreenScaleMult() >= 2 ? "_2x.png" : ".png";
+    var sprite = new Sprite("graphics/cursors/cursor_" + color + suffix);
+    sprite.setNormalBlend();
+    return sprite;
+  }
+
   private static Field field(String name) throws ReflectiveOperationException {
     var field = CombatState.class.getDeclaredField(name);
     field.setAccessible(true);
@@ -68,6 +79,7 @@ public final class CampaignCombat {
   /** Retain the active deployment, selection and map while moving the existing RC10 widgets. */
   public void resize(int width, int height) throws ReflectiveOperationException {
     GameResources.resize(ui, width, height);
+    if (tutorial() != null) tutorial().setSize(width, height);
   }
 
   public record Video(int source, float x, float y, boolean active) {}
@@ -92,12 +104,15 @@ public final class CampaignCombat {
   public boolean map() { return ui.isShowingCommandUI(); }
   public boolean dialog() { return ui.isShowingDialog(); }
   public boolean paused() { return engine.isPaused(); }
+  public com.fs.starfarer.tutorial.G tutorial() { return ui.getTutorialOverlay(); }
   public boolean finished() { return finished; }
+  public boolean standalone() { return standalone; }
   public boolean quitToTitle() { return quit; }
 
   public void advance(List<InputEventAPI> events, float dt) throws ReflectiveOperationException {
     CampaignInput.beginFrame();
     Global.getFocusManager().processInput(events);
+    if (tutorial() != null) tutorial().processInput(events);
     var player = engine.getPlayerShip();
     var group = arcs.Ö00000();
     if (group == null) group = arcs.Ò00000();
@@ -110,11 +125,20 @@ public final class CampaignCombat {
     panel.advance(dt);
     ui.getTargetReticleRenderer().o00000(dt);
     messageStep.invoke(ui.getMessageWidget(), dt);
-    if (opening() && !ui.isShowingDeploymentDialog()) mission.closeDeployment();
+    if (tutorial() != null) tutorial().advance(dt);
+    if (opening() && !ui.isShowingDeploymentDialog()) {
+      mission.closeDeployment();
+      // RC10 updates fog even while paused. The first map must already show all deployed ships.
+      engine.getPlayerPOVFog().updateVisibility();
+    }
     // A confirmed exit or claimed victory has already run RC10's dialog callback.
     Object destination = next.get(ui);
-    quit = TitleScreenState.STATE_ID.equals(destination);
-    finished = destination != null || !dialog() && engine.isCombatOver() && (boolean) clear.invoke(engine.getWhiteout());
+    quit = !standalone && TitleScreenState.STATE_ID.equals(destination);
+    finished = destination != null;
+    if (!finished && !dialog() && engine.isCombatOver() && (boolean) clear.invoke(engine.getWhiteout())) {
+      if (standalone) CampaignBattle.endCombat(ui);
+      else finished = true;
+    }
     // A previous event can open or close the map in this same batch.
     for (var event : events) {
       if (!finished && !dialog() && !event.isConsumed() && event.isKeyDownEvent()) controls(event);
@@ -162,7 +186,7 @@ public final class CampaignCombat {
   private void render() throws ReflectiveOperationException {
     var room = ui.getWarroom();
     boolean chart = map() || room.isFadingOut();
-    if (!ui.isHideHud() && (!map() || room.isShowingVideoFeed())) indicators();
+    boolean overAlly = (!map() || room.isShowingVideoFeed()) && indicators();
     if (dialog() || map()) engine.renderAboveWidgetsInUICoords();
     if (chart) room.renderBelowCombatWidgets();
     if (!ui.isHideHud() || dialog()) {
@@ -178,28 +202,35 @@ public final class CampaignCombat {
         var icon = lock == null ? null : ui.getRibbon().getIconFor(lock.õ00000());
         reticle.o00000(engine.getViewport().getViewMult(), 1f, icon == null ? null : icon.o00000());
       }
+      if (tutorial() != null) tutorial().render(1f);
     }
     if (!dialog() && !map()) engine.renderAboveWidgetsInUICoords();
+    var pointer = overAlly ? allyCursor : cursor;
+    pointer.render(PilotControls.x(), PilotControls.y() - pointer.getHeight());
   }
 
-  private void indicators() throws ReflectiveOperationException {
+  private boolean indicators() throws ReflectiveOperationException {
+    boolean overAlly = false;
     var view = engine.getViewport();
     var player = engine.getPlayerShip();
     var fog = engine.getPlayerPOVFog();
     var target = player == null ? null : player.getShipTarget();
     var reticle = ui.getTargetReticleRenderer();
-    boolean video = map() && ui.getWarroom().isShowingVideoFeed();
-    if (!video && target != null && engine.isInPlay(target) && fog.isVisible(target)) reticle.o00000(target, 1f);
+    if (!ui.isHideHud() && !map() && target != null && engine.isInPlay(target) && fog.isVisible(target))
+      reticle.o00000(target, 1f);
     if (!dialog()) {
-      var cursor = new Vector2f(view.convertScreenXToWorldX(PilotControls.x()),
+      var point = new Vector2f(view.convertScreenXToWorldX(PilotControls.x()),
           view.convertScreenYToWorldY(PilotControls.y()));
-      if (N.o00000(player, true, cursor, NONE, SHIP, FIGHTER) instanceof Ship hit && (video || hit != target)
-          && hit.isTargetable() && fog.isVisible(hit)) {
-        float distance = Misc.getDistance(cursor, hit.getLocation());
-        if (distance <= hit.getCollisionRadius() + 120 && distance / view.getViewMult() < hit.getCollisionRadius() + 50)
-          reticle.o00000(hit, .75f);
+      if (N.o00000(player, true, point, NONE, SHIP, FIGHTER) instanceof Ship hit && hit.isTargetable()) {
+        float distance = Misc.getDistance(point, hit.getLocation()), radius = hit.getCollisionRadius();
+        float screen = distance / view.getViewMult();
+        if (distance <= radius + 120 && screen < radius + 50) {
+          if (!ui.isHideHud() && (hit != target || map()) && fog.isVisible(hit)) reticle.o00000(hit, .75f);
+          overAlly = hit.getOwner() == engine.getPlayerId() && screen < radius;
+        }
       }
     }
+    if (ui.isHideHud()) return overAlly;
     B.o00000(view.getLLX(), view.getLLX() + view.getVisibleWidth(), view.getLLY(),
         view.getLLY() + view.getVisibleHeight(), 1000f);
     for (var entry : engine.getShips()) {
@@ -214,10 +245,11 @@ public final class CampaignCombat {
       ((BattleObjective) objective).render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
     for (var objective : engine.getObjectives())
       ((BattleObjective) objective).render(CombatEngineLayers.JUST_BELOW_WIDGETS, view);
-    if (!video && player != null && !player.isHulk()) {
+    if (!map() && player != null && !player.isHulk()) {
       arcs.String();
       waypointDraw.invoke(waypoints, view.getAlphaMult());
     }
     B.Õ00000();
+    return overAlly;
   }
 }

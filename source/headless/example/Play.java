@@ -9,6 +9,9 @@ import com.starsector.prepatcher.headless.client.CombatSignals;
 import com.starsector.prepatcher.headless.client.PilotLink;
 import com.starsector.prepatcher.headless.client.PilotLink.Control;
 import com.starsector.prepatcher.headless.core.CampaignCombat;
+import com.starsector.prepatcher.headless.core.CampaignInput;
+import com.starsector.prepatcher.headless.core.TitleClipboard;
+import com.starsector.prepatcher.headless.core.TitleOwner;
 import com.starsector.prepatcher.headless.core.CombatBackground;
 import com.starsector.prepatcher.headless.core.CombatMission.Placement;
 import com.starsector.prepatcher.headless.core.CombatRandom;
@@ -22,11 +25,9 @@ import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.Instruments;
-import com.starsector.prepatcher.headless.core.PilotControls;
-import com.starsector.prepatcher.headless.core.PilotMessages;
+import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.PilotSounds;
 import com.starsector.prepatcher.headless.core.PilotStatuses;
-import com.starsector.prepatcher.headless.core.PilotVisibility;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import com.starsector.prepatcher.headless.core.TextureCapture;
@@ -184,7 +185,6 @@ public final class Play {
     var panels = panel(List.of());
     if (link == null) return;
     link.instruments(shipFlags(), console(), panels);
-    if (mission != null && hud != null) hud.sendMessages(link);
   }
 
   private void update(HudCommands.Frame commands) throws ReflectiveOperationException {
@@ -207,12 +207,14 @@ public final class Play {
     battle.events().forEach(signals::add);
     link.publish(signals.commit(view, CombatRandom.fingerprint()), console(), battle.appearance(commands.sprites()),
         overlay(commands.lines(), panels));
-    if (mission != null && hud != null) hud.sendMessages(link);
   }
 
-  String pilotState() {
+  String pilotState(CampaignCombat ui) {
     var target = deck.target();
-    return player + "," + (target == null ? 0 : target.id()) + "," + (deck.autopilot() ? 1 : 0) + "," + deck.selected();
+    var state = player + "," + (target == null ? 0 : target.id()) + "," + (deck.autopilot() ? 1 : 0) + "," + deck.selected();
+    if (!ui.standalone()) return state;
+    return state + "," + view.shots().size() + "," + view.beams().size() + "," + shipState(ui.paused())
+        + (target == null ? "" : "," + target.overloaded() + "," + target.venting());
   }
 
   /** RC10 already processed the campaign war room. Send only remaining events to the same ship. */
@@ -249,16 +251,17 @@ public final class Play {
       log.write(battle.tick() + "\t" + sequence + "\t" + c.held() + "\t" + c.pressed() + "\t"
           + (c.paused() ? "I" : "P") + java.util.HexFormat.of().formatHex(edges) + "\t" + c.x()
           + "\t" + c.y() + "\t" + deck.selected() + "\t" + view.shots().size() + "\t" + view.beams().size() + "\t"
-          + (c.paused() ? pausedState() : ship == null ? "-"
-              : ship.x() + "," + ship.y() + "," + ship.facing() + "," + ship.hp() + "," + ship.flux() + ","
-                  + ship.shieldOn() + "," + ship.phased())
+          + shipState(c.paused())
           + "\t" + Long.toHexString(CombatRandom.fingerprint()) + "\t"
           + (t == null ? "-" : t.id() + "," + t.overloaded() + "," + t.venting())
           + (c.zoom() == 0 ? "" : "\t" + c.llx() + "\t" + c.lly() + "\t" + c.zoom()) + "\n");
     }
   }
 
-  private String pausedState() {
+  private String shipState(boolean paused) {
+    if (!paused) return ship == null ? "-"
+        : ship.x() + "," + ship.y() + "," + ship.facing() + "," + ship.hp() + "," + ship.flux() + ","
+            + ship.shieldOn() + "," + ship.phased();
     int auto = 0;
     for (var group : deck.groups()) auto = (auto << 1) | (group.auto() ? 1 : 0);
     return player + "," + shipFlags() + "," + deck.autopilot() + "," + deck.onTarget() + "," + auto;
@@ -303,7 +306,6 @@ public final class Play {
         case ASK_EXIT -> {
           exiting = true;
           claim = engine.isEnemyInFullRetreat();
-          if (link != null) link.dialog(packet(EXIT_DIALOG, 4).putInt(claim ? 1 : 0).flip());
         }
         case DISMISS -> exiting = false;
         case END -> {
@@ -323,29 +325,11 @@ public final class Play {
     return mission != null && (ended || CombatEngine.getInstance().isCombatOver());
   }
 
-  private boolean results() throws IOException {
-    var report = HudSnapshot.results();
-    if (log != null) {
-      log.write(journal(battle.tick(), "R", report));
-      log.flush();
-    }
-    var result = CombatEngine.getInstance().getResults();
-    System.out.printf("Mission result tick=%d winner=%d score=%s%n",
-        battle.tick(), result.Ó00000().getOwner(), result.ö00000());
-    hud.sendMessages(link);
-    link.dialog(report);
-    // The last pose can already be in flight when an order is issued. A finished
-    // battle accepts only the Continue action from its own result dialog.
-    for (ByteBuffer data; (data = link.awaitAction()) != null;)
-      if (data.remaining() == 4 && data.getInt() == CONTINUE) return true;
-    return false;
-  }
-
-  private boolean run() throws ReflectiveOperationException, IOException {
+  private void run() throws ReflectiveOperationException, IOException {
     boolean paused = true;
     long next = System.nanoTime();
     link.acknowledge(0, 0, true);
-    while (!finished()) {
+    for (;;) {
       long wait = next - System.nanoTime();
       if (!paused && wait > 0) {
         LockSupport.parkNanos(wait);
@@ -376,7 +360,6 @@ public final class Play {
       next = Math.max(next + PERIOD, now - PERIOD);
     }
     System.out.printf("Pilot tick=%d player=%d rng=%016x%n", battle.tick(), player, CombatRandom.fingerprint());
-    return finished() && results();
   }
 
   static void deploy(FleetMission mission, ByteBuffer command) throws ReflectiveOperationException, IOException {
@@ -402,21 +385,62 @@ public final class Play {
     GameResources.resize(ui, size.getInt(4), size.getInt(8));
   }
 
+  private static void recordSelection(BufferedWriter log, MissionSelection plan) throws IOException {
+    log.write("0\t" + windowRecord());
+    var body = plan.encode();
+    record(log, 0, packet(SELECT, body.remaining()).put(body).flip());
+  }
+
   static String windowRecord() {
     var settings = Global.getSettings();
     return "W\t" + (int) settings.getScreenWidth() + "\t" + (int) settings.getScreenHeight() + "\n";
   }
 
-  private static ByteBuffer choice(PilotLink link, boolean deployment, BufferedWriter log)
-      throws IOException, ReflectiveOperationException {
-    for (ByteBuffer data; (data = link.awaitAction()) != null;) {
-      if (data.getInt(0) != WINDOW) return data;
-      if (deployment) {
-        record(log, 0, data);
-        resize(data);
-      } else GameResources.screen(data.getInt(4), data.getInt(8));
+  @SuppressWarnings("try")
+  private static TitleOwner.Choice title(PilotLink link, long seed, ByteBuffer resume) throws Exception {
+    String error = null;
+    if (resume != null) {
+      int action = resume.getInt();
+      String value = text(resume);
+      if (action == LOAD_ERROR) error = value;
+      else if (action == RESTART) TitleOwner.restore(value, resume.getInt() != 0);
+      else throw new IOException("Unexpected transition to title");
     }
-    return null;
+    try (var input = new CampaignInput(); var scope = StandaloneBattle.open();
+        var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
+      input.poll();
+      var scene = scope.title(seed);
+      var menu = new TitleOwner(new PanelCommands());
+      scene.attach();
+      if (error != null) menu.loadError(error);
+      link.nebula(CombatBackground.nebula());
+      link.background(null, ShipMaterials::publish);
+      long deadline = System.nanoTime();
+      TitleOwner.Choice result = null;
+      try {
+        while (link.connected() && result == null) {
+          var command = CampaignPlay.poll(link, CAMPAIGN_INPUT);
+          if (command != null) {
+            if (command.getInt(0) == WINDOW) GameResources.resize(menu, command.getInt(4), command.getInt(8));
+            else CampaignPlay.controls(input, command, CAMPAIGN_INPUT);
+          }
+          // TitleScreenState traverses the screen before processing input and advancing the demo.
+          var panel = menu.draw();
+          var shot = scene.snapshot();
+          shot.events().forEach(signals::add);
+          link.title(signals.commit(shot.view(), shot.fingerprint()), shot.appearance(), shot.sky(),
+              shot.x(), shot.y(), shot.width(), shot.height(), panel);
+          var events = input.poll();
+          try (var paste = new TitleClipboard(events, link::paste)) {
+            result = scene.step(menu, events, 1f / CombatSession.TICKS_PER_SECOND);
+          }
+          deadline = CampaignPlay.pace(link, deadline);
+        }
+      } finally {
+        menu.clearMenu(result instanceof TitleOwner.NewGame || result instanceof TitleOwner.Load);
+      }
+      return result;
+    }
   }
 
   private static boolean launch(String[] args) throws Exception {
@@ -433,8 +457,13 @@ public final class Play {
         var window = args.length <= 6 ? null : "--local-ui".equals(args[6])
             ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish, refit)
             : PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode)) {
+      ByteBuffer resume = null;
       if (window != null) {
         var size = window.awaitAction();
+        if (size != null && size.getInt(0) == RESUME) {
+          resume = size.position(4);
+          size = window.awaitAction();
+        }
         if (size == null) return false;
         if (size.getInt(0) != WINDOW) throw new IOException("Expected initial client dimensions");
         GameResources.initialWindow(size.getInt(4), size.getInt(8));
@@ -447,84 +476,63 @@ public final class Play {
       if (window != null && !window.connected()) return false;
       if (window != null) window.audio((int) com.fs.starfarer.settings.StarfarerSettings.ö00000("maxFXSources"));
       if (textures != null) TextureCapture.publishLive(textures);
-      boolean started = false;
-      for (;;) {
-        MissionSelection plan = null;
-        if (refit) {
-          var request = choice(window, false, log);
-          if (request == null) break;
-          if (request.getInt(0) == NEW_GAME || request.getInt(0) == LOAD_GAME) {
-            if (!started) TextureCapture.stream(window::image);
-            started = true;
+      if (refit) {
+        TextureCapture.stream(window::image);
+        while (window.connected()) {
+          var request = title(window, seed, resume);
+          resume = null;
+          if (request == null || request == TitleOwner.Exit.INSTANCE) break;
+          window.changeScene();
+          ShipMaterials.nextMission();
+          if (!(request instanceof TitleOwner.Briefing selected)) {
             restart = CampaignPlay.launch(window, request, log == null ? null : out.resolve("campaign.tsv"));
             break;
           }
-          if (log != null) log.write("0\t" + windowRecord());
-          record(log, 0, request);
-          plan = selection(request);
-        } else if (window != null && log != null) log.write("0\t" + windowRecord());
-        try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
-          var hud = refit || mode.equals("--hud") ? new HudSnapshot(refit) : null;
-          if (hud != null) PilotStatuses.listen(hud::maintain);
-          FleetMission mission = null;
-          CombatSession session;
-          List<Integer> ids = List.of();
-          if (plan != null) {
-            PilotMessages.listen(hud::message);
-            PilotVisibility.begin();
-            mission = scope.mission(seed, plan);
-            window.nebula(CombatBackground.nebula());
-            var own = CombatEngine.getInstance().getPlayerFleetManager();
+          var plan = selected.mission();
+          if (log != null && plan.tutorial() == null) recordSelection(log, plan);
+          try (var scope = StandaloneBattle.open()) {
+            var mission = scope.mission(seed, plan);
+            var engine = CombatEngine.getInstance();
+            // The tutorial has no briefing. RC10 rolls the ship names inside its factory.
+            if (plan.tutorial() != null) {
+              plan = plan.withTutorialRoster(engine);
+              if (log != null) recordSelection(log, plan);
+            }
+            engine.setStateToReturnTo(com.fs.starfarer.title.TitleScreenState.STATE_ID);
             System.out.printf("Mission ready id=%s player=%d enemy=%d deploy=%b%n",
                 plan.id(), plan.player().size(), plan.enemy().size(), mission.awaitingDeployment());
-            if (mission.awaitingDeployment()) {
-              var reserves = own.getReserves();
-              var dialog = packet(RESERVE, 64000 - 4);
-              HudSnapshot.fleetPoints(dialog);
-              dialog.putInt(reserves.size());
-              for (var member : reserves) dialog.putInt(mission.fleet().indexOf(member));
-              HudSnapshot.terrain(dialog);
-              window.dialog(dialog.flip());
-              var command = choice(window, true, log);
-              if (command == null) break;
-              record(log, 0, command);
-              deploy(mission, command);
-            }
-            session = mission.start(true);
-            System.out.printf("Pilot ready seed=%d mission=%s flagship=%s%n", seed, plan.id(),
-                Global.getCombatEngine().getPlayerShip().getName());
-          } else {
-            var deployment = deploy(scope, seed, args[1], args[2], distance, true);
-            ids = deployment.shipIds();
-            session = deployment.session();
-            System.out.printf("Pilot ready seed=%d player=%s opponent=%s%n", seed, args[1], args[2]);
+            new CampaignFlight(window, new PanelCommands(),
+                log, null, null).run(seed, mission);
+          } catch (CampaignFlight.Stopped stopped) {
+            System.out.println(stopped.getMessage());
+            break;
           }
+          window.changeScene();
+          ShipMaterials.nextMission();
+        }
+      } else {
+        if (window != null && log != null) log.write("0\t" + windowRecord());
+        try (var scope = StandaloneBattle.open(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
+          var hud = mode.equals("--hud") ? new HudSnapshot(false) : null;
+          if (hud != null) PilotStatuses.listen(hud::maintain);
+          var deployment = deploy(scope, seed, args[1], args[2], distance, true);
+          System.out.printf("Pilot ready seed=%d player=%s opponent=%s%n", seed, args[1], args[2]);
           try (var peer = window == null ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish) : null) {
             var link = window != null ? window : peer;
             if (peer != null) peer.audio((int) com.fs.starfarer.settings.StarfarerSettings.ö00000("maxFXSources"));
-            if (textures == null && !started) TextureCapture.stream(link::image);
-            started = true;
+            if (textures == null) TextureCapture.stream(link::image);
             link.background(CombatBackground.snapshot(), ShipMaterials::publish);
             PilotSounds.listen(link::effect);
-            if (refit) PilotControls.onCenter(() -> link.dialog(signal(CENTER_CURSOR)));
             try {
-              if (!new Play(session, ids, signals, link, log, hud, mission, null).run()) break;
+              new Play(deployment.session(), deployment.shipIds(), signals, link, log, hud, null, null).run();
             } finally {
-              PilotControls.onCenter(null);
               PilotSounds.listen(null);
             }
           }
         } finally {
           PilotStatuses.listen(null);
-          if (refit) {
-            PilotVisibility.end();
-            PilotMessages.listen(null);
-          }
         }
-        ShipMaterials.nextMission();
-        window.returnToMenu();
       }
-      if (!started) return false;
     }
     HeadlessAgent.check();
     if (textures == null) TextureCapture.finishStream();

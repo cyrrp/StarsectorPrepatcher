@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** Owns the RC10 singleton for one independent mission. Campaigns consume their own engagement results. */
+/** Owns the RC10 singleton for one title scene or independent mission. Campaigns consume their own engagement results. */
 public final class StandaloneBattle implements AutoCloseable {
   private static final String RESULT = "campaign battle result";
   private static volatile StandaloneBattle active;
@@ -92,6 +92,15 @@ public final class StandaloneBattle implements AutoCloseable {
     var events = HeadlessAgent.recording() ? new BattleEvents(registry) : null;
     trails = HeadlessAgent.beginGeometry();
     return events;
+  }
+
+  /** Begin before constructing the menu. RC10 prepares the demonstration engine itself. */
+  public TitleScene title(long seed) throws ClassNotFoundException {
+    var events = begin(seed);
+    // The title can close before its first ship spawns. Still verify the existing emitter hook on close.
+    if (trails) Class.forName(ContrailEvents.EMITTER.replace('/', '.'), false, StandaloneBattle.class.getClassLoader());
+    prepared = true;
+    return new TitleScene(registry, events);
   }
 
   /** Accept the installed title screen's mission. Its opening deployment may still need player input. */

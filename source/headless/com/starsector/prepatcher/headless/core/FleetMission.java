@@ -24,6 +24,10 @@ public final class FleetMission {
     var enemy = engine.getEnemyFleetManager(own.getOwner());
     // CombatState's opening decisions precede the first display frame. All positions, ship
     // creation and opposing choices belong to RC10's managers and mission plugins.
+    if (engine.getCombatUI().getTutorialOverlay() != null && !engine.isShowDeploymentDialog()) {
+      engine.getCombatUI().setPlayerShip(engine.getPlayerShip());
+      return;
+    }
     own.deployStationAndRelatedIfNeeded();
     enemy.deployStationAndRelatedIfNeeded();
     boolean escaping = own.getGoal() == FleetGoal.ESCAPE;

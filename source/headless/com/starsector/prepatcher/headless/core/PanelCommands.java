@@ -130,7 +130,8 @@ public final class PanelCommands {
 
   private ByteBuffer record(Render render) throws ReflectiveOperationException {
     textures.clear();
-    commands.clear().putInt(0);
+    var settings = com.fs.starfarer.api.Global.getSettings();
+    commands.clear().putInt(0).putInt((int) settings.getScreenWidth()).putInt((int) settings.getScreenHeight());
     boolean previous = GLListManager.suspend;
     GLListManager.suspend = true;
     pass.set(this);

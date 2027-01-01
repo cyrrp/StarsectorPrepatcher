@@ -1,4 +1,5 @@
 #pragma once
+#include "clipboard.hpp"
 #include "pilot_audio.hpp"
 #include "pilot_camera.hpp"
 #include "pilot_hud.hpp"
@@ -21,7 +22,7 @@ struct Pilot {
     std::vector<Instance> overlay;
     PilotStream stream;
     int32_t sequence{}, acknowledged{}, gap{};
-    bool following = true, frozen = true, missions{}, deploying{}, results{}, nativeHud{};
+    bool following = true, frozen = true, missions{}, nativeHud{};
     float arenaHeight{}, pilotX{}, pilotY{};
     float offsetX{}, offsetY{}, zoom=height;
     float playerBackX{}, playerBackY{};
@@ -40,9 +41,10 @@ struct Pilot {
     static_assert(sizeof(Controls)==76);
     std::vector<char> sending;
     size_t sent{};
-    std::vector<std::byte> dialog, campaignUI;
-    enum class Panel { Menu, Waiting, Sector, Encounter, NewOwner };
-    Panel panel=Panel::Menu;
+    std::vector<std::byte> resume, campaignUI;
+    VkExtent2D panelSize{};
+    enum class Panel { Direct, Waiting, Title, Sector, Encounter, NewOwner };
+    Panel panel=Panel::Direct;
     uint32_t generation{};
     bool encounterDialog{};
     struct {
@@ -75,46 +77,38 @@ struct Pilot {
         f.span=state.span;
         f.mouseX=state.mouseX;
         f.mouseY=height-1-state.mouseY;
-        f.flags=state.paused | state.tactical<<1 | state.help<<2 | (missions && views.tick()<0)<<3 | state.autopilot<<5;
+        f.flags=state.paused | state.tactical<<1 | state.help<<2 | state.autopilot<<5;
         if (missions && std::exchange(input.cancelPanel,false)) f.flags|=16;
-        if (!dialog.empty()) f.flags|=64;
         if (missions && !input.focused) f.flags|=128;
-        bool sector=panel==Panel::Sector;
+        bool flight=panel==Panel::Encounter;
         f.width=width;
         f.height=height;
-        f.count=input.collect(f.events,panel==Panel::Encounter);
+        f.count=input.collect(f.events,flight);
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         auto events=std::as_bytes(std::span{&f,1}).first(used);
-        if (sector || panel==Panel::Encounter) {
+        if (missions) {
             f.mouseX=input.mouseX;
             f.mouseY=height-1-input.mouseY;
-            f.flags=(f.flags&(16|128))|(sector ? 256 : 512);
+            f.flags=(f.flags&(16|128))|(flight ? 512 : panel==Panel::Title ? 1024 : 256);
             layerBytes.resize(used+campaignUI.size());
             std::memcpy(layerBytes.data(),events.data(),used);
             std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
-            scene.layer->frame(layerBytes,sector || views.tick()<0);
+            scene.layer->frame(layerBytes,!flight || views.tick()<0);
             return;
         }
-        bool stock=input.stock && !hudData.empty();
-        if (!stock && dialog.empty()) {
-            scene.layer->frame(events,missions && views.tick()<0);
+        if (!input.stock || hudData.empty()) {
+            scene.layer->frame(events);
             return;
         }
-        auto n=!stock || results ? 0 : state.tactical ? hudBytes : hudData.size();
-        // An ordered message shares this frame with the latest pose. Keep its
-        // full payload, leaving any omitted ripple or HUD for the next redraw.
-        if (used+dialog.size()+n>65536) n=used+dialog.size()+hudBytes<=65536 ? hudBytes : 0;
-        bool pan=stock && state.tactical && !missions;
-        layerBytes.resize(used+dialog.size()+n+(pan ? sizeof mapInput : 0));
+        auto n=state.tactical ? hudBytes : hudData.size();
+        bool pan=state.tactical;
+        layerBytes.resize(used+n+(pan ? sizeof mapInput : 0));
         auto dest=layerBytes.data();
         std::memcpy(dest,events.data(),used);
-        if (!dialog.empty()) std::memcpy(dest+used,dialog.data(),dialog.size());
-        used+=dialog.size();
-        dialog.clear();
-        if (n) std::memcpy(dest+used,hudData.data(),n);
+        std::memcpy(dest+used,hudData.data(),n);
         if (pan) std::memcpy(dest+used+n,mapInput,sizeof mapInput);
         bool& shown = state.tactical ? mapShown : cockpitShown;
-        scene.layer->frame(layerBytes,!stock || (!state.help && !std::exchange(shown,true)));
+        scene.layer->frame(layerBytes,!state.help && !std::exchange(shown,true));
     }
 
     struct Bytes {
@@ -302,7 +296,20 @@ struct Pilot {
 
     void frame(Bytes& in) {
         auto oldTarget=state.target.id;
-        console(in);
+        uint32_t menuBytes=0;
+        if (in.startsWith("TTL1")) {
+            in.get<uint32_t>();
+            state.cameraX=in.number();
+            state.cameraY=in.number();
+            auto spanX=in.number();
+            state.span=in.number();
+            menuBytes=in.get<uint32_t>();
+            if (!missions || !menuBytes || spanX<=0 || state.span<=0)
+                throw std::runtime_error("Invalid title camera");
+            scene.sky.moving=true;
+            scene.sky.image(in,views);
+            for (const auto& star:scene.sky.stars) mipImage(star.id,true);
+        } else console(in);
         auto& target=state.target;
         auto before=views.tick();
         if (before>=0) previous.retain(views);
@@ -312,6 +319,14 @@ struct Pilot {
             spriteLayer(src,"TER1",terrain);
             scene.planets.read(src,views);
             spriteLayer(src,"SPR1",sprites);
+            if (menuBytes) {
+                if (menuBytes>src.remaining) throw std::runtime_error("Short title panel");
+                Bytes ui{src.data,menuBytes};
+                commands(ui,Panel::Title);
+                src.data+=menuBytes;
+                src.remaining-=menuBytes;
+                return;
+            }
             if (src.startsWith("LIN1")) {
                 src.get<uint32_t>();
                 auto size=src.get<uint32_t>();
@@ -340,6 +355,7 @@ struct Pilot {
         state.tick=views.tick();
         arrival=Clock::now();
         ++received;
+        if (menuBytes) return;
 
         std::vector<PilotHUD::Ship> now;
         now.reserve(state.ships.size());
@@ -369,9 +385,12 @@ struct Pilot {
     }
 
     void resetScene(Panel next) {
-        if (views.tick()>=0) logFlight();
+        input.scene=PilotInput::Scene::Waiting;
+        scene.window->syncCursor();
+        if (views.tick()>=0 && panel!=Panel::Title) logFlight();
         sound.reset(next==Panel::NewOwner);
         campaignUI.clear();
+        panelSize={};
         panel=next;
         encounterDialog=false;
         video={};
@@ -389,7 +408,7 @@ struct Pilot {
         viewOffset=PilotCamera{};
         frames=received=hudBytes=0;
         following=frozen=true;
-        deploying=results=cockpitShown=mapShown=false;
+        cockpitShown=mapShown=false;
         offsetX=offsetY=playerBackX=playerBackY=0;
         state.span=zoom=height;
         hudData.clear();
@@ -426,6 +445,12 @@ struct Pilot {
 
     void commands(Bytes& in,Panel owner) {
         if (in.remaining<4 || in.remaining>(4u<<20)-sizeof(LayerFrame)) throw std::runtime_error("Invalid campaign panel");
+        auto header=in;
+        if (owner==Panel::Encounter) header.get<uint32_t>(); // size before the optional distortion field
+        header.get<uint32_t>();
+        panelSize={header.get<uint32_t>(),header.get<uint32_t>()};
+        if (panelSize.width<PilotInput::minWidth || panelSize.height<PilotInput::minHeight)
+            throw std::runtime_error("Invalid owner viewport");
         campaignUI.resize(in.remaining);
         in.read(reinterpret_cast<char*>(campaignUI.data()),in.remaining);
         panel=owner;
@@ -433,9 +458,12 @@ struct Pilot {
 
     void encounter(Bytes& in) {
         auto flags=in.get<uint32_t>();
-        constexpr uint32_t feed=64, retained=128;
-        auto camera=flags & (feed|retained);
-        if (!missions || (flags & ~camera)>15 || camera==(feed|retained)) throw std::runtime_error("Invalid encounter controls");
+        constexpr uint32_t feed=64, retained=128, lesson=256, hover=512;
+        auto camera=flags & (feed|retained), pan=flags & (lesson|hover);
+        if (!missions || (flags & ~(camera|pan))>15 || camera==(feed|retained) || pan==(lesson|hover))
+            throw std::runtime_error("Invalid encounter controls");
+        viewOffset.tutorial=pan!=0;
+        viewOffset.hold=pan==hover;
         frozen=flags&1;
         input.paused=frozen || !input.focused;
         input.tactical=flags&2;
@@ -452,6 +480,10 @@ struct Pilot {
             } else video={source,x,y,video.x-x,video.y-y};
             video.active=camera==feed;
         } else video={};
+        if (pan) {
+            viewOffset.lessonX=in.number();
+            viewOffset.lessonY=in.number();
+        }
         if (input.tactical || encounterDialog) input.cancelDrag();
         if ((input.tactical && !video.active) || encounterDialog) input.scroll.clear();
         commands(in,Panel::Encounter);
@@ -480,7 +512,6 @@ struct Pilot {
             ++generation;
             discardInput();
             resetScene(Panel::Waiting);
-            input.awaitingScene=true;
             break;
         case 0x32534f50: frame(in); break;  // POS2
         case 0x31534e49: { // INS1. Same physics tick, new controls and camera.
@@ -494,31 +525,34 @@ struct Pilot {
             if (in.startsWith("CUI1")) nestedPanel(in);
             break;
         }
-        case 0x3149554d: { // MUI1. Deliver once even when several simulation poses are ready.
-            if (!missions || !dialog.empty() || in.remaining<4 || in.remaining>64000)
-                throw std::runtime_error("Invalid mission dialog");
-            auto kind=in;
-            switch (kind.get<uint32_t>()) {
-            case 1: deploying=true; break;
-            case 2: results=true; break;
-            case 3: resetScene(Panel::Menu); break;
-            case 4: break; // Escape dialog
-            case 5: scene.window->centerCursor(); in=kind; break;
-            case 6: break; // RC10 message widget
-            case 7:
-                cloudPage(kind);
-                if (panel!=Panel::Menu) in=kind;
-                break;
+        case 0x3149554d: { // MUI1, ordered requests issued by the owner.
+            if (!missions || in.remaining<4 || in.remaining>64000)
+                throw std::runtime_error("Invalid owner request");
+            auto source=in;
+            switch (in.get<uint32_t>()) {
+            case 5: scene.window->centerCursor(); break;
+            case 7: cloudPage(in); break;
             case 8: // Return from a private sector.
-            case 9: // Load refused before installing the sector.
+            case 9: { // Load refused before installing the sector.
                 resetScene(Panel::NewOwner);
+                constexpr uint32_t tag=14; // RESUME
+                resume.resize(source.remaining+4);
+                std::memcpy(resume.data(),&tag,4);
+                in=source;
+                in.read(reinterpret_cast<char*>(resume.data()+4),in.remaining);
                 break;
-            default: throw std::runtime_error("Unknown mission dialog");
             }
-            if (!in.remaining) break;
-            dialog.resize(in.remaining+4);
-            std::memcpy(dialog.data(),&prefix.bytes,4);
-            in.read(reinterpret_cast<char*>(dialog.data()+4),in.remaining);
+            case 13: { // PASTE, only in response to a gesture handled by RC10.
+                constexpr uint32_t tag=13;
+                std::array<std::byte,65536> answer;
+                std::memcpy(answer.data(),&tag,4);
+                auto n=glbridge::clipboardText(scene.window->id,std::span(answer).subspan(4));
+                forward(std::span(answer).first(4+n));
+                flush();
+                break;
+            }
+            default: throw std::runtime_error("Unknown owner request");
+            }
             break;
         }
         case 0x31584641:                  // AFX1
@@ -588,7 +622,7 @@ struct Pilot {
                 packets++;
                 // Loading a material can put several poses in the pipe. Present the
                 // first sprite once before collapsing the remaining poses as usual.
-                if (!dialog.empty() || (clear && !sprites.empty())) break;
+                if (panel==Panel::NewOwner || (clear && !sprites.empty())) break;
             }
         }
         return true;
@@ -655,8 +689,9 @@ struct Pilot {
         // the cursor and zoom changes appear on the next displayed frame.
         if (!state.tactical && !input.help && !encounterDialog) {
             for (auto step : input.scroll) viewOffset.wheel(step);
-            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,dt,sx,sy,
-                               height);
+            auto mx=viewOffset.tutorial ? viewOffset.lessonX : input.mouseX;
+            auto my=viewOffset.tutorial ? viewOffset.lessonY : height-1-input.mouseY;
+            viewOffset.advance(mx-width*.5f,my-height*.5f,dt,sx,sy,height);
         }
         input.scroll.clear();
     }
@@ -692,9 +727,6 @@ struct Pilot {
 
     void transmit(bool quit) {
         bool writable=sending.empty() || quit;
-        // A gesture can change pause and issue an order together. Flush both
-        // on this frame even if flight input alone wouldn't need a packet.
-        if (!quit && missions && input.route) forward();
         if (writable) {
             auto now=Clock::now();
             float scale=zoom/height;
@@ -717,7 +749,7 @@ struct Pilot {
     void finish() {
         transmit(true);
         stream.finish();
-        if (!missions || received) logFlight();
+        if (!missions || (received && panel!=Panel::Title)) logFlight();
     }
 
     void checkMissionDisplay() {
@@ -729,56 +761,71 @@ struct Pilot {
         }
     }
 
-    void acquire() {
-        scene.acquireTarget();
-        auto extent=scene.projection;
-        if (width==int(extent.width) && height==int(extent.height)) return;
-        hud.width=width=int(extent.width);
-        hud.height=height=int(extent.height);
-        windowSize();
-        if (views.tick()<0) zoom=height;
+    void routeInput() {
+        if (missions) {
+            bool flight=panel==Panel::Encounter && views.tick()>=0 && !encounterDialog;
+            input.ownerEvents(flight && !input.tactical,flight && video.active);
+            forward();
+            flush();
+        } else if (input.route) {
+            if (scene.layer->active()) input.resume(scene.layer->reply());
+            else input.stopRouting();
+            transmit(false);
+        }
+    }
+
+    bool acquire() {
+        auto matched=scene.acquireTarget(panelSize);
+        auto extent=scene.window->inputSize();
+        if (extent.width && (width!=int(extent.width) || height!=int(extent.height))) {
+            // Complete any old direct flight edges before advancing the owner's projection.
+            if (!missions && views.tick()>=0 && !input.changes.empty()) transmit(false);
+            hud.width=width=int(extent.width);
+            hud.height=height=int(extent.height);
+            windowSize();
+            if (views.tick()<0) zoom=height;
+        }
+        if (matched) return true;
+        // An older click can arrive in the same OS poll as a resize. Let the old
+        // panel consume that batch, without presenting it into a different surface.
+        if (input.route && !input.queue.empty() && scene.window->chain &&
+                (!missions || (panelSize.width==extent.width && panelSize.height==extent.height))) {
+            submitLayer(state.tick/60.f);
+            scene.panels.receive();
+            checkMissionDisplay();
+            routeInput();
+        } else {
+            flush();
+            stream.wait(*scene.window,!sending.empty(),2);
+        }
+        return false;
     }
 
     void campaign() {
-        acquire();
         scene.snapshot({});
         scene.overlay({},state.cameraX,state.cameraY,state.span,&views,{},terrain,{},sprites);
         scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,1,scene.projection);
         submitLayer(state.tick/60.f);
         scene.draw(state.cameraX,state.cameraY,state.span);
         checkMissionDisplay();
-        input.ownerEvents(false);
-        forward();
-        flush();
+        routeInput();
     }
 
     void prepare() {
-        acquire();
-        state.span=zoom;
-        state.mouseX=input.mouseX;
-        state.mouseY=input.mouseY;
         overlay.clear();
-        if (!input.route) {
-            auto now=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch());
-            hud.loading(overlay,missions,int(now.count()/80%24));
-        }
+        auto now=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch());
+        hud.loading(overlay,false,int(now.count()/80%24));
         scene.snapshot({});
         scene.overlay(overlay,0,0,zoom);
-        if (missions && input.route) submitLayer(0);
         scene.draw(0,0,zoom);
-        checkMissionDisplay();
-        if (!input.route) {
-            stream.wait(*scene.window,false,40);
-            return;
-        }
-        auto mask=scene.layer->reply();
-        input.resume(mask & ((1ull<<56)-1));
-        if (mask>>56==255) input.quit=true;
-        forward();
-        flush();
+        stream.wait(*scene.window,false,40);
     }
 
     int run(const char* path,const std::filesystem::path& shaders) {
+        if (missions) {
+            panel=Panel::Waiting;
+            input.scene=PilotInput::Scene::Waiting;
+        }
         stream.connect(path);
         scene.readback=false;
         scene.window.emplace().open(&input);
@@ -817,14 +864,24 @@ struct Pilot {
                     sent=sequence=acknowledged=0;
                     command={};
                     if (!stream.reconnect(path,*scene.window)) return 0;
+                    forward(resume);
+                    resume.clear();
                     windowSize();
                     discardInput();
-                    panel=Panel::Menu;
+                    panel=Panel::Waiting;
                 }
+                if (panel==Panel::Waiting || (missions && !ready)) {
+                    // Hold the last presentation through a load or change of owner.
+                    scene.redrawLastFrame();
+                    flush();
+                    stream.wait(*scene.window,!sending.empty(),2);
+                    continue;
+                }
+                if (!acquire()) continue;
                 bool encounter=panel==Panel::Encounter;
-                if (panel==Panel::Waiting || panel==Panel::Sector || (encounter && views.tick()<0)) {
-                    // Retain the last presented image until the new scene and panel arrive together.
-                    if (panel!=Panel::Waiting) campaign();
+                bool title=panel==Panel::Title;
+                if (panel==Panel::Sector || (encounter && views.tick()<0)) {
+                    campaign();
                     stream.wait(*scene.window,!sending.empty(),2);
                     continue;
                 }
@@ -832,14 +889,9 @@ struct Pilot {
                     prepare();
                     continue;
                 }
-                acquire();
-                if (!frames) {
+                if (!frames && !title) {
                     if (!missions) input.blur();
                     input.help=false;
-                    if (!encounter) {
-                        input.tactical=missions && deploying;
-                        input.paused=!missions || deploying || !input.focused;
-                    }
                     input.cancelDrag();
                     input.scroll.clear();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
@@ -849,8 +901,8 @@ struct Pilot {
                 input.route=ready && panels;
                 input.stock=ready && (encounter || (nativeHud && !hudData.empty()));
                 auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
-                bool interpolate=!(input.paused || frozen) && t<1 && previous.continuous(views);
-                camera(interpolate ? 1-t : 0);
+                bool interpolate=(title || !(input.paused || frozen)) && t<1 && previous.continuous(views);
+                if (!title) camera(interpolate ? 1-t : 0);
                 if (!input.route) transmit(false);
                 float pixel = state.span/height;
                 auto packet=interpolate ? previous.instances(false,&views,t,pixel) :
@@ -859,7 +911,7 @@ struct Pilot {
                 overlay.clear();
                 bool stock=input.stock && !state.help;
                 if (!state.tactical && !state.help) hud.lines(state,overlay,lines);
-                if (!stock) hud.draw(state,overlay,interpolate ? 1-t : 0);
+                if (!title && !stock) hud.draw(state,overlay,interpolate ? 1-t : 0);
                 auto foreground=std::span(sprites);
                 if (state.tactical || state.help) foreground={};
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
@@ -868,20 +920,12 @@ struct Pilot {
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);
                 checkMissionDisplay();
-                if (encounter) {
-                    input.ownerEvents(!input.tactical && !encounterDialog,video.active && !encounterDialog);
-                    forward();
-                    flush();
-                } else if (input.route) {
-                    if (scene.layer->active()) input.resume(scene.layer->reply());
-                    else input.stopRouting();
-                    transmit(false);
-                }
+                routeInput();
                 ++frames;
                 // Wake early for controls or an arriving state. Paused windows only need
                 // to repaint on demand and keep the host informed that the pilot is here.
                 bool scrolling=missions && input.tactical && !input.help && input.focused;
-                int idle=state.paused && !scrolling && (!viewOffset.active() || input.tactical || input.help) ? 80 : 8;
+                int idle=!title && state.paused && !scrolling && (!viewOffset.active() || input.tactical || input.help) ? 80 : 8;
                 int spent=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
                 if (spent<idle) {
                     stream.wait(*scene.window,!sending.empty(),idle-spent);

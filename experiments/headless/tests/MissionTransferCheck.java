@@ -28,7 +28,6 @@ public final class MissionTransferCheck {
       var hud = observe ? new HudSnapshot(true) : null;
       var icons = new ArrayList<Object>();
       if (observe) PilotMessages.listen((priority, parts) -> {
-        hud.message(priority, parts);
         for (var part : parts)
           if (part instanceof FleetMember || part instanceof Ship || part instanceof CombatFleetManager.O0)
             icons.add(part);

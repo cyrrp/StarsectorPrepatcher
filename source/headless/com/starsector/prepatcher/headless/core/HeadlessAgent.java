@@ -16,7 +16,8 @@ public final class HeadlessAgent implements ClassFileTransformer {
   private static Instrumentation instrumentation;
   private static SimulationHooks runtime;
   private static boolean campaignMode, encounters;
-  private static boolean pilotInput, menuReady;
+  private static boolean pilotInput;
+  private static Runnable restoreCampaignSeed;
   private static boolean checkpoints;
   private static NewCampaign campaign;
   private static int imageWorkers;
@@ -121,6 +122,9 @@ public final class HeadlessAgent implements ClassFileTransformer {
     protected final boolean campaign() {
       return campaignMode;
     }
+    protected final boolean recordsPanels() {
+      return campaignMode && pilotInput;
+    }
     protected Class<? extends CampaignRandom> menuWorldType() {
       return CampaignRandom.class;
     }
@@ -222,6 +226,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
         new InputQueries(pilot ? PilotControls.class.describeConstable().orElseThrow() : null, pilot && campaignMode));
     if (pilot) {
       if (campaignMode) instrumentation.addTransformer(new HeadlessAgent(PanelCommands::apply), true);
+      if (campaignMode) instrumentation.addTransformer(new HeadlessAgent(TitleClipboard::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotSounds::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotMessages::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotStatuses::apply), true);
@@ -243,8 +248,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   public static void loadMenu(List<String> expectedOrder) throws Exception {
     if (!encounters) throw new IllegalStateException("The menu requires campaign,encounters");
     load(expectedOrder, profile.menuWorldType(), true);
-    NewCampaign.Rc10.prepareMenu();
-    menuReady = true;
+    restoreCampaignSeed = NewCampaign.Rc10.prepareMenu();
   }
 
   /** Accept only RC10 character data delivered by this session's private display JVM. */
@@ -266,8 +270,10 @@ public final class HeadlessAgent implements ClassFileTransformer {
   }
 
   private static void beginPlayerCampaign() throws Exception {
-    if (!menuReady || CombatRandom.local() != null) throw new IllegalStateException("Expected an idle title session");
-    menuReady = false;
+    if (restoreCampaignSeed == null || CombatRandom.local() != null)
+      throw new IllegalStateException("Expected an idle title session");
+    restoreCampaignSeed.run();
+    restoreCampaignSeed = null;
     if (!GameResources.hasWindowSize()) GameResources.screen(1280, 800);
     GameResources.registerShuttle();
   }

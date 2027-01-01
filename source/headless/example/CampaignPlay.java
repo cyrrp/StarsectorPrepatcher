@@ -13,6 +13,7 @@ import com.starsector.prepatcher.headless.core.CampaignSession;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
+import com.starsector.prepatcher.headless.core.TitleOwner;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -47,12 +48,11 @@ final class CampaignPlay implements AutoCloseable {
         Path.of(".."));
   }
 
-  static boolean launch(PilotLink link, ByteBuffer choice, Path journal) throws Exception {
+  static boolean launch(PilotLink link, TitleOwner.Choice choice, Path journal) throws Exception {
     CampaignSession session;
     String header;
-    if (choice.getInt() == LOAD_GAME) {
-      var name = text(choice);
-      if (choice.hasRemaining()) throw new IOException("Trailing slot data");
+    if (choice instanceof TitleOwner.Load slot) {
+      String name = slot.slot();
       try {
         session = load(name);
       } catch (CampaignCheckpoint.LoadFailure refused) {
@@ -62,9 +62,9 @@ final class CampaignPlay implements AutoCloseable {
       header = "L\t" + name;
       System.out.println("Loaded private sector " + name);
     } else {
-      long seed = choice.getLong();
-      var character = new byte[choice.remaining()];
-      choice.get(character);
+      var creation = (TitleOwner.NewGame) choice;
+      long seed = creation.seed();
+      var character = creation.character();
       System.out.println("Creating private sector seed=" + seed);
       session = HeadlessAgent.startPlayerCampaign(seed, character, Path.of(".."));
       header = journal == null ? null : "N\t" + seed + "\t" + Base64.getEncoder().encodeToString(character);

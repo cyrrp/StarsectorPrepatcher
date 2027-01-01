@@ -67,17 +67,21 @@ final class CampaignFlight implements CampaignSession.Flight {
     if (link == null) return null;
     ripples.advance(elapsed, arrivals);
     var video = ui.video();
-    int length = commands.remaining() + 8 + ripples.bytes() + (video == null ? 0 : 12);
+    var tutorial = ui.tutorial();
+    int length = commands.remaining() + 8 + ripples.bytes() + (video == null ? 0 : 12) + (tutorial == null ? 0 : 8);
     var packet = ByteBuffer.allocate(length + 8).order(ByteOrder.LITTLE_ENDIAN);
-    packet.putInt(COMBAT_PANEL).putInt(length).putInt(flags() | (video == null ? 0 : video.active() ? 64 : 128));
+    int pan = tutorial == null ? 0 : tutorial.shouldTurnOffMousePan() ? 512 : 256;
+    packet.putInt(COMBAT_PANEL).putInt(length).putInt(flags() | pan | (video == null ? 0 : video.active() ? 64 : 128));
     if (video != null) packet.putInt(video.source()).putFloat(video.x()).putFloat(video.y());
+    // Keep the cursor and the widget's hover decision on the same input frame.
+    if (tutorial != null) packet.putFloat(PilotControls.x()).putFloat(PilotControls.y());
     packet.putInt(commands.remaining()).put(commands);
     ripples.write(packet);
     return packet.array();
   }
 
-  private static String deployment(CombatEngine engine, Play flight) {
-    var result = new StringBuilder(flight == null ? "-" : flight.pilotState());
+  private String deployment(CombatEngine engine, Play flight) {
+    var result = new StringBuilder(flight == null ? "-" : flight.pilotState(ui));
     for (int side = 0; side < 2; side++) {
       result.append('/');
       for (var unit : engine.getFleetManager(side).getDeployed())
@@ -97,6 +101,7 @@ final class CampaignFlight implements CampaignSession.Flight {
         PilotControls.onCenter(() -> link.dialog(signal(CENTER_CURSOR)));
       }
       ui = new CampaignCombat(mission);
+      if (link != null && ui.tutorial() != null) link.dialog(signal(CENTER_CURSOR));
       var engine = CombatEngine.getInstance();
       var view = engine.getViewport();
       var position = engine.getPlayerShip().getLocation();
@@ -170,6 +175,10 @@ final class CampaignFlight implements CampaignSession.Flight {
         }
         if (ui.quitToTitle()) throw new Stopped("Campaign exit confirmed in battle");
         if (ui.finished()) {
+          if (ui.standalone() && ui.tutorial() == null && (log != null || replay != null)) {
+            var report = HudSnapshot.results(engine.getResults());
+            check(Play.journal(tick, "R", report).stripTrailing(), replay == null ? null : replay.readLine());
+          }
           System.out.printf("Engagement ended tick=%d frame=%d%n", tick, frame);
           return;
         }

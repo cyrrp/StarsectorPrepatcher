@@ -62,6 +62,24 @@ struct PlatformWindow {
         ::check(vkCreateWin32SurfaceKHR(api, &info, nullptr, &surface));
     }
 
+    // WM_SETCURSOR is not sent for a stationary pointer or during a captured drag.
+    void syncCursor() {
+        if (!id || !controls || controls->scene==PilotInput::Scene::Direct) return;
+        POINT p{};
+        RECT rect{};
+        if (!GetCursorPos(&p) || (!captured && WindowFromPoint(p)!=id)
+                || !ScreenToClient(id,&p) || !GetClientRect(id,&rect)) return;
+        bool client=PtInRect(&rect,p);
+        if (client || captured)
+            SetCursor(client && controls->gameCursor() && GetForegroundWindow()==id ? nullptr
+                    : LoadCursorW(nullptr,MAKEINTRESOURCEW(32512)));
+    }
+
+    void samplePointer() {
+        POINT p{};
+        if (GetCursorPos(&p) && ScreenToClient(id,&p)) controls->event(PilotInput::Event{PilotInput::motion,0,p.x,p.y,0});
+    }
+
     void centerCursor() {
         POINT p{LONG(extent.width/2),LONG(extent.height/2)};
         if (GetForegroundWindow()==id && !IsIconic(id) && ClientToScreen(id,&p)) SetCursorPos(p.x,p.y);
@@ -131,7 +149,16 @@ private:
                 self->dirty = true;
                 if (self->controls) self->controls->resize(LOWORD(l), HIWORD(l));
             }
-            if (self->controls) self->input(hwnd, msg, w, l);
+            if (self->controls && msg==WM_SETCURSOR && LOWORD(l)==HTCLIENT &&
+                    self->controls->gameCursor() && GetForegroundWindow()==hwnd) {
+                SetCursor(nullptr);
+                return TRUE;
+            }
+            if (self->controls) {
+                self->input(hwnd, msg, w, l);
+                if (msg==WM_SETFOCUS || msg==WM_KILLFOCUS || (msg==WM_MOUSEMOVE && self->captured))
+                    self->syncCursor();
+            }
         } catch (...) {
             self->failure = std::current_exception(); // Never unwind through user32.
         }

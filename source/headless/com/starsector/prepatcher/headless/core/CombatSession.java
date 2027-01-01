@@ -276,7 +276,7 @@ public final class CombatSession {
     float y = view.convertScreenYToWorldY(PilotControls.y());
     if (!engine.isPaused()) {
       step(List.of(), null, 0, null, x, y, events);
-    } else if (!events.isEmpty()) {
+    } else if (!events.isEmpty() || engine.getCombatUI().getTutorialOverlay() != null) {
       stepping = true;
       frame(0f, 0, null, x, y, events);
       stepping = false;
@@ -296,9 +296,7 @@ public final class CombatSession {
       if (!controlled.get(order.ship)) throw new IllegalArgumentException("Uncontrolled ship " + order.ship);
     }
 
-    stepping = true;
-    registry.beforeStep(engine);
-    InputClock.advance(next);
+    beginStep(next);
     if (aim != null) {
       var ship = registry.ship(aim.ship);
       if (ship.isAlive() && engine.isEntityInPlay(ship)) {
@@ -322,6 +320,27 @@ public final class CombatSession {
       var target = ship.getShipTarget();
       if (target != null && (!ship.isAlive() || !enemy(ship, target))) ship.setShipTarget(null);
     }
+    commitStep(next);
+  }
+
+  // TitleScreenState processes the combat map and advances the same engine, including its animations.
+  TitleOwner.Choice titleStep(TitleOwner title, List<InputEventAPI> input, float dt) throws ReflectiveOperationException {
+    checkBoundary();
+    int next = Math.incrementExact(tick);
+    beginStep(next);
+    var result = title.step(input, dt);
+    registry.afterAdvance(engine);
+    commitStep(next);
+    return result;
+  }
+
+  private void beginStep(int next) throws ReflectiveOperationException {
+    stepping = true;
+    registry.beforeStep(engine);
+    InputClock.advance(next);
+  }
+
+  private void commitStep(int next) {
     if (recording != null) events = recording.finishTick();
     tick = next;
     stepping = false;
@@ -329,6 +348,9 @@ public final class CombatSession {
 
   private void frame(float dt, int held, byte[] edges, float x, float y, List<InputEventAPI> panel)
       throws ReflectiveOperationException {
+    // RC10's tutorials count paused time in their script. The engine still freezes physics.
+    boolean stopped = dt == 0;
+    if (stopped && panel != null && engine.getCombatUI().getTutorialOverlay() != null) dt = DT;
     Object input = inputs.newInstance();
     boolean flying = edges != null || panel != null;
     if (flying) pilot.prepare(engine, input, held, edges, x, y, panel);
@@ -341,7 +363,7 @@ public final class CombatSession {
     float start = engine.getTotalElapsedTime(false);
     advance.invoke(engine, dt, input);
     float elapsed = engine.getTotalElapsedTime(false);
-    if (dt == 0 ? elapsed != start : !(elapsed > start && Float.isFinite(elapsed)))
+    if (stopped ? elapsed != start : !(elapsed > start && Float.isFinite(elapsed)))
       throw new IllegalStateException("Invalid simulation time after combat tick " + tick);
     if (flying) pilot.after(engine, input);
   }

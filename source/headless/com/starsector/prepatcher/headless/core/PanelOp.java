@@ -6,7 +6,8 @@ public enum PanelOp {
   glEnable("I"), glDisable("I"), glPushMatrix(""), glPopMatrix(""), glRotatef("FFFF"), glScalef("FFF"),
   glTranslatef("FFF"), glTexCoord2f("FF"), glVertex2f("FF"), glHint("II"), glLineWidth("F"), glScissor("IIII"),
   glAlphaFunc("IF"), glStencilFunc("III"), glStencilOp("III"), glTexParameteri("III"),
-  view("FFFFF", "o00000"), popView("", "Õ00000"), glVertex3d("DDD"), glColor3d("DDD");
+  view("FFFFF", "o00000"), popView("", "Õ00000"), glVertex3d("DDD"), glColor3d("DDD"), screen("FFF", "o00000"),
+  glColor4f("FFFF"), glRectf("FFFF"), glPushAttrib("I"), glPopAttrib("");
 
   final String descriptor, projection;
 

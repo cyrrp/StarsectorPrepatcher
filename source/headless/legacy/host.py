@@ -39,7 +39,7 @@ def command(game, binary, device):
     """, "--", str(device)]
 
 
-def panels(game, root, mode, variants, legacy=False, graphics=None, assets=(), *, saves=None):
+def panels(game, root, mode, variants, legacy=False, graphics=None, assets=()):
     """Run the same LWJGL 2 widgets as on Windows, isolated from the user's X server."""
     work, mounts, _ = launch.prepare(game, root, "core")
     # Keep owner-selected images outside RC10's display-side mod discovery.
@@ -54,9 +54,6 @@ def panels(game, root, mode, variants, legacy=False, graphics=None, assets=(), *
         mounts += [(graphics / path, "/graphicslib/" + path) for path in
                    ("jars/Graphics.jar", "data/shaders/distortion", "graphics/shaders/distortions/smallripple")]
     cmd = launch.sandbox(work, mounts, "core", launcher="/lab/ui/panel.sh")
-    if saves is not None:
-        # Load and Delete run in the title panel. This directory belongs only to its local client.
-        cmd[-2:-2] = ["--bind", str(saves), "/lab/set/saves"]
     cmd[-2:-2] = ["--setenv", "SSP_LEGACY_HUD", "1" if legacy else "0",
                   "--dir", "/tmp/.X11-unix", "--setenv", "LIBGL_ALWAYS_SOFTWARE", "1",
                   "--setenv", "__GLX_VENDOR_LIBRARY_NAME", "mesa",

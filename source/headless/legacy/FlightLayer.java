@@ -132,10 +132,6 @@ public final class FlightLayer implements LegacyLayer.Callback {
 
   @Override
   public long draw(long sequence, int width, int height, ByteBuffer packet) throws Exception {
-    return draw(sequence, width, height, packet, false);
-  }
-
-  long draw(long sequence, int width, int height, ByteBuffer packet, boolean flipped) throws Exception {
     if (packet.getInt() != 0x31434c46) throw new IllegalArgumentException("Expected FLC1");
     int tick = packet.getInt();
     float now = packet.getFloat(), cx = packet.getFloat(), cy = packet.getFloat(), span = packet.getFloat();
@@ -159,7 +155,7 @@ public final class FlightLayer implements LegacyLayer.Callback {
     last = now;
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    glOrtho(0, width, flipped ? height : 0, flipped ? 0 : height, -1, 1);
+    glOrtho(0, width, 0, height, -1, 1);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     long result = 0;

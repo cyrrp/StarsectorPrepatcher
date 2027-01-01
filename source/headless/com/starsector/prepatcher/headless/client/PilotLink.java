@@ -89,10 +89,9 @@ public final class PilotLink implements AutoCloseable {
     volatile boolean sent;
     SceneChange(ByteBuffer packet) { this.packet = packet; }
   }
-  private enum Menu implements Publication { RETURN }
   private record Dialog(ByteBuffer packet) implements Publication {}
   private record Sample(CombatFrame frame, long before, float previous, byte[] console, CombatView.Appearance art,
-      byte[] panels, List<Effect> sounds, List<Effect> loops) implements Publication {
+      byte[] panels, CombatView.Background stars, List<Effect> sounds, List<Effect> loops) implements Publication {
   }
 
   private record Effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
@@ -119,6 +118,8 @@ public final class PilotLink implements AutoCloseable {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
     if (channel < 0 || channel > 10) throw new IllegalArgumentException("Invalid engine channel");
     var pending = channel == 0 ? sounds : loops;
+    // Paused script frames can renew a loop before the next physical publication.
+    if (channel != 0) pending.removeIf(effect -> effect.channel == channel);
     if (pending.size() < (channel == 0 ? 32 : 10))
       pending.add(new Effect(channel, key, pitch, gain, x, y, pcm));
   }
@@ -202,6 +203,7 @@ public final class PilotLink implements AutoCloseable {
   // A dialog is ordered with respect to the surrounding poses. Only poses can be dropped.
   private final ArrayDeque<Publication> pending = new ArrayDeque<>();
   private final HashSet<Integer> supplied = new HashSet<>();
+  private volatile ByteBuffer clipboard;
   private volatile boolean done;
   private volatile boolean quit;
   private float elapsed;
@@ -331,10 +333,25 @@ public final class PilotLink implements AutoCloseable {
   private static final byte[] NO_PANELS = {};
 
   public void publish(CombatFrame frame, byte[] console, CombatView.Appearance art, byte[] panels) {
+    publish(frame, console.clone(), art, panels == null ? NO_PANELS : panels.clone(), null);
+  }
+
+  /** TTL1 replaces the flight instrumentation. The title sky, fleet and panels share a single pose. */
+  public void title(CombatFrame frame, CombatView.Appearance art, CombatView.Background stars, float x, float y,
+      float width, float height, ByteBuffer panel) {
+    var camera = buffer(24).putInt(0x314c5454).putFloat(x).putFloat(y).putFloat(width).putFloat(height)
+        .putInt(panel.remaining());
+    var bytes = new byte[panel.remaining()];
+    panel.get(bytes);
+    publish(frame, camera.array(), art, bytes, stars);
+  }
+
+  private void publish(CombatFrame frame, byte[] console, CombatView.Appearance art, byte[] panels,
+      CombatView.Background stars) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
-    var sample = new Sample(frame, signals, elapsed, console.clone(), art,
-        panels == null ? NO_PANELS : panels.clone(), List.copyOf(sounds), List.copyOf(loops));
+    var sample = new Sample(frame, signals, elapsed, console, art, panels, stars,
+        List.copyOf(sounds), List.copyOf(loops));
     sounds.clear();
     loops.clear();
     signals += frame.events().size();
@@ -559,14 +576,14 @@ public final class PilotLink implements AutoCloseable {
     return null;
   }
 
-  /** Acknowledgement of the displayed result is the barrier after the last sample. */
-  public void returnToMenu() {
-    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
-    resetFlight();
-    synchronized (pending) {
-      pending.addLast(Menu.RETURN);
-    }
-    LockSupport.unpark(sender);
+  /** The owner requests text only while RC10 is handling the explicit title-screen paste gesture. */
+  public String paste() {
+    clipboard = null;
+    dialog(MissionProtocol.signal(MissionProtocol.PASTE));
+    while (clipboard == null && !done) LockSupport.park();
+    var data = clipboard;
+    clipboard = null;
+    return data == null || !data.hasRemaining() ? null : java.nio.charset.StandardCharsets.UTF_8.decode(data).toString();
   }
 
   private void resetFlight() {
@@ -645,7 +662,15 @@ public final class PilotLink implements AutoCloseable {
         } else if (!missions) throw new IOException("Mission action outside the menu");
         synchronized (actions) {
           if (!window && b.getInt(8) != scene) continue;
-          enqueue(new MissionAction(data.flip()));
+          if (data.getInt(0) == MissionProtocol.PASTE) {
+            clipboard = data.flip().position(4);
+          } else {
+            if (window && input.hasEvents()) {
+              enqueue(input);
+              input = input.clear();
+            }
+            enqueue(new MissionAction(data.flip()));
+          }
         }
         LockSupport.unpark(owner);
         continue;
@@ -941,18 +966,16 @@ public final class PilotLink implements AutoCloseable {
         sendSector(sector);
         continue;
       }
-      if (message instanceof SceneChange || message == Menu.RETURN) {
+      if (message instanceof SceneChange change) {
         tick = -1;
         sent = 0;
         codec = new ViewPublisher(null, true, java.util.Set.of(), true);
         recent.clear();
         supplied.clear();
         playLoops(List.of());
-        if (message instanceof SceneChange change) {
-          write(change.packet);
-          change.sent = true;
-          LockSupport.unpark(owner);
-        } else write(buffer(12).putInt(DIALOG).putInt(4).putInt(MissionProtocol.MENU).flip());
+        write(change.packet);
+        change.sent = true;
+        LockSupport.unpark(owner);
         continue;
       }
       if (message instanceof Dialog dialog) {
@@ -969,6 +992,13 @@ public final class PilotLink implements AutoCloseable {
         sent = last.before + last.frame.events().size();
         textures(last);
         if (sky != null) write(sky);
+        var stars = EMPTY;
+        if (last.stars != null) {
+          skyMaterials.publish(last.stars, 0);
+          stars = buffer(36 + 24 * last.stars.stars().size());
+          putSky(stars, last.stars);
+          stars.flip();
+        }
         var parts = weapons(last.art.weapons());
         var jets = engines(last.art.jets());
         var ordnance = shots(last.art.shots());
@@ -977,10 +1007,10 @@ public final class PilotLink implements AutoCloseable {
         var foreground = sprites(0x31525053, last.art.overlays()); // SPR1
         var shields = shields(last.art.shields());
         var packet = codec.packet(batch, first.before, sent);
-        var header = buffer(8).putInt(FRAME).putInt(last.console.length + parts.remaining()
+        var header = buffer(8).putInt(FRAME).putInt(last.console.length + stars.remaining() + parts.remaining()
             + jets.remaining() + shields.remaining() + ordnance.remaining() + terrain.remaining() + planets.remaining()
             + foreground.remaining() + last.panels.length + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.console), parts, jets, shields, ordnance, terrain, planets, foreground,
+        write(header.flip(), ByteBuffer.wrap(last.console), stars, parts, jets, shields, ordnance, terrain, planets, foreground,
             ByteBuffer.wrap(last.panels), packet);
         for (var sample : frames) for (var effect : sample.sounds) play(effect, sample.frame.view().elapsed());
         playLoops(last.loops);

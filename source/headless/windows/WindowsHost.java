@@ -64,6 +64,7 @@ public final class WindowsHost {
       throw new IllegalArgumentException("Expected two variant IDs, a positive seed and a distance within 7000");
     if (record && out == null) throw new IllegalArgumentException("Use --record with a fresh --out directory");
     if (refit && hud) throw new IllegalArgumentException("Choose --refit or --hud");
+    if (refit) legacy = false;
     if (ripples && !(refit || hud)) throw new IllegalArgumentException("--ripples requires --hud or --refit");
   }
 
@@ -321,9 +322,7 @@ public final class WindowsHost {
         "-Djava.library.path=" + (panel ? game.resolve("mikohime/windows") : "../nonexistent")));
     if (refit) cmd.add("-Djava.util.prefs.PreferencesFactory=SessionPreferences");
     for (String name : List.of("mods", "logs", "saves", "screenshots")) {
-      // The title panel loads and deletes slots from the same private saves as Play.
-      String base = panel && refit && name.equals("saves") ? "../../" : "../";
-      cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=" + base + name);
+      cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=../" + name);
     }
     if (fullSet()) cmd.addAll(List.of("-Djava.util.Arrays.useLegacyMergeSort=true", "-Djdk.xml.maxElementDepth=0"));
     if (panel) {
@@ -339,7 +338,7 @@ public final class WindowsHost {
     var child = new ProcessBuilder(cmd).directory(core.toFile()).inheritIO();
     var env = child.environment();
     // The local panel and Vulkan window use the same selection.
-    if (legacy && (hud || refit)) env.put("SSP_LEGACY_HUD", "1");
+    if (legacy && hud) env.put("SSP_LEGACY_HUD", "1");
     else env.remove("SSP_LEGACY_HUD");
     for (String key : List.of("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH")) env.remove(key);
     for (String key : List.of("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME")) env.put(key, home);

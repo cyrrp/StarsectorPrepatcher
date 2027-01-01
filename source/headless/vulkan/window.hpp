@@ -11,6 +11,8 @@ struct PlatformWindow : std::streambuf {
     xcb_connection_t* x{};
     KeyboardText keyboard;
     xcb_window_t id{};
+    xcb_cursor_t blank{};
+    bool cursorInside{};
     xcb_atom_t protocols{}, close{};
     std::streambuf* input{};
     char buffer[32768];
@@ -36,6 +38,8 @@ struct PlatformWindow : std::streambuf {
         while (screen-- > 0) xcb_screen_next(&it);
         id = xcb_generate_id(x);
         uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | (controls ? PilotInput::mask : 0u);
+        if (controls && controls->scene!=PilotInput::Scene::Direct)
+            mask|=XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW;
         unsigned w=width, h=height;
         if (controls) {
             // A window manager maximizes on a single monitor. Only an unmanaged
@@ -84,6 +88,38 @@ struct PlatformWindow : std::streambuf {
             events();
             if (!mapped) std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
+    }
+
+    // A window-local cursor leaves decorations and other applications alone.
+    void syncCursor() {
+        if (!controls || controls->scene==PilotInput::Scene::Direct) return;
+        bool hide=cursorInside && controls->gameCursor();
+        if (hide) {
+            // A window can first map behind the active one without receiving FocusOut.
+            auto* focus=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
+            hide=focus && (focus->focus==id || focus->focus==XCB_INPUT_FOCUS_POINTER_ROOT);
+            std::free(focus);
+        }
+        if (hide && !blank) {
+            auto mask=xcb_generate_id(x), gc=xcb_generate_id(x);
+            xcb_create_pixmap(x,1,mask,id,1,1);
+            xcb_create_gc(x,gc,mask,0,nullptr);
+            xcb_rectangle_t pixel{0,0,1,1};
+            xcb_poly_fill_rectangle(x,mask,gc,1,&pixel); // Default GC foreground is zero.
+            blank=xcb_generate_id(x);
+            xcb_create_cursor(x,blank,mask,mask,0,0,0,0,0,0,0,0);
+            xcb_free_gc(x,gc);
+            xcb_free_pixmap(x,mask);
+        }
+        uint32_t cursor=hide ? blank : 0u; // None inherits the system cursor.
+        xcb_change_window_attributes(x,id,XCB_CW_CURSOR,&cursor);
+        xcb_flush(x);
+    }
+
+    void samplePointer() {
+        auto* p=xcb_query_pointer_reply(x,xcb_query_pointer(x,id),nullptr);
+        if (p && p->same_screen) controls->event(PilotInput::Event{PilotInput::motion,0,p->win_x,p->win_y,p->mask});
+        std::free(p);
     }
 
     void centerCursor() {
@@ -139,6 +175,11 @@ struct PlatformWindow : std::streambuf {
                 if (kind==XCB_KEY_PRESS && controls->route)
                     ch=keyboard.character(x,*reinterpret_cast<xcb_key_press_event_t*>(e));
                 controls->event(*e,ch);
+                // X11 implicitly grabs the pointer on press, even when dragged outside.
+                if (kind==XCB_ENTER_NOTIFY || kind==XCB_LEAVE_NOTIFY) {
+                    cursorInside=kind==XCB_ENTER_NOTIFY;
+                    syncCursor();
+                } else if (kind==XCB_FOCUS_IN || kind==XCB_FOCUS_OUT) syncCursor();
             }
             if (kind == XCB_MAP_NOTIFY) mapped=true;
             if (kind == XCB_CONFIGURE_NOTIFY) {
@@ -301,7 +342,15 @@ struct Window : PlatformWindow {
         dirty = false;
     }
 
-    void acquire(VkPhysicalDevice gpu, VkDevice device) {
+    VkExtent2D inputSize() const {
+        if (controls && !controls->queue.empty()) {
+            const auto& event=controls->queue.front();
+            return {uint32_t(event.width),uint32_t(event.height)};
+        }
+        return {uint32_t(fit.w),uint32_t(fit.h)};
+    }
+
+    bool acquire(VkPhysicalDevice gpu, VkDevice device, VkExtent2D expected) {
         if (!acquired) {
             VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
             check(vkCreateSemaphore(device, &info, nullptr, &acquired));
@@ -309,13 +358,20 @@ struct Window : PlatformWindow {
         for (;;) {
             events();
             if (dirty) create(gpu, device);
-            if (!chain) return; // A minimized window can have zero extent. Keep servicing the pilot.
+            // The projection and the owner's widget tree must describe the same client area.
+            auto size=inputSize();
+            if (expected.width && (expected.width!=size.width || expected.height!=size.height)) return false;
+            if (controls && (size.width!=extent.width || size.height!=extent.height)) return false;
+            if (!chain) return true; // Keep servicing the pilot when minimized.
             auto rc = vkAcquireNextImageKHR(device, chain, 50000000, acquired, VK_NULL_HANDLE, &index);
             if (rc == VK_TIMEOUT || rc == VK_NOT_READY) continue;
             dirty = rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR;
             if (rc == VK_ERROR_OUT_OF_DATE_KHR) continue;
             if (!dirty) check(rc);
-            break;
+            // Mapping or moving a window under a stationary pointer need not generate motion.
+            // Waiting updates the physical coordinates without queueing an event for RC10.
+            if (controls && controls->scene==PilotInput::Scene::Waiting) samplePointer();
+            return true;
         }
     }
 
@@ -335,6 +391,13 @@ struct Window : PlatformWindow {
         // Fit the camera image without changing world proportions on window resize.
         int w = int(extent.width), h = int(extent.height);
         auto [x0, y0, fittedWidth, fittedHeight] = fit;
+        // A retained pilot image may differ from the new extent. Preserve the client pixels.
+        if (controls) {
+            source.width=std::min(source.width,extent.width);
+            source.height=std::min(source.height,extent.height);
+            fittedWidth=int(source.width);
+            fittedHeight=int(source.height);
+        }
         if (w != fittedWidth || h != fittedHeight) {
             VkClearColorValue black{{0,0,0,1}};
             vkCmdClearColorImage(cmd, dst.image, dst.newLayout, &black, 1, &dst.subresourceRange);
@@ -356,15 +419,19 @@ struct Window : PlatformWindow {
                              0, 0, nullptr, 0, nullptr, 1, &dst);
     }
 
-    void present(VkQueue queue) {
+    void present(VkQueue queue, bool retained=false) {
         // Scene already waited for this submission's fence before reusing its resources.
         if (!chain) return;
         // Drain the events that still refer to the retained image, including a slow first panel.
-        if (controls && controls->awaitingScene) events();
+        bool first=!retained && controls && controls->scene==PilotInput::Scene::Waiting;
+        if (first) events();
         VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
         auto rc = vkQueuePresentKHR(queue, &info);
-        if (controls && (rc == VK_SUCCESS || rc == VK_SUBOPTIMAL_KHR)) controls->awaitingScene=false;
+        if (first && (rc == VK_SUCCESS || rc == VK_SUBOPTIMAL_KHR)) {
+            controls->scene=PilotInput::Scene::Visible;
+            syncCursor();
+        }
         if (rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR) dirty = true;
         else check(rc);
     }

@@ -1,8 +1,5 @@
 #pragma once
 #include "gl_warp.hpp"
-#ifdef VK_USE_PLATFORM_XCB_KHR
-#include "clipboard.hpp"
-#endif
 #include <atomic>
 #include <cstdint>
 #include <thread>
@@ -25,9 +22,6 @@ class MappedLayer final : public Overlay {
     size_t pixels{};
     bool ripples{};
     WarpPass field;
-#ifdef VK_USE_PLATFORM_XCB_KHR
-    xcb_window_t window{};
-#endif
     // The control block stays mapped for the lifetime of the two processes.
     // The receiver releases its pixel view before requesting a different extent.
     std::byte* rgba{};
@@ -127,13 +121,6 @@ class MappedLayer final : public Overlay {
         auto until=Wall::now()+std::chrono::milliseconds(timeout);
         while (read(4)!=sequence) {
             if (read(8)<0 || Wall::now()>until) return false;
-#ifdef VK_USE_PLATFORM_XCB_KHR
-            if (read(48)==-1) {
-                // The panel has yielded only the unused tail of this message, until the length is published.
-                int32_t size=clipboardText(window,{slot+header+n,std::min<size_t>(65536,limit-n)});
-                publish(48,size);
-            }
-#endif
             std::this_thread::sleep_for(std::chrono::microseconds(400));
         }
 #endif
@@ -201,9 +188,6 @@ public:
     template<class Scene>
     void open(Scene& scene,uint32_t,VkExtent2D size) {
         dev=scene.device;
-#ifdef VK_USE_PLATFORM_XCB_KHR
-        window=scene.window->id;
-#endif
         premultiplied=true;
         resize(scene);
         // Sequence zero supplies geometry for RC10 before it constructs any widgets.

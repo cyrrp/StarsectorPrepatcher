@@ -3,6 +3,7 @@ import static org.lwjgl.opengl.GL11.*;
 import com.fs.graphics.Sprite;
 import com.fs.graphics.Texture;
 import com.fs.graphics.TextureLoader;
+import com.fs.graphics.util.GLListManager;
 import com.fs.starfarer.api.input.InputEventAPI;
 import com.starsector.prepatcher.headless.client.MissionProtocol;
 import com.starsector.prepatcher.headless.core.PanelOp;
@@ -22,17 +23,27 @@ final class CampaignPanel {
   private final java.nio.IntBuffer viewport = org.lwjgl.BufferUtils.createIntBuffer(16);
   private int[] ids = new int[256];
 
-  private int previousFlags = -1;
+  private final PanelInput input = new PanelInput();
+  private final Sprite cursor = new Sprite("graphics/cursors/cursor_green.png");
+  private ByteBuffer reply;
+  private int previousFlags = -1, pointerX, pointerY;
   private float lastX, lastY, lastSpan;
 
-  ByteBuffer input(int x, int y, ByteBuffer frame, List<InputEventAPI> events) {
+  CampaignPanel() throws ReflectiveOperationException {}
+
+  ByteBuffer reply() { return reply; }
+
+  private ByteBuffer input(ByteBuffer frame, List<InputEventAPI> events) {
+    int x = input.x(), y = input.y();
     int flags = frame.getInt(32);
     boolean flight = (flags & 512) != 0;
     float cx = frame.getFloat(12), cy = frame.getFloat(16), span = frame.getFloat(20);
-    int state = flags & (128 | 512);
-    if (events.isEmpty() && (flags & 16) == 0 && state == previousFlags
+    int state = flags & (128 | 256 | 512 | 1024);
+    if (events.isEmpty() && (flags & 16) == 0 && state == previousFlags && x == pointerX && y == pointerY
         && (!flight || cx == lastX && cy == lastY && span == lastSpan)) return null;
     previousFlags = state;
+    pointerX = x;
+    pointerY = y;
     int type = flight ? MissionProtocol.CAMPAIGN_FLIGHT : MissionProtocol.CAMPAIGN_INPUT;
     var packet = MissionProtocol.packet(type, (flight ? 24 : 12) + events.size() * 24)
         .putInt(flags & (16 | 128)).putInt(x).putInt(y);
@@ -58,10 +69,41 @@ final class CampaignPanel {
     return new Sprite(name).getTexture();
   }
 
-  void draw(ByteBuffer data) throws java.io.IOException {
+  long draw(ByteBuffer frame, int width, int height) throws ReflectiveOperationException, java.io.IOException {
+    if (frame.getInt(0) != 0x31434c46) throw new IllegalArgumentException("Expected FLC1");
+    var events = input.read(frame, width, height);
+    int flags = frame.getInt(32);
+    int bytes = (flags & 512) != 0 ? frame.getInt() : frame.remaining();
+    var commands = frame.slice(frame.position(), bytes).order(frame.order());
+    if (commands.getInt(4) != width || commands.getInt(8) != height)
+      throw new IllegalArgumentException("Unexpected RC10 panel dimensions");
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, width, 0, height, -4000, 4000);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glEnable(GL_TEXTURE_2D);
+    glColor4f(1, 1, 1, 1);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glPushMatrix();
+    glTranslatef(.01f, .01f, 0);
+    render(commands);
+    glPopMatrix();
+    // In the title and combat the recorded commands already include RC10's cursor.
+    if ((flags & 256) != 0) {
+      cursor.setNormalBlend();
+      cursor.render(input.x(), input.y() - cursor.getHeight());
+    }
+    GLListManager.nextFrame();
+    reply = input(frame, events);
+    return (1L << frame.getInt(36)) - 1;
+  }
+
+  private void render(ByteBuffer data) throws java.io.IOException {
     var commands = data.duplicate().order(data.order());
     commands.limit(data.getInt());
-    commands.position(4);
+    commands.position(12);
     data.position(commands.limit());
     while (data.hasRemaining()) {
       int id = data.getInt(), n = data.getInt();
@@ -78,16 +120,22 @@ final class CampaignPanel {
     }
     ByteBuffer b = commands;
     while (b.hasRemaining()) {
-      switch (ops[b.get()]) {
-        case view -> {
+      var op = ops[b.get()];
+      switch (op) {
+        case view, screen -> {
           // RC10 selects the hidden display dimensions. Keep the active panel's framebuffer viewport.
           glGetInteger(GL_VIEWPORT, viewport);
-          com.fs.graphics.util.B.o00000(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+          if (op == PanelOp.screen) com.fs.graphics.util.B.o00000(b.getFloat(), b.getFloat(), b.getFloat());
+          else com.fs.graphics.util.B.o00000(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
           glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
         }
         case popView -> com.fs.graphics.util.B.Õ00000();
         case glVertex3d -> glVertex3d(b.getDouble(), b.getDouble(), b.getDouble());
         case glColor3d -> glColor3d(b.getDouble(), b.getDouble(), b.getDouble());
+        case glColor4f -> glColor4f(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glRectf -> glRectf(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glPushAttrib -> glPushAttrib(b.getInt());
+        case glPopAttrib -> glPopAttrib();
         case glBegin -> glBegin(b.getInt());
         case glEnd -> glEnd();
         case glBindTexture -> glBindTexture(b.getInt(), ids[b.getInt()]);

@@ -158,10 +158,16 @@ public class NewCampaign {
 
   // Keep the verifier from resolving RC10 hierarchy edges while the agent is being installed.
   static final class Rc10 {
-    static void prepareMenu() {
+    static Runnable prepareMenu() throws ReflectiveOperationException {
       // CharacterStats.readResolve consults the title's listener manager. Set up the empty menu
       // before activating a world stream, just as RC10 does before choosing a sector seed.
       CampaignEngine.getInstance();
+      // Completed missions advance RC10's salvage seed sequence. Replays enter the sector directly.
+      var field = com.fs.starfarer.api.util.Misc.class.getDeclaredField("seedUniquifier");
+      field.setAccessible(true);
+      var sequence = (java.util.concurrent.atomic.AtomicLong) field.get(null);
+      long initial = sequence.get();
+      return () -> sequence.set(initial);
     }
 
     static CharacterCreationData read(long seed, byte[] character) throws ReflectiveOperationException {

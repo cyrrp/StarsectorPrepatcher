@@ -1,4 +1,3 @@
-import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.input.*;
 import java.lang.reflect.*;
 import java.nio.ByteBuffer;
@@ -13,10 +12,7 @@ final class PanelInput {
   private final Constructor<?> event;
   private final Method poll, shift, ctrl, alt, dx, dy;
   private final Field mouseX = Mouse.class.getDeclaredField("x"), mouseY = Mouse.class.getDeclaredField("y");
-  private final ByteBuffer keys = state(Keyboard.class, "keyDownBuffer"), buttons = state(Mouse.class, "buttons");
   private final ByteBuffer mouseEvents = state(Mouse.class, "readBuffer");
-  private final byte[] heldKeys = new byte[keys.capacity()], heldButtons = new byte[buttons.capacity()];
-  private final int[] indices = new int[56];
   private int lastX, lastY, panelWidth, panelHeight;
   private boolean positioned;
 
@@ -26,7 +22,7 @@ final class PanelInput {
     return (ByteBuffer) field.get(null);
   }
 
-  PanelInput() throws Exception {
+  PanelInput() throws ReflectiveOperationException {
     // RC10's concrete event type and input pump live in the same obfuscated package.
     var type = Arrays.stream(com.fs.starfarer.ui.newui.String.class.getMethods())
         .filter(m -> m.getName().equals("fleetMemberClicked")).findFirst().orElseThrow().getParameterTypes()[2];
@@ -40,35 +36,6 @@ final class PanelInput {
     dy = type.getMethod("setDY", int.class);
     mouseX.setAccessible(true);
     mouseY.setAccessible(true);
-  }
-
-  void reset() throws ReflectiveOperationException {
-    var focus = Global.getFocusManager();
-    if (focus.getAllEventsFocusOwner() instanceof com.fs.starfarer.ui.g scroll) {
-      // RC10's scroller inherits an empty focusLost(). End a thumb or content drag
-      // through its scroll handler alone: a short drag can replay a click to children.
-      var list = poll.getReturnType();
-      var release = com.fs.starfarer.ui.g.class.getMethod("processScrollInputOnly", list, boolean.class);
-      for (int button = 0; button <= 1 && focus.getAllEventsFocusOwner() == scroll; ++button) {
-        var events = list.getConstructor().newInstance();
-        list.getMethod("add", Object.class).invoke(events, event.newInstance(InputEventClass.MOUSE_EVENT,
-            InputEventType.MOUSE_UP, lastX, lastY, button, '\0'));
-        release.invoke(scroll, events, false);
-      }
-    }
-    // W cancels an armed button without triggering its action.
-    focus.clear();
-    Arrays.fill(heldKeys, (byte) 0);
-    Arrays.fill(heldButtons, (byte) 0);
-    positioned = false;
-  }
-
-  void cancelMapDrag(int button) throws ReflectiveOperationException {
-    // The map's focusLost() is empty. Release outside the view (as in
-    // CombatState's codex overlay) so a lost press cannot place an order.
-    var release = (InputEventAPI) event.newInstance(InputEventClass.MOUSE_EVENT, InputEventType.MOUSE_UP,
-        1_000_000, 1_000_000, button, '\0');
-    Global.getFocusManager().processInput(List.of(release));
   }
 
   private InputEventAPI button(InputEventType type, int x, int y, int value) throws ReflectiveOperationException {
@@ -125,19 +92,6 @@ final class PanelInput {
   int x() { return lastX; }
   int y() { return lastY; }
 
-  Class<?> type() { return poll.getReturnType(); }
-
-  // X11 sends a release for wheel buttons. It has no matching RC10 event, but
-  // its slot still counts when the window uses the reply to resume dispatch.
-  long bit(int eventIndex) { return 1L << indices[eventIndex]; }
-
-  Object batch(List<InputEventAPI> events) throws ReflectiveOperationException {
-    var batch = type().getConstructor().newInstance();
-    var add = type().getMethod("add", Object.class);
-    for (var event : events) add.invoke(batch, event);
-    return batch;
-  }
-
   private static int key(int detail) {
     // The main Set 1 block has the XKB offset. Extended keys have separate LWJGL codes.
     return switch (detail) {
@@ -160,14 +114,13 @@ final class PanelInput {
 
   List<InputEventAPI> read(ByteBuffer packet, int width, int height) throws ReflectiveOperationException {
     int flags = packet.getInt(32);
-    if ((flags & 16) != 0) reset();
-    // Refresh the pointer even if the window changed size without a motion event.
-    if (panelWidth != width || panelHeight != height) positioned = false;
+    // A resize can change the bottom-left coordinates without generating any motion.
+    if ((flags & 16) != 0 || panelWidth != width || panelHeight != height) positioned = false;
     panelWidth = width;
     panelHeight = height;
     poll.invoke(null);
     int count = packet.getInt(36);
-    if (count < 0 || count > indices.length) throw new IllegalArgumentException("Invalid input count");
+    if (count < 0 || count > 56) throw new IllegalArgumentException("Invalid input count");
     packet.position(DisplayUI.EVENTS);
     var events = new ArrayList<InputEventAPI>(count);
     for (int i = 0; i < count; ++i) {
@@ -175,10 +128,8 @@ final class PanelInput {
       int x = packet.getInt(), y = packet.getInt();
       int mods = packet.getInt();
       if ((flags & 128) != 0) continue;
-      indices[events.size()] = i;
       if (kind == 2 || kind == 3) {
         int code = key(detail);
-        heldKeys[code] = (byte) (kind == 2 ? 1 : 0);
         char ch = kind == 2 ? (char) (mods >>> 16) : 0;
         events.add(make(InputEventClass.KEYBOARD_EVENT, kind == 2 ? InputEventType.KEY_DOWN : InputEventType.KEY_UP,
             x, y, code, ch, mods));
@@ -186,7 +137,6 @@ final class PanelInput {
         var type = kind == 6 ? InputEventType.MOUSE_MOVE : detail >= 4 ? InputEventType.MOUSE_SCROLL
             : kind == 4 ? InputEventType.MOUSE_DOWN : InputEventType.MOUSE_UP;
         int value = kind == 6 ? -1 : detail == 2 ? 2 : detail == 3 ? 1 : detail == 4 ? 120 : detail == 5 ? -120 : 0;
-        if (value >= 0 && value < heldButtons.length) heldButtons[value] = (byte) (kind == 4 ? 1 : 0);
         events.add(make(InputEventClass.MOUSE_EVENT, type, x, y, value, '\0', mods));
       }
     }
@@ -196,12 +146,6 @@ final class PanelInput {
       lastX = Math.round(packet.getFloat(24));
       lastY = Math.round(packet.getFloat(28));
     }
-    // Restore the caches after every hidden device poll. RC10 reads them
-    // directly for scroll tracks, map edge scrolling and held controls.
-    keys.put(0, heldKeys);
-    buttons.put(0, heldButtons);
-    mouseX.setInt(null, lastX);
-    mouseY.setInt(null, lastY);
     return events;
   }
 }

@@ -81,7 +81,7 @@ struct Scene {
     VkFence ready{};
     void *vertices{}, *rgba{};
     std::vector<char> rgb;
-    bool first = true, readback = true, profile = false;
+    bool first = true, readback = true, profile = false, imageReady{};
     Milliseconds uploadTime{}, recordTime{}, submitTime{}, packTime{}, outputTime{};
     VkQueryPool timestamps{};
     uint64_t timestampMask{};
@@ -826,17 +826,19 @@ struct Scene {
     }
 
     void makeTarget() {
+        imageReady=false;
         makeImage({renderExtent.width,renderExtent.height,1},
                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                   image, texture, view, outputFormat);
     }
 
 #ifdef SCENE_WINDOW
-    void acquireTarget() {
-        window->acquire(gpu,device);
-        if (!window->chain) return;
-        VkExtent2D size{uint32_t(window->fit.w),uint32_t(window->fit.h)};
-        if (renderExtent.width==size.width && renderExtent.height==size.height) return;
+    bool acquireTarget(VkExtent2D expected={}) {
+        auto matched=window->acquire(gpu,device,expected);
+        auto size=window->inputSize();
+        if (!window->chain || (expected.width && (expected.width!=size.width || expected.height!=size.height)))
+            return matched;
+        if (renderExtent.width==size.width && renderExtent.height==size.height) return matched;
         glbridge::releaseImage(device,image,texture,view);
         renderExtent=size;
         if (window->controls) projection=size;
@@ -846,12 +848,12 @@ struct Scene {
         else
 #endif
         panels.resize(*this);
+        return matched;
     }
 #endif
 
-    void draw(float x, float y, float span) {
+    void beginCommands() {
         // The previous fence releases the command pool, image and mappings for reuse.
-        auto start = Clock::now();
         if (!first) {
             check(vkResetCommandPool(device, pool, 0));
             check(vkResetFences(device, 1, &ready));
@@ -863,6 +865,29 @@ struct Scene {
         VkCommandBufferBeginInfo begin{.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
         check(vkBeginCommandBuffer(cmd, &begin));
+    }
+
+    void submitCommands(const VkSubmitInfo& submit) {
+        check(vkQueueSubmit(queue, 1, &submit, ready));
+        check(vkWaitForFences(device, 1, &ready, VK_TRUE, UINT64_MAX));
+    }
+
+#ifdef SCENE_WINDOW
+    // Reuse the transfer source through resize while waiting for a new owner or location.
+    void redrawLastFrame() {
+        if (!imageReady || !window->dirty || !window->acquire(gpu,device,{}) || !window->chain) return;
+        beginCommands();
+        VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
+        window->blit(cmd, image, renderExtent, submit);
+        check(vkEndCommandBuffer(cmd));
+        submitCommands(submit);
+        window->present(queue, true);
+    }
+#endif
+
+    void draw(float x, float y, float span) {
+        auto start = Clock::now();
+        beginCommands();
         if (timestamps && !first) {
             vkCmdResetQueryPool(cmd, timestamps, 0, 3);
             vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0);
@@ -986,8 +1011,8 @@ struct Scene {
         if (composite && layer->active()) layer->sync(submit);
         check(vkEndCommandBuffer(cmd));
         auto submitting = Clock::now();
-        check(vkQueueSubmit(queue, 1, &submit, ready));
-        check(vkWaitForFences(device, 1, &ready, VK_TRUE, UINT64_MAX));
+        submitCommands(submit);
+        imageReady=true;
 #ifdef SCENE_WINDOW
         if (window) window->present(queue);
 #endif

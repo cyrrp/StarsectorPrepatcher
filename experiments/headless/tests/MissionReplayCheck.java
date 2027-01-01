@@ -16,7 +16,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 
-/** Drive the accepted RC10 mission with its HUD, check the result widget, replay without the HUD. */
+/** Check the retained mission journal against RC10 and replay the same inputs without the HUD. */
 public final class MissionReplayCheck {
   private static final long SEED = 42;
   private static final int LIMIT = 10 * 60 * CombatSession.TICKS_PER_SECOND;
@@ -27,23 +27,23 @@ public final class MissionReplayCheck {
     return scores;
   }
 
-  private static void compare(E stock, MissionResult dialog) {
-    if (stock.Ó00000().getOwner() != dialog.Ó00000().getOwner() || stock.Ô00000().getOwner() != dialog.Ô00000().getOwner()
-        || stock.Ö00000() != dialog.Ö00000()
-        || Float.floatToRawIntBits(stock.ö00000()) != Float.floatToRawIntBits(dialog.ö00000())
-        || !stock.õ00000().equals(dialog.õ00000()) || !stock.Ø00000().equals(dialog.Ø00000()))
+  private static void compare(E stock, ByteBuffer result) {
+    if (result.getInt() != stock.Ó00000().getOwner()
+        || Float.floatToRawIntBits(result.getFloat()) != Float.floatToRawIntBits(stock.ö00000())
+        || !stock.õ00000().equals(text(result)) || !stock.Ø00000().equals(text(result)))
       throw new AssertionError("Changed result summary");
     var expected = scores(stock);
-    var actual = scores(dialog);
-    // The result panel has no row for independently launched fighters.
-    for (boolean first : new boolean[] {true, false}) {
-      var before = first ? stock.Ó00000() : stock.Ô00000();
-      var after = first ? dialog.Ó00000() : dialog.Ô00000();
-      for (var member : before.getFleet().Ó00000())
-        if (!Objects.equals(before.getFinalStatus(member), after.getFinalStatus(member))
-            || !Objects.equals(expected.get(member), actual.get(member)))
+    // The stock result has no row for independently launched fighters.
+    for (var side : List.of(stock.Ó00000(), stock.Ô00000())) {
+      var members = side.getFleet().Ó00000();
+      if (members.size() != result.getInt()) throw new AssertionError("Changed final roster");
+      for (var member : members) {
+        if (!Objects.equals(side.getFinalStatus(member), text(result))
+            || expected.getOrDefault(member, Integer.MIN_VALUE) != result.getInt())
           throw new AssertionError("Changed final status or points for " + member.getShipName());
+      }
     }
+    if (result.hasRemaining()) throw new AssertionError("Trailing result data");
   }
 
   private static ByteBuffer deployable(FleetMission mission) {
@@ -117,7 +117,7 @@ public final class MissionReplayCheck {
       log.write(Play.journal(session.tick(), "R", data));
       if (data.getInt() != RESULTS) throw new AssertionError("Missing results");
       var stock = engine.getResults();
-      compare(stock, new MissionResult(data));
+      compare(stock, data);
       System.out.printf("Mission %s natural=%b winner=%d score=%s%n", id, natural, stock.Ó00000().getOwner(), stock.ö00000());
     } finally {
       PilotStatuses.listen(null);

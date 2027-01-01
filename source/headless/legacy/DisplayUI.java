@@ -26,12 +26,12 @@ public final class DisplayUI implements AutoCloseable {
   private final Framebuffer surface, pixels;
   private final java.awt.Frame hidden;
   private final FlightLayer flight;
-  private final MissionUI missions;
+  private final CampaignPanel panel;
   private final Coverage coverage;
   private final CombatHud hud;
   private long sequence;
 
-  public DisplayUI(String[] variants, String mode, Panel.Paste paste, int width, int height) throws Exception {
+  public DisplayUI(String[] variants, String mode, int width, int height) throws Exception {
     boolean direct = mode.equals("--hud");
     if (!List.of("--panel", "--refit", "--hud").contains(mode) || variants.length != (direct ? 2 : 0))
       throw new IllegalArgumentException("Invalid display mode or variant count");
@@ -56,17 +56,23 @@ public final class DisplayUI implements AutoCloseable {
       Display.create(new PixelFormat().withStencilBits(8));
       if (resources == null) {
         flight = new FlightLayer();
-        missions = null;
+        panel = null;
         hud = null;
       } else {
         screen(width, height);
         resources.load(true);
-        flight = "1".equals(System.getenv("SSP_LEGACY_HUD")) ? new FlightLayer(true) : null;
-        CampaignEngine.getInstance();
         GLListManager.suspend = true;
-        GameResources.registerShuttle();
-        missions = direct ? null : new MissionUI(flight != null, paste);
-        hud = direct ? new CombatHud(ship(variants[0]), ship(variants[1]), width, height) : null;
+        if (direct) {
+          flight = "1".equals(System.getenv("SSP_LEGACY_HUD")) ? new FlightLayer(true) : null;
+          CampaignEngine.getInstance();
+          GameResources.registerShuttle();
+          hud = new CombatHud(ship(variants[0]), ship(variants[1]), width, height);
+          panel = null;
+        } else {
+          flight = null;
+          hud = null;
+          panel = new CampaignPanel();
+        }
       }
       Display.setVSyncEnabled(false);
       glDisable(GL_DITHER);
@@ -97,8 +103,7 @@ public final class DisplayUI implements AutoCloseable {
       hidden.pack();
     });
     Display.processMessages();
-    if (missions != null || hud != null) screen(width, height);
-    if (missions != null) missions.resize(width, height);
+    if (panel != null || hud != null) screen(width, height);
     if (hud != null) hud.resize(width, height);
     surface.resize(width, height);
     pixels.resize(width, height);
@@ -227,19 +232,15 @@ public final class DisplayUI implements AutoCloseable {
 
   /** FLC1 in, top-left premultiplied RGBA8 out. Both buffer positions are preserved. */
   public long draw(ByteBuffer packet, ByteBuffer rgba) throws Exception {
-    if (done()) throw new IllegalStateException("Display closed");
     packet = packet.slice().order(ByteOrder.LITTLE_ENDIAN);
     Display.processMessages();
     glBindFramebuffer(GL_FRAMEBUFFER, surface.id);
     int flags = packet.getInt(32);
-    boolean sector = missions != null && (flags & 256) != 0;
     if (packet.getInt(40) != width || packet.getInt(44) != height)
       throw new IllegalArgumentException("Unexpected FLC1 dimensions");
     if (!rgba.isDirect() || rgba.isReadOnly() || rgba.remaining() < (long) width * height * 4)
       throw new IllegalArgumentException("Invalid RGBA output");
-    boolean full = missions != null && missions.fullScreen(packet);
-    boolean chart = missions != null && (flags & (2 | 8)) == 2;
-    boolean useCoverage = sector || chart || coverage != null && !full && (flags & 2) == 0;
+    boolean useCoverage = panel != null || hud != null && (flags & 2) == 0;
     glViewport(0, 0, width, height);
     glDisable(GL_SCISSOR_TEST);
     glColorMask(true, true, true, true);
@@ -251,8 +252,8 @@ public final class DisplayUI implements AutoCloseable {
     // Keep the legacy alpha approximation only where RC10 does not need its own mask.
     GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, useCoverage ? GL14.GL_FUNC_ADD : GL14.GL_MAX);
     long mask = 0;
-    if (missions != null) {
-      mask = missions.draw(packet, width, height);
+    if (panel != null) {
+      mask = panel.draw(packet, width, height);
     } else if (hud != null) {
       // The guide is a Vulkan panel.
       if (flight == null || (flags & 4) == 0) hud.draw(packet);
@@ -272,18 +273,12 @@ public final class DisplayUI implements AutoCloseable {
     if (useCoverage) coverage.resolve(width, height);
     else glBlitFramebuffer(0, 0, width, height, 0, height, width, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pixels.id);
-    if (!sector && missions != null && flight != null && missions.hasFlightPanel(flags)) {
-      // Composite the optional MagicLib controls above the resolved command map.
-      glViewport(0, 0, width, height);
-      packet.rewind().limit(payload(packet));
-      mask = missions.panel(mask, flight.draw(++sequence, width, height, packet, true));
-    }
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return mask;
   }
 
-  public ByteBuffer reply() { return missions == null ? null : missions.reply(); }
-  public boolean done() { return missions != null && missions.done(); }
+  public ByteBuffer reply() { return panel == null ? null : panel.reply(); }
+
   @Override public void close() {
     try { Display.destroy(); }
     finally { hidden.dispose(); }

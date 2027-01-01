@@ -4,10 +4,10 @@ import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 
-/** Keep LazyFont layout, disposal and deferred cleanup. The draw path still requires a renderer. */
+/** Keep LazyFont layout, disposal and deferred cleanup. LazyFontPanel handles drawing in the local client. */
 public final class LazyFontBuffers {
   private static final String FONT = "org/lazywizard/lazylib/ui/LazyFont";
-  private static final String TEXT = FONT + "$DrawableString";
+  static final String TEXT = FONT + "$DrawableString";
   private static final String HANDLER = FONT + "$MemoryHandler";
   private static final String INIT = "<init>(L" + FONT + ";Ljava/lang/String;FFFLjava/awt/Color;)V";
   private static int textId;

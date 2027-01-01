@@ -1,11 +1,46 @@
 #pragma once
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+// Only RC10's paste request during an active gesture can reach this reader.
+// Return complete UTF-8 without a terminator. An unavailable selection yields zero bytes.
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+#include <windows.h>
+#include <algorithm>
+#include <cwchar>
+
+namespace glbridge {
+inline int32_t clipboardText(HWND window,std::span<std::byte> bytes) {
+    auto focused=[&] { return GetForegroundWindow()==window && GetFocus()==window; };
+    if (!focused() || !OpenClipboard(window)) return 0;
+    int n=0;
+    if (auto data=GetClipboardData(CF_UNICODETEXT)) {
+        if (auto text=static_cast<const wchar_t*>(GlobalLock(data))) {
+            // Delayed rendering may have blocked the read. Check focus again before copying.
+            auto limit=std::min(GlobalSize(data)/sizeof(wchar_t),bytes.size()+1);
+            auto end=std::wmemchr(text,L'\0',limit);
+            if (end && end!=text && focused()) {
+                int length=int(end-text);
+                int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,length,nullptr,0,nullptr,nullptr);
+                if (size>0 && size_t(size)<=bytes.size())
+                    n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,length,
+                                          reinterpret_cast<char*>(bytes.data()),size,nullptr,nullptr);
+            }
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+    return n;
+}
+}
+#else
 #include <xcb/xcb.h>
 #include <poll.h>
 #include <memory>
 #include <chrono>
 #include <cstring>
 #include <cstdlib>
-#include <span>
 
 namespace glbridge {
 // Keep selection replies on a separate connection. Keys queued on the real window,
@@ -54,3 +89,4 @@ inline int32_t clipboardText(xcb_window_t window,std::span<std::byte> bytes) {
     }
 }
 }
+#endif

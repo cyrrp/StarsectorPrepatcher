@@ -33,7 +33,7 @@ ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$bas
 ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
 compile display "$out/core.jar:$ui:$game/mods/MagicLib/jars/MagicLib.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar" \
     "$src/windows/SessionPreferences.java" "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
-    "$src/legacy/"{LegacyLayer,FlightLayer,DisplayUI,PanelInput,NewGameTitle,CampaignPanel,MissionUI,MissionResult,OrderInput,Panel,CombatHud,RippleField}.java
+    "$src/legacy/"{LegacyLayer,FlightLayer,DisplayUI,PanelInput,CampaignPanel,Panel,CombatHud,RippleField}.java
 mkdir "$work/WindowsHost"
 cp "$src/quiet.properties" "$work/WindowsHost/"
 compile WindowsHost "$base/json.jar" "$src/windows/WindowsHost.java"

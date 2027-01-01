@@ -73,6 +73,16 @@ public final class CampaignInput implements AutoCloseable {
         focus.processInput(List.of(release));
       }
     }
+    if (focus.getAllEventsFocusOwner() instanceof com.fs.starfarer.ui.g scroll) {
+      // Scroll panes inherit an empty focusLost(). Release the thumb without clicking a child.
+      var list = BUTTON_PRESSED.getDeclaringClass().getMethod("Ó00000").getReturnType();
+      var release = com.fs.starfarer.ui.g.class.getMethod("processScrollInputOnly", list, boolean.class);
+      for (int i = 0; i <= 1 && focus.getAllEventsFocusOwner() == scroll; i++) {
+        var batch = list.getConstructor().newInstance();
+        list.getMethod("add", Object.class).invoke(batch, event.newInstance(MOUSE_EVENT, MOUSE_UP, x, y, i, '\0'));
+        release.invoke(scroll, batch, false);
+      }
+    }
     focus.clear();
     releaseControls();
   }

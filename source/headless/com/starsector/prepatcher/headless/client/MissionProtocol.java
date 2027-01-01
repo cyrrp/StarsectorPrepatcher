@@ -8,9 +8,10 @@ import java.nio.charset.StandardCharsets;
 public final class MissionProtocol {
   private MissionProtocol() {}
 
-  // MSN1, including the accepted briefing in the pilot journal.
-  public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, CONTINUE = 6, DISMISS = 7,
-      NEW_GAME = 8, CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10, LOAD_GAME = 11, WINDOW = 12;
+  // Keep the original mission journal tags for playback. Live orders now go through RC10 widgets.
+  public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, DISMISS = 7;
+  // MSN1. PASTE is used for both the owner's request and the window's reply.
+  public static final int CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10, WINDOW = 12, PASTE = 13, RESUME = 14;
 
   public static ByteBuffer window(int width, int height) {
     return packet(WINDOW, 8).putInt(width).putInt(height).flip();
@@ -18,11 +19,8 @@ public final class MissionProtocol {
 
   public static final int COMBAT_PANEL = 0x31495543; // CUI1
 
-  // MUI1. Ordered notifications and dialog responses from the mission owner.
-  public static final int RESERVE = 1, RESULTS = 2, MENU = 3, EXIT_DIALOG = 4, CENTER_CURSOR = 5, MESSAGES = 6,
-      NEBULA = 7, RESTART = 8, LOAD_ERROR = 9;
-
-  public enum Part { TEXT, COLOR, MEMBER, UNIT, OBJECTIVE }
+  // RESULTS also identifies the mission report in the journal.
+  public static final int RESULTS = 2, CENTER_CURSOR = 5, NEBULA = 7, RESTART = 8, LOAD_ERROR = 9;
 
   public static String text(ByteBuffer data) {
     int size = data.getInt();
@@ -47,6 +45,7 @@ public final class MissionProtocol {
   // event, the last polled pointer and the reset (if any) at the head of the batch.
   static ByteBuffer appendInput(ByteBuffer earlier, ByteBuffer next) {
     int action = earlier.getInt(0);
+    if (action == WINDOW && next.getInt(0) == WINDOW) return next;
     if (action != CAMPAIGN_INPUT && action != CAMPAIGN_FLIGHT) return null;
     int header = action == CAMPAIGN_INPUT ? 16 : 28;
     if (earlier.limit() < header || next.limit() < header || next.getInt(0) != action || (next.getInt(4) & 16) != 0

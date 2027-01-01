@@ -8,7 +8,8 @@ struct PilotCamera {
     float x{}, y{}, destX{}, destY{};
     float scale=1, target=1, largeShip{};
     float minScale=.5f, maxScale=2;
-    bool moving=true, large{}, focused{};
+    bool moving=true, large{}, focused{}, tutorial{}, hold{};
+    float lessonX{}, lessonY{};
 
     float factor() const { return scale+.25f*largeShip; }
 
@@ -52,14 +53,14 @@ struct PilotCamera {
     // direction back to the player before applying RC10's nonlinear pan.
     void advance(float mx,float my,float dt,float sx,float sy,float height) {
         dt=std::min(dt,1.f/30);
-        float z=factor(), pan=2*z;
+        float z=factor(), pan=tutorial ? z : 2*z;
         if (focused) {
             float distance=std::hypot(sx,sy), mouse=std::hypot(mx,my);
             float limit=std::min(height/2,height/4+std::max(0.f,distance-2000)/10);
             float toward=distance>0 ? (mx*sx+my*sy)/distance : 0;
             pan=mouse>0 ? distance*std::pow(std::clamp(toward/limit,0.f,1.f),1.5f)/mouse : 0;
         }
-        track(mx*pan,my*pan,z,dt);
+        track(hold ? x : mx*pan,hold ? y : my*pan,z,dt);
         float delta=target-scale;
         float step=dt*(.5f+3*std::abs(delta));
         scale=std::abs(delta)<=step ? target : scale+std::copysign(step,delta);

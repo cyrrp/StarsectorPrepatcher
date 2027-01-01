@@ -1,10 +1,5 @@
 import static java.lang.foreign.ValueLayout.*;
 
-import java.awt.Toolkit;
-import java.awt.datatransfer.DataFlavor;
-import java.awt.datatransfer.Transferable;
-import java.awt.datatransfer.UnsupportedFlavorException;
-import java.nio.charset.StandardCharsets;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -99,9 +94,8 @@ public final class Panel {
   // Both HUD1 and the owner's combat commands may be followed by a complete RPL1.
   private static float distortion(RippleField shader, ByteBuffer input, ByteBuffer field) {
     int flags = input.getInt(32);
-    if ((flags & (2 | 4 | 8 | 256)) != 0) return 0;
+    if ((flags & (2 | 4 | 8 | 256 | 1024)) != 0) return 0;
     int start = DisplayUI.payload(input);
-    if ((flags & 64) != 0) start += 4 + input.getInt(start);
     if (start == input.limit()) return 0;
     int size = (flags & 512) != 0 ? start : start + 4;
     input.position(size + 4 + input.getInt(size));
@@ -109,43 +103,6 @@ public final class Panel {
     if (input.getInt() != 0x314c5052 || input.getInt() != input.remaining())
       throw new IllegalArgumentException("Invalid RPL1 packet");
     return shader.draw(input.getFloat(8), input.getFloat(12), input.getFloat(16), input.getFloat(20), input, field);
-  }
-
-  // Only the private Xvfb has this provider. Let RC10 request text synchronously
-  // from its normal paste handlers, while the originating gesture still has focus.
-  static final class Paste implements Transferable {
-    private final ByteBuffer slot;
-    private final Thread owner = Thread.currentThread();
-    int remaining;
-
-    Paste(ByteBuffer slot) {
-      this.slot = slot;
-      Toolkit.getDefaultToolkit().getSystemClipboard().setContents(this, null);
-    }
-
-    @Override public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{DataFlavor.stringFlavor}; }
-    @Override public boolean isDataFlavorSupported(DataFlavor f) { return DataFlavor.stringFlavor.equals(f); }
-
-    @Override public String getTransferData(DataFlavor f) throws UnsupportedFlavorException {
-      if (!isDataFlavorSupported(f)) throw new UnsupportedFlavorException(f);
-      if (Thread.currentThread() != owner || remaining == 0) return "";
-      remaining--;
-      int used = slot.getInt(12);
-      WORD.setRelease(slot, 48, -1);
-      long end = System.nanoTime() + 1_000_000_000L;
-      int n;
-      while ((n = (int) WORD.getAcquire(slot, 48)) < 0) {
-        if ((int) WORD.getAcquire(slot, 20) != 0 || System.nanoTime() > end) return "";
-        LockSupport.parkNanos(400_000);
-      }
-      var data = slot.slice(HEADER + used, n);
-      try {
-        return StandardCharsets.UTF_8.decode(data).toString();
-      } finally {
-        MemorySegment.ofBuffer(data.rewind()).fill((byte) 0);
-        WORD.setRelease(slot, 48, 0);
-      }
-    }
   }
 
   // The slot belongs to this process between the request and its reply.
@@ -185,8 +142,7 @@ public final class Panel {
 
   private static void serve(ByteBuffer slot, Pixels pixels, String[] variants, String mode,
       WinEvent request, WinEvent reply) throws Throwable {
-    var paste = request == null && mode.equals("--refit") ? new Paste(slot) : null;
-    try (var ui = new DisplayUI(variants, mode, paste, slot.getInt(HEADER + 40), slot.getInt(HEADER + 44));
+    try (var ui = new DisplayUI(variants, mode, slot.getInt(HEADER + 40), slot.getInt(HEADER + 44));
          var shader = GRAPHICS == null ? null : new RippleField(Path.of(GRAPHICS))) {
       int completed = 0, distorted = 0;
       WORD.setRelease(slot, 8, 1);
@@ -218,7 +174,6 @@ public final class Panel {
         WORD.setRelease(slot, 4, serial);
         if (reply != null) reply.signal();
         completed = serial;
-        if (ui.done()) break;
       }
       System.out.println("Display frames=" + completed + (shader == null ? "" : " distorted=" + distorted));
     }

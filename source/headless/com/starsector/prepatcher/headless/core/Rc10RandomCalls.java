@@ -32,6 +32,8 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   private static final String DISRUPTOR = "com/fs/starfarer/api/impl/combat/RealityDisruptorChargeGlow";
   private static final String EXPLOSION = "com/fs/starfarer/api/loading/DamagingExplosionSpec";
   private static final String SHIP_SPEC = "(Lcom/fs/starfarer/api/combat/ShipAPI;)L" + EXPLOSION + ";";
+  private static final String TUTORIAL = "com/fs/starfarer/tutorial/E";
+  private static final String LESSON = "()Lcom/fs/starfarer/title/C/for;";
   private static final String MISSILE_FACTORY = "com/fs/starfarer/loading/specs/ifsuper";
   private static final String MAKE_MISSILE = "(L" + SHIP + ";Lcom/fs/starfarer/combat/systems/Q;"
       + "Lcom/fs/starfarer/loading/specs/h;Lorg/lwjgl/util/vector/Vector2f;FLorg/lwjgl/util/vector/Vector2f;)"
@@ -93,6 +95,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
   protected static Domain gameDomain(String name) {
     if (name.equals("com/fs/starfarer/renderers/damage/DebrisParticleSystem")) return null;
     return switch (name) {
+      case TUTORIAL -> Domain.ENGINE;
       case UTILS -> Domain.SIGN;
       case EXPLOSION -> Domain.SHIP_EXPLOSION;
       case MISSILE_FACTORY -> Domain.BOMB_DRIFT;
@@ -240,7 +243,7 @@ public class Rc10RandomCalls implements ClassFileTransformer {
     if (domain == null && mission.isEmpty()) return null;
     var cf = ScriptHierarchy.reader(loader);
     var model = cf.parse(input);
-    boolean found = SHOCK.equals(name) || DRONE.equals(name);
+    boolean found = SHOCK.equals(name) || DRONE.equals(name) || TUTORIAL.equals(name);
     for (var entry : model.constantPool()) {
       if (entry instanceof Utf8Entry u && relevant(u)) {
         found = true;
@@ -259,6 +262,18 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       }
       var declaration = body.parent().orElseThrow();
       String method = declaration.methodName().stringValue();
+      if (TUTORIAL.equals(name)) {
+        // Fleet Command chooses each of its fifteen nebulae with three implicit draws.
+        if (method.equals("Òo0000") && declaration.methodType().equalsString(LESSON)) {
+          mb.transformCode(body, (b, e) -> {
+            if (calls(e, "java/lang/Math", "random", "()D")) {
+              draw(b, slots[Domain.ENGINE.ordinal()], name, method);
+              edited[0] = true;
+            } else b.with(e);
+          });
+        } else mb.with(element);
+        return;
+      }
       var selected = missionMethod(mission, declaration) ? Domain.ENGINE : domain;
       // MissileAI.updateCourseOffset uses a separate random sign after the AI draw.
       if (selected == null || !targetMethod(selected, method, body)) {
@@ -309,6 +324,8 @@ public class Rc10RandomCalls implements ClassFileTransformer {
       mb.transformCode(body, transform);
     });
     byte[] result = cf.transformClass(model, plan);
+    if (TUTORIAL.equals(name) && draws(cf.parse(result), "Òo0000", LESSON) != 3)
+      throw new IllegalStateException("Expected three RC10 Fleet Command nebula draws");
     if (MISSILE_FACTORY.equals(name) && draws(cf.parse(result), "super", MAKE_MISSILE) != 1)
       throw new IllegalStateException("Expected one RC10 bomb launch direction");
     if (DRONE.equals(name) && impacts[0] != 2)

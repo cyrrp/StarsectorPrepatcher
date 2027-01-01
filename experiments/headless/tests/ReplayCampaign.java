@@ -22,6 +22,8 @@ public final class ReplayCampaign {
     }
     ShipMaterials.select();
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
+    // Esc selects its ship preview from unlocked Codex entries, consuming battle RNG.
+    com.fs.starfarer.api.impl.codex.CodexDataV2.init();
     CampaignSession session;
     if (header.length == 3 && header[0].equals("N"))
       session = HeadlessAgent.startPlayerCampaign(Long.parseLong(header[1]),

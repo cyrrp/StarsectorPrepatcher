@@ -23,7 +23,30 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /** Values that survive the title screen boundary. RC10 owns the script, map, triggers and fleet rules. */
-public record MissionSelection(String id, List<Member> player, List<Member> enemy) {
+public record MissionSelection(String id, List<Member> player, List<Member> enemy, Tutorial tutorial) {
+  /** TitleScreenState accepts these without a mission spec. The RC10 factories own the full scenario. */
+  public enum Tutorial {
+    COMBAT_TUTORIAL_1, COMBAT_TUTORIAL_2, COMMAND_TUTORIAL;
+
+    private MissionDefinitionAPI definition() {
+      return switch (this) {
+        case COMBAT_TUTORIAL_1 -> com.fs.starfarer.tutorial.E.Óo0000();
+        case COMBAT_TUTORIAL_2 -> com.fs.starfarer.tutorial.E.ÖO0000();
+        case COMMAND_TUTORIAL -> com.fs.starfarer.tutorial.E.Òo0000();
+      };
+    }
+  }
+
+  public MissionSelection(String id, List<Member> player, List<Member> enemy) {
+    this(id, player, enemy, null);
+  }
+
+  public static MissionSelection tutorial(String item) {
+    for (var lesson : Tutorial.values())
+      if (lesson.name().equals(item)) return new MissionSelection("tutorial", List.of(), List.of(), lesson);
+    return null;
+  }
+
   public record Member(String variant, String name, boolean flagship, String refit) {}
 
   public MissionSelection {
@@ -44,8 +67,18 @@ public record MissionSelection(String id, List<Member> player, List<Member> enem
   }
 
   private static List<Member> roster(MissionDefinitionAPI mission, FleetSide side) throws ReflectiveOperationException {
+    return roster(members(mission, side));
+  }
+
+  public MissionSelection withTutorialRoster(CombatEngine engine) {
+    var own = engine.getPlayerFleetManager();
+    var other = engine.getEnemyFleetManager(own.getOwner());
+    return new MissionSelection(id, roster(own.getFleet().Ó00000()), roster(other.getFleet().Ó00000()), tutorial);
+  }
+
+  private static List<Member> roster(List<FleetMember> members) {
     var result = new ArrayList<Member>();
-    for (var member : members(mission, side)) {
+    for (var member : members) {
       var variant = member.getVariant();
       String refit = "";
       if (variant.getSource() == VariantSource.MISSION_SAVE) {
@@ -63,7 +96,8 @@ public record MissionSelection(String id, List<Member> player, List<Member> enem
   public ByteBuffer encode() throws IOException {
     var data = new ByteArrayOutputStream();
     try (var out = new DataOutputStream(data)) {
-      out.writeUTF(id);
+      out.writeUTF(tutorial == null ? id : "");
+      if (tutorial != null) out.writeUTF(tutorial.name());
       for (var fleet : List.of(player, enemy)) {
         out.writeShort(fleet.size());
         for (var m : fleet) {
@@ -81,7 +115,15 @@ public record MissionSelection(String id, List<Member> player, List<Member> enem
     byte[] bytes = new byte[data.remaining()];
     data.duplicate().get(bytes);
     var in = new DataInputStream(new ByteArrayInputStream(bytes));
-    var mission = new MissionSelection(in.readUTF(), read(in), read(in));
+    var id = in.readUTF();
+    Tutorial lesson = null;
+    if (id.isEmpty()) {
+      var selected = tutorial(in.readUTF());
+      if (selected == null) throw new IOException("Unknown tutorial");
+      id = selected.id;
+      lesson = selected.tutorial;
+    }
+    var mission = new MissionSelection(id, read(in), read(in), lesson);
     if (in.available() != 0) throw new IOException("Trailing mission data");
     return mission;
   }
@@ -102,15 +144,30 @@ public record MissionSelection(String id, List<Member> player, List<Member> enem
   }
 
   CombatEngine load() throws ReflectiveOperationException {
-    var mission = definition(id);
-    apply(mission, FleetSide.PLAYER, player);
-    apply(mission, FleetSide.ENEMY, enemy);
+    var mission = tutorial == null ? definition(id) : tutorial.definition();
+    if (tutorial == null) {
+      apply(mission, FleetSide.PLAYER, player);
+      apply(mission, FleetSide.ENEMY, enemy);
+    } else if (!player.isEmpty() || !enemy.isEmpty()) {
+      restoreNames(members(mission, FleetSide.PLAYER), player);
+      restoreNames(members(mission, FleetSide.ENEMY), enemy);
+    }
     mission.getClass().getMethod("finishRefitOnAllShips").invoke(mission);
     mission.getClass().getMethod("load").invoke(mission);
     var engine = CombatEngine.getInstance();
     engine.setMissionId(id);
     engine.getContext().setStandoffRange(0);
     return engine;
+  }
+
+  private static void restoreNames(List<FleetMember> fleet, List<Member> roster) {
+    if (fleet.size() != roster.size()) throw new IllegalArgumentException("Invalid tutorial fleet size");
+    for (int i = 0; i < fleet.size(); ++i) {
+      var member = fleet.get(i);
+      if (!member.getSpecId().equals(roster.get(i).variant()))
+        throw new IllegalArgumentException("Invalid tutorial member " + i);
+      member.setShipName(roster.get(i).name());
+    }
   }
 
   private static void apply(MissionDefinitionAPI mission, FleetSide side, List<Member> selected)

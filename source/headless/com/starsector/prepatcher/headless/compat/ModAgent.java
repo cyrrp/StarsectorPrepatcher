@@ -123,6 +123,8 @@ public class ModAgent extends HeadlessAgent.Profile {
     var current = guarded == null ? input : guarded;
     if (cpuTextures) {
       var resources = ModDevices.apply(name, current, originalDevice);
+      if (recordsPanels() && LazyFontBuffers.TEXT.equals(name))
+        resources = LazyFontPanel.apply(resources);
       if (resources != null) return applied(ModCallbacks.DEVICE, name, resources);
     } else if (ModDevices.BOX.equals(name)) { return applied(ModCallbacks.BOX, name, NoGpuBoxUtil.apply(current)); }
     if (guarded != null) return guarded;

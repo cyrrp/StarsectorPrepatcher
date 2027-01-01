@@ -4,6 +4,8 @@ import com.starsector.prepatcher.headless.core.CombatRandom;
 import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
+import com.starsector.prepatcher.headless.core.PanelCommands;
+import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -15,7 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** Reapply accepted controls at their simulation ticks, without a socket, materials or event subscription. */
+/** Replay accepted pilot controls and recorded RC10 mission frames without a window. */
 public final class ReplayPilot {
   private static ByteBuffer action(String row, int tick) {
     String prefix = tick + "\tM\t";
@@ -24,6 +26,10 @@ public final class ReplayPilot {
   }
 
   static void replay(String[] args, BufferedReader rows, String first) throws Exception {
+    replay(args, rows, first, false);
+  }
+
+  private static void replay(String[] args, BufferedReader rows, String first, boolean panels) throws Exception {
     long seed = Long.parseLong(args[0]);
     if (first.startsWith("0\tW\t")) {
       var size = first.split("\t");
@@ -37,6 +43,18 @@ public final class ReplayPilot {
       CombatSession battle;
       if (args.length == 1) {
         var mission = scope.mission(seed, Play.selection(action(first, 0)));
+        if (panels) {
+          var engine = com.fs.starfarer.combat.CombatEngine.getInstance();
+          engine.setStateToReturnTo(com.fs.starfarer.title.TitleScreenState.STATE_ID);
+          try {
+            new CampaignFlight(null, new PanelCommands(), null, rows, rows.readLine()).run(seed, mission);
+            com.fs.state.AppDriver.getInstance().getSession().remove("missionResults");
+            System.out.printf("PASS mission rng=%016x result=matched%n", CombatRandom.fingerprint());
+          } catch (CampaignFlight.Stopped stopped) {
+            System.out.println("PASS mission " + stopped.getMessage());
+          }
+          return;
+        }
         if (mission.awaitingDeployment()) {
           String deployment;
           while ((deployment = rows.readLine()) != null) {
@@ -110,9 +128,24 @@ public final class ReplayPilot {
           var size = line.split("\t");
           GameResources.initialWindow(Integer.parseInt(size[2]), Integer.parseInt(size[3]));
         }
-        HeadlessAgent.loadPilot(Files.readAllLines(Path.of("../order.txt")));
+        boolean panels = false;
+        if (args.length == 1) {
+          if (line.startsWith("0\tW\t")) line = rows.readLine();
+          if (line == null) throw new AssertionError("Missing pilot input");
+          // B follows the accepted mission selection in journals with owner-side panels.
+          rows.mark(1);
+          panels = rows.read() == 'B';
+          rows.reset();
+        }
+        var order = Files.readAllLines(Path.of("../order.txt"));
+        if (panels) {
+          ShipMaterials.select();
+          HeadlessAgent.loadMenu(order);
+          // Esc selects its ship preview from unlocked Codex entries, consuming battle RNG.
+          com.fs.starfarer.api.impl.codex.CodexDataV2.init();
+        } else HeadlessAgent.loadPilot(order);
         do {
-          replay(args, rows, line);
+          replay(args, rows, line, panels);
         } while ((line = rows.readLine()) != null);
       }
       HeadlessAgent.check();
