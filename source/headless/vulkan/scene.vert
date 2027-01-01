@@ -30,7 +30,7 @@ void main() {
         int offset = style.x == 29.0 ? 2*q + strip[i] : style.x == 30.0 ? 4*q + quad[i] : gl_VertexIndex;
         Tile vertex = sprites[gl_InstanceIndex + offset];
         uv = vertex.rect.zw;
-        tint = vertex.color;
+        tint = orientation; // optional padded storage size. Colour varies per vertex.
         maskUV = vertex.color;
         bounds = region;
         gl_Position = vec4((vertex.rect.xy - camera.center) * camera.scale, 0, 1);

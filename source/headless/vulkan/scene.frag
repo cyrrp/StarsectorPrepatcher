@@ -107,7 +107,9 @@ void main() {
 #ifdef SAMPLED
     if (kind >= 29 && kind <= 31) {
         pixel = maskUV;
-        if (style.y > 0) pixel *= mipPixel(vec2(uv.x,1.0-uv.y),bounds);
+        vec2 st = vec2(uv.x,1.0-uv.y);
+        if (tint.x > 0.0) pixel *= atlasLevel(st,ivec2(bounds.xy),ivec2(0),ivec2(tint.xy),0,ivec2(bounds.zw));
+        else if (style.y > 0) pixel *= mipPixel(st,bounds);
         return;
     }
     if (kind == 24 || kind == 27) {

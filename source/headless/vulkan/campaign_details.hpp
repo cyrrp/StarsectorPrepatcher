@@ -50,9 +50,19 @@ struct CampaignDetails {
 
         void draw(const Views& views,auto append) const {
             auto region=id ? views.mipRegion(id) : Views::UV{};
+            // A mip strip already includes the padded level zero. For a
+            // single level keep the GL extent separate from the atlas rect.
+            float w=0,h=0;
+            if (id && region[2]>0) {
+                auto r=views.material(id);
+                if (r->storageW!=r->w || r->storageH!=r->h) {
+                    w=float(r->storageW);
+                    h=float(r->storageH);
+                }
+            }
             for (auto& p:vertices) {
                 auto c=Planets::color(p.argb);
-                append(Views::Textured{{{p.x,p.y,p.u,p.v},{0,0,topology==strip?29.f:topology==quads?30.f:31.f,float(id!=0)},
+                append(Views::Textured{{{p.x,p.y,p.u,p.v},{w,h,topology==strip?29.f:topology==quads?30.f:31.f,float(id!=0)},
                     {c[0],c[1],c[2],c[3]}},region});
             }
         }
