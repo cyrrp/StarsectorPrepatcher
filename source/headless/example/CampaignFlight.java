@@ -92,9 +92,10 @@ final class CampaignFlight implements CampaignSession.Flight {
   }
 
   @Override public void run(long seed, FleetMission mission) throws Exception {
-    check("B\t" + seed, header);
+    boolean samplePointer = replay == null || ("B2\t" + seed).equals(header);
+    check((samplePointer ? "B2\t" : "B\t") + seed, header);
     System.out.printf("Campaign battle seed=%d deploy=%b%n", seed, mission.awaitingDeployment());
-    try (var input = new CampaignInput(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
+    try (var input = new CampaignInput(samplePointer); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
       if (link != null) {
         link.nebula(CombatBackground.nebula());
         link.background(CombatBackground.snapshot());

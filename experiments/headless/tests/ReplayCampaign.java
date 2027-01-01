@@ -36,13 +36,14 @@ public final class ReplayCampaign {
       header = rows.readLine().split("\t", 3);
     }
     CampaignSession session;
-    if (header.length == 3 && header[0].equals("N"))
+    boolean samplePointer = header[0].equals("N2") || header[0].equals("L2");
+    if (header.length == 3 && header[0].equals(samplePointer ? "N2" : "N"))
       session = HeadlessAgent.startPlayerCampaign(Long.parseLong(header[1]),
           Base64.getDecoder().decode(header[2]), Path.of(".."));
-    else if (header.length == 2 && header[0].equals("L"))
+    else if (header.length == 2 && header[0].equals(samplePointer ? "L2" : "L"))
       session = CampaignPlay.load(header[1]);
     else throw new AssertionError("Expected accepted character or private slot");
-    try (var pilot = new CampaignPlay(session)) {
+    try (var pilot = new CampaignPlay(session, samplePointer)) {
       CampaignSession.Snapshot snapshot = session.snapshot();
       String row = rows.readLine();
       if (row == null) throw new AssertionError("No campaign frames");
@@ -67,7 +68,7 @@ public final class ReplayCampaign {
         // A successor frame is the commit point for the preceding input batch.
         if (row == null) break;
         snapshot = pilot.advance();
-        if (row.startsWith("B\t")) {
+        if (row.startsWith(samplePointer ? "B2\t" : "B\t")) {
           try {
             snapshot = pilot.replayFight(rows, row);
           } catch (CampaignFlight.Stopped stopped) {

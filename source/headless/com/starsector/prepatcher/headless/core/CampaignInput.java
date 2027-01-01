@@ -16,6 +16,7 @@ import java.util.List;
 
 /** Rebuild the native events and the state RC10 polls between events, on the sector thread. */
 public final class CampaignInput implements AutoCloseable {
+  private final boolean samplePointer;
   private final PilotControls.Device device = new PilotControls.Device();
   private final List<InputEventAPI> events = new ArrayList<>();
   private final Constructor<?> event;
@@ -39,7 +40,8 @@ public final class CampaignInput implements AutoCloseable {
     BUTTON_PRESSED.setBoolean(null, false);
   }
 
-  public CampaignInput() throws ReflectiveOperationException {
+  public CampaignInput(boolean samplePointer) throws ReflectiveOperationException {
+    this.samplePointer = samplePointer;
     event = EVENT.getConstructor(InputEventClass.class, InputEventType.class, int.class, int.class, int.class, char.class);
     modifiers = BUTTON_PRESSED.getDeclaringClass().getDeclaredMethod("o00000", EVENT);
     modifiers.setAccessible(true);
@@ -112,9 +114,22 @@ public final class CampaignInput implements AutoCloseable {
     events.add(e);
   }
 
-  /** Bind before input and retain through the screen pass. Combat subsequently owns its own device. */
-  public List<InputEventAPI> poll() {
-    device.bind();
+  /** Keep polling bound through the screen pass, including the first draw after a transition. */
+  public void bind() { device.bind(); }
+
+  private boolean hasPosition() {
+    for (var event : events) if (event.isMouseMoveEvent()) return true;
+    return false;
+  }
+
+  public List<InputEventAPI> poll() throws ReflectiveOperationException {
+    bind();
+    // RC10's mouse pump emits position before buttons and keys even without motion.
+    if (samplePointer && device.active && !hasPosition()) {
+      var cursor = (InputEventAPI) event.newInstance(MOUSE_EVENT, MOUSE_MOVE, device.mouseX, device.mouseY, -1, '\0');
+      modifiers.invoke(null, cursor);
+      events.add(0, cursor);
+    }
     var batch = List.copyOf(events);
     events.clear();
     return batch;

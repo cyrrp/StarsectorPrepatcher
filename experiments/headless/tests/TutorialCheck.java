@@ -20,7 +20,7 @@ public final class TutorialCheck {
 
   private static Result run(MissionSelection selection) throws Exception {
     boolean fleet = selection.tutorial() == MissionSelection.Tutorial.COMMAND_TUTORIAL;
-    try (var scope = StandaloneBattle.open(); var input = new CampaignInput()) {
+    try (var scope = StandaloneBattle.open(); var input = new CampaignInput(true)) {
       var mission = scope.mission(42, selection);
       var engine = CombatEngine.getInstance();
       engine.setStateToReturnTo(TitleScreenState.STATE_ID);

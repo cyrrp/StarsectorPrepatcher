@@ -34,11 +34,11 @@ final class CampaignPlay implements AutoCloseable {
   private final PanelCommands panel;
   private final CampaignInput input;
 
-  CampaignPlay(CampaignSession session) throws ReflectiveOperationException {
+  CampaignPlay(CampaignSession session, boolean samplePointer) throws ReflectiveOperationException {
     this.session = session;
     capture = new CampaignCapture(state);
     panel = new PanelCommands();
-    input = new CampaignInput();
+    input = new CampaignInput(samplePointer);
   }
 
   // The RC10 title screen can remove a save between two journaled sectors.
@@ -80,7 +80,7 @@ final class CampaignPlay implements AutoCloseable {
       } catch (CampaignCheckpoint.LoadFailure refused) {
         return backToTitle(link, refused.getMessage());
       }
-      header = "L\t" + name;
+      header = "L2\t" + name;
       System.out.println("Loaded private sector " + name);
     } else {
       var creation = (TitleOwner.NewGame) choice;
@@ -88,10 +88,10 @@ final class CampaignPlay implements AutoCloseable {
       var character = creation.character();
       System.out.println("Creating private sector seed=" + seed);
       session = HeadlessAgent.startPlayerCampaign(seed, character, Path.of(".."));
-      header = journal == null ? null : "N\t" + seed + "\t" + Base64.getEncoder().encodeToString(character);
+      header = journal == null ? null : "N2\t" + seed + "\t" + Base64.getEncoder().encodeToString(character);
     }
     try (var log = journal == null ? null : Files.newBufferedWriter(journal);
-        var pilot = new CampaignPlay(session)) {
+        var pilot = new CampaignPlay(session, true)) {
       if (log != null) {
         log.write(Play.windowRecord());
         log.write(removed);
@@ -181,7 +181,7 @@ final class CampaignPlay implements AutoCloseable {
     var settings = Global.getSettings();
     session.resize((int) settings.getScreenWidth(), (int) settings.getScreenHeight());
     input.reset();
-    input.poll();
+    input.bind();
     return result;
   }
 

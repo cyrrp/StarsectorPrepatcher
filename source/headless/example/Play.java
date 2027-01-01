@@ -407,9 +407,9 @@ public final class Play {
       TitleOwner.restore(text(resume), resume.getInt() != 0);
       if (action == LOAD_ERROR) error = StandardCharsets.UTF_8.decode(resume).toString();
     }
-    try (var input = new CampaignInput(); var scope = StandaloneBattle.open();
+    try (var input = new CampaignInput(true); var scope = StandaloneBattle.open();
         var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
-      input.poll();
+      input.bind();
       var scene = scope.title(seed);
       var menu = new TitleOwner(new PanelCommands());
       scene.attach(menu);
