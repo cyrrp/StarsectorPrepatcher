@@ -392,11 +392,11 @@ public:
             p.line(x+l.dx1,y-l.dy1,x+l.dx2,y-l.dy2,l.rgba>>8,l.width,(l.rgba&255)/255.f);
         }
     }
-    void loading(std::vector<Instance>& out,bool missions,int phase) {
+    void loading(std::vector<Instance>& out,int phase) {
         Paint p{out,width,height};
         p.panel(width/2-211,height/2-65,422,130,mint);
         p.center(width/2,height/2-42,"LOADING",white,3);
-        p.center(width/2,height/2+2,missions?"MISSIONS":"PREPARING BATTLE",muted);
+        p.center(width/2,height/2+2,"PREPARING BATTLE",muted);
         for (int i=0;i<24;i++) p.box(width/2-142+i*12,height/2+37,9,3,(phase+24-i)%24<5 ? mint : grid);
     }
     void draw(const State& s,std::vector<Instance>& out,float back=0) { Paint{out,width,height}.draw(s,back); }

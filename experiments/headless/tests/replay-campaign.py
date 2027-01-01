@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a trusted local --refit run. Recreate saves from input in a fresh private directory."""
+"""Replay a trusted local --game run. Recreate saves from input in a fresh private directory."""
 import argparse
 from pathlib import Path
 import subprocess

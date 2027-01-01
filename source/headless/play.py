@@ -28,7 +28,7 @@ def client(opt, folder):
     output = folder / "client"
     options = ["--window"]
     env = os.environ.copy()
-    if opt.legacy and not (opt.hud or opt.refit):
+    if opt.legacy and not (opt.hud or opt.full_game):
         options.append("--legacy")
         env["JAVA_HOME"] = str(opt.game.expanduser().resolve() / "jdk-28+13-linux")
     subprocess.run(["bash", HERE / "vulkan/build.sh", output, *options], env=env, check=True)
@@ -89,23 +89,23 @@ def host(opt, folder, exe):
     out = destination / "run"
     endpoint = out / "play.sock"
     log = destination / "host.log"
-    selection = "the RC10 menu" if opt.refit else f"{opt.player} and {opt.enemy}"
+    selection = "the RC10 menu" if opt.full_game else f"{opt.player} and {opt.enemy}"
     print(f"Loading {selection} ({opt.profile})", flush=True)
-    work, mounts, selected = launch.prepare(game, folder, opt.profile, campaign=opt.refit, extra=opt.with_mod)
-    options = list(CAMPAIGN_OPTIONS if opt.refit else FLIGHT_OPTIONS)
+    work, mounts, selected = launch.prepare(game, folder, opt.profile, campaign=opt.full_game, extra=opt.with_mod)
+    options = list(CAMPAIGN_OPTIONS if opt.full_game else FLIGHT_OPTIONS)
     argv = [str(opt.seed), opt.player, opt.enemy, str(opt.distance), str(opt.record).lower(), "compact"]
     panels = None
-    if opt.refit or opt.hud:
+    if opt.full_game or opt.hud:
         from legacy.host import panels as panel_host
-        mode = "--refit" if opt.refit else "--hud"
-        variants = () if opt.refit else (opt.player, opt.enemy)
+        mode = "--game" if opt.full_game else "--hud"
+        variants = () if opt.full_game else (opt.player, opt.enemy)
         if opt.ripples:
             if "shaderLib" not in selected:
                 raise ValueError("--ripples needs GraphicsLib in the battle profile")
             options.append("ripples")
         mapping, gl = panel_host(game, folder / "ui", mode, variants, opt.legacy,
                                  selected["shaderLib"] if opt.ripples else None,
-                                 (path for mid, path in selected.items() if mid != launch.PP) if opt.refit else ())
+                                 (path for mid, path in selected.items() if mid != launch.PP) if opt.full_game else ())
         panels = mode, mapping
         argv.extend(["--local-ui", mode])
     elif not opt.serve:
@@ -134,14 +134,14 @@ def host(opt, folder, exe):
                 result = sim.wait()
             else:
                 print("Select New Game, Missions or Tutorials. Private saves are removed when the client closes."
-                      if opt.refit else "Space to fly or pause, F1 for controls, Esc to exit",
+                      if opt.full_game else "Space to fly or pause, F1 for controls, Esc to exit",
                       flush=True)
                 with display(opt, exe, endpoint, panels) as window:
                     sector = 1
                     closed = None
                     while True:
                         result = sim.poll()
-                        if opt.refit and result == RESTART:
+                        if opt.full_game and result == RESTART:
                             campaign = out / "campaign.tsv"
                             if opt.record and campaign.is_file():
                                 target = out / f"sector-{sector}"
@@ -201,7 +201,7 @@ def main():
     parser.add_argument("--client", type=Path, help="Existing scene-vk executable built with --window")
     adapter = parser.add_mutually_exclusive_group()
     adapter.add_argument("--hud", action="store_true", help="Draw the installed RC10 pilot and target panels")
-    adapter.add_argument("--refit", action="store_true", help="Open the RC10 menu, tutorials, missions and private campaigns")
+    adapter.add_argument("--game", dest="full_game", action="store_true", help="Open the RC10 menu, tutorials, missions and private campaigns")
     parser.add_argument("--legacy", action="store_true", help="Enable the optional panels in direct flight (including --hud)")
     parser.add_argument("--ripples", action="store_true", help="Render finite GraphicsLib ripples under the stock panels")
     parser.add_argument("--egl-device", type=int, default=0, help="Legacy layer EGL device index")
@@ -215,12 +215,12 @@ def main():
     parser.add_argument("--out", type=Path, help="Keep a local session in a new directory")
     parser.add_argument("--record", action="store_true", help="Log each applied pilot input and the resulting state")
     opt = parser.parse_args()
-    if opt.refit:
+    if opt.full_game:
         opt.legacy = False  # The menu and all its battles use RC10's own controls.
-    if opt.ripples and not (opt.hud or opt.refit):
-        parser.error("--ripples requires --hud or --refit")
-    if (opt.refit or opt.hud) and (opt.serve or opt.join):
-        parser.error("--refit and --hud use a local game and Vulkan window")
+    if opt.ripples and not (opt.hud or opt.full_game):
+        parser.error("--ripples requires --hud or --game")
+    if (opt.full_game or opt.hud) and (opt.serve or opt.join):
+        parser.error("--game and --hud use a local game and Vulkan window")
     if opt.join:
         if (opt.game and not opt.legacy) or opt.out or opt.record or opt.library or opt.with_mod:
             parser.error("--join needs a socket path. Provide a local game only with --legacy")

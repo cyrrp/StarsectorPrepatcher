@@ -149,7 +149,7 @@ def main():
     if not missions or not set(missions) <= set(roster):
         parser.error("Select mission IDs from the installed mission_list.csv")
     out.mkdir(parents=True, mode=0o700)
-    cmd = [sys.executable, "-B", HEADLESS / "play.py", game, "--profile", "core", "--refit",
+    cmd = [sys.executable, "-B", HEADLESS / "play.py", game, "--profile", "core", "--game",
            "--record", "--seed", "42", "--out", out / "session"]
     if opt.client:
         cmd += ["--client", opt.client]

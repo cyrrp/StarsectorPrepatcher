@@ -33,7 +33,7 @@ public final class DisplayUI implements AutoCloseable {
 
   public DisplayUI(String[] variants, String mode, int width, int height) throws Exception {
     boolean direct = mode.equals("--hud");
-    if (!List.of("--panel", "--refit", "--hud").contains(mode) || variants.length != (direct ? 2 : 0))
+    if (!List.of("--panel", "--game", "--hud").contains(mode) || variants.length != (direct ? 2 : 0))
       throw new IllegalArgumentException("Invalid display mode or variant count");
     GameResources.initialWindow(width, height);
     GameResources resources = mode.equals("--panel") ? null

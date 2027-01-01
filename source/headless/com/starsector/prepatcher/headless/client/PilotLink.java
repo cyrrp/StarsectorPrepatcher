@@ -249,16 +249,16 @@ public final class PilotLink implements AutoCloseable {
     return accept(endpoint, directory, materials, false);
   }
 
-  public static PilotLink accept(Path endpoint, Path directory, Materials materials, boolean missions)
+  public static PilotLink accept(Path endpoint, Path directory, Materials materials, boolean fullGame)
       throws IOException {
     try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
       listener.bind(UnixDomainSocketAddress.of(endpoint));
       try {
         var client = listener.accept();
-        return new PilotLink(client, client, null, directory, materials, missions);
+        return new PilotLink(client, client, null, directory, materials, fullGame);
       } finally {
         // The menu keeps the path until Play is ready to consume input.
-        if (!missions) Files.deleteIfExists(endpoint);
+        if (!fullGame) Files.deleteIfExists(endpoint);
       }
     }
   }
@@ -273,16 +273,16 @@ public final class PilotLink implements AutoCloseable {
       throws IOException {
     var window = new ProcessBuilder(executable.toAbsolutePath().toString(), "--play", "-");
     if (!mode.isEmpty()) {
-      if (!List.of("--panel", "--refit", "--hud").contains(mode)) throw new IllegalArgumentException("Invalid panel mode");
+      if (!List.of("--panel", "--game", "--hud").contains(mode)) throw new IllegalArgumentException("Invalid panel mode");
       window.command().addAll(java.util.List.of(mode, "../output/panel.bin"));
     }
     var child = window.redirectError(ProcessBuilder.Redirect.INHERIT).start();
     return new PilotLink(Channels.newChannel(child.getInputStream()),
-        Channels.newChannel(child.getOutputStream()), child, directory, materials, mode.equals("--refit"));
+        Channels.newChannel(child.getOutputStream()), child, directory, materials, mode.equals("--game"));
   }
 
   private PilotLink(ReadableByteChannel commands, WritableByteChannel display, Process child, Path directory,
-      Materials materials, boolean missions) {
+      Materials materials, boolean fullGame) {
     this.commands = commands;
     this.display = display;
     this.child = child;
@@ -290,7 +290,7 @@ public final class PilotLink implements AutoCloseable {
     this.directory = directory;
     reader = Thread.ofPlatform().name("Pilot commands").inheritInheritableThreadLocals(false).start(() -> {
       try {
-        receive(missions);
+        receive(fullGame);
       } catch (Throwable failure) {
         if (!done) fault.compareAndSet(null, failure);
       } finally {
@@ -662,7 +662,7 @@ public final class PilotLink implements AutoCloseable {
     LockSupport.unpark(sender);
   }
 
-  private void receive(boolean missions) throws IOException {
+  private void receive(boolean fullGame) throws IOException {
     var b = buffer(32);
     int last = 0;
     while (!done) {
@@ -682,7 +682,7 @@ public final class PilotLink implements AutoCloseable {
         if (window) {
           if (length != 12 || data.getInt(4) < 1024 || data.getInt(8) < 768)
             throw new IOException("Invalid window dimensions");
-        } else if (!missions) throw new IOException("Mission action outside the menu");
+        } else if (!fullGame) throw new IOException("Mission action outside the menu");
         synchronized (actions) {
           if (!window && b.getInt(8) != scene) continue;
           if (data.getInt(0) == MissionProtocol.PASTE) {
