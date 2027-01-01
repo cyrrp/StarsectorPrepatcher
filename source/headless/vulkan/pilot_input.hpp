@@ -31,7 +31,7 @@ struct PilotInput {
     uint32_t held{};
     std::deque<uint8_t> changes;
     bool paused = true, tactical{}, help{}, muted{}, quit{}, center{};
-    int width{}, height{};
+    int width{}, height{}, eventWidth{}, eventHeight{};
     float mouseX{}, mouseY{}, dragX{}, dragY{};
     std::vector<int8_t> scroll;
 
@@ -71,15 +71,16 @@ struct PilotInput {
         routed=std::min<size_t>(56,queue.size());
         for (size_t i=0;i<routed;i++) {
             auto& k=queue[i];
-            if (k.width!=queue.front().width || k.height!=queue.front().height) {
+            // Handle adjacent keys in one RC10 frame. The next mouse action
+            // belongs to the panel selected by that group of keys.
+            if (k.width!=queue.front().width || k.height!=queue.front().height ||
+                    (encounter && i && queue[i-1].kind<=keyUp && k.kind>keyUp)) {
                 routed=i;
                 break;
             }
             dst[i]={k.kind,k.detail,k.x,k.height-1-k.y,int32_t(k.state | uint32_t(k.character)<<16)};
-            // Panels can change on mouse-down. In a campaign battle RC10 can
-            // also switch panels on a key press or on button release.
             bool button=(k.kind==buttonDown || k.kind==buttonUp) && k.detail<=3;
-            if ((k.kind==buttonDown && k.detail==1) || (encounter && (k.kind==keyDown || button)))
+            if ((k.kind==buttonDown && k.detail==1) || (encounter && button))
                 routed=i+1;
         }
         return routed;
@@ -184,12 +185,12 @@ struct PilotInput {
             if (kind!=keyDown && kind!=keyUp) pointer(e.x,e.y);
             return;
         }
-        if (route && !dispatch) {
+        if (!dispatch && (route || !queue.empty() || width!=eventWidth || height!=eventHeight)) {
             // The first event in a new client area follows its WINDOW, even in a single OS poll.
-            e.width=width;
-            e.height=height;
+            e.width=eventWidth;
+            e.height=eventHeight;
             if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state
-                    && queue.back().width==width && queue.back().height==height)
+                    && queue.back().width==e.width && queue.back().height==e.height)
                 queue.back()=e;
             else queue.push_back(e);
             return;
@@ -203,7 +204,7 @@ struct PilotInput {
             if (e.detail == 2) dragging = press && inside && !e.resized;
             if (!press && (e.detail==1 || e.detail==3)) change(1u<<(e.detail==1 ? 8 : 9),false);
             if (!press || !inside) return;
-            if (!dispatch && e.detail==1 && (!stock || help) && cockpit()) return;
+            if (!route && e.detail==1 && (!stock || help) && cockpit()) return;
             if (e.detail == 4 || e.detail == 5) scroll.push_back(e.detail==4 ? 1 : -1);
             if (tactical) return;
             if (e.detail==1 || e.detail==3) change(1u<<(e.detail==1 ? 8 : 9),true);
@@ -211,14 +212,27 @@ struct PilotInput {
     }
 
     void resize(unsigned w, unsigned h) {
-        if (w<minWidth || h<minHeight || (int(w)==width && int(h)==height)) return;
-        width=int(w);
-        height=int(h);
+        if (w<minWidth || h<minHeight || (int(w)==eventWidth && int(h)==eventHeight)) return;
+        eventWidth=int(w);
+        eventHeight=int(h);
         cancelDrag();
         // An older queued middle-button press must not restart a cancelled drag.
         for (auto& e:queue) e.resized=true;
-        if (positioned) pointer(lastX,lastY);
-        else { mouseX=width/2; mouseY=height/2; }
+        if (!width || scene==Scene::Waiting) project(eventWidth,eventHeight);
+    }
+
+    // Window callbacks may have already advanced past the next queued event.
+    void project(int w,int h) {
+        if (width!=w || height!=h) {
+            width=w;
+            height=h;
+            if (positioned) pointer(lastX,lastY);
+            else { mouseX=width/2; mouseY=height/2; }
+        }
+        while (!route && !queue.empty() && queue.front().width==w && queue.front().height==h) {
+            event(queue.front(),true);
+            queue.pop_front();
+        }
     }
     void heldOnFocus(int k) { down[k] = 1; }
 

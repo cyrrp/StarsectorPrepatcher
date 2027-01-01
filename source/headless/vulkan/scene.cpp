@@ -885,7 +885,7 @@ struct Scene {
     }
 #endif
 
-    void draw(float x, float y, float span) {
+    void draw(float x, float y, float span, [[maybe_unused]] bool present=true) {
         auto start = Clock::now();
         beginCommands();
         if (timestamps && !first) {
@@ -1006,7 +1006,7 @@ struct Scene {
         }
         VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
 #ifdef SCENE_WINDOW
-        if (window) window->blit(cmd, image, renderExtent, submit);
+        if (window && present) window->blit(cmd, image, renderExtent, submit);
 #endif
         if (composite && layer->active()) layer->sync(submit);
         check(vkEndCommandBuffer(cmd));
@@ -1014,7 +1014,7 @@ struct Scene {
         submitCommands(submit);
         imageReady=true;
 #ifdef SCENE_WINDOW
-        if (window) window->present(queue);
+        if (window && present) window->present(queue);
 #endif
         auto done = Clock::now();
         if (readback) {

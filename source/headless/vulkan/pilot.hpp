@@ -628,13 +628,20 @@ struct Pilot {
         return true;
     }
 
+    // A queued intermediate extent needs its own view even when no image is presented.
+    void project() {
+        zoom=height*viewOffset.factor();
+        state.cameraX=offsetX=PilotCamera::limit(offsetX,width*viewOffset.factor(),state.arena);
+        state.cameraY=offsetY=PilotCamera::limit(offsetY,zoom,arenaHeight);
+        state.span=zoom;
+    }
+
     void camera(float back) {
         if (input.center) {
             following=true;
             input.center=false;
             offsetX=offsetY=0;
         }
-        zoom=height*viewOffset.factor();
         state.tactical=input.tactical && !video.active;
         if (input.stock && state.tactical && !input.help) {
             mapInput[0]=state.arena;
@@ -643,8 +650,8 @@ struct Pilot {
             mapInput[3]=0;
             for (auto step : input.scroll) mapInput[3]+=step;
         } else if (input.dragX || input.dragY) {
-            offsetX=state.cameraX-input.dragX*zoom/height;
-            offsetY=state.cameraY+input.dragY*zoom/height;
+            offsetX=state.cameraX-input.dragX*viewOffset.factor();
+            offsetY=state.cameraY+input.dragY*viewOffset.factor();
             input.dragX=input.dragY=0;
             following=false;
         }
@@ -674,10 +681,8 @@ struct Pilot {
             offsetX+=viewOffset.x;
             offsetY+=viewOffset.y;
         }
-        state.cameraX=offsetX=PilotCamera::limit(offsetX,width*viewOffset.factor(),state.arena);
-        state.cameraY=offsetY=PilotCamera::limit(offsetY,zoom,arenaHeight);
+        project();
         sound.listener(state.cameraX,state.cameraY);
-        state.span=zoom;
         state.help=input.help;
         state.paused=input.paused || frozen;
         state.mouseX=input.mouseX;
@@ -784,14 +789,18 @@ struct Pilot {
             hud.height=height=int(extent.height);
             windowSize();
             if (views.tick()<0) zoom=height;
+            else if (!missions || panel==Panel::Encounter) project();
         }
+        input.project(width,height);
         if (matched) return true;
         // An older click can arrive in the same OS poll as a resize. Let the old
         // panel consume that batch, without presenting it into a different surface.
         if (input.route && !input.queue.empty() && scene.window->chain &&
                 (!missions || (panelSize.width==extent.width && panelSize.height==extent.height))) {
             submitLayer(state.tick/60.f);
-            scene.panels.receive();
+            if (scene.layer==&scene.panels) scene.panels.receive();
+            // The EGL callback consumes input only while drawing over the game's pixels.
+            else scene.draw(state.cameraX,state.cameraY,state.span,false);
             checkMissionDisplay();
             routeInput();
         } else {
