@@ -601,12 +601,21 @@ struct Pilot {
 
     bool receive() {
         // Bound each pass even when a session catches up from a long stall.
+        Clock::duration waitLeft=std::chrono::milliseconds(2);
         for (unsigned packets=0; packets<16;) {
             bool header=have<sizeof(prefix);
             char* p=header ? reinterpret_cast<char*>(&prefix)+have : payload.data()+(have-sizeof(prefix));
             auto n=(header ? sizeof(prefix) : sizeof(prefix)+payload.size())-have;
             auto got=stream.read(p,n);
-            if (got<0) break;
+            if (got<0) {
+                if (!have || waitLeft<=Clock::duration::zero()) break;
+                // The producer can fill the local socket several times within a single frame.
+                // Give a partial message a chance to finish before redrawing the old panel.
+                auto begin=Clock::now();
+                stream.wait(*scene.window,false,1);
+                waitLeft-=Clock::now()-begin;
+                continue;
+            }
             if (!got) {
                 if (have) throw std::runtime_error("Interrupted pilot stream");
                 return false;
@@ -737,24 +746,25 @@ struct Pilot {
         flush();
     }
 
+    void queueControls(bool quit) {
+        auto now=Clock::now();
+        float scale=zoom/height;
+        float left=state.cameraX-width*.5f*scale, bottom=state.cameraY-height*.5f*scale;
+        float x=left+input.mouseX*scale, y=bottom+(height-1-input.mouseY)*scale;
+        bool moved=!input.paused && (command.x!=x || command.y!=y ||
+            command.left!=left || command.bottom!=bottom || command.scale!=scale);
+        if (!quit && input.changes.empty() && input.held==command.held &&
+            input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(moved?8:100))
+            return;
+        command={0x334e4950,++sequence,0,0,0,x,y,(input.paused?1u:0u)|(quit?2u:0u),{},left,bottom,scale};
+        input.drain(command);
+        auto p=reinterpret_cast<const char*>(&command);
+        sending.insert(sending.end(),p,p+sizeof command);
+        lastSend=now;
+    }
+
     void transmit(bool quit) {
-        bool writable=sending.empty() || quit;
-        if (writable) {
-            auto now=Clock::now();
-            float scale=zoom/height;
-            float left=state.cameraX-width*.5f*scale, bottom=state.cameraY-height*.5f*scale;
-            float x=left+input.mouseX*scale, y=bottom+(height-1-input.mouseY)*scale;
-            bool moved=!input.paused && (command.x!=x || command.y!=y ||
-                command.left!=left || command.bottom!=bottom || command.scale!=scale);
-            if (!quit && input.changes.empty() && input.held==command.held &&
-                input.paused==bool(command.flags&1) && now-lastSend<std::chrono::milliseconds(moved?8:100))
-                return flush();
-            command={0x334e4950,++sequence,0,0,0,x,y,(input.paused?1u:0u)|(quit?2u:0u),{},left,bottom,scale};
-            input.drain(command);
-            auto p=reinterpret_cast<const char*>(&command);
-            sending.insert(sending.end(),p,p+sizeof command);
-            lastSend=now;
-        }
+        if (sending.empty() || quit) queueControls(quit);
         flush(quit);
     }
 
@@ -791,7 +801,8 @@ struct Pilot {
         auto extent=scene.window->inputSize();
         if (extent.width && (width!=int(extent.width) || height!=int(extent.height))) {
             // Complete any old direct flight edges before advancing the owner's projection.
-            if (!missions && views.tick()>=0 && !input.changes.empty()) transmit(false);
+            if (!missions && views.tick()>=0)
+                while (!input.changes.empty()) queueControls(false);
             hud.width=width=int(extent.width);
             hud.height=height=int(extent.height);
             windowSize();
@@ -834,7 +845,8 @@ struct Pilot {
         scene.snapshot({});
         scene.overlay(overlay,0,0,zoom);
         scene.draw(0,0,zoom);
-        stream.wait(*scene.window,false,40);
+        flush();
+        stream.wait(*scene.window,!sending.empty(),40);
     }
 
     int run(const char* path,const std::filesystem::path& shaders) {
