@@ -309,6 +309,22 @@ GraphicsLib. В профиле боя должен быть включён `shad
 [Переход в бой](../../source/headless/com/starsector/prepatcher/headless/core/CampaignBattle.java)
 использует тот же сектор, часы и исходные объекты кораблей.
 
+В `AppDriver`, `CampaignEngine.getCampaignUI()` и диалогах используется один объект
+точного класса `com.fs.starfarer.campaign.CampaignState`. Частный владелец хранит
+привязку к этому объекту от создания состояния до завершения кампании. При F9
+и Load меняется сектор, привязка сохраняется. Классы экранов остаются доступными
+модам для поиска объявленных полей и методов.
+
+В режиме локального меню после обработки устройства и панелей
+[обработчики экранов](../../source/headless/com/starsector/prepatcher/headless/core/ScreenActions.java)
+проверяют вместе три входа `CampaignState`. Для `quickLoad()V` и подтверждения
+Load в `dialogDismissed(Lcom/fs/starfarer/ui/oo0<O×253>;I)V` владелец проверяет
+слот и вызывает исходный обработчик внутри потока загрузки. Для
+`startBattle(Lcom/fs/starfarer/api/combat/BattleCreationContext;)V` он вызывает
+обработчик с активными потоками боя. Внутренний вызов проходит в исходное
+тело ровно один раз. Остальные диалоги и другие экземпляры проходят без изменений.
+Перед созданием частного сектора обязательны все три привязки.
+
 В интерактивной кампании встречу и её варианты ведёт штатный плагин. Когда он вызывает
 [`CampaignState.startBattle`](../../source/headless/com/starsector/prepatcher/headless/core/PlayerCampaign.java),
 RC10 сразу создаёт карту и привязывает исходные флоты. На время создания и прохождения
@@ -1701,7 +1717,7 @@ Vulkan берёт RGB. Пиксели между процессами через
 В режиме `--refit` [владелец меню](../../source/headless/com/starsector/prepatcher/headless/core/TitleOwner.java)
 регистрирует в `AppDriver` экземпляр самого `TitleScreenState` и вызывает `prepare`.
 Моды могут искать поля вроде `titleWidget` в объявившем их классе текущего состояния.
-После `PanelCalls` и `TitleClipboard` [обработчики меню](../../source/headless/com/starsector/prepatcher/headless/core/TitleActions.java)
+После `PanelCalls` и `TitleClipboard` [обработчики меню](../../source/headless/com/starsector/prepatcher/headless/core/ScreenActions.java)
 добавляют одну пару проверок на входе в методы `com.fs.starfarer.title.TitleScreenState`
 `menuItemSelected(Lcom/fs/starfarer/title/ooOO$o$o;)V` и
 `dialogDismissed(Lcom/fs/starfarer/ui/oo0<O×253>;I)V`. Обе точки обязательны до открытия меню.

@@ -64,7 +64,7 @@ public final class TitleOwner {
   }
 
   public TitleOwner(PanelCommands panel) throws Exception {
-    TitleActions.require();
+    ScreenActions.TITLE.require(screen.getClass());
     this.panel = panel;
     var seeds = Misc.class.getDeclaredField("seedUniquifier");
     seeds.setAccessible(true);

@@ -224,14 +224,19 @@ public class CampaignCheckpoint extends BaseModPlugin {
     return engine;
   }
 
+  private static PlayerCampaign player() {
+    return PlayerCampaign.of(AppDriver.getInstance().getSession().get("campaign state in session"));
+  }
+
   public static boolean occupied(String candidate) {
-    return AppDriver.getInstance().getSession().get("campaign state in session") instanceof PlayerCampaign player
-        && player.occupied(candidate);
+    var player = player();
+    return player != null && player.occupied(candidate);
   }
 
   public static void saved(long time) {
     CampaignGameManager.o00000(time);
-    if (AppDriver.getInstance().getCurrentState() instanceof PlayerCampaign player) player.saved();
+    var player = PlayerCampaign.of(AppDriver.getInstance().getCurrentState());
+    if (player != null) player.saved();
   }
 
   // Loading from the private title and the live sector share RC10's session key.
@@ -241,8 +246,7 @@ public class CampaignCheckpoint extends BaseModPlugin {
       onGameLoad(plugin, false);
       return;
     }
-    if (!Global.LOADING_SAVE || !CampaignRandom.loading()
-        || !(AppDriver.getInstance().getSession().get("campaign state in session") instanceof PlayerCampaign))
+    if (!Global.LOADING_SAVE || !CampaignRandom.loading() || player() == null)
       throw new IllegalStateException("Unexpected player reload dispatch");
     if (inProgress) throw new IllegalStateException("Incomplete slot has no committed simulation streams");
     CampaignRandom.owner().backup = backup;

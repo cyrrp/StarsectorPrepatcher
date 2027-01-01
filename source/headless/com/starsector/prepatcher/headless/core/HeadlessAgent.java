@@ -228,7 +228,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
       if (campaignMode) {
         instrumentation.addTransformer(new HeadlessAgent(PanelCalls::apply), true);
         instrumentation.addTransformer(new HeadlessAgent(TitleClipboard::apply), true);
-        instrumentation.addTransformer(new HeadlessAgent(TitleActions::apply), true);
+        instrumentation.addTransformer(new HeadlessAgent(ScreenActions::apply), true);
       }
       instrumentation.addTransformer(new HeadlessAgent(PilotSounds::apply), true);
       instrumentation.addTransformer(new HeadlessAgent(PilotMessages::apply), true);
@@ -254,7 +254,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     restoreCampaignSeed = NewCampaign.Rc10.prepareMenu();
   }
 
-  /** Accept only RC10 character data delivered by this session's private display JVM. */
+  /** Accept only RC10 character data accepted by this session's RC10 title screen. */
   public static CampaignSession startPlayerCampaign(long seed, byte[] character, Path privateRoot) throws Exception {
     Objects.requireNonNull(character);
     Objects.requireNonNull(privateRoot);
@@ -318,6 +318,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     } catch (Exception | Error failure) {
       if (profile.hostility) HostilitySums.release();
       CampaignRandom.finish();
+      if (pilotInput) PlayerCampaign.release();
       throw failure;
     }
   }
@@ -330,6 +331,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
   /** End the sector owner's streams and release any retained economy snapshot. */
   public static void finishCampaign() {
     CampaignRandom.finish();
+    if (pilotInput) PlayerCampaign.release();
     campaign = null;
     if (profile.hostility) HostilitySums.finish();
   }

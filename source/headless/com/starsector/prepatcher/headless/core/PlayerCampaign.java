@@ -16,7 +16,9 @@ import java.nio.file.Path;
 import java.util.concurrent.Callable;
 
 /** RC10 constructs the combat map inside a dialog action, before the campaign fade finishes. */
-final class PlayerCampaign extends CampaignState {
+public final class PlayerCampaign {
+  private static PlayerCampaign current;
+  private final CampaignState state;
   private final Path saves;
   private CampaignEngine loaded;
   private CombatRandom streams;
@@ -33,8 +35,23 @@ final class PlayerCampaign extends CampaignState {
     start = saved.restore(sector);
   }
 
-  PlayerCampaign(Path saves) {
+  private PlayerCampaign(CampaignState state, Path saves) {
+    this.state = state;
     this.saves = saves;
+  }
+
+  static void attach(CampaignState state, Path saves) {
+    ScreenActions.CAMPAIGN.require(state.getClass());
+    if (current != null) throw new IllegalStateException("Campaign owner already active");
+    current = new PlayerCampaign(state, saves);
+  }
+
+  static void release() {
+    current = null;
+  }
+
+  static PlayerCampaign of(Object state) {
+    return current != null && current.state == state ? current : null;
   }
 
   boolean occupied(String candidate) {
@@ -47,44 +64,46 @@ final class PlayerCampaign extends CampaignState {
   }
 
   // F9 uses the last manually saved or loaded directory, which can differ from Continue.
-  private static final class QuickSlot extends CampaignGameManager {
-    static Path selected() { return o00000(true) ? Path.of(Õ00000).toAbsolutePath() : null; }
+  private static Path quickSlot() {
+    if (!CampaignGameManager.o00000(true)) return null;
+    try {
+      var slot = CampaignGameManager.class.getDeclaredField("Õ00000");
+      slot.setAccessible(true);
+      return Path.of((String) slot.get(null)).toAbsolutePath();
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Missing RC10 quick slot", e);
+    }
   }
 
-  @Override
-  public void quickLoad() {
-    var slot = QuickSlot.selected();
-    if (slot == null) {
-      super.quickLoad();
-      return;
-    }
+  // Re-enter the original handler inside the loader's random scope exactly once.
+  public static boolean quickLoad(CampaignState state) {
+    var player = of(state);
+    if (player == null || CampaignRandom.loading()) return false;
+    var slot = quickSlot();
+    if (slot == null) return false;
+    player.load(slot, state::quickLoad, () -> CampaignEngine.getInstance().setPaused(true));
+    return true;
+  }
+
+  public static boolean dialogDismissed(CampaignState state, Object dialog, int result) {
+    var player = of(state);
+    if (player == null || result != 0 || CampaignRandom.loading() || state.getDialogType() != CampaignState.o.Ô00000
+        || !(dialog instanceof LoadGameDialog load) || load.getSelectedData() == null) return false;
+    player.load(load.getSelectedData().getSaveDir().getAbsoluteFile().toPath(),
+        () -> state.dialogDismissed(load, result), () -> state.dialogDismissed(load, 1));
+    return true;
+  }
+
+  private void load(Path slot, Runnable action, Runnable cancel) {
     CampaignRandom.SavedStreams saved;
     try {
       saved = CampaignRandom.SavedStreams.read(saves, slot);
     } catch (CampaignCheckpoint.LoadFailure failure) {
-      CampaignEngine.getInstance().setPaused(true);
-      showMessageDialog("Error loading saved game:\n" + failure.getMessage());
+      cancel.run();
+      state.showMessageDialog("Error loading saved game:\n" + failure.getMessage());
       return;
     }
-    reload(saved, super::quickLoad);
-  }
-
-  @Override
-  public void dialogDismissed(com.fs.starfarer.ui.oo0OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO dialog, int result) {
-    if (result == 0 && getDialogType() == CampaignState.o.Ô00000 && dialog instanceof LoadGameDialog load
-        && load.getSelectedData() != null) {
-      CampaignRandom.SavedStreams saved;
-      try {
-        saved = CampaignRandom.SavedStreams.read(saves, load.getSelectedData().getSaveDir().getAbsoluteFile().toPath());
-      } catch (CampaignCheckpoint.LoadFailure failure) {
-        super.dialogDismissed(dialog, 1);
-        showMessageDialog("Error loading saved game:\n" + failure.getMessage());
-        return;
-      }
-      reload(saved, () -> super.dialogDismissed(dialog, result));
-    } else {
-      super.dialogDismissed(dialog, result);
-    }
+    reload(saved, action);
   }
 
   private void reload(CampaignRandom.SavedStreams selection, Runnable action) {
@@ -105,20 +124,26 @@ final class PlayerCampaign extends CampaignState {
     return next;
   }
 
-  @Override
-  public void startBattle(BattleCreationContext context) {
-    if (streams != null || isTransitioningToNextState() || getCurrentInteractionDialog() == null
+  public static boolean startBattle(CampaignState state, BattleCreationContext context) {
+    var player = of(state);
+    if (player == null || CombatRandom.local() != null) return false;
+    player.begin(context);
+    return true;
+  }
+
+  private void begin(BattleCreationContext context) {
+    if (streams != null || state.isTransitioningToNextState() || state.getCurrentInteractionDialog() == null
         || AppDriver.getInstance().getSession().containsKey(CampaignBattle.RESULT))
       throw new IllegalStateException("Expected an active interaction");
     long seed = Global.getSector().getPlayerBattleSeed();
     try {
       var random = scoped(() -> HeadlessAgent.profile().startRandom(seed), () -> {
-        super.startBattle(context);
+        state.startBattle(context);
         return CombatRandom.owner();
       });
-      if (!isTransitioningToNextState()) return; // RC10 found no battle creation plugin.
+      if (!state.isTransitioningToNextState()) return; // RC10 found no battle creation plugin.
       combat = CombatEngine.getInstance();
-      if (!CombatState.STATE_ID.equals(getNextState()) || combat.getContext() != context
+      if (!CombatState.STATE_ID.equals(state.getNextState()) || combat.getContext() != context
           || !CampaignState.STATE_ID.equals(combat.getStateToReturnTo()))
         throw new IllegalStateException("Invalid campaign battle");
       streams = random;
@@ -128,21 +153,21 @@ final class PlayerCampaign extends CampaignState {
   }
 
   boolean fading() {
-    return (streams != null || TitleScreenState.STATE_ID.equals(getNextState())) && !getFader().isIdle();
+    return (streams != null || TitleScreenState.STATE_ID.equals(state.getNextState())) && !state.getFader().isIdle();
   }
 
   boolean titleReady() {
-    return TitleScreenState.STATE_ID.equals(getNextState()) && getFader().isIdle();
+    return TitleScreenState.STATE_ID.equals(state.getNextState()) && state.getFader().isIdle();
   }
 
   boolean ready() {
-    return streams != null && getFader().isIdle();
+    return streams != null && state.getFader().isIdle();
   }
 
   void fight(CampaignSession.Flight flight) throws Exception {
-    if (AppDriver.getInstance().getCurrentState() != this || CombatEngine.getInstance() != combat)
+    if (AppDriver.getInstance().getCurrentState() != state || CombatEngine.getInstance() != combat)
       throw new IllegalStateException("Campaign or battle changed during transition");
-    CampaignBattle.enterCombat(this);
+    CampaignBattle.enterCombat(state);
     var random = streams;
     streams = null;
     scoped(() -> CombatRandom.begin(random), () -> {
@@ -150,8 +175,8 @@ final class PlayerCampaign extends CampaignState {
       return null;
     });
     combat = null;
-    CampaignBattle.returnToCampaign(this);
-    getFader().fadeIn();
+    CampaignBattle.returnToCampaign(state);
+    state.getFader().fadeIn();
   }
 
   // Retain the exact combat streams between map creation and deployment, but let the

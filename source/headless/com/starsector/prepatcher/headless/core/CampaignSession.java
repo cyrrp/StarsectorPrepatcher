@@ -112,6 +112,7 @@ public final class CampaignSession {
 
   private final Thread owner = Thread.currentThread();
   private final CampaignState state;
+  private final PlayerCampaign player;
   private final CampaignEngine engine;
   private final Method advance;
   private final Object input;
@@ -132,6 +133,7 @@ public final class CampaignSession {
   private CampaignSession(CampaignState state, CampaignEngine engine, Snapshot previous)
       throws ReflectiveOperationException {
     this.state = Objects.requireNonNull(state);
+    player = PlayerCampaign.of(state);
     this.engine = Objects.requireNonNull(engine);
     if (!CampaignFrame.current(engine) || AppDriver.getInstance().getCurrentState() != state)
       throw new IllegalArgumentException("Inactive campaign");
@@ -147,7 +149,7 @@ public final class CampaignSession {
     firstTick = tick = previous == null ? 0 : previous.tick();
     priorInputs = previous == null ? 0 : previous.marketInputs();
     priorDeliveries = previous == null ? 0 : previous.marketDeliveries();
-    start = state instanceof PlayerCampaign player ? player.start(engine)
+    start = player != null ? player.start(engine)
         : engine.getClock().getTimestamp() - (previous == null ? 0 : previous.elapsedMs());
     resolveFleet(stop());
   }
@@ -263,7 +265,7 @@ public final class CampaignSession {
   public CampaignSession frame(List<InputEventAPI> events) throws ReflectiveOperationException {
     var previous = snapshot();
     if (interactive == null || previous.stop() == Stop.TRANSITION
-        && (!(state instanceof PlayerCampaign player) || !player.fading()))
+        && (player == null || !player.fading()))
       throw new IllegalStateException("Expected an active interactive campaign");
     int next = Math.incrementExact(tick);
     busy = true;
@@ -272,7 +274,7 @@ public final class CampaignSession {
     var current = this;
     // The loader has finished its zero-duration engine pass. Claim the new generation
     // before RC10 advances the first ordinary group, including any fast iterations.
-    var loaded = state instanceof PlayerCampaign player ? player.takeLoadedSector() : null;
+    var loaded = player != null ? player.takeLoadedSector() : null;
     if (loaded != null) {
       current = new CampaignSession(state, loaded, previous);
       if (markets.generation() == current.markets.generation())
@@ -413,20 +415,20 @@ public final class CampaignSession {
 
   public boolean battleReady() {
     boundary();
-    return state instanceof PlayerCampaign player && player.ready();
+    return player != null && player.ready();
   }
 
   /** RC10 has finished fading after the player confirmed leaving this sector. */
   public boolean titleReady() {
     boundary();
-    return state instanceof PlayerCampaign player && player.titleReady();
+    return player != null && player.titleReady();
   }
 
   /** Run one engagement requested by the current dialog. The dialog owns every subsequent choice. */
   public Snapshot fight(Flight flight) throws Exception {
     Objects.requireNonNull(flight);
     var before = snapshot();
-    if (!(state instanceof PlayerCampaign player) || !player.ready())
+    if (player == null || !player.ready())
       throw new IllegalStateException("No campaign battle ready");
     busy = true;
     long campaignFrame = CampaignState.frame;
