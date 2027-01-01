@@ -142,9 +142,11 @@ public final class CampaignCombat {
       if (standalone) CampaignBattle.endCombat(ui);
       else finished = true;
     }
-    // A previous event can open or close the map in this same batch.
+    // RC10 dispatches the remaining hotkeys together. An earlier key in this
+    // batch can put a dialog over the war room, or open the map beneath it.
+    boolean hotkeys = !finished && !dialog();
     for (var event : events) {
-      if (!finished && !dialog() && !event.isConsumed() && event.isKeyDownEvent()) controls(event);
+      if (hotkeys && !event.isConsumed() && event.isKeyDownEvent()) controls(event);
       if (event.isConsumed()) continue;
       if (dialog() || finished) event.consume();
       else if (map() && !event.isControlDownEvent("C2_TOGGLE_AUTOPILOT")
@@ -159,13 +161,14 @@ public final class CampaignCombat {
 
   private void controls(InputEventAPI event) throws ReflectiveOperationException {
     if (event.isControlDownEvent("GENERAL_TOGGLE_UI")) hideHud.setBoolean(ui, !ui.isHideHud());
-    else if (event.isControlDownEvent("C2_SHOW_REINFORCEMENTS")) {
+    else if (!dialog() && event.isControlDownEvent("C2_SHOW_REINFORCEMENTS")) {
       var manager = engine.getPlayerTaskManager();
       if (manager == null || !manager.isInFullRetreat()) ui.showDeployDialog();
     } else if (event.isControlDownEvent("SHIP_SHOW_WARROOM") && !ui.getWarroom().isShowingVideoFeed()) {
       if (map()) ui.hideWarroom();
       else ui.showWarroom();
-    } else if (event.isControlDownEvent("SHIP_TOGGLE_WEAPON_ARCS")) arcs.Õ00000();
+    } else if (dialog()) return;
+    else if (event.isControlDownEvent("SHIP_TOGGLE_WEAPON_ARCS")) arcs.Õ00000();
     else if (event.isControlDownEvent("GENERAL_PAUSE")) {
       var buttons = ui.getWarroom().getPausePlayWidget();
       if (paused()) buttons.getPlayButton().flash();
@@ -209,7 +212,7 @@ public final class CampaignCombat {
     }
     if (!dialog() && !map()) engine.renderAboveWidgetsInUICoords();
     var pointer = overAlly ? allyCursor : cursor;
-    pointer.render(PilotControls.x(), PilotControls.y() - pointer.getHeight());
+    if (PilotControls.activeWindow()) pointer.render(PilotControls.x(), PilotControls.y() - pointer.getHeight());
   }
 
   private boolean indicators(boolean feed) throws ReflectiveOperationException {

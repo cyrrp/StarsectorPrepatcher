@@ -6,7 +6,7 @@ output=${2:?Pass a new JAR path}
 src=$(realpath "$(dirname "$0")")
 jdk="${JAVA_HOME:-"$game/jdk-28+13-linux"}/bin"
 core="$game/starsector-core"
-cp="$core/starfarer.api.jar:$core/starfarer_obf.jar:$core/fs.common_obf.jar:$core/json.jar:$game/mikohime/lwjgl_util.jar"
+cp="$core/starfarer.api.jar:$core/starfarer_obf.jar:$core/fs.common_obf.jar:$core/json.jar:$game/mikohime/lwjgl_util.jar:$game/mikohime/lwjgl.jar"
 base="$src/com/starsector/prepatcher/headless"
 case "${3:-all}" in
     all) sources=("$base"/{,core/,compat/,client/}*.java) ;;

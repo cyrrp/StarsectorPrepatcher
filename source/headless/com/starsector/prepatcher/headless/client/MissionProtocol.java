@@ -11,7 +11,8 @@ public final class MissionProtocol {
   // Keep the original mission journal tags for playback. Live orders now go through RC10 widgets.
   public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, DISMISS = 7;
   // MSN1. PASTE is used for both the owner's request and the window's reply.
-  public static final int CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10, WINDOW = 12, PASTE = 13, RESUME = 14;
+  public static final int CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10, WINDOW = 12, PASTE = 13, RESUME = 14,
+      PANEL_INFO = 15;
 
   public static ByteBuffer window(int width, int height) {
     return packet(WINDOW, 8).putInt(width).putInt(height).flip();

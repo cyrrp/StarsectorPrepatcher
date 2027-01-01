@@ -1,97 +1,80 @@
 package com.starsector.prepatcher.headless.core;
 
-import static java.lang.constant.ConstantDescs.*;
-
 import com.fs.graphics.util.GLListManager;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
-import java.lang.classfile.*;
-import java.lang.constant.*;
-import java.lang.reflect.AccessFlag;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.BitSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Capture the UI pass on the campaign thread. All device work belongs to the display process. */
 public final class PanelCommands {
   private static final ThreadLocal<PanelCommands> pass = new ThreadLocal<>();
-  private static final ClassDesc SELF = PanelCommands.class.describeConstable().orElseThrow();
-  private static final ClassDesc BUFFER = ClassDesc.of("java.nio.ByteBuffer");
-  private static volatile boolean installed, projections;
+  private static int textureUnits;
+  private static final Set<String> warnings = ConcurrentHashMap.newKeySet();
+  public final PanelState state = new PanelState();
+  public final PanelArrays arrays = new PanelArrays();
+
+  public static int textureUnits() { return textureUnits; }
+
+  public static void textureUnits(int units) {
+    if (units < 1) throw new IllegalArgumentException("Invalid display texture units");
+    textureUnits = units;
+  }
+
+  public static PanelCommands current() { return pass.get(); }
 
   public static ByteBuffer output() {
-    var p = pass.get();
-    return p == null ? null : p.commands;
+    var p = current();
+    return p == null || p.blocked() ? null : p.commands;
   }
 
-  public static void texture(int id) {
-    if (id > 0) pass.get().textures.set(id);
+  public boolean blocked() { return state.blocked(); }
+  public boolean offscreen() { return state.offscreen; }
+
+  public static void unsupported(String operation) {
+    if (warnings.add(operation)) System.err.println("[Headless] Skipped panel operation " + operation);
+    if (operation.contains(".glUniform")) current().state.program = true;
   }
 
-  static byte[] apply(ClassLoader loader, String name, byte[] input) {
-    boolean projection = "com/fs/graphics/util/B".equals(name);
-    if (!projection && !"org/lwjgl/opengl/GL11".equals(name)) return null;
-    var cf = ClassFile.of();
-    var model = cf.parse(input);
-    var plan = new java.util.IdentityHashMap<MethodModel, PanelOp>();
-    for (var op : PanelOp.values()) {
-      if (projection != (op.projection != null)) continue;
-      String methodName = projection ? op.projection : op.name();
-      var method = model.methods().stream().filter(m -> m.methodName().equalsString(methodName)
-          && m.methodType().equalsString(op.descriptor) && m.flags().has(AccessFlag.PUBLIC)
-          && m.flags().has(AccessFlag.STATIC) && m.code().isPresent()).findFirst()
-          .orElseThrow(() -> new IllegalStateException("Missing RC10 " + name + "." + methodName + op.descriptor));
-      plan.put(method, op);
+  public int texture(int id) {
+    boolean missing = id != 0 && ShipMaterials.resource(id) == null;
+    state.missingTexture(missing);
+    if (missing) {
+      unsupported("glBindTexture without an RC10 image");
+      return 0;
     }
-    byte[] result = cf.transformClass(model, (b, e) -> {
-      if (!(e instanceof MethodModel m) || !plan.containsKey(m)) {
-        b.with(e);
-        return;
-      }
-      var op = plan.get(m);
-      b.transformMethod(m, MethodTransform.transformingCode(new CodeTransform() {
-        public void atStart(CodeBuilder code) {
-          code.invokestatic(SELF, "output", MethodTypeDesc.of(BUFFER)).dup().ifThenElse(Opcode.IFNONNULL, active -> {
-            active.loadConstant(op.ordinal()).invokevirtual(BUFFER, "put", MethodTypeDesc.of(BUFFER, CD_byte));
-            if (op == PanelOp.glBindTexture)
-              active.iload(1).invokestatic(SELF, "texture", MethodTypeDesc.of(CD_void, CD_int));
-            int i = 0;
-            for (var type : m.methodTypeSymbol().parameterList()) {
-              if (type.equals(CD_double))
-                active.dload(i).invokevirtual(BUFFER, "putDouble", MethodTypeDesc.of(BUFFER, CD_double));
-              else if (type.equals(CD_float))
-                active.fload(i).invokevirtual(BUFFER, "putFloat", MethodTypeDesc.of(BUFFER, CD_float));
-              else if (type.equals(CD_int))
-                active.iload(i).invokevirtual(BUFFER, "putInt", MethodTypeDesc.of(BUFFER, CD_int));
-              else active.iload(i).invokevirtual(BUFFER, "put", MethodTypeDesc.of(BUFFER, CD_byte));
-              i += type.equals(CD_double) ? 2 : 1;
-            }
-            active.pop().return_();
-          }, CodeBuilder::pop);
-        }
-        public void accept(CodeBuilder out, CodeElement element) { out.with(element); }
-      }));
-    });
-    if (projection) projections = true;
-    else installed = true;
-    return result;
+    if (id > 0) textures.set(id);
+    return id;
+  }
+
+  // Buffer arguments are live only until the caller reuses them. Preserve the source position.
+  public static ByteBuffer copy(ByteBuffer out, Buffer data, int size) {
+    for (int i = data.position(), end = i + size; i < end; i++) {
+      if (data instanceof FloatBuffer f) out.putFloat(f.get(i));
+      else if (data instanceof DoubleBuffer d) out.putDouble(d.get(i));
+      else out.putInt(((IntBuffer) data).get(i));
+    }
+    return out;
   }
 
   private final BitSet textures = new BitSet();
   // FLC1 header and events plus the CUI1 length and optional RPL1 field share the same slot.
   private static final int PANEL_BYTES = (4 << 20) - 48 - 56 * 20 - 4 - 8 - HudCommands.MAX_RIPPLES * 64;
-  private final ByteBuffer commands = ByteBuffer.allocate(PANEL_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+  public final ByteBuffer commands = ByteBuffer.allocate(PANEL_BYTES).order(ByteOrder.LITTLE_ENDIAN);
   private final Method dim;
   private final Field alpha;
+  private com.fs.graphics.Sprite cursor;
 
   public PanelCommands() throws ReflectiveOperationException {
     Class.forName("org.lwjgl.opengl.GL11", false, getClass().getClassLoader());
     Class.forName("com.fs.graphics.util.B", false, getClass().getClassLoader());
     HeadlessAgent.checkTransformations();
-    if (!installed || !projections) throw new IllegalStateException("RC10 panel recorder not installed");
+    PanelCalls.require();
     dim = CampaignState.class.getDeclaredMethod("dimBackground", float.class, float.class, float.class);
     dim.setAccessible(true);
     alpha = CampaignState.class.getDeclaredField("extraAlphaMult");
@@ -112,6 +95,10 @@ public final class PanelCommands {
       float brightness = state.getFader().getBrightness() * alpha.getFloat(state);
       if (brightness < 1f) dim.invoke(state, settings.getScreenWidth(), settings.getScreenHeight(), 1f - brightness);
       state.setSuppressFuelRangeRenderingOneFrame(false);
+      if (PilotControls.activeWindow()) {
+        if (cursor == null) cursor = CampaignCombat.pointer("green");
+        cursor.render(PilotControls.x(), PilotControls.y() - cursor.getHeight());
+      }
     });
   }
 
@@ -131,7 +118,9 @@ public final class PanelCommands {
   private ByteBuffer record(Render render) throws ReflectiveOperationException {
     textures.clear();
     var settings = com.fs.starfarer.api.Global.getSettings();
-    commands.clear().putInt(0).putInt((int) settings.getScreenWidth()).putInt((int) settings.getScreenHeight());
+    int width = (int) settings.getScreenWidth(), height = (int) settings.getScreenHeight();
+    state.reset(width, height);
+    commands.clear().putInt(0).putInt(width).putInt(height);
     boolean previous = GLListManager.suspend;
     GLListManager.suspend = true;
     pass.set(this);
@@ -139,6 +128,7 @@ public final class PanelCommands {
       render.draw();
     } finally {
       pass.remove();
+      arrays.reset();
       GLListManager.suspend = previous;
     }
     // Each frame carries its own resource names. A slow display may skip any earlier frame.

@@ -89,7 +89,7 @@ struct Pilot {
         if (missions) {
             f.mouseX=input.mouseX;
             f.mouseY=height-1-input.mouseY;
-            f.flags=(f.flags&(16|128))|(flight ? 512 : panel==Panel::Title ? 1024 : 256);
+            f.flags=(f.flags&(16|128))|(flight ? 512 : 256);
             layerBytes.resize(used+campaignUI.size());
             std::memcpy(layerBytes.data(),events.data(),used);
             std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
@@ -724,6 +724,13 @@ struct Pilot {
 
     void forward() { forward(scene.layer->response()); }
 
+    // The display and the owner load in parallel. Each fresh owner needs the display limit once.
+    void panelInfo() {
+        std::array<int32_t,2> info{15,scene.panels.textureUnits()}; // MSN1 PANEL_INFO
+        forward(std::as_bytes(std::span{info}));
+        flush();
+    }
+
     void windowSize() {
         std::array<int32_t,3> size{12,width,height}; // MSN1 WINDOW
         forward(std::as_bytes(std::span{size}));
@@ -854,7 +861,8 @@ struct Pilot {
                 auto start=Clock::now();
                 bool ready=scene.layer->running();
                 checkMissionDisplay();
-                if (missions && views.tick()<0 && ready && !input.route) {
+                if (missions && ready && !input.route) {
+                    panelInfo();
                     input.route=true;
                     input.blur();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
@@ -876,6 +884,7 @@ struct Pilot {
                     forward(resume);
                     resume.clear();
                     windowSize();
+                    panelInfo();
                     discardInput();
                     panel=Panel::Waiting;
                 }

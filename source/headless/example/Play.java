@@ -393,7 +393,9 @@ public final class Play {
 
   static String windowRecord() {
     var settings = Global.getSettings();
-    return "W\t" + (int) settings.getScreenWidth() + "\t" + (int) settings.getScreenHeight() + "\n";
+    int units = PanelCommands.textureUnits();
+    return "W\t" + (int) settings.getScreenWidth() + "\t" + (int) settings.getScreenHeight()
+        + (units == 0 ? "" : "\t" + units) + "\n";
   }
 
   @SuppressWarnings("try")
@@ -470,6 +472,10 @@ public final class Play {
       var order = Files.readAllLines(Path.of("../order.txt"));
       if (refit) {
         HeadlessAgent.loadMenu(order);
+        var display = window.awaitAction();
+        if (display == null) return false;
+        if (display.remaining() != 8 || display.getInt() != PANEL_INFO) throw new IOException("Expected panel limits");
+        PanelCommands.textureUnits(display.getInt());
         Files.deleteIfExists(out.resolve("play.sock"));
       } else HeadlessAgent.loadPilot(order);
       if (window != null && !window.connected()) return false;

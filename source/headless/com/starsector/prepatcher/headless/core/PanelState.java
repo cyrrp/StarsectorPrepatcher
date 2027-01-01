@@ -1,0 +1,334 @@
+package com.starsector.prepatcher.headless.core;
+
+import static org.lwjgl.opengl.GL11.*;
+import static org.lwjgl.opengl.GL13.*;
+import static org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM;
+
+import java.nio.DoubleBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import org.lwjgl.util.vector.Matrix4f;
+import org.lwjgl.util.vector.Vector3f;
+
+/** State read back by UI code while GL calls are recorded without a context. */
+public final class PanelState {
+  // glPushAttrib can save all enables or just the ones in a particular group.
+  private static final int[] CAPS = {GL_SCISSOR_TEST, GL_BLEND, GL_ALPHA_TEST, GL_DEPTH_TEST,
+      GL_STENCIL_TEST, GL_CULL_FACE, GL_LINE_STIPPLE, GL_LINE_SMOOTH, GL_POINT_SMOOTH, GL_POLYGON_SMOOTH};
+  private static final int[] GROUPS = {GL_SCISSOR_BIT, GL_COLOR_BUFFER_BIT, GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
+      GL_STENCIL_BUFFER_BIT, GL_POLYGON_BIT, GL_LINE_BIT, GL_LINE_BIT, GL_POINT_BIT, GL_POLYGON_BIT};
+
+  private static int enableBit(int cap) {
+    for (int i = 0; i < CAPS.length; i++) if (CAPS[i] == cap) return 1 << i;
+    return 0;
+  }
+
+  private static final class Attributes {
+    final int[] scissor = new int[4], viewport = new int[4];
+    final int[] bindings = new int[GL_TEXTURE31 - GL_TEXTURE0 + 1];
+    int enables;
+    int mask, mode, active, missing, texturing;
+
+    void copy(Attributes from, int mask) {
+      this.mask = mask;
+      if ((mask & GL_ENABLE_BIT) != 0) enables = from.enables;
+      else {
+        int bits = 0;
+        for (int i = 0; i < GROUPS.length; i++) if ((mask & GROUPS[i]) != 0) bits |= 1 << i;
+        enables = (enables & ~bits) | (from.enables & bits);
+      }
+      if ((mask & GL_SCISSOR_BIT) != 0) System.arraycopy(from.scissor, 0, scissor, 0, 4);
+      if ((mask & GL_VIEWPORT_BIT) != 0) System.arraycopy(from.viewport, 0, viewport, 0, 4);
+      if ((mask & GL_TRANSFORM_BIT) != 0) mode = from.mode;
+      if ((mask & (GL_TEXTURE_BIT | GL_ENABLE_BIT)) != 0) texturing = from.texturing;
+      if ((mask & GL_TEXTURE_BIT) != 0) {
+        missing = from.missing;
+        active = from.active;
+        System.arraycopy(from.bindings, 0, bindings, 0, bindings.length);
+      }
+    }
+  }
+
+  private static final class MatrixStack {
+    final Matrix4f value = new Matrix4f();
+    final ArrayList<Matrix4f> saved = new ArrayList<>();
+    int depth;
+
+    void reset() {
+      depth = 0;
+      value.setIdentity();
+    }
+
+    void push() {
+      if (depth == saved.size()) saved.add(new Matrix4f());
+      saved.get(depth++).load(value);
+    }
+
+    void pop() {
+      if (depth > 0) value.load(saved.get(--depth));
+    }
+  }
+
+  private final Attributes state = new Attributes();
+  private final MatrixStack model = new MatrixStack(), projection = new MatrixStack();
+  private final MatrixStack[] textures = new MatrixStack[GL_TEXTURE31 - GL_TEXTURE0 + 1];
+  private final Matrix4f operand = new Matrix4f();
+  private final FloatBuffer elements = FloatBuffer.allocate(16);
+  private final Vector3f vector = new Vector3f();
+  private final ArrayList<Attributes> attributes = new ArrayList<>();
+  private int attribDepth;
+
+  boolean offscreen, program;
+
+  boolean blocked() { return offscreen || program || (state.texturing & state.missing) != 0; }
+
+  // Binding a private render target must not turn a subsequent glClear into a panel clear.
+  public void glBindFramebuffer(int target, int name) {
+    if (target == 0x8d40 || target == 0x8ca9) offscreen = name != 0;
+    if (name != 0) PanelCommands.unsupported("glBindFramebuffer");
+  }
+
+  public void glUseProgram(int id) {
+    program = id != 0;
+    if (program) PanelCommands.unsupported("glUseProgram");
+  }
+
+  private int unit() { return 1 << (state.active - GL_TEXTURE0); }
+
+  void missingTexture(boolean missing) {
+    if (missing) state.missing |= unit();
+    else state.missing &= ~unit();
+  }
+
+  void reset(int width, int height) {
+    offscreen = program = false;
+    state.texturing = 1;
+    state.missing = 0;
+    attribDepth = 0;
+    model.reset();
+    projection.reset();
+    for (var matrix : textures) if (matrix != null) matrix.reset();
+    state.enables = enableBit(GL_BLEND);
+    state.active = GL_TEXTURE0;
+    state.mode = GL_PROJECTION;
+    glOrtho(0, width, 0, height, -4000, 4000);
+    state.mode = GL_MODELVIEW;
+    Arrays.fill(state.bindings, 0);
+    glViewport(0, 0, width, height);
+    glScissor(0, 0, width, height);
+    glLoadIdentity();
+    glTranslatef(.01f, .01f, 0);
+  }
+
+  public boolean glIsEnabled(int cap) {
+    if (cap == GL_TEXTURE_2D) return (state.texturing & unit()) != 0;
+    int bit = enableBit(cap);
+    if (bit != 0) return (state.enables & bit) != 0;
+    PanelCommands.unsupported("glIsEnabled(" + cap + ")");
+    return false;
+  }
+
+  public int glGetInteger(int name) {
+    return switch (name) {
+      case GL_MATRIX_MODE -> state.mode;
+      case GL_MODELVIEW_STACK_DEPTH -> model.depth + 1;
+      case GL_PROJECTION_STACK_DEPTH -> projection.depth + 1;
+      case GL_TEXTURE_STACK_DEPTH -> textureMatrix().depth + 1;
+      case GL_ACTIVE_TEXTURE -> state.active;
+      case GL_MAX_TEXTURE_UNITS -> PanelCommands.textureUnits();
+      case GL_TEXTURE_BINDING_2D -> state.bindings[state.active - GL_TEXTURE0];
+      case GL_CURRENT_PROGRAM -> 0; // Fixed-function panel pass.
+      default -> {
+        PanelCommands.unsupported("glGetInteger(" + name + ")");
+        yield 0;
+      }
+    };
+  }
+
+  public void glGetInteger(int name, IntBuffer out) {
+    if (name == GL_SCISSOR_BOX) out.put(out.position(), state.scissor);
+    else if (name == GL_VIEWPORT) out.put(out.position(), state.viewport);
+    else out.put(out.position(), glGetInteger(name));
+  }
+
+  private Matrix4f matrix(int name) {
+    return switch (name) {
+      case GL_MODELVIEW_MATRIX -> model.value;
+      case GL_PROJECTION_MATRIX -> projection.value;
+      case GL_TEXTURE_MATRIX -> textureMatrix().value;
+      default -> null;
+    };
+  }
+
+  public void glGetFloat(int name, FloatBuffer out) {
+    var m = matrix(name);
+    if (m != null) m.store(out.duplicate());
+    else PanelCommands.unsupported("glGetFloat(" + name + ", FloatBuffer)");
+  }
+
+  public void glGetDouble(int name, DoubleBuffer out) {
+    var m = matrix(name);
+    if (m == null) {
+      PanelCommands.unsupported("glGetDouble(" + name + ", DoubleBuffer)");
+      return;
+    }
+    m.store(elements.clear());
+    for (int i = 0; i < 16; i++) out.put(out.position() + i, elements.get(i));
+  }
+
+  public void glEnable(int cap) {
+    if (cap == GL_TEXTURE_2D) state.texturing |= unit();
+    else state.enables |= enableBit(cap);
+  }
+
+  public void glDisable(int cap) {
+    if (cap == GL_TEXTURE_2D) state.texturing &= ~unit();
+    else state.enables &= ~enableBit(cap);
+  }
+
+  public void glScissor(int x, int y, int width, int height) {
+    box(state.scissor, x, y, width, height);
+  }
+
+  public void glViewport(int x, int y, int width, int height) {
+    box(state.viewport, x, y, width, height);
+  }
+
+  private static void box(int[] box, int x, int y, int width, int height) {
+    if (width < 0 || height < 0) return;
+    box[0] = x;
+    box[1] = y;
+    box[2] = width;
+    box[3] = height;
+  }
+
+  public void glActiveTexture(int unit) {
+    if (unit >= GL_TEXTURE0 && unit <= GL_TEXTURE31) state.active = unit;
+    else PanelCommands.unsupported("glActiveTexture(" + unit + ")");
+  }
+
+  public void glBindTexture(int target, int texture) {
+    if (target == GL_TEXTURE_2D) state.bindings[state.active - GL_TEXTURE0] = texture;
+  }
+
+  public void glPushAttrib(int mask) {
+    if (attribDepth == attributes.size()) attributes.add(new Attributes());
+    attributes.get(attribDepth++).copy(state, mask);
+  }
+
+  public void glPopAttrib() {
+    if (attribDepth == 0) return;
+    var saved = attributes.get(--attribDepth);
+    state.copy(saved, saved.mask);
+  }
+
+  private MatrixStack textureMatrix() {
+    int index = state.active - GL_TEXTURE0;
+    if (textures[index] == null) textures[index] = new MatrixStack();
+    return textures[index];
+  }
+
+  private MatrixStack stack() {
+    return switch (state.mode) {
+      case GL_TEXTURE -> textureMatrix();
+      case GL_PROJECTION -> projection;
+      default -> model;
+    };
+  }
+
+  public void glMatrixMode(int mode) { state.mode = mode; }
+  public void glPushMatrix() { stack().push(); }
+  public void glPopMatrix() { stack().pop(); }
+  public void glLoadIdentity() { stack().value.setIdentity(); }
+  public void glLoadMatrix(FloatBuffer data) { stack().value.load(data.duplicate()); }
+  public void glLoadMatrix(DoubleBuffer data) { stack().value.load(convert(data)); }
+  public void glMultMatrix(FloatBuffer data) { operand.load(data.duplicate()); multiply(); }
+  public void glMultMatrix(DoubleBuffer data) { operand.load(convert(data)); multiply(); }
+
+  private FloatBuffer convert(DoubleBuffer data) {
+    elements.clear();
+    for (int i = 0; i < 16; i++) elements.put((float) data.get(data.position() + i));
+    return elements.flip();
+  }
+
+  private void multiply() {
+    var value = stack().value;
+    Matrix4f.mul(value, operand, value);
+  }
+
+  public void glTranslatef(float x, float y, float z) {
+    vector.set(x, y, z);
+    stack().value.translate(vector);
+  }
+
+  public void glScalef(float x, float y, float z) {
+    vector.set(x, y, z);
+    stack().value.scale(vector);
+  }
+
+  public void glRotatef(float angle, float x, float y, float z) {
+    if (x == 0 && y == 0 && z == 0) return;
+    vector.set(x, y, z);
+    vector.normalise();
+    stack().value.rotate((float) Math.toRadians(angle), vector);
+  }
+
+  public void glTranslated(double x, double y, double z) { glTranslatef((float) x, (float) y, (float) z); }
+  public void glScaled(double x, double y, double z) { glScalef((float) x, (float) y, (float) z); }
+  public void glRotated(double a, double x, double y, double z) { glRotatef((float) a, (float) x, (float) y, (float) z); }
+
+  public void glOrtho(double left, double right, double bottom, double top, double near, double far) {
+    if (left == right || bottom == top || near == far) return;
+    glTranslated(-(right + left) / (right - left), -(top + bottom) / (top - bottom), -(far + near) / (far - near));
+    glScaled(2 / (right - left), 2 / (top - bottom), -2 / (far - near));
+  }
+
+  public void glFrustum(double left, double right, double bottom, double top, double near, double far) {
+    if (left == right || bottom == top || near == far || near <= 0 || far <= 0) return;
+    operand.setZero();
+    operand.m00 = (float) (2 * near / (right - left));
+    operand.m11 = (float) (2 * near / (top - bottom));
+    operand.m20 = (float) ((right + left) / (right - left));
+    operand.m21 = (float) ((top + bottom) / (top - bottom));
+    operand.m22 = (float) (-(far + near) / (far - near));
+    operand.m23 = -1;
+    operand.m32 = (float) (-2 * far * near / (far - near));
+    multiply();
+  }
+
+  // B pushes the incoming matrix, then the projection and a new modelview.
+  // RC10 overrides the supplied depth. The display keeps its panel viewport.
+  public void view(float left, float right, float bottom, float top, float depth) {
+    project(left, right, bottom, top, 4000);
+  }
+
+  public void screen(float width, float height, float depth) {
+    project(0, width, 0, height, 6000);
+  }
+
+  private void project(float left, float right, float bottom, float top, float depth) {
+    glPushAttrib(GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+    glPushMatrix();
+    glLoadIdentity();
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(left, right, bottom, top, -depth, depth);
+    glDisable(GL_DEPTH_TEST);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glTranslatef(.01f, .01f, 0);
+  }
+
+  public void popView() {
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
+    glPopAttrib();
+  }
+}

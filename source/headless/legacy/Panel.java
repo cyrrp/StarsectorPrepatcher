@@ -94,7 +94,7 @@ public final class Panel {
   // Both HUD1 and the owner's combat commands may be followed by a complete RPL1.
   private static float distortion(RippleField shader, ByteBuffer input, ByteBuffer field) {
     int flags = input.getInt(32);
-    if ((flags & (2 | 4 | 8 | 256 | 1024)) != 0) return 0;
+    if ((flags & (2 | 4 | 8 | 256)) != 0) return 0;
     int start = DisplayUI.payload(input);
     if (start == input.limit()) return 0;
     int size = (flags & 512) != 0 ? start : start + 4;
@@ -145,6 +145,7 @@ public final class Panel {
     try (var ui = new DisplayUI(variants, mode, slot.getInt(HEADER + 40), slot.getInt(HEADER + 44));
          var shader = GRAPHICS == null ? null : new RippleField(Path.of(GRAPHICS))) {
       int completed = 0, distorted = 0;
+      slot.putInt(48, org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL13.GL_MAX_TEXTURE_UNITS));
       WORD.setRelease(slot, 8, 1);
       System.out.println("Display ready " + org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
       while ((int) WORD.getAcquire(slot, 20) == 0) {

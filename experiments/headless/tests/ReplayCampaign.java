@@ -2,6 +2,7 @@ import com.starsector.prepatcher.headless.core.CampaignCapture;
 import com.starsector.prepatcher.headless.core.CampaignSession;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
+import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -15,9 +16,10 @@ import java.util.Base64;
 /** Replay a trusted private session without a window, publication of materials or sampling the world. */
 public final class ReplayCampaign {
   private static void run(BufferedReader rows) throws Exception {
-    var header = rows.readLine().split("\t", 3);
+    var header = rows.readLine().split("\t");
     if (header[0].equals("W")) {
       GameResources.initialWindow(Integer.parseInt(header[1]), Integer.parseInt(header[2]));
+      if (header.length == 4) PanelCommands.textureUnits(Integer.parseInt(header[3]));
       header = rows.readLine().split("\t", 3);
     }
     ShipMaterials.select();

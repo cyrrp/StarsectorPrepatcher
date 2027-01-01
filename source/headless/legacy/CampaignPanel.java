@@ -8,23 +8,32 @@ import com.fs.starfarer.api.input.InputEventAPI;
 import com.starsector.prepatcher.headless.client.MissionProtocol;
 import com.starsector.prepatcher.headless.core.PanelOp;
 import java.nio.ByteBuffer;
+import java.nio.DoubleBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import javax.imageio.ImageIO;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL20;
 
 /** Play the stock panel's drawing commands with this display's textures and GL state. */
 final class CampaignPanel {
   private static final PanelOp[] ops = PanelOp.values();
   private final HashMap<String, Texture> textures = new HashMap<>();
   private final TextureLoader loader = new TextureLoader();
-  private final java.nio.IntBuffer viewport = org.lwjgl.BufferUtils.createIntBuffer(16);
+  private final IntBuffer viewport = BufferUtils.createIntBuffer(16);
+  private final IntBuffer integers = BufferUtils.createIntBuffer(4);
+  private final FloatBuffer floats = BufferUtils.createFloatBuffer(16);
+  private final DoubleBuffer doubles = BufferUtils.createDoubleBuffer(16);
   private int[] ids = new int[256];
 
   private final PanelInput input = new PanelInput();
-  private final Sprite cursor = new Sprite("graphics/cursors/cursor_green.png");
   private ByteBuffer reply;
   private int previousFlags = -1, pointerX, pointerY;
   private float lastX, lastY, lastSpan;
@@ -38,7 +47,7 @@ final class CampaignPanel {
     int flags = frame.getInt(32);
     boolean flight = (flags & 512) != 0;
     float cx = frame.getFloat(12), cy = frame.getFloat(16), span = frame.getFloat(20);
-    int state = flags & (128 | 256 | 512 | 1024);
+    int state = flags & (128 | 256 | 512);
     if (events.isEmpty() && (flags & 16) == 0 && state == previousFlags && x == pointerX && y == pointerY
         && (!flight || cx == lastX && cy == lastY && span == lastSpan)) return null;
     previousFlags = state;
@@ -90,14 +99,67 @@ final class CampaignPanel {
     glTranslatef(.01f, .01f, 0);
     render(commands);
     glPopMatrix();
-    // In the title and combat the recorded commands already include RC10's cursor.
-    if ((flags & 256) != 0) {
-      cursor.setNormalBlend();
-      cursor.render(input.x(), input.y() - cursor.getHeight());
-    }
     GLListManager.nextFrame();
     reply = input(frame, events);
     return (1L << frame.getInt(36)) - 1;
+  }
+
+  private DoubleBuffer doubles(ByteBuffer b, int count) {
+    doubles.clear();
+    for (int i = 0; i < count; i++) doubles.put(b.getDouble());
+    return doubles.flip();
+  }
+
+  private FloatBuffer floats(ByteBuffer b, int count) {
+    floats.clear();
+    for (int i = 0; i < count; i++) floats.put(b.getFloat());
+    return floats.flip();
+  }
+
+  private IntBuffer ints(ByteBuffer b, int count) {
+    integers.clear();
+    for (int i = 0; i < count; i++) integers.put(b.getInt());
+    return integers.flip();
+  }
+
+  private static ByteBuffer components(ByteBuffer b, int bytes) {
+    var values = b.slice(b.position(), bytes).order(b.order());
+    b.position(b.position() + bytes);
+    return values;
+  }
+
+  private static void pointer(ByteBuffer b, int array) {
+    int type = b.getInt();
+    if (type == 0) {
+      glDisableClientState(array);
+      return;
+    }
+    int size = b.getInt();
+    var values = components(b, b.getInt());
+    glEnableClientState(array);
+    switch (array) {
+      case GL_VERTEX_ARRAY -> glVertexPointer(size, type, 0, values);
+      case GL_COLOR_ARRAY -> glColorPointer(size, type, 0, values);
+      case GL_TEXTURE_COORD_ARRAY -> glTexCoordPointer(size, type, 0, values);
+    }
+  }
+
+  private static void arrays(ByteBuffer b) {
+    int mode = b.getInt(), count = b.getInt();
+    glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+    try {
+      pointer(b, GL_VERTEX_ARRAY);
+      pointer(b, GL_COLOR_ARRAY);
+      pointer(b, GL_TEXTURE_COORD_ARRAY);
+      int indexType = b.getInt();
+      if (indexType == 0) glDrawArrays(mode, 0, count);
+      else {
+        if (b.getInt() != 1) throw new IllegalArgumentException("Invalid index width");
+        glDrawElements(mode, count, indexType, components(b, b.getInt()));
+      }
+    } finally {
+      glPopClientAttrib();
+    }
   }
 
   private void render(ByteBuffer data) throws java.io.IOException {
@@ -118,9 +180,13 @@ final class CampaignPanel {
       }
       ids[id] = texture.getTextureID();
     }
+    // Loading an image may leave its texture bound. Start from the same state as the owner.
+    GL13.glActiveTexture(GL13.GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glScissor(0, 0, commands.getInt(4), commands.getInt(8));
     ByteBuffer b = commands;
     while (b.hasRemaining()) {
-      var op = ops[b.get()];
+      var op = ops[Byte.toUnsignedInt(b.get())];
       switch (op) {
         case view, screen -> {
           // RC10 selects the hidden display dimensions. Keep the active panel's framebuffer viewport.
@@ -130,34 +196,112 @@ final class CampaignPanel {
           glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
         }
         case popView -> com.fs.graphics.util.B.Õ00000();
-        case glVertex3d -> glVertex3d(b.getDouble(), b.getDouble(), b.getDouble());
-        case glColor3d -> glColor3d(b.getDouble(), b.getDouble(), b.getDouble());
-        case glColor4f -> glColor4f(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
-        case glRectf -> glRectf(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
-        case glPushAttrib -> glPushAttrib(b.getInt());
-        case glPopAttrib -> glPopAttrib();
+        case drawArrays -> arrays(b);
         case glBegin -> glBegin(b.getInt());
         case glEnd -> glEnd();
-        case glBindTexture -> glBindTexture(b.getInt(), ids[b.getInt()]);
-        case glBlendFunc -> glBlendFunc(b.getInt(), b.getInt());
-        case glColor4ub -> glColor4ub(b.get(), b.get(), b.get(), b.get());
         case glColorMask -> glColorMask(b.get() != 0, b.get() != 0, b.get() != 0, b.get() != 0);
         case glEnable -> glEnable(b.getInt());
         case glDisable -> glDisable(b.getInt());
+        case glPushAttrib -> glPushAttrib(b.getInt());
+        case glPopAttrib -> glPopAttrib();
+        case glColor3b -> glColor3b(b.get(), b.get(), b.get());
+        case glColor3ub -> glColor3ub(b.get(), b.get(), b.get());
+        case glColor3f -> glColor3f(b.getFloat(), b.getFloat(), b.getFloat());
+        case glColor3d -> glColor3d(b.getDouble(), b.getDouble(), b.getDouble());
+        case glColor4b -> glColor4b(b.get(), b.get(), b.get(), b.get());
+        case glColor4ub -> glColor4ub(b.get(), b.get(), b.get(), b.get());
+        case glColor4f -> glColor4f(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glColor4d -> glColor4d(b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glVertex2i -> glVertex2i(b.getInt(), b.getInt());
+        case glVertex2f -> glVertex2f(b.getFloat(), b.getFloat());
+        case glVertex2d -> glVertex2d(b.getDouble(), b.getDouble());
+        case glVertex3i -> glVertex3i(b.getInt(), b.getInt(), b.getInt());
+        case glVertex3f -> glVertex3f(b.getFloat(), b.getFloat(), b.getFloat());
+        case glVertex3d -> glVertex3d(b.getDouble(), b.getDouble(), b.getDouble());
+        case glVertex4i -> glVertex4i(b.getInt(), b.getInt(), b.getInt(), b.getInt());
+        case glVertex4f -> glVertex4f(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glVertex4d -> glVertex4d(b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glRecti -> glRecti(b.getInt(), b.getInt(), b.getInt(), b.getInt());
+        case glRectf -> glRectf(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glRectd -> glRectd(b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glTexCoord1f -> glTexCoord1f(b.getFloat());
+        case glTexCoord1d -> glTexCoord1d(b.getDouble());
+        case glTexCoord2f -> glTexCoord2f(b.getFloat(), b.getFloat());
+        case glTexCoord2d -> glTexCoord2d(b.getDouble(), b.getDouble());
+        case glTexCoord3f -> glTexCoord3f(b.getFloat(), b.getFloat(), b.getFloat());
+        case glTexCoord3d -> glTexCoord3d(b.getDouble(), b.getDouble(), b.getDouble());
+        case glTexCoord4f -> glTexCoord4f(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glTexCoord4d -> glTexCoord4d(b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glBindTexture -> glBindTexture(b.getInt(), ids[b.getInt()]);
+        case glTexParameteri -> glTexParameteri(b.getInt(), b.getInt(), b.getInt());
+        case glTexParameterf -> glTexParameterf(b.getInt(), b.getInt(), b.getFloat());
+        case glTexEnvi -> glTexEnvi(b.getInt(), b.getInt(), b.getInt());
+        case glTexEnvf -> glTexEnvf(b.getInt(), b.getInt(), b.getFloat());
+        case glTexParameterfv -> glTexParameter(b.getInt(), b.getInt(), floats(b, 4));
+        case glTexParameteriv -> glTexParameter(b.getInt(), b.getInt(), ints(b, 4));
+        case glTexEnvfv -> glTexEnv(b.getInt(), b.getInt(), floats(b, 4));
+        case glTexEnviv -> glTexEnv(b.getInt(), b.getInt(), ints(b, 4));
+        case glMatrixMode -> glMatrixMode(b.getInt());
+        case glLoadIdentity -> glLoadIdentity();
         case glPushMatrix -> glPushMatrix();
         case glPopMatrix -> glPopMatrix();
-        case glRotatef -> glRotatef(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
-        case glScalef -> glScalef(b.getFloat(), b.getFloat(), b.getFloat());
+        case glLoadMatrixfv -> glLoadMatrix(floats(b, 16));
+        case glLoadMatrixdv -> glLoadMatrix(doubles(b, 16));
+        case glMultMatrixfv -> glMultMatrix(floats(b, 16));
+        case glMultMatrixdv -> glMultMatrix(doubles(b, 16));
         case glTranslatef -> glTranslatef(b.getFloat(), b.getFloat(), b.getFloat());
-        case glTexCoord2f -> glTexCoord2f(b.getFloat(), b.getFloat());
-        case glVertex2f -> glVertex2f(b.getFloat(), b.getFloat());
+        case glTranslated -> glTranslated(b.getDouble(), b.getDouble(), b.getDouble());
+        case glRotatef -> glRotatef(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glRotated -> glRotated(b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glScalef -> glScalef(b.getFloat(), b.getFloat(), b.getFloat());
+        case glScaled -> glScaled(b.getDouble(), b.getDouble(), b.getDouble());
+        case glOrtho -> glOrtho(b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glFrustum ->
+            glFrustum(b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glBlendFunc -> glBlendFunc(b.getInt(), b.getInt());
         case glHint -> glHint(b.getInt(), b.getInt());
-        case glLineWidth -> glLineWidth(b.getFloat());
-        case glScissor -> glScissor(b.getInt(), b.getInt(), b.getInt(), b.getInt());
         case glAlphaFunc -> glAlphaFunc(b.getInt(), b.getFloat());
+        case glScissor -> glScissor(b.getInt(), b.getInt(), b.getInt(), b.getInt());
+        case glViewport -> glViewport(b.getInt(), b.getInt(), b.getInt(), b.getInt());
+        case glClear -> glClear(b.getInt());
+        case glClearColor -> glClearColor(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glClearStencil -> glClearStencil(b.getInt());
+        case glClearDepth -> glClearDepth(b.getDouble());
         case glStencilFunc -> glStencilFunc(b.getInt(), b.getInt(), b.getInt());
+        case glStencilMask -> glStencilMask(b.getInt());
         case glStencilOp -> glStencilOp(b.getInt(), b.getInt(), b.getInt());
-        case glTexParameteri -> glTexParameteri(b.getInt(), b.getInt(), b.getInt());
+        case glDepthMask -> glDepthMask(b.get() != 0);
+        case glDepthFunc -> glDepthFunc(b.getInt());
+        case glDepthRange -> glDepthRange(b.getDouble(), b.getDouble());
+        case glShadeModel -> glShadeModel(b.getInt());
+        case glCullFace -> glCullFace(b.getInt());
+        case glFrontFace -> glFrontFace(b.getInt());
+        case glPolygonMode -> glPolygonMode(b.getInt(), b.getInt());
+        case glPolygonOffset -> glPolygonOffset(b.getFloat(), b.getFloat());
+        case glLineWidth -> glLineWidth(b.getFloat());
+        case glLineStipple -> glLineStipple(b.getInt(), b.getShort());
+        case glPointSize -> glPointSize(b.getFloat());
+        case glLogicOp -> glLogicOp(b.getInt());
+        case glEdgeFlag -> glEdgeFlag(b.get() != 0);
+        case glClipPlanedv -> glClipPlane(b.getInt(), doubles(b, 4));
+        case glActiveTexture -> GL13.glActiveTexture(b.getInt());
+        case glMultiTexCoord1f -> GL13.glMultiTexCoord1f(b.getInt(), b.getFloat());
+        case glMultiTexCoord1d -> GL13.glMultiTexCoord1d(b.getInt(), b.getDouble());
+        case glMultiTexCoord2f -> GL13.glMultiTexCoord2f(b.getInt(), b.getFloat(), b.getFloat());
+        case glMultiTexCoord2d -> GL13.glMultiTexCoord2d(b.getInt(), b.getDouble(), b.getDouble());
+        case glMultiTexCoord3f -> GL13.glMultiTexCoord3f(b.getInt(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glMultiTexCoord3d -> GL13.glMultiTexCoord3d(b.getInt(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glMultiTexCoord4f ->
+            GL13.glMultiTexCoord4f(b.getInt(), b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glMultiTexCoord4d ->
+            GL13.glMultiTexCoord4d(b.getInt(), b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glBlendEquation -> GL14.glBlendEquation(b.getInt());
+        case glBlendColor -> GL14.glBlendColor(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glBlendFuncSeparate -> GL14.glBlendFuncSeparate(b.getInt(), b.getInt(), b.getInt(), b.getInt());
+        case glBlendEquationSeparate -> GL20.glBlendEquationSeparate(b.getInt(), b.getInt());
+        case glStencilFuncSeparate -> GL20.glStencilFuncSeparate(b.getInt(), b.getInt(), b.getInt(), b.getInt());
+        case glStencilMaskSeparate -> GL20.glStencilMaskSeparate(b.getInt(), b.getInt());
+        case glStencilOpSeparate -> GL20.glStencilOpSeparate(b.getInt(), b.getInt(), b.getInt(), b.getInt());
       }
     }
   }

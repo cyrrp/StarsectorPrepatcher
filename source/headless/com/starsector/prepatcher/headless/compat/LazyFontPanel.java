@@ -16,11 +16,11 @@ public final class LazyFontPanel {
   private LazyFontPanel() {}
 
   public static void draw(int mode, int first, int count, FloatBuffer data) {
-    if (count == 0) return;
+    var out = PanelCommands.output();
+    if (out == null || count == 0) return;
     int stride = data.remaining() / count;
     if (mode != 7 || first != 0 || stride != 4 && stride != 8 || data.remaining() != count * stride)
       throw new IllegalStateException("Unexpected LazyFont glyph layout");
-    var out = PanelCommands.output();
     out.put((byte) glBegin.ordinal()).putInt(mode);
     for (int i = data.position(); i < data.limit(); i += stride) {
       // LazyLib appends RGBA only for spans with individual colours. Otherwise its glColor sets the base.

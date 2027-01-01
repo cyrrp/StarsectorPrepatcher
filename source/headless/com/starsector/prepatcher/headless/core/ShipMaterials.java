@@ -28,8 +28,7 @@ public final class ShipMaterials {
 
   static String resource(int id) {
     var s = sources.get(id);
-    if (s == null) throw new IllegalStateException("Missing RC10 texture " + id);
-    return s.panelKey;
+    return s == null ? null : s.panelKey;
   }
 
   /** Call after agent installation and before loadCombat, instead of selecting names. */

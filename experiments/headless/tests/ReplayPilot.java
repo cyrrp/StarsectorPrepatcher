@@ -5,6 +5,7 @@ import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.PanelCommands;
+import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import java.io.BufferedReader;
@@ -127,6 +128,7 @@ public final class ReplayPilot {
         if (line.startsWith("0\tW\t")) {
           var size = line.split("\t");
           GameResources.initialWindow(Integer.parseInt(size[2]), Integer.parseInt(size[3]));
+          if (size.length == 5) PanelCommands.textureUnits(Integer.parseInt(size[4]));
         }
         boolean panels = false;
         if (args.length == 1) {

@@ -148,6 +148,7 @@ public:
         ripples=read(60)!=0;
     }
     bool active() const override { return slot; }
+    int32_t textureUnits() const { return read(48); }
     bool running() override {
         if (!slot) return false;
         auto state=read(8);
