@@ -45,6 +45,11 @@ struct Pilot {
     Panel panel=Panel::Menu;
     uint32_t generation{};
     bool encounterDialog{};
+    struct {
+        uint32_t source{};
+        float x{}, y{}, dx{}, dy{};
+        bool active{};
+    } video;
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
@@ -369,6 +374,7 @@ struct Pilot {
         campaignUI.clear();
         panel=next;
         encounterDialog=false;
+        video={};
         views=Views{};
         previous=Views{};
         scene.sky={};
@@ -427,15 +433,27 @@ struct Pilot {
 
     void encounter(Bytes& in) {
         auto flags=in.get<uint32_t>();
-        if (!missions || flags>15) throw std::runtime_error("Invalid encounter controls");
+        constexpr uint32_t feed=64, retained=128;
+        auto camera=flags & (feed|retained);
+        if (!missions || (flags & ~camera)>15 || camera==(feed|retained)) throw std::runtime_error("Invalid encounter controls");
         frozen=flags&1;
         input.paused=frozen || !input.focused;
         input.tactical=flags&2;
         encounterDialog=flags&4;
-        if (input.tactical || encounterDialog) {
-            input.cancelDrag();
-            input.scroll.clear();
-        }
+        if (camera) {
+            auto source=in.get<uint32_t>();
+            float x=in.number(), y=in.number();
+            if (!source || !input.tactical) throw std::runtime_error("Invalid video source");
+            if (source!=video.source) {
+                // showVideoFeed zeroes the current pan, even with the map paused.
+                if (camera==feed) viewOffset.x=viewOffset.y=0;
+                following=true;
+                video={source,x,y};
+            } else video={source,x,y,video.x-x,video.y-y};
+            video.active=camera==feed;
+        } else video={};
+        if (input.tactical || encounterDialog) input.cancelDrag();
+        if ((input.tactical && !video.active) || encounterDialog) input.scroll.clear();
         commands(in,Panel::Encounter);
     }
 
@@ -583,7 +601,8 @@ struct Pilot {
             offsetX=offsetY=0;
         }
         zoom=height*viewOffset.factor();
-        if (input.stock && input.tactical && !input.help) {
+        state.tactical=input.tactical && !video.active;
+        if (input.stock && state.tactical && !input.help) {
             mapInput[0]=state.arena;
             mapInput[1]=std::exchange(input.dragX,0.f);
             mapInput[2]=std::exchange(input.dragY,0.f);
@@ -605,6 +624,11 @@ struct Pilot {
                 offsetX=s.x+playerBackX*back;
                 offsetY=s.y+playerBackY*back;
             }
+            // CombatState restores an existing XPAN target before computing the view.
+            if (video.source && !viewOffset.focused) {
+                offsetX=video.x+video.dx*back;
+                offsetY=video.y+video.dy*back;
+            }
             if (viewOffset.focused) for (auto& s : state.ships) if (s.id==state.target.id) {
                 sx=offsetX;
                 sy=offsetY;
@@ -621,7 +645,6 @@ struct Pilot {
         sound.listener(state.cameraX,state.cameraY);
         state.span=zoom;
         state.help=input.help;
-        state.tactical=input.tactical;
         state.paused=input.paused || frozen;
         state.mouseX=input.mouseX;
         state.mouseY=input.mouseY;
@@ -630,7 +653,7 @@ struct Pilot {
         lastDisplay=now;
         // The current mouse target uses this frame's view. Movement towards
         // the cursor and zoom changes appear on the next displayed frame.
-        if (!input.tactical && !input.help && !encounterDialog) {
+        if (!state.tactical && !input.help && !encounterDialog) {
             for (auto step : input.scroll) viewOffset.wheel(step);
             viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,dt,sx,sy,
                                height);
@@ -846,7 +869,7 @@ struct Pilot {
                 scene.draw(state.cameraX,state.cameraY,state.span);
                 checkMissionDisplay();
                 if (encounter) {
-                    input.ownerEvents(!input.tactical && !encounterDialog);
+                    input.ownerEvents(!input.tactical && !encounterDialog,video.active && !encounterDialog);
                     forward();
                     flush();
                 } else if (input.route) {

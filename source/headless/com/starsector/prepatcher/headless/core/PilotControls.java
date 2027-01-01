@@ -262,8 +262,19 @@ public final class PilotControls {
         ui.setAutopilot(!ui.isAutopilotOn());
         e.consume();
       } else if (e.isControlDownEvent("SHIP_TARGET_SHIP")) {
-        ui.setTargetShip(pick == player || pick == locked ? null : pick);
-        if (ui.isViewOnTarget()) focus(false);
+        var selected = pick == player || pick == locked ? null : pick;
+        if (ui.isShowingCommandUI() && ui.getWarroom().isShowingVideoFeed()) {
+          // During a feed setTargetShip(null) would also clear RC10's camera source.
+          if (selected == null) player.setShipTarget(null);
+          else {
+            ui.setTargetShip(selected);
+            ui.getTargetReticleRenderer().o00000(selected);
+            viewOnTarget.setBoolean(ui, false);
+          }
+        } else {
+          ui.setTargetShip(selected);
+          if (ui.isViewOnTarget()) focus(false);
+        }
         e.consume();
       } else {
         // CombatState.traverse evaluates AUTOZOOM here, on unconsumed events only.

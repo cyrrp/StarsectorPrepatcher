@@ -66,9 +66,12 @@ final class CampaignFlight implements CampaignSession.Flight {
     var commands = ui.draw(panel);
     if (link == null) return null;
     ripples.advance(elapsed, arrivals);
-    int length = commands.remaining() + 8 + ripples.bytes();
+    var video = ui.video();
+    int length = commands.remaining() + 8 + ripples.bytes() + (video == null ? 0 : 12);
     var packet = ByteBuffer.allocate(length + 8).order(ByteOrder.LITTLE_ENDIAN);
-    packet.putInt(COMBAT_PANEL).putInt(length).putInt(flags()).putInt(commands.remaining()).put(commands);
+    packet.putInt(COMBAT_PANEL).putInt(length).putInt(flags() | (video == null ? 0 : video.active() ? 64 : 128));
+    if (video != null) packet.putInt(video.source()).putFloat(video.x()).putFloat(video.y());
+    packet.putInt(commands.remaining()).put(commands);
     ripples.write(packet);
     return packet.array();
   }

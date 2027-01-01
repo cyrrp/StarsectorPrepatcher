@@ -31,6 +31,8 @@ public final class CampaignCombat {
   private final A arcs;
   private final Object waypoints;
   private boolean quit, finished;
+  private Object videoSource;
+  private int videoSequence;
 
   public CampaignCombat(FleetMission mission) throws ReflectiveOperationException {
     this.mission = mission;
@@ -68,6 +70,24 @@ public final class CampaignCombat {
     GameResources.resize(ui, width, height);
   }
 
+  public record Video(int source, float x, float y, boolean active) {}
+
+  /** Sample the war room's validated source, including wing leaders and objectives. */
+  public Video video() {
+    var source = map() ? ui.getWarroom().getVideoFeedSource() : null;
+    if (source != videoSource) {
+      videoSource = source;
+      videoSequence++;
+    }
+    // With a lock, stopVideoFeed hides only the panel. CombatState keeps the
+    // source behind the chart until hideWarroom or clearing an invalid target.
+    if (source == null && videoSequence != 0 && map() && engine.getPlayerShip().getShipTarget() != null)
+      source = ui.getEntityToFollow();
+    if (source == null) return null;
+    var at = source.getLocation();
+    return new Video(videoSequence, at.x, at.y, videoSource != null);
+  }
+
   public boolean opening() { return mission.awaitingDeployment(); }
   public boolean map() { return ui.isShowingCommandUI(); }
   public boolean dialog() { return ui.isShowingDialog(); }
@@ -99,7 +119,9 @@ public final class CampaignCombat {
     for (var event : events) {
       if (!finished && !dialog() && !event.isConsumed() && event.isKeyDownEvent()) controls(event);
       if (event.isConsumed()) continue;
-      if (dialog() || finished || map() && !event.isControlDownEvent("C2_TOGGLE_AUTOPILOT"))
+      if (dialog() || finished) event.consume();
+      else if (map() && !event.isControlDownEvent("C2_TOGGLE_AUTOPILOT")
+          && !(ui.getWarroom().isShowingVideoFeed() && event.isControlDownEvent("SHIP_TARGET_SHIP")))
         event.consume();
     }
   }
@@ -166,11 +188,12 @@ public final class CampaignCombat {
     var fog = engine.getPlayerPOVFog();
     var target = player == null ? null : player.getShipTarget();
     var reticle = ui.getTargetReticleRenderer();
-    if (target != null && engine.isInPlay(target) && fog.isVisible(target)) reticle.o00000(target, 1f);
+    boolean video = map() && ui.getWarroom().isShowingVideoFeed();
+    if (!video && target != null && engine.isInPlay(target) && fog.isVisible(target)) reticle.o00000(target, 1f);
     if (!dialog()) {
       var cursor = new Vector2f(view.convertScreenXToWorldX(PilotControls.x()),
           view.convertScreenYToWorldY(PilotControls.y()));
-      if (N.o00000(player, true, cursor, NONE, SHIP, FIGHTER) instanceof Ship hit && hit != target
+      if (N.o00000(player, true, cursor, NONE, SHIP, FIGHTER) instanceof Ship hit && (video || hit != target)
           && hit.isTargetable() && fog.isVisible(hit)) {
         float distance = Misc.getDistance(cursor, hit.getLocation());
         if (distance <= hit.getCollisionRadius() + 120 && distance / view.getViewMult() < hit.getCollisionRadius() + 50)
@@ -191,7 +214,7 @@ public final class CampaignCombat {
       ((BattleObjective) objective).render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
     for (var objective : engine.getObjectives())
       ((BattleObjective) objective).render(CombatEngineLayers.JUST_BELOW_WIDGETS, view);
-    if (!ui.getWarroom().isShowingVideoFeed() && player != null && !player.isHulk()) {
+    if (!video && player != null && !player.isHulk()) {
       arcs.String();
       waypointDraw.invoke(waypoints, view.getAlphaMult());
     }

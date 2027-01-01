@@ -80,18 +80,16 @@ struct PilotInput {
 
     // The owner handles all game bindings. Only camera gestures and local
     // output controls also belong to the window during campaign flight.
-    void ownerEvents(bool flight) {
+    void ownerEvents(bool flight, bool video=false) {
         for (size_t i=0;i<routed;i++) {
             const auto& e=queue.front();
             if (e.kind==keyDown || e.kind==keyUp) {
                 if ((flight || e.kind==keyUp) && (e.detail==58 || e.detail==110)) key(e,e.kind==keyDown);
             } else {
                 pointer(e.x,e.y);
-                if (flight && e.kind!=motion) {
-                    if (e.detail==2) dragging=e.kind==buttonDown && inside && !e.resized;
-                    if (inside && e.kind==buttonDown && (e.detail==4 || e.detail==5))
-                        scroll.push_back(e.detail==4 ? 1 : -1);
-                }
+                if (flight && e.kind!=motion && e.detail==2) dragging=e.kind==buttonDown && inside && !e.resized;
+                if ((flight || video) && inside && e.kind==buttonDown && (e.detail==4 || e.detail==5))
+                    scroll.push_back(e.detail==4 ? 1 : -1);
             }
             queue.pop_front();
         }
