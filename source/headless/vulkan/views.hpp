@@ -67,15 +67,6 @@ private:
     std::vector<Textured> sampled;
     std::vector<Rect> textures;
 
-    // The host can publish 256 distinct images. A local mip chain
-    // can accompany each one, within the same GPU atlas area budget.
-    static void checkTextureCount(std::span<const Rect> regions, uint32_t next=0) {
-        size_t count = regions.size() + (next != 0);
-        if (count <= 256) return;
-        size_t chains = (next & mip::flag) != 0;
-        for (auto r : regions) chains += (r.id & mip::flag) != 0;
-        if (chains > 256 || count - chains > 256) throw std::runtime_error("Too many live textures");
-    }
     uint32_t atlasW{}, atlasH{};
     size_t shipStride{};
     int32_t lastTick = -1;
@@ -668,6 +659,10 @@ public:
         return it == textures.end() || it->id != id ? nullptr : &*it;
     }
 
+    void removeMaterial(uint32_t id) {
+        std::erase_if(textures,[id](Rect r) { return (r.id & ~mip::flag)==id; });
+    }
+
     bool emptyAtlas() const { return textures.empty(); }
 
     bool bound() const { return shipStride > sizeof(Ship); }
@@ -677,7 +672,6 @@ public:
     // order and width candidates as capture.py. Return previous positions for the copy.
     std::vector<Rect> repack(std::vector<Rect> items, uint32_t limit, uint32_t& width, uint32_t& height) {
         items.insert(items.end(), textures.begin(), textures.end());
-        checkTextureCount(items);
         if (items.empty()) {
             atlasW = atlasH = width = height = 1;
             return {};
@@ -720,7 +714,6 @@ public:
     }
 
     void append(Rect r, uint32_t width, uint32_t height) {
-        checkTextureCount(textures, r.id);
         atlasW = width;
         atlasH = height;
         textures.insert(std::lower_bound(textures.begin(), textures.end(), r.id,

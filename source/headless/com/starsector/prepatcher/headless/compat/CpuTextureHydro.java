@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.compat;
 
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
+import com.starsector.prepatcher.headless.core.ShipMaterials;
 import java.awt.image.BufferedImage;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
@@ -130,11 +131,13 @@ public final class CpuTextureHydro {
         return (pc >= 158 && pc < 291) || pc == 352 || pc == 355 || (pc >= 363 && pc < 375);
       }
       case "buildAsteroidSwapMap" -> {
+        if (ShipMaterials.streaming()) return false;
         if (pc == 1431) c.fload(9).f2i().fload(10).f2i().invokestatic(HERE, "checkSize", sig("(II)V"));
         if (pc == 1667) define(c.sipush((short) 6408).fload(9).f2i().fload(10).f2i());
         return (pc >= 1431 && pc < 1654) || (pc >= 1667 && pc < 1696);
       }
       case "unbuildAsteroidSwapMap" -> {
+        if (ShipMaterials.streaming()) return false;
         if (pc == 184)
           c.iload(4).iload(5).aload(6).invokestatic(HERE, "checkCapacity", sig("(IILjava/awt/image/BufferedImage;)V"));
         // Restore original image dimensions, which need not be powers of two.
@@ -167,6 +170,7 @@ public final class CpuTextureHydro {
       case "glGenTextures" -> c.invokestatic(STORE, "allocate", sig("()I"));
       case "glDeleteTextures" -> c.invokestatic(STORE, "delete", sig("(I)V"));
       case "glGetTexLevelParameteri" -> c.invokestatic(STORE, "dimension", sig("(III)I"));
+      case "glTexImage2D" -> c.invokestatic(ModDevices.class.describeConstable().orElseThrow(), "image", call.typeSymbol());
       case "glGenerateMipmap" -> c.pop();
       case "glTexParameteri" -> c.pop2().pop();
       default -> throw new IllegalStateException("Unexpected Hydrofoil call " + call);

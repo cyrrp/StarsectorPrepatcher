@@ -415,7 +415,6 @@ public final class Play {
       scene.attach(menu);
       if (error != null) menu.loadError(error);
       link.nebula(CombatBackground.nebula());
-      link.background(null, ShipMaterials::publish);
       TitleOwner.Choice result = null;
       try {
         link.dialog(signal(PANEL_INFO));
@@ -459,20 +458,24 @@ public final class Play {
     }
   }
 
+  private static PilotLink.Materials materials() {
+    return ShipMaterials.frame()::combat;
+  }
+
   private static boolean launch(String[] args) throws Exception {
     long seed = Long.parseLong(args[0]);
     float distance = Float.parseFloat(args[3]);
     var out = Path.of("../output");
     var textures = args.length > 5 && args[5].equals("compact") ? null : out.resolve("textures");
     String mode = args.length > 7 ? args[7] : "";
-    ShipMaterials.select();
+    ShipMaterials.select(textures == null);
     boolean fullGame = mode.equals("--game");
     boolean restart = false;
     try (var log = Boolean.parseBoolean(args[4]) ? Files.newBufferedWriter(out.resolve("pilot.tsv"),
             java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) : null;
         var window = args.length <= 6 ? null : "--local-ui".equals(args[6])
-            ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish, fullGame)
-            : PilotLink.launch(Path.of(args[6]), textures, ShipMaterials::publish, mode)) {
+            ? PilotLink.accept(out.resolve("play.sock"), textures, Play::materials, fullGame)
+            : PilotLink.launch(Path.of(args[6]), textures, Play::materials, mode)) {
       ByteBuffer resume = null;
       if (window != null) {
         var size = window.awaitAction();
@@ -538,11 +541,11 @@ public final class Play {
           if (hud != null) PilotStatuses.listen(hud::maintain);
           var deployment = deploy(scope, seed, args[1], args[2], distance, true);
           System.out.printf("Pilot ready seed=%d player=%s opponent=%s%n", seed, args[1], args[2]);
-          try (var peer = window == null ? PilotLink.accept(out.resolve("play.sock"), textures, ShipMaterials::publish) : null) {
+          try (var peer = window == null ? PilotLink.accept(out.resolve("play.sock"), textures, Play::materials) : null) {
             var link = window != null ? window : peer;
             if (peer != null) peer.audio((int) com.fs.starfarer.settings.StarfarerSettings.ö00000("maxFXSources"));
             if (textures == null) TextureCapture.stream(link::image);
-            link.background(CombatBackground.snapshot(), ShipMaterials::publish);
+            link.background(CombatBackground.snapshot());
             PilotSounds.listen(link::effect);
             try {
               new Play(deployment.session(), deployment.shipIds(), signals, link, log, hud, null, null).run();

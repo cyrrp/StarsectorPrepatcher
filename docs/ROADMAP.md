@@ -40,11 +40,3 @@
   RC10. В `--game` кнопка открывает настройки, но остаётся без значка. При разборе
   текстур панелей проверить также `BUtil_FeaturesIcon.png` и расположение открытой
   панели после уменьшения окна с 1920×1080 до 1024×768.
-
-- [ ] **Hydrofoil 1.24 и Combat Background Enhanced.** При активном
-  `foilerTerrain` с `terrainHijackCBEAsteroids` метод
-  `CombatLogicScript.buildAsteroidSwapMap` перезаписывает через `glTexImage2D`
-  уже переданные текстуры астероидов. После A Fistful of Credits переход к
-  следующей миссии останавливает [проверка материалов](architecture/HEADLESS.md).
-  До разбора обновлений текстур проверять эту связку отдельно, в частном
-  списке остальных модов пропускать `CombatBackgroundEnhanced`.

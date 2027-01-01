@@ -142,13 +142,27 @@ struct Pilot {
         }
     };
 
-    void image(Bytes& in, bool compressed) {
+    struct Replacement {
+        uint32_t id, w, h;
+        std::vector<uint32_t> data;
+    };
+    std::vector<Replacement> replacements;
+
+    void image(Bytes& in, bool compressed, bool replacement=false) {
         auto w=in.get<uint32_t>(), h=in.get<uint32_t>(), magic=in.get<uint32_t>(), id=in.get<uint32_t>();
         auto pitch=in.get<uint32_t>(), rows=in.get<uint32_t>();
         if (magic!=txr1 || !id || (id & mip::flag) || !w || !h || w>pitch || h>rows || pitch>16384 || rows>16384 ||
-            !std::has_single_bit(pitch) || !std::has_single_bit(rows) ||
+            (replacement ? w!=pitch || h!=rows : !std::has_single_bit(pitch) || !std::has_single_bit(rows)) ||
             (compressed ? 16+uint64_t(pitch)*rows*4 > (64u<<20) : uint64_t(pitch)*rows*4!=in.remaining) ||
-            views.material(id)) throw std::runtime_error("Invalid pilot image");
+            (!replacement && views.material(id))) throw std::runtime_error("Invalid pilot image");
+        if (replacement && views.material(id)) {
+            size_t pixels=size_t(w)*h;
+            for (const auto& pending:replacements) {
+                if (id==pending.id) throw std::runtime_error("Duplicate live replacement");
+                pixels+=pending.data.size();
+            }
+            if (pixels>(32u<<20)) throw std::runtime_error("Live replacements exceed atlas budget");
+        }
         std::vector<uint32_t> data(compressed ? size_t(w)*h : in.remaining/4);
         if (compressed) {
             unsigned long bytes=data.size()*4, n=in.remaining;
@@ -158,7 +172,26 @@ struct Pilot {
             in.remaining=0;
             pitch=w;
         } else in.read(reinterpret_cast<char*>(data.data()),in.remaining);
-        scene.append(views,id,w,h,pitch,data.data());
+        if (replacement && views.material(id)) replacements.push_back({id,w,h,std::move(data)});
+        else scene.append(views,id,w,h,pitch,data.data());
+    }
+
+    // A TRZ1 can arrive in an earlier socket read than the pose that uses it.
+    void applyReplacements() {
+        for (const auto& [id,w,h,pixels]:replacements) {
+            const auto* r=views.material(id);
+            if (r->w==w && r->h==h) {
+                scene.patch(*r,pixels.data());
+                if (auto* levels=views.material(id|mip::flag)) {
+                    auto reduced=mip::pyramid(w,h,pixels.data(),w);
+                    scene.patch(*levels,reduced.data());
+                }
+            } else {
+                views.removeMaterial(id);
+                scene.append(views,id,w,h,w,pixels.data());
+            }
+        }
+        replacements.clear();
     }
 
     void mipImage(uint32_t id, bool padded=false) {
@@ -295,6 +328,7 @@ struct Pilot {
     }
 
     void frame(Bytes& in) {
+        applyReplacements();
         auto oldTarget=state.target.id;
         uint32_t menuBytes=0;
         if (in.startsWith("TTL1")) {
@@ -385,6 +419,7 @@ struct Pilot {
     }
 
     void resetScene(Panel next) {
+        replacements.clear();
         input.scene=PilotInput::Scene::Waiting;
         scene.window->syncCursor();
         if (views.tick()>=0 && panel!=Panel::Title) logFlight();
@@ -421,6 +456,7 @@ struct Pilot {
     }
 
     void sector(Bytes& in) {
+        applyReplacements();
         if (!fullGame || views.tick()>=0) throw std::runtime_error("Campaign outside the local menu");
         state.tick=in.get<int32_t>();
         state.cameraX=in.number();
@@ -504,6 +540,7 @@ struct Pilot {
         switch (prefix.type) {
         case 0x31584554: image(in,false); break; // TEX1
         case 0x315a4554: image(in,true); break;  // TEZ1
+        case 0x315a5254: image(in,true,true); break;  // TRZ1
         case 0x31474b42: scene.sky.read(in,views); break; // BKG1
         case 0x31434553: sector(in); break; // SEC1
         case 0x31495543: encounter(in); break; // CUI1 before deployment

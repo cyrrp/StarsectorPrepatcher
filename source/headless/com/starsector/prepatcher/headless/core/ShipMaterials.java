@@ -5,9 +5,11 @@ import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.CampaignScene;
 import java.awt.image.BufferedImage;
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.imageio.ImageIO;
@@ -17,14 +19,51 @@ public final class ShipMaterials {
   private static final Path MODS = Path.of("../mods").toAbsolutePath().normalize();
   private record Source(String key, File file, CpuTextureStore.Image storage, String panelKey) {}
   private static volatile ConcurrentHashMap<Integer, Source> sources;
-  // RC10 reuses the background's GL name while choosing the mission scene. Only a
-  // published material is immutable. The sampler owns this set for the whole stream.
-  private static final HashMap<Integer, Source> published = new HashMap<>();
+  private record Replacement(Source base, CpuTextureStore.Image storage, ByteBuffer rgba) {}
+  private record Sent(Source base, Replacement content) {}
+  private static final HashMap<Integer, Sent> published = new HashMap<>();
+  private static final ShipMaterials FILES = new ShipMaterials(Map.of());
+  // An owner frame captures this reference. A later glTexImage2D must never change
+  // a previous pose still waiting in the sender queue.
+  private static volatile ShipMaterials current;
+  private final Map<Integer, Replacement> replacements;
   private static final ThreadLocal<File> reading = new ThreadLocal<>();
   private static final WeakHashMap<BufferedImage, File> queued = new WeakHashMap<>();
   private static final File WAITING = new File("");
 
-  private ShipMaterials() {}
+  private ShipMaterials(Map<Integer, Replacement> replacements) {
+    this.replacements = replacements;
+  }
+
+  public static boolean streaming() { return current != null; }
+
+  public static ShipMaterials frame() {
+    var frame = current;
+    return frame == null ? FILES : frame;
+  }
+
+  /** Only a full RGBA8 upload to a known RC10 texture can supersede its file. */
+  public static synchronized void upload(int format, int width, int height, int border, int channels, int type,
+      ByteBuffer pixels) {
+    int id = CpuTextureStore.bound();
+    var before = CpuTextureStore.image(id);
+    CpuTextureStore.define(format, width, height, false);
+    if (current == null || (format != 6408 && format != 32856)
+        || border != 0 || channels != 6408 || type != 5121 || pixels == null) return;
+    var base = sources.get(id);
+    if (base == null || before != storage(id, base)) return;
+    var storage = CpuTextureStore.image(id);
+    int w = storage.width(), h = storage.height();
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || 16 + 4L * w * h > (64L << 20)
+        || pixels.remaining() < 4L * w * h) return;
+    // OpenGL uploads start at the bottom. The local atlas stores the top row first.
+    int row = w * 4;
+    var rgba = ByteBuffer.allocate(row * h);
+    for (int y = h - 1; y >= 0; y--) rgba.put((h - y - 1) * row, pixels, pixels.position() + y * row, row);
+    var next = new HashMap<>(current.replacements);
+    next.put(id, new Replacement(base, storage, rgba.asReadOnlyBuffer()));
+    current = new ShipMaterials(Map.copyOf(next));
+  }
 
   static String resource(int id) {
     var s = sources.get(id);
@@ -32,19 +71,24 @@ public final class ShipMaterials {
   }
 
   /** Call after agent installation and before loadCombat, instead of selecting names. */
-  public static void select() {
+  public static void select() { select(false); }
+
+  public static void select(boolean stream) {
     var owner = ShipMaterials.class.describeConstable().orElseThrow();
     InitPaths.observeFiles(owner);
     TextureCapture.automatic(owner, () -> {
+      current = null;
       sources = null;
       published.clear();
     });
     sources = new ConcurrentHashMap<>();
+    if (stream) current = FILES;
   }
 
   /** Keep the loaded source catalog. RC10 may now repurpose a texture ID for a different scene. */
   public static void nextMission() throws IOException {
-    TextureCapture.nextMission();
+    if (TextureCapture.stream() == null) throw new IllegalStateException("Mission requires live materials");
+    for (var entry : published.entrySet()) verify(entry.getKey(), entry.getValue().base);
     published.clear();
   }
 
@@ -90,7 +134,8 @@ public final class ShipMaterials {
       var path = file.toPath().toAbsolutePath().normalize();
       if (path.startsWith(MODS)) panelKey = "mods/" + MODS.relativize(path).toString().replace(File.separatorChar, '/');
     }
-    entries.put(id, new Source(key, file, storage, panelKey));
+    var previous = entries.put(id, new Source(key, file, storage, panelKey));
+    if (previous != null && streaming()) forget(id, previous);
   }
 
   /** Before publishing a view, upload only newly visible, unfiltered, file-backed IDs. */
@@ -102,6 +147,11 @@ public final class ShipMaterials {
   }
 
   public static void publish(CombatView view, CombatView.Appearance art) throws IOException {
+    FILES.combat(view, art, null, 0);
+  }
+
+  public void combat(CombatView view, CombatView.Appearance art, CombatView.Background sky, int grid) throws IOException {
+    if (sky != null || grid != 0) background(sky, grid);
     var entries = sources;
     if (entries == null) throw new IllegalStateException("Select ship materials before publishing");
     for (var ship : view.ships()) {
@@ -126,7 +176,7 @@ public final class ShipMaterials {
     TextureCapture.publishPending();
   }
 
-  public static void publish(CombatView.Background sky, int nebulaTexture) throws IOException {
+  private void background(CombatView.Background sky, int nebulaTexture) throws IOException {
     var entries = sources;
     if (entries == null) throw new IllegalStateException("Select materials before publishing");
     if (nebulaTexture != 0) supply(entries, nebulaTexture);
@@ -137,14 +187,14 @@ public final class ShipMaterials {
     TextureCapture.publishPending();
   }
 
-  private static void planets(ConcurrentHashMap<Integer, Source> entries, CombatView.PlanetScene planets)
+  private void planets(ConcurrentHashMap<Integer, Source> entries, CombatView.PlanetScene planets)
       throws IOException {
     for (var planet : planets.bodies())
       for (var layer : planet.materials()) if (layer.id() > 0) supply(entries, layer.id());
   }
 
-  public static void publish(CampaignScene scene) throws IOException {
-    publish(scene.sky(), 0);
+  public void sector(CampaignScene scene) throws IOException {
+    background(scene.sky(), 0);
     var entries = sources;
     planets(entries, scene.planets());
     for (var sprite : scene.objects()) supply(entries, sprite.surface().id());
@@ -166,16 +216,47 @@ public final class ShipMaterials {
     TextureCapture.publishPending();
   }
 
-  private static void supply(ConcurrentHashMap<Integer, Source> entries, int id) throws IOException {
+  private static synchronized void forget(int id, Source previous) {
+    var version = current.replacements.get(id);
+    if (version == null || version.base != previous) return;
+    var next = new HashMap<>(current.replacements);
+    next.remove(id);
+    current = next.isEmpty() ? FILES : new ShipMaterials(Map.copyOf(next));
+  }
+
+  private static CpuTextureStore.Image storage(int id, Source source) {
+    var update = frame().replacements.get(id);
+    return update != null && update.base == source ? update.storage : source.storage;
+  }
+
+  private static synchronized void verify(int id, Source source) throws IOException {
+    if (sources.get(id) != source) throw new IOException("Reassigned live texture " + id);
+    var actual = CpuTextureStore.image(id);
+    if (actual != null && actual != storage(id, source)) throw new IOException("Replaced live storage " + id);
+  }
+
+  private void supply(ConcurrentHashMap<Integer, Source> entries, int id) throws IOException {
     var source = entries.get(id);
     var sent = published.get(id);
-    if (source == sent) return;
-    if (sent != null) throw new IOException("Reassigned live texture " + id);
-    // RC10 SmoothParticle uses TextureLoader's bundled resource, outside mounted data.
-    boolean particle = "graphics/particlealpha32sq.png".equals(source.key);
-    if (source.file == null && !particle) return;
-    var current = CpuTextureStore.image(id);
-    if (current != null && current != source.storage) throw new IOException("Replaced live storage " + id);
+    var update = replacements.get(id);
+    if (update != null && update.base != source) update = null;
+    if (sent != null) {
+      if (sent.base != source) throw new IOException("Reassigned live texture " + id);
+      if (sent.content == update) return;
+    }
+    if (source == null) return;
+    // The SmoothParticle image is bundled in a JAR, outside the mounted game data.
+    if (update == null && source.file == null && !"graphics/particlealpha32sq.png".equals(source.key)) return;
+    verify(id, source);
+    if (update != null) {
+      int width = update.storage.width(), height = update.storage.height();
+      TextureCapture.stream().send(id, width, height, width, height, update.rgba.duplicate(), true);
+    } else fromFile(id, source);
+    verify(id, source);
+    published.put(id, new Sent(source, update));
+  }
+
+  private static void fromFile(int id, Source source) throws IOException {
     try (var in = source.file != null ? new BufferedInputStream(new FileInputStream(source.file))
         : Texture.class.getClassLoader().getResourceAsStream(source.key)) {
       if (in == null) throw new IOException("Missing particle texture " + id);
@@ -183,7 +264,5 @@ public final class ShipMaterials {
       if (image == null) throw new IOException("Undecodable live texture " + id);
       TextureCapture.supply(id, source.key, image, source.storage);
     }
-    if (entries.get(id) != source) throw new IOException("Reassigned live texture " + id);
-    published.put(id, source);
   }
 }

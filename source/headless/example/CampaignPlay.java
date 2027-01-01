@@ -229,7 +229,7 @@ final class CampaignPlay implements AutoCloseable {
       }
       capture.advance(engine, camera);
       var scene = capture.snapshot(engine, frame);
-      link.sector(scene, panel.draw(state, engine), ShipMaterials::publish);
+      link.sector(scene, panel.draw(state, engine), ShipMaterials.frame()::sector);
       if (frame == 0 || lastStop != snapshot.stop()) {
         System.out.printf("Campaign frame=%d time=%d stop=%s dialog=%s plugin=%s ships=%d%n", frame,
             snapshot.elapsedMs(), snapshot.stop(), snapshot.dialog(), snapshot.plugin(), scene.objects().size());

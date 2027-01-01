@@ -21,39 +21,33 @@ public final class TextureCapture {
   private static long decodedBytes, encodedBytes;
   private static Exception failure;
 
-  private static Transfer transfer;
+  private static volatile Transfer transfer;
 
   private TextureCapture() {}
 
   /** One live sampler. Source dimensions describe the tight RGBA8 rows, pitch and rows are CPU metadata. */
   @FunctionalInterface
   public interface Transfer {
-    void send(int id, int width, int height, int pitch, int rows, java.nio.ByteBuffer rgba) throws IOException;
+    void send(int id, int width, int height, int pitch, int rows, java.nio.ByteBuffer rgba, boolean replacement) throws IOException;
   }
 
   public static synchronized void stream(Transfer target) throws IOException {
     if (published != null || transfer != null || !images.isEmpty() || release == null)
       throw new IllegalStateException("Select on-demand materials before streaming");
+    if (!CpuTextureLoader.capturing()) throw new IOException("Missing texture capture hook");
     transfer = Objects.requireNonNull(target);
-    write(null, true);
   }
 
-  // The result was displayed, so every material from this mission has passed the sampler.
-  static synchronized void nextMission() throws IOException {
-    if (transfer == null) throw new IllegalStateException("Mission requires live materials");
-    write(null, false);
-    images.clear();
-    requested.clear();
-    ready = written = 0;
-    decodedBytes = encodedBytes = 0;
-  }
+  static Transfer stream() { return transfer; }
 
   public static synchronized void finishStream() throws IOException {
     if (transfer == null) throw new IllegalStateException("Not streaming");
     try {
-      export(null);
+      ShipMaterials.nextMission();
     } finally {
       transfer = null;
+      requested = null;
+      release.run();
     }
   }
 
@@ -66,15 +60,8 @@ public final class TextureCapture {
 
     Snapshot(String name, BufferedImage source) {
       resource = name;
-      // Streamed PNGs usually arrive as straight ABGR. Keep a tight, independent copy.
-      if (transfer != null && source.getType() == BufferedImage.TYPE_4BYTE_ABGR
-          && RasterStatistics.packed(source) != null && source.getColorModel().getColorSpace().isCS_sRGB()) {
-        pixels = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_4BYTE_ABGR);
-        pixels.getRaster().setDataElements(0, 0, source.getRaster());
-      } else {
-        pixels = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_ARGB);
-        copyOrCompare(source, true);
-      }
+      pixels = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_ARGB);
+      copyOrCompare(source, true);
     }
 
     // Copy straight ARGB now. The loader's filter can return a mutable subimage.
@@ -149,8 +136,23 @@ public final class TextureCapture {
     decodedBytes += size;
   }
 
-  static synchronized void supply(int id, String name, BufferedImage pixels, CpuTextureStore.Image storage) {
+  static void supply(int id, String name, BufferedImage pixels, CpuTextureStore.Image storage) throws IOException {
     validateName(name);
+    var out = transfer;
+    if (out != null) {
+      int w = pixels.getWidth(), h = pixels.getHeight();
+      if (w > storage.width() || h > storage.height() || 16 + 4L * storage.width() * storage.height() > BYTES)
+        throw new IOException("Invalid live image size for " + name);
+      var tight = new CpuTextureStore.Image(w, h, storage.format(), false);
+      byte[] abgr = pixels.getType() == BufferedImage.TYPE_4BYTE_ABGR
+          && RasterStatistics.packed(pixels) != null && pixels.getColorModel().getColorSpace().isCS_sRGB()
+          ? ((DataBufferByte) pixels.getRaster().getDataBuffer()).getData() : null;
+      var rgba = TextureExport.rgba8(id, pixels, tight, abgr);
+      out.send(id, w, h, storage.width(), storage.height(), rgba.position(16), false);
+    } else archive(id, name, pixels, storage);
+  }
+
+  private static synchronized void archive(int id, String name, BufferedImage pixels, CpuTextureStore.Image storage) {
     requested.add(name);
     capture(id, name, pixels);
     commit(id, images.get(id), storage);
@@ -214,9 +216,8 @@ public final class TextureCapture {
   }
 
   private static void write(Path directory, boolean live) throws IOException {
-    boolean direct = transfer != null;
-    if (direct && directory != null) throw new IllegalStateException("Already streaming");
-    boolean update = live && (published != null || direct);
+    if (transfer != null) throw new IllegalStateException("Already streaming");
+    boolean update = live && published != null;
     var uploads = new ArrayList<Upload>();
     var index = new ArrayList<String>();
     Set<String> missing = null;
@@ -237,27 +238,11 @@ public final class TextureCapture {
             throw new IOException("Incomplete or replaced texture " + id + " for " + s.resource);
         }
         if (missing != null) missing.remove(s.resource);
-        if (!direct) index.add(id + "\t" + s.pixels.getWidth() + "\t" + s.pixels.getHeight() + "\t" + s.resource);
+        index.add(id + "\t" + s.pixels.getWidth() + "\t" + s.pixels.getHeight() + "\t" + s.resource);
         if (!s.written) uploads.add(new Upload(id, s, s.storage));
       }
     }
     // The pixel copies are immutable. Never hold the capture lock for encoding or file I/O on the sampler.
-    if (direct) {
-      if (!live) return; // Validate even after socket shutdown. Only the live sampler sends.
-      for (var item : uploads) {
-        var pixels = item.snapshot().pixels;
-        var storage = item.storage();
-        int w = pixels.getWidth(), h = pixels.getHeight();
-        var tight = new CpuTextureStore.Image(w, h, storage.format(), false);
-        var abgr = pixels.getType() == BufferedImage.TYPE_4BYTE_ABGR
-            ? ((DataBufferByte) pixels.getRaster().getDataBuffer()).getData() : null;
-        var rgba = TextureExport.rgba8(item.id(), pixels, tight, abgr);
-        transfer.send(item.id(), w, h, storage.width(), storage.height(), rgba.position(16));
-        item.snapshot().written = true;
-        written++;
-      }
-      return;
-    }
     if (published == null) Files.createDirectory(directory);
     else if (!published.equals(directory)) throw new IllegalStateException("Unexpected material directory");
     for (var item : uploads) {

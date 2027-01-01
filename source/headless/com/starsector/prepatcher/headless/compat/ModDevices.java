@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.headless.compat;
 
+import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.CpuTextureStore;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.FieldInstruction;
@@ -175,7 +176,9 @@ public final class ModDevices {
   public static void image(int target, int level, int format, int width, int height, int border, int channels, int type,
       ByteBuffer pixels) {
     if (target != 3553 || level != 0) throw new UnsupportedOperationException("texture level " + target + "/" + level);
-    CpuTextureStore.define(format, width, height, false);
+    if (ShipMaterials.streaming())
+      ShipMaterials.upload(format, width, height, border, channels, type, pixels);
+    else CpuTextureStore.define(format, width, height, false);
   }
 
   public static String rendererInfo(int parameter) {

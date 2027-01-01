@@ -399,6 +399,27 @@ struct Scene {
     }
 
 #endif
+    void queueRegion(Views::Rect region) {
+        auto pitch=atlasSize.width;
+        VkDeviceSize offset=4*(VkDeviceSize(region.y)*pitch+region.x);
+        patches.push_back({.bufferOffset=offset, .bufferRowLength=pitch,
+            .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}, .imageOffset={int(region.x),int(region.y),0},
+            .imageExtent={region.w,region.h,1}});
+    }
+
+    // Multiple poses can arrive before presentation. The staging mirror
+    // only needs one copy of the last contents of each rectangle.
+    void patch(Views::Rect region, const uint32_t* pixels) {
+        void* dst;
+        check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
+        writeRegion(dst,region,region.w,pixels);
+        vkUnmapMemory(device, staged);
+        if (resized) return;
+        for (const auto& pending:patches)
+            if (pending.imageOffset.x==int(region.x) && pending.imageOffset.y==int(region.y)) return;
+        queueRegion(region);
+    }
+
     // Append on shelves. Keep existing UV origins until a repack. Grow the staging area
     // geometrically and only upload individual regions between growth steps.
     void append(Views& views, uint32_t id, uint32_t w, uint32_t h, uint32_t pitch, const uint32_t* src) {
@@ -465,20 +486,19 @@ struct Scene {
             atlasSize = {wide, high, 1};
             makeImage(atlasSize, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, atlas, atlasMemory, atlasView);
             bindAtlas();
+            patches.clear();
             resized = true;
         } else check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
-        size_t off = size_t(cursorY)*wide + cursorX;
-        writeRegion(dst, {id,cursorX,cursorY,w,h}, pitch, src);
+        Views::Rect region{id,cursorX,cursorY,w,h};
+        writeRegion(dst,region,pitch,src);
         vkUnmapMemory(device, staged);
-        patches.push_back({.bufferOffset=4*off, .bufferRowLength=wide,
-            .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}, .imageOffset={int(cursorX),int(cursorY),0},
-            .imageExtent={w,h,1}});
+        queueRegion(region);
         if (compact) {
             cursorX = rowHeight = 0;
             cursorY = high;
             return;
         }
-        views.append({id,cursorX,cursorY,w,h}, wide, high);
+        views.append(region, wide, high);
         cursorX += w;
         rowHeight = std::max(rowHeight, h);
     }

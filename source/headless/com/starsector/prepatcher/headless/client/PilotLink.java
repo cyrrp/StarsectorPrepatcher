@@ -36,6 +36,7 @@ public final class PilotLink implements AutoCloseable {
   private static final int INPUT = 0x324e4950, FRAME = 0x32534f50, TEXTURE = 0x31584554, STATE = 0x314b4341;
   private static final int VIEW_INPUT = 0x334e4950; // PIN3
   private static final int COMPRESSED = 0x315a4554; // TEZ1
+  private static final int REPLACEMENT = 0x315a5254; // TRZ1
   private static final int MISSION = 0x314e534d, DIALOG = 0x3149554d; // MSN1, MUI1
   private static final int READOUT = 0x31534e49; // INS1
   private static final int PAUSE = 1, QUIT = 2;
@@ -74,7 +75,7 @@ public final class PilotLink implements AutoCloseable {
 
   @FunctionalInterface
   public interface Materials {
-    void publish(CombatView view, CombatView.Appearance art) throws IOException;
+    void publish(CombatView view, CombatView.Appearance art, CombatView.Background sky, int grid) throws IOException;
   }
 
   @FunctionalInterface
@@ -91,7 +92,8 @@ public final class PilotLink implements AutoCloseable {
   }
   private record Dialog(ByteBuffer packet) implements Publication {}
   private record Sample(CombatFrame frame, long before, float previous, byte[] console, CombatView.Appearance art,
-      byte[] panels, CombatView.Background stars, List<Effect> sounds, List<Effect> loops) implements Publication {
+      byte[] panels, CombatView.Background stars, Materials images,
+      List<Effect> sounds, List<Effect> loops) implements Publication {
   }
 
   private record Effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
@@ -191,7 +193,7 @@ public final class PilotLink implements AutoCloseable {
   private final WritableByteChannel display;
   private final Process child;
   private final Thread owner = Thread.currentThread(), reader, sender;
-  private final Materials materials;
+  private final Supplier<Materials> materials;
   private final Path directory;
   // Only live controls coalesce. Paused events keep their own aim point, viewport and
   // order relative to mission commands, even when Space arrives before the next poll.
@@ -211,12 +213,6 @@ public final class PilotLink implements AutoCloseable {
   private int nextTick;
   private CombatView.Background background;
   private int nebulaTexture;
-  private SkyMaterials skyMaterials;
-
-  @FunctionalInterface
-  public interface SkyMaterials {
-    void publish(CombatView.Background sky, int nebulaTexture) throws IOException;
-  }
 
   /** Send all map cells before deployment. The flight atlas follows with the first pose. */
   public void nebula(CombatView.Nebula grid) {
@@ -237,19 +233,18 @@ public final class PilotLink implements AutoCloseable {
   }
 
   /** Publish through the first queued sample, even if the sampler coalesces tick zero. */
-  public void background(CombatView.Background sky, SkyMaterials source) {
-    if (Thread.currentThread() != owner || nextTick != 0 || skyMaterials != null)
+  public void background(CombatView.Background sky) {
+    if (Thread.currentThread() != owner || nextTick != 0 || background != null)
       throw new IllegalStateException("Set background once before flight");
     background = sky;
-    skyMaterials = source;
   }
 
-  public static PilotLink accept(Path endpoint, Path directory, Materials materials)
+  public static PilotLink accept(Path endpoint, Path directory, Supplier<Materials> materials)
       throws IOException {
     return accept(endpoint, directory, materials, false);
   }
 
-  public static PilotLink accept(Path endpoint, Path directory, Materials materials, boolean fullGame)
+  public static PilotLink accept(Path endpoint, Path directory, Supplier<Materials> materials, boolean fullGame)
       throws IOException {
     try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
       listener.bind(UnixDomainSocketAddress.of(endpoint));
@@ -264,12 +259,12 @@ public final class PilotLink implements AutoCloseable {
   }
 
   /** Local client with two private pipes. Only the child's stderr is a log. */
-  public static PilotLink launch(Path executable, Path directory, Materials materials)
+  public static PilotLink launch(Path executable, Path directory, Supplier<Materials> materials)
       throws IOException {
     return launch(executable, directory, materials, "");
   }
 
-  public static PilotLink launch(Path executable, Path directory, Materials materials, String mode)
+  public static PilotLink launch(Path executable, Path directory, Supplier<Materials> materials, String mode)
       throws IOException {
     var window = new ProcessBuilder(executable.toAbsolutePath().toString(), "--play", "-");
     if (!mode.isEmpty()) {
@@ -282,7 +277,7 @@ public final class PilotLink implements AutoCloseable {
   }
 
   private PilotLink(ReadableByteChannel commands, WritableByteChannel display, Process child, Path directory,
-      Materials materials, boolean fullGame) {
+      Supplier<Materials> materials, boolean fullGame) {
     this.commands = commands;
     this.display = display;
     this.child = child;
@@ -350,7 +345,7 @@ public final class PilotLink implements AutoCloseable {
       CombatView.Background stars) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
-    var sample = new Sample(frame, signals, elapsed, console, art, panels, stars,
+    var sample = new Sample(frame, signals, elapsed, console, art, panels, stars, materials.get(),
         List.copyOf(sounds), List.copyOf(loops));
     sounds.clear();
     loops.clear();
@@ -615,7 +610,6 @@ public final class PilotLink implements AutoCloseable {
     signals = 0;
     background = null;
     nebulaTexture = 0;
-    skyMaterials = null;
     sounds.clear();
     loops.clear();
     ack.set(null);
@@ -754,15 +748,17 @@ public final class PilotLink implements AutoCloseable {
   }
 
   /** Called on the sampler during visible material publication. Only the active rectangle goes on the wire. */
-  public void image(int id, int width, int height, int pitch, int rows, ByteBuffer rgba) throws IOException {
-    if (Thread.currentThread() != sender || directory != null || id <= 0 || !supplied.add(id))
+  public void image(int id, int width, int height, int pitch, int rows, ByteBuffer rgba, boolean replacement)
+      throws IOException {
+    if (Thread.currentThread() != sender || directory != null || id <= 0 || !supplied.add(id) && !replacement)
       throw new IOException("Unexpected pilot texture " + id);
     int n = rgba.remaining();
     if (width <= 0 || height <= 0 || width > pitch || height > rows || pitch > 16384 || rows > 16384
-        || Integer.bitCount(pitch) != 1 || Integer.bitCount(rows) != 1 || 4L * pitch * rows + 16 > (64L << 20)
+        || (replacement ? width != pitch || height != rows : Integer.bitCount(pitch) != 1 || Integer.bitCount(rows) != 1)
+        || 4L * pitch * rows + 16 > (64L << 20)
         || 4L * width * height != n) throw new IOException("Invalid pilot image " + id);
     var packet = buffer(32 + n + n / 16 + 64);
-    packet.putInt(COMPRESSED).putInt(0).putInt(width).putInt(height).putInt(0x31525854).putInt(id)
+    packet.putInt(replacement ? REPLACEMENT : COMPRESSED).putInt(0).putInt(width).putInt(height).putInt(0x31525854).putInt(id)
         .putInt(pitch).putInt(rows);
     try (var zip = new Deflater(Deflater.BEST_SPEED)) {
       zip.setInput(rgba);
@@ -782,7 +778,6 @@ public final class PilotLink implements AutoCloseable {
   private ByteBuffer backgroundPacket() throws IOException {
     var sky = background;
     if (sky == null && nebulaTexture == 0) return null;
-    skyMaterials.publish(sky, nebulaTexture);
     if (directory != null) {
       if (nebulaTexture != 0) supplied.add(nebulaTexture);
       if (sky != null) {
@@ -923,7 +918,7 @@ public final class PilotLink implements AutoCloseable {
 
   private void textures(Sample sample) throws IOException {
     var view = sample.frame.view();
-    materials.publish(view, sample.art);
+    sample.images.publish(view, sample.art, sample.stars == null ? background : sample.stars, nebulaTexture);
     if (directory == null) return;
     boolean fresh = false;
     for (var ship : view.ships()) {
@@ -1009,14 +1004,13 @@ public final class PilotLink implements AutoCloseable {
         var last = frames.getLast();
         var batch = new LatestFrames.Batch(frames.stream().map(Sample::frame).toList(),
             first.frame.view().tick() - tick - 1L, first.before - sent, first.previous);
+        textures(last);
         var sky = tick < 0 ? backgroundPacket() : null;
         tick = last.frame.view().tick();
         sent = last.before + last.frame.events().size();
-        textures(last);
         if (sky != null) write(sky);
         var stars = EMPTY;
         if (last.stars != null) {
-          skyMaterials.publish(last.stars, 0);
           stars = buffer(36 + 24 * last.stars.stars().size());
           putSky(stars, last.stars);
           stars.flip();

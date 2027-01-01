@@ -17,7 +17,6 @@ import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.PilotControls;
 import com.starsector.prepatcher.headless.core.PilotSounds;
-import com.starsector.prepatcher.headless.core.ShipMaterials;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.nio.ByteBuffer;
@@ -98,7 +97,7 @@ final class CampaignFlight implements CampaignSession.Flight {
     try (var input = new CampaignInput(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
       if (link != null) {
         link.nebula(CombatBackground.nebula());
-        link.background(CombatBackground.snapshot(), ShipMaterials::publish);
+        link.background(CombatBackground.snapshot());
         PilotSounds.listen(link::effect);
         PilotControls.onCenter(() -> link.dialog(signal(CENTER_CURSOR)));
       }
