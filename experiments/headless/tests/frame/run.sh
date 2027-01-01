@@ -12,7 +12,7 @@ cp="$core/starfarer_obf.jar:$core/starfarer.api.jar:$core/fs.common_obf.jar"
 # so the real UI and campaign singletons are never initialized.
 cp+=":$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar"
 cp+=":$(python3 -B ../mod_jar.py "$game" aotd_theory_of_toolbox AoTDToolboxTheory.jar)"
-"$j/javac" -proc:none -sourcepath "$session/../../../.." -d "$classes" -cp "$cp" "$session"/{SimulationRandomStream,core/Campaign*,core/ScriptHierarchy}.java "$session"/compat/CampaignBudget.java
+"$j/javac" -proc:none -sourcepath "$session/../../../.." -d "$classes" -cp "$cp:$core/lwjgl.jar" "$session"/{SimulationRandomStream,core/Campaign*,core/ScriptHierarchy}.java "$session"/compat/CampaignBudget.java
 "$j/javac" -proc:none -d "$classes" -cp "$classes:$cp" ./*.java
 "$j/java" -Xverify:all -cp "$classes" com.starsector.prepatcher.headless.core.FrameCheck "$core/starfarer_obf.jar"
 test_class=com.starsector.prepatcher.headless.compat.BudgetCheck
