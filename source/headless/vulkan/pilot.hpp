@@ -87,8 +87,14 @@ struct Pilot {
         uint16_t tps{}, fps{};
         float elapsed{},x{},y{},span{},mouseX{},mouseY{};
         uint32_t flags{}, count{}, width{}, height{};
+        PilotInput::View pointer;
         PilotInput::PanelEvent events[56]{};
     } layerFrame;
+    static_assert(offsetof(LayerFrame,events)==glbridge::MappedLayer::frameHeader);
+
+    bool worldFlight() const {
+        return panel==Panel::Encounter && views.tick()>=0 && !encounterDialog && (!input.tactical || video.active);
+    }
 
     void submitLayer(float time,bool present=true) {
         auto& f=layerFrame;
@@ -108,12 +114,11 @@ struct Pilot {
         f.height=height;
         // Deliver the inactive edge alone. Preserve any keys queued after FocusIn.
         f.count=loss ? 0 : input.collect(f.events,flight);
-        if (panel==Panel::Sector) {
-            const auto& view=f.count ? input.queue.front().view : input.sector;
-            f.x=view.x;
-            f.y=view.y;
-            f.span=view.span;
-        }
+        // Distortion uses the new image. Aiming uses the image under the event,
+        // or the last presentation while the pointer is stationary.
+        auto view=f.count ? input.queue.front().view : input.presented;
+        f.pointer=panel==Panel::Sector || (worldFlight() && view.span>0)
+            ? view : PilotInput::View{f.x,f.y,f.span};
         // Actions are only queued while active. Focus may since have moved on.
         bool inactive=loss || (!input.focused && input.queue.empty());
         f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0)
@@ -323,14 +328,19 @@ struct Pilot {
         }
     }
 
+    bool newPair(int from,int tick) {
+        if (tick>=0 && retainedAt==scene.window->presented) return false;
+        retainedAt=scene.window->presented;
+        return tick<0 || !display.pending(from,tick,Clock::now());
+    }
+
     void frame(Bytes& in) {
         applyReplacements();
         auto before=views.tick();
-        // Advance the presentation pair once per successful present, even across a skipped acquire.
+        // Advance the lower endpoint at most once per successful present.
         // Every POS2 still advances the reader's effect cursors and validates the new endpoint.
-        bool retain=before<0 || retainedAt!=scene.window->presented;
+        bool retain=newPair(previous.tick(),before);
         if (retain) {
-            retainedAt=scene.window->presented;
             gap=0;
             if (before>=0) previous.retain(views);
             priorTitle=currentTitle;
@@ -439,7 +449,7 @@ struct Pilot {
         views=Views{};
         previous=Views{};
         display={};
-        input.sector={};
+        input.presented={};
         priorSector=currentSector={};
         scene.sky={};
         scene.planets={};
@@ -481,11 +491,8 @@ struct Pilot {
         spriteLayer(in,"TER1",terrain);
         scene.jumps.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"JMP1"); });
         scene.jumps.materials([&](uint32_t id) { mipImage(id); });
-        bool retain=currentSector.tick<0 || retainedAt!=scene.window->presented;
-        if (retain) {
-            priorSector=currentSector;
-            retainedAt=scene.window->presented;
-        }
+        bool retain=newPair(priorSector.tick,currentSector.tick);
+        if (retain) priorSector=currentSector;
         currentSector={int(state.tick),progress&0x7fffffffu,state.cameraX,state.cameraY,state.span};
         scene.details.read(in,views,terrain.size(),128*state.span/height,retain);
         scene.details.materials([&](uint32_t id) { mipImage(id,true); });
@@ -754,7 +761,7 @@ struct Pilot {
 
     void windowSize(int w,int h) {
         display={};
-        input.sector={};
+        input.presented={};
         width=w;
         height=h;
         std::array<int32_t,3> size{12,width,height}; // MSN1 WINDOW
@@ -830,7 +837,8 @@ struct Pilot {
         checkMissionDisplay();
         routeInput();
         if (count!=scene.window->presented) {
-            if (panel==Panel::Sector) input.sector={state.cameraX,state.cameraY,state.span};
+            input.presented=panel==Panel::Sector || worldFlight()
+                ? PilotInput::View{state.cameraX,state.cameraY,state.span} : PilotInput::View{};
             scene.window->pace();
         }
     }

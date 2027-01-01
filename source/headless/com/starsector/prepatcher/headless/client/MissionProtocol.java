@@ -54,8 +54,10 @@ public final class MissionProtocol {
     int header = inputHeader(earlier);
     if (earlier.limit() < header || next.limit() < header || next.getInt(0) != action || (next.getInt(4) & 16) != 0
         || ((earlier.getInt(4) ^ next.getInt(4)) & (128 | SECTOR_VIEW)) != 0) return null;
-    // A later poll can replace pure motion. Preserve click boundaries in RC10's
-    // menus as well as the cursor and viewport used to select a ship in flight.
+    // Replace an empty poll even when the camera changed. Actual mouse moves
+    // must keep the projection under which they were received.
+    if (header == 28 && earlier.limit() > header
+        && (earlier.getLong(16) != next.getLong(16) || earlier.getInt(24) != next.getInt(24))) return null;
     for (int p = header; p < earlier.limit(); p += 24)
       if (earlier.get(p) != 2) return null; // RC10 InputEventType.MOUSE_MOVE
     int size = earlier.limit() + next.limit() - header;

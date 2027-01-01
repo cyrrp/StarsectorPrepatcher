@@ -233,7 +233,7 @@ public final class PanelState {
       case GL_BLEND_EQUATION -> state.equation;
       case GL_BLEND_EQUATION_ALPHA -> state.alphaEquation;
       case GL_ATTRIB_STACK_DEPTH -> attribDepth;
-      case GL_MAX_ATTRIB_STACK_DEPTH -> PanelCommands.attributeLimit();
+      case GL_MAX_ATTRIB_STACK_DEPTH -> PanelCommands.attributeLimit() == 0 ? 16 : PanelCommands.attributeLimit();
       case GL_CLIENT_ATTRIB_STACK_DEPTH -> DrawPass.current().arrays.depth();
       case GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_ALIGNMENT,
            GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,

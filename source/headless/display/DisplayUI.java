@@ -14,7 +14,7 @@ import org.lwjgl.opengl.*;
 
 /** One isolated LWJGL 2 display thread. No window swap or gameplay tick in draw(). */
 public final class DisplayUI implements AutoCloseable {
-  static final int EVENTS = 48;
+  static final int EVENTS = 60;
   static int payload(ByteBuffer frame) { return EVENTS + frame.getInt(36) * 20; }
 
   private int width, height;

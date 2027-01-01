@@ -15,7 +15,7 @@ import java.util.HashMap;
 
 /** Capture the UI pass on the campaign thread. All device work belongs to the display process. */
 public final class PanelCommands extends DrawPass {
-  private static int textureUnits, attributeLimit;
+  private static int textureUnits = 2, attributeLimit;
 
   public static int attributeLimit() { return attributeLimit; }
 

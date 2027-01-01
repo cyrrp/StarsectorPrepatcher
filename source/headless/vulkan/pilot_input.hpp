@@ -19,7 +19,7 @@ struct PilotInput {
     struct View {
         float x{}, y{}, span{};
         bool operator==(const View&) const = default;
-    } sector;
+    } presented;
     struct Event {
         int kind, detail, x, y, state;
         uint16_t character{};
@@ -193,11 +193,11 @@ struct PilotInput {
         }
         // A queued button keeps its displayed view. A new area follows WINDOW
         // and cannot use the old projection, even within a single OS poll.
-        if (eventWidth==width && eventHeight==height) e.view=sector;
+        if (eventWidth==width && eventHeight==height) e.view=presented;
         e.width=eventWidth;
         e.height=eventHeight;
         if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state
-                && queue.back().width==e.width && queue.back().height==e.height)
+                && queue.back().width==e.width && queue.back().height==e.height && queue.back().view==e.view)
             queue.back()=e;
         else queue.push_back(e);
     }

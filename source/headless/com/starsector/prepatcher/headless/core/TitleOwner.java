@@ -137,7 +137,7 @@ public final class TitleOwner {
     if (saves.equals(path.getParent()) && slot.equals(path.getFileName().toString())
         && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) prefs.put("continue", path.toString());
     else prefs.remove("continue");
-    if (canSkipTutorial) prefs.putBoolean("canSkipTutorial", true);
+    prefs.putBoolean("canSkipTutorial", canSkipTutorial);
   }
 
   public void loadError(String message) throws ReflectiveOperationException {

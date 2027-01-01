@@ -11,45 +11,58 @@ struct DisplayClock {
     int last=-1;
     double phase{}, rate{}, history{}, error{};
 
+    // Keep an unfinished pose across a short delivery. As the retained pair
+    // grows, prefer a fresh start near the endpoint and leave room for two ticks.
+    bool pending(int from,int tick,Time now) const {
+        double step=std::chrono::duration<double>(now-drawn).count()*rate;
+        double slack=std::max(.1*step,.125*(tick-from-3));
+        return tick==last && tick-from<=6 && step>0 && phase+step+slack<tick;
+    }
+
     double sample(int from,int tick,Time now,bool cut=false) {
         double dt=std::chrono::duration<double>(now-drawn).count();
         double interval=std::chrono::duration<double>(now-changed).count();
         double advance=double(tick)-last;
         if (cut || last<0 || from>=tick || double(tick)-from>8 || advance<0 || advance>8 ||
-            dt<0 || dt>.15 || (advance && interval>.15)) {
+            dt<0 || dt>.15 || (advance && interval-dt>.15)) {
             drawn=changed=now;
             last=cut ? -1 : tick;
             phase=tick;
             error=rate=history=0;
             return 1;
         }
+        constexpr double pace=60; // CampaignPlay.pace, including title and combat
+        int prior=last;
         drawn=now;
         if (advance && interval>0) {
-            // Weight by real elapsed time. Two bundled ticks count twice.
-            // A refresh crossing cancels itself. A sustained change in
-            // either direction needs a fresh estimate, including recovery.
-            double drift=rate*interval-advance;
-            if (history) {
-                error=drift*error<0 ? drift : error+drift;
-                if (std::abs(error)>1.5) {
-                    if (error<0) phase=std::max(phase,double(from));
-                    error=history=0;
-                }
+            // Let early and late deliveries cancel over wall time. Relearn the
+            // rate on sustained drift, without snapping phase to the last tick.
+            if (history*rate>=6) {
+                double drift=rate*interval-advance;
+                error=(error+drift)*(.3/(.3+interval));
+                if (std::abs(error)>std::max(.75,1.1*dt*rate)) error=history=0;
             }
             rate=(history*rate+advance)/(history+interval);
-            history=std::min(.5,history+interval);
+            if (!history) rate=std::min(rate,pace);
+            history=std::min(3.,history+interval);
             last=tick;
             changed=now;
         }
-        double step=dt*rate, next=phase+step;
-        if (advance) {
-            // Correct drift gradually. A steady 1:1 or slower display needs
-            // no extra tick of latency. At high FPS spread one tick over its frames.
-            double target=std::min(double(tick),from+step);
-            next=std::lerp(next,target,interval/(.5+interval));
+        double step=dt*std::min(rate,pace), next=phase+step;
+        // Correct phase by at most half a step. Once up to speed, use only
+        // fresh pairs so a short batch following a long one cannot pull ahead.
+        if (advance && history && (from==prior || history<.15)) {
+            double target=std::min(double(tick),prior+step);
+            next+=std::min(.5*step,(target-next)*(interval/history));
         }
+        double before=phase;
         phase=std::clamp(next,std::max(phase,double(from)),double(tick));
-        return (phase-from)/(tick-from);
+        // Ease the last fast step on a missed delivery. Keep this adjustment
+        // out of the clock so it never accumulates into extra latency.
+        double shown=phase;
+        if (!advance && tick-phase<step)
+            shown-=.08*(phase-before)*std::clamp(2*step-1.,0.,1.);
+        return (shown-from)/(tick-from);
     }
 };
 

@@ -1,6 +1,8 @@
 #include "pilot_camera.hpp"
 #include "views.hpp"
+#include <array>
 #include <cstdio>
+#include <random>
 #include <sstream>
 
 // An HLV1 hull travelling three pixels per tick, with its pivot at the centre.
@@ -13,7 +15,7 @@ static void send(Views& v,int tick) {
     v.instances(true);
 }
 
-static void check(int tps,int fps,bool jitter,int batch=1,int initial=0) {
+static void check(int tps,int fps,bool jitter,int initial=0,std::array<int,2> batches={1,1}) {
     using namespace std::chrono;
     std::minstd_rand random(305);
     // Offset arrivals from display boundaries. The same producer jitter is
@@ -26,24 +28,29 @@ static void check(int tps,int fps,bool jitter,int batch=1,int initial=0) {
     DisplayClock clock;
     Views previous, current;
     int tick=0, from=0, n=0, still=0;
-    double next=arrival(batch), last=0, sum=0, lag=0;
+    int message=0, due=batches[0];
+    double next=arrival(due), last=0, sum=0, lag=0;
     bool switched=false;
+    const bool single=batches[0]==1 && batches[1]==1;
     send(current,0);
     for (int i=0;i<fps*16;++i) {
         double seconds=double(i)/fps;
+        auto now=DisplayClock::Time(duration_cast<steady_clock::duration>(duration<double>(seconds)));
         if (seconds>=next) {
-            from=tick;
+            if (!clock.pending(from,tick,now)) {
+                previous.retain(current);
+                from=tick;
+            }
             do {
-                tick+=batch;
-                next=arrival(tick+batch);
+                tick=due;
+                due+=batches[++message%2];
+                next=arrival(due);
             } while (seconds>=next);
-            previous.retain(current);
             send(current,tick);
         }
-        auto now=DisplayClock::Time(duration_cast<steady_clock::duration>(duration<double>(seconds)));
         // A paused window can idle for 80 ms. The unpause INS1 arrives before
         // the next POS2, with no change in either endpoint.
-        if (initial==60 && tps==60 && fps==60 && !jitter && i>=2*fps) {
+        if (single && initial==60 && tps==60 && fps==60 && !jitter && i>=2*fps) {
             if (i==2*fps) clock.sample(from,tick,now,true);
             now+=80ms;
         }
@@ -66,18 +73,21 @@ static void check(int tps,int fps,bool jitter,int batch=1,int initial=0) {
         last=x;
     }
     double rms=std::sqrt(sum/n);
-    std::printf("%d to %d TPS %d FPS jitter %d batch %d: speed RMS %.2f%% still %d/%d lag %.2f ms\n",
-                initial,tps,fps,jitter,batch,100*rms,still,n,lag/n);
-    if (rms>.12 || still>.01*n || (!jitter && tps%fps==0 && lag/n>(initial==tps ? .1 : .5)))
+    std::printf("%d to %d TPS %d FPS jitter %d batches %d/%d: speed RMS %.2f%% still %d/%d lag %.2f ms\n",
+                initial,tps,fps,jitter,batches[0],batches[1],100*rms,still,n,lag/n);
+    if (rms>.12 || still>.01*n || (single && !jitter && tps%fps==0 && lag/n>(initial==tps ? .1 : .5)))
         throw std::runtime_error("Irregular hull velocity or avoidable delay");
 }
 
 int main() {
     for (int tps:{15,20,60}) for (int fps:{60,120}) for (bool jitter:{false,true}) check(tps,fps,jitter);
-    for (int fps:{30,40}) check(60,fps,false);
-    for (int tps:{15,20}) for (int fps:{60,120}) check(tps,fps,false,2);
+    for (int fps:{30,40}) for (bool jitter:{false,true}) check(60,fps,jitter);
+    for (int tps:{15,20}) for (int fps:{60,120}) {
+        check(tps,fps,false,0,{2,2});
+        for (bool jitter:{false,true}) check(tps,fps,jitter,0,{2,1});
+    }
     for (int tps:{15,20,30}) for (bool jitter:{false,true}) {
-        check(tps,60,jitter,1,60);
-        check(60,60,jitter,1,tps);
+        check(tps,60,jitter,60);
+        check(60,60,jitter,tps);
     }
 }

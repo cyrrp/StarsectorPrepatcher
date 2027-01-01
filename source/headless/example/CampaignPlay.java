@@ -159,7 +159,7 @@ final class CampaignPlay implements AutoCloseable {
       if (!Float.isFinite(cx) || !Float.isFinite(cy) || !Float.isFinite(span) || span <= 0)
         throw new IOException("Invalid sector view");
       input.sectorView(cx, cy, span);
-    }
+    } else if (action == CAMPAIGN_INPUT) input.clearView();
     b.position(header);
     while (b.hasRemaining()) {
       var type = types[b.get()];

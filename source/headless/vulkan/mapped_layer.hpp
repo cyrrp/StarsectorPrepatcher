@@ -159,6 +159,7 @@ class MappedLayer final : public Composite {
         return true;
     }
 public:
+    static constexpr int frameHeader=60;
 #ifdef VK_USE_PLATFORM_WIN32_KHR
     bool offerSharing(VkPhysicalDevice gpu,uint32_t index) {
         return active() && !ripples && target.available(gpu,index);
@@ -203,7 +204,8 @@ public:
     std::span<const std::byte> response() const { return answer; }
     void frame(std::span<const std::byte> bytesIn, bool startup=false) {
         VkExtent2D size{};
-        if (bytesIn.size()>=48) std::memcpy(&size,bytesIn.data()+40,sizeof size);
+        if (bytesIn.size()<frameHeader) throw std::runtime_error("Short FLC1 header");
+        std::memcpy(&size,bytesIn.data()+40,sizeof size);
         if (size.width!=panel.width || size.height!=panel.height)
             throw std::runtime_error("FLC1 does not match the acquired window");
         loading=startup || !initialized;
@@ -222,7 +224,7 @@ public:
         resize(scene);
         // Sequence zero supplies geometry for RC10 before it constructs any widgets.
         std::memcpy(slot+header+40,&size,sizeof size);
-        publish(12,48);
+        publish(12,frameHeader);
     }
     template<class Scene,class Path>
     void effects(Scene& scene,const Path& dir,VkGraphicsPipelineCreateInfo info) {

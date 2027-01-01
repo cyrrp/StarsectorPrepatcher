@@ -48,7 +48,7 @@ final class PanelRenderer {
     int x = input.x(), y = input.y();
     int flags = frame.getInt(32);
     boolean flight = (flags & 512) != 0;
-    float cx = frame.getFloat(12), cy = frame.getFloat(16), span = frame.getFloat(20);
+    float cx = frame.getFloat(48), cy = frame.getFloat(52), span = frame.getFloat(56);
     int sector = (flags & 128) == 0 && span > 0 ? flags & MissionProtocol.SECTOR_VIEW : 0;
     boolean view = flight || sector != 0;
     int state = (flags & (128 | 512)) | sector;

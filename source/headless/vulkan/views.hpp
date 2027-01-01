@@ -341,9 +341,23 @@ private:
     bool clipped{};
     uint64_t signals{}, received[single + 1]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
     std::vector<Effect> active;
-    // With HLV5 interpolation, a sprite can start and expire between two inputs.
-    // Keep fresh events since retain(), independently of the live replay cursor.
-    std::optional<std::vector<Effect>> interval;
+    // A sprite can expire or a trail can turn between the two retained poses.
+    struct Interval {
+        Header first;
+        std::vector<Effect> events;
+        std::vector<std::pair<float, Exhaust>> trails;
+    };
+    std::optional<Interval> interval;
+
+    static bool within(const Header& from, const Header& to) {
+        return to.tick - from.tick <= 8 && to.elapsed > from.elapsed && to.elapsed - from.elapsed <= .15f;
+    }
+
+    const Exhaust* trailsAt(double time) const {
+        if (interval) for (const auto& [end, frame] : interval->trails)
+            if (time <= end) return &frame;
+        return exhaust ? &*exhaust : nullptr;
+    }
 
     std::optional<Exhaust> exhaust;
     uint64_t trailHeads = 0;
@@ -434,8 +448,11 @@ private:
         std::array<uint64_t,single + 1> next{};
         std::array<float,8> times;
         times.fill(-1);
-        // Past eight ticks the pair can no longer interpolate. Bound storage through long resizes.
-        if (interval && !interval->empty() && header.tick-interval->front().tick>=8) interval->clear();
+        // Save a trail interval only when a later packet would overwrite it before retain().
+        if (interval) {
+            if (gap > 0 || !within(interval->first, header)) interval.reset();
+            else if (exhaust && lastTick > interval->first.tick) interval->trails.emplace_back(lastElapsed, *exhaust);
+        }
         bool hasHeads = false;
         auto omitted = w.total - w.count;
         auto fresh = w.through - std::max(w.before, signals);
@@ -508,7 +525,7 @@ private:
                 if (known) ++received[a.kind];
                 else ++other;
                 // This endpoint can become an intermediate tick before the next presentation.
-                if (known && interval) interval->push_back(a);
+                if (known && interval) interval->events.push_back(a);
                 if (live) active.push_back(a);
             }
         }
@@ -880,8 +897,10 @@ public:
         hasShots = current.hasShots;
         active = current.active;
         if (current.version == '5') {
-            if (current.interval) current.interval->clear();
-            else current.interval.emplace();
+            if (!current.interval) current.interval.emplace();
+            current.interval->first = header;
+            current.interval->events.clear();
+            current.interval->trails.clear();
         }
         textures = current.textures;
         atlasW = current.atlasW;
@@ -892,8 +911,7 @@ public:
     }
 
     bool continuous(const Views& target) const {
-        return shipStride && lostTicks == target.lostTicks && target.tick() - header.tick <= 8
-            && target.header.elapsed > header.elapsed && target.header.elapsed - header.elapsed <= .15f;
+        return shipStride && lostTicks == target.lostTicks && within(header, target.header);
     }
 
     struct Packet { std::span<const std::byte> data; uint32_t additive, strips; bool mixed; };
@@ -905,6 +923,13 @@ public:
         }
         auto mix = [t](float x, float y) { return float(std::lerp(double(x), double(y), t)); };
         auto angle = [t](float x, float y) { return float(x + std::remainder(double(y)-x, 360.) * t); };
+        auto colorAt = [t](uint32_t a, uint32_t b) {
+            if (a == b) return a;
+            uint32_t result = 0;
+            for (int bit = 0; bit < 32; bit += 8)
+                result |= uint32_t(std::round(std::lerp(double((a >> bit) & 255), double((b >> bit) & 255), t))) << bit;
+            return result;
+        };
         // Presentation guard against teleports in world units. Shots and beam tips can travel farther.
         auto near = [](float x, float y, float u, float v, double limit) {
             return std::hypot(double(u)-x, double(v)-y) <= limit;
@@ -940,6 +965,8 @@ public:
                         while (other < to.size() && to[other].ship == nextKey && to[other].slot < j.slot) ++other;
                         if (other < to.size() && to[other].ship == nextKey && to[other].slot == j.slot) {
                             const auto& p = to[other];
+                            j.argb = colorAt(j.argb,p.argb);
+                            j.tint = colorAt(j.tint,p.tint);
                             j.width = mix(j.width,p.width);
                             j.length = mix(j.length,p.length);
                             j.power = mix(j.power,p.power);
@@ -1219,7 +1246,7 @@ public:
         // later ticks already reached, keeping the newest maxEffects in time order.
         std::span<const Effect> incoming;
         if (target) {
-            const auto& events = target->interval ? *target->interval : target->active;
+            const auto& events = target->interval ? target->interval->events : target->active;
             auto first = std::partition_point(events.begin(), events.end(), [&](auto& a) { return a.tick <= header.tick; });
             // RC10 rounds each clock addition to binary32. Reconstruct silent
             // whole ticks at CombatSession's rate only if the endpoint agrees.
@@ -1349,7 +1376,7 @@ public:
             if (batch.size() + sampled.size() == capacity) clipped = true;
             else render(r);
         }
-        const auto& trails = target ? target->exhaust : exhaust;
+        auto trails = (target ? *target : *this).trailsAt(time);
         if (trails) trails->draw(time, [&](float x, float y, float tx, float ty, float w, float tw,
                                            float r, float g, float b, float alpha, float blend) {
             if (batch.size() + sampled.size() == capacity) { clipped = true; return; }
