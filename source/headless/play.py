@@ -11,6 +11,8 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+PLAY_SOURCES = tuple(HERE / "example" / file for file in
+                     ("Play.java", "HudSnapshot.java", "CampaignPlay.java", "CampaignFlight.java"))
 RESTART = 42
 FLIGHT_OPTIONS = ("indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs")
 CAMPAIGN_OPTIONS = (*FLIGHT_OPTIONS, "campaign", "encounters", "checkpoints")
@@ -108,9 +110,8 @@ def host(opt, folder, exe):
         argv.extend(["--local-ui", mode])
     elif not opt.serve:
         argv.append("--local-ui")
-    cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
-                         sources=[HERE / "example/HudSnapshot.java", HERE / "example/CampaignPlay.java",
-                                  HERE / "example/CampaignFlight.java"], args=argv,
+    cmd = launch.program(work, mounts, opt.profile, PLAY_SOURCES[0], options=options,
+                         sources=PLAY_SOURCES[1:], args=argv,
                          output=out, client=True, library=opt.library)
     try:
         with ExitStack() as stack:

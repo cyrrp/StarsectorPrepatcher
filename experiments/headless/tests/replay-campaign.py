@@ -29,9 +29,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rc10-replay-") as root:
         work, mounts, _ = launch.prepare(opt.game.expanduser().resolve(strict=True), Path(root), opt.profile,
                                          campaign=True, extra=opt.with_mod)
-        sources = [HEADLESS / "example" / (name + ".java")
-                   for name in ("CampaignPlay", "CampaignFlight", "Play", "HudSnapshot")]
-        cmd = launch.program(work, mounts, opt.profile, HERE / "ReplayCampaign.java", sources=sources,
+        cmd = launch.program(work, mounts, opt.profile, HERE / "ReplayCampaign.java", sources=play.PLAY_SOURCES,
                              options=play.CAMPAIGN_OPTIONS, client=True, library=opt.library)
         for log in logs:
             print("Replaying", log, flush=True)

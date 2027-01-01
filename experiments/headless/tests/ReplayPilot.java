@@ -5,7 +5,6 @@ import com.starsector.prepatcher.headless.core.CombatSession;
 import com.starsector.prepatcher.headless.core.GameResources;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.PanelCommands;
-import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import java.io.BufferedReader;

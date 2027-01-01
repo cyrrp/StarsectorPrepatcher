@@ -1196,6 +1196,22 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPi
     -- 42 < "$OUT/refit/run/pilot.tsv"
 ```
 
+На Linux [оконная проверка Missions](../experiments/headless/tests/mission-window.py)
+запускает `--profile core --refit --record` на отдельном дисплее Xvfb. Нужны
+xdotool, Pillow и Vulkan с поддержкой X11. Передать новый каталог вне установки.
+Без `--missions` проверяются все строки штатного `data/missions/mission_list.csv`.
+
+```bash
+python3 -B experiments/headless/tests/mission-window.py "$GAME" --out "$OUT/missions" \
+    --missions afistfulofcredits direstraits randombattle1
+```
+
+В одном окне 1024×768 проверить выбор по ID, ручное развёртывание для миссий
+с Deploy, полёт, открытие и закрытие карты, подтверждение выхода через Esc
+и возврат к списку после Results. Для каждой миссии должны сохраниться кадры
+полёта и карты. Проверка повторяет общий `session/run/pilot.tsv` через
+`ReplayPilot` в свежей JVM и требует совпадения результата каждого боя.
+
 Для длинного прогона без окна передать `MissionReplayCheck` идентификаторы из
 `data/missions/mission_list.csv`. Выбирать несколько миссий при разработке и весь
 ванильный список при закрытии этапа. Первый бой использует принятый брифинг, автопилот,
