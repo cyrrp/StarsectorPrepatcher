@@ -81,7 +81,7 @@ struct Pilot {
         f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0) | (flight ? 512 : 0);
         bool& shown=input.tactical && !video.active ? shownMap : shownHud;
         bool playing=flight && views.tick()>=0;
-        bool initial=playing && !shown && !encounterDialog;
+        bool initial=playing && !shown;
         if (initial) shown=true;
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         layerBytes.resize(used+campaignUI.size());

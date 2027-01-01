@@ -160,8 +160,10 @@ public final class Panel {
         // Long panels use the same mapping. Acknowledge each piece but draw and poll input only once.
         if (size > CHUNK || remaining != 0) {
           if (remaining == 0) {
-            if (joined == null || joined.capacity() < size)
-              joined = ByteBuffer.allocateDirect(Integer.highestOneBit(size - 1) << 1).order(ByteOrder.LITTLE_ENDIAN);
+            if (joined == null || joined.capacity() < size) {
+              int capacity = size > (1 << 30) ? size : Integer.highestOneBit(size - 1) << 1;
+              joined = ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN);
+            }
             joined.clear().limit(size);
           }
           joined.put(input);

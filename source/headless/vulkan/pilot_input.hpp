@@ -14,12 +14,12 @@
 struct PilotInput {
     static constexpr int minWidth=1024, minHeight=768;
     // Retain X11 evdev codes and event numbers in FLC1 on both platforms.
-    enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion, focusLoss };
+    enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion, captureLoss, focusLoss };
     struct Event {
         int kind, detail, x, y, state;
         uint16_t character{};
         int width{}, height{};
-        bool resized{};
+        bool resized{}, pressed{};
     };
 #ifndef VK_USE_PLATFORM_WIN32_KHR
     static constexpr uint32_t mask = XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
@@ -50,7 +50,7 @@ struct PilotInput {
             auto& k=queue[i];
             // Handle adjacent keys in one RC10 frame. The next mouse action
             // belongs to the panel selected by that group of keys.
-            if (k.kind==focusLoss || k.width!=queue.front().width || k.height!=queue.front().height ||
+            if (k.kind>=captureLoss || k.width!=queue.front().width || k.height!=queue.front().height ||
                     (encounter && i && queue[i-1].kind<=keyUp && k.kind>keyUp)) {
                 routed=i;
                 break;
@@ -68,15 +68,13 @@ struct PilotInput {
     void ownerEvents(bool flight, bool video=false) {
         for (size_t i=0;i<routed;i++) {
             const auto& e=queue.front();
-            if (e.kind==focusLoss) {
+            if (e.kind>=captureLoss) {
                 cancelDrag();
                 scroll.clear();
             } else if (e.kind==keyDown || e.kind==keyUp) {
-                if (e.kind==keyUp) down[e.detail]=0;
-                else if (flight && !down[e.detail]) {
+                if (flight && e.pressed) {
                     if (e.detail==58) muted=!muted;
                     if (e.detail==110) center=true;
-                    down[e.detail]=1;
                 }
             } else {
                 pointer(e.x,e.y);
@@ -133,11 +131,11 @@ struct PilotInput {
     Reset takeReset() {
         auto edge=reset;
         reset=Reset::None;
-        if (!queue.empty() && queue.front().kind==focusLoss) {
+        if (!queue.empty() && queue.front().kind>=captureLoss) {
+            edge=queue.front().kind==focusLoss ? Reset::Inactive : Reset::Clear;
             queue.pop_front();
             cancelDrag();
             scroll.clear();
-            edge=Reset::Inactive;
         }
         return edge;
     }
@@ -150,12 +148,14 @@ struct PilotInput {
             routed=0;
             queue.clear();
         } else if (queue.empty()) {
-            reset=Reset::Inactive;
-        } else if (queue.back().kind!=focusLoss) {
+            if (reset!=Reset::Inactive) reset=focused ? Reset::Clear : Reset::Inactive;
+        } else if (queue.back().kind<captureLoss) {
             // Complete the input accepted before this edge in its own client area.
-            queue.push_back({focusLoss,0,0,0,0,0,eventWidth,eventHeight});
+            queue.push_back({focused ? captureLoss : focusLoss,0,0,0,0,0,eventWidth,eventHeight});
+        } else if (!focused) {
+            queue.back().kind=focusLoss;
         }
-        paused = true;
+        if (!focused) paused=true;
         cancelDrag();
         scroll.clear();
         for (auto& k : down) k = 0;
@@ -163,7 +163,13 @@ struct PilotInput {
 
     void event(Event e) {
         auto kind=e.kind;
-        if (kind<=keyUp && (e.detail<0 || e.detail>255)) return;
+        if (kind<=keyUp) {
+            if (e.detail<0 || e.detail>255) return;
+            // Keep physical edges in OS order. Dispatching an older key after blur()
+            // must not mark it held again after the keymap has been resampled.
+            e.pressed=kind==keyDown && !down[e.detail];
+            down[e.detail]=kind==keyDown && focused;
+        }
         if (waiting() || !focused) {
             if (kind!=keyDown && kind!=keyUp) pointer(e.x,e.y);
             return;

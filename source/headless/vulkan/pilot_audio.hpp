@@ -27,6 +27,7 @@ struct PilotAudio {
         std::lock_guard lock(gate);
         stream=std::move(channel);
         received=used=0;
+        fade=0;
         primed=false;
         std::cerr<<"RC10 output="<<(device!=0)<<"\n";
     }
@@ -61,6 +62,11 @@ private:
     std::array<char,packet*ahead> pending{};
     size_t received=0, used=0;
 
+    void replenish() {
+        char credit=char(used/packet);
+        if (credit && stream->write(&credit,1,true)) used%=packet;
+    }
+
     // Each credit requests another 10 ms of stereo, independent of the render
     // loop. Neither a slow owner nor an incomplete read can block the device.
     void mix(float* out,int frames) {
@@ -69,6 +75,8 @@ private:
         std::unique_lock lock(gate,std::try_to_lock);
         if (!lock || !stream) return;
         try {
+            // Retry even if the device has drained all previously requested blocks.
+            if (used>=packet) replenish();
             while (received<pending.size()) {
                 int n=stream->read(pending.data()+received,pending.size()-received);
                 if (n<=0) break;
@@ -84,8 +92,7 @@ private:
             received-=bytes;
             std::memmove(pending.data(),pending.data()+bytes,received);
             used+=bytes;
-            char credit=char(used/packet);
-            if (credit && stream->write(&credit,1,true)) used%=packet;
+            replenish();
         } catch (const std::system_error&) {
             // The next owner brings a new channel.
             stream.reset();
