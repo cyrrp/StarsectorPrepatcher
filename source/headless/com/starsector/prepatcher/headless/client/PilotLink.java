@@ -397,27 +397,30 @@ public final class PilotLink implements AutoCloseable {
     resetFlight();
   }
 
+  // The window can still be waiting for a valid menu or sector reply in MappedLayer.exchange.
+  private static final long PANEL_TIMEOUT_MS = 3000;
+
   /** Drain the old owner's publications before the controller starts the next JVM. */
   public void endOwner(ByteBuffer message) throws IOException {
     if (message.getInt(0) != MissionProtocol.RESTART && message.getInt(0) != MissionProtocol.LOAD_ERROR)
       throw new IllegalArgumentException("Expected private title transition");
     barrier(dialogFrame(message));
     // The window closes this connection as soon as it consumes the restart message.
-    awaitLastControl();
+    awaitLastControl(PANEL_TIMEOUT_MS);
   }
 
   /** After the final scene barrier, signal EOF and keep reading through the window's QUIT. */
   public void finishMenu() throws IOException {
     if (connected() && display instanceof SocketChannel socket) {
       socket.shutdownOutput();
-      awaitLastControl();
+      awaitLastControl(PANEL_TIMEOUT_MS);
     }
   }
 
-  private void awaitLastControl() {
+  private void awaitLastControl(long timeoutMillis) {
     if (!done) {
       try {
-        reader.join(1000);
+        reader.join(timeoutMillis);
       } catch (InterruptedException stopped) {
         Thread.currentThread().interrupt();
       }
@@ -745,7 +748,7 @@ public final class PilotLink implements AutoCloseable {
       // Closing after QUIT can wake the blocked writer before the control reader.
       // Let the reader consume its final packet. Do not mask an encoding error or
       // keep a pilot who stopped reading connected beyond the input timeout.
-      awaitLastControl();
+      awaitLastControl(1000);
       throw failure;
     }
   }
