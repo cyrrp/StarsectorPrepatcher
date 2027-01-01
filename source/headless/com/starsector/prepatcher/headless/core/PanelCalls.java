@@ -128,6 +128,29 @@ final class PanelCalls {
     b.invokevirtual(owner, method.getName(), type);
   }
 
+  // Variable payloads always end with the source Buffer. Pass the original
+  // dimensions and strides to the copier, including the two-slot double signatures.
+  private static void payload(CodeBuilder b, PanelOp op) {
+    var data = ClassDesc.of("java.nio.Buffer");
+    switch (op) {
+      case glBitmap, glPolygonStipple, glDrawPixelsBytes, glDrawPixelsShorts, glDrawPixelsInts -> {
+        if (op == PanelOp.glPolygonStipple) b.loadConstant(32).loadConstant(32);
+        else b.iload(0).iload(1);
+        if (op == PanelOp.glBitmap || op == PanelOp.glPolygonStipple)
+          b.iconst_0().loadConstant(org.lwjgl.opengl.GL11.GL_BITMAP);
+        else b.iload(2).iload(3);
+        b.invokestatic(PANEL, "pixels", MethodTypeDesc.of(BUFFER, BUFFER, data, CD_int, CD_int, CD_int, CD_int));
+      }
+      case glMap1f, glMap1d, glMap2f, glMap2d -> {
+        b.iload(0).iload(b.parameterSlot(3)).iload(b.parameterSlot(4));
+        if (op == PanelOp.glMap1f || op == PanelOp.glMap1d) b.iconst_0().iconst_1();
+        else b.iload(b.parameterSlot(7)).iload(b.parameterSlot(8));
+        b.invokestatic(PANEL, "points", MethodTypeDesc.of(BUFFER, BUFFER, data, CD_int, CD_int, CD_int, CD_int, CD_int));
+      }
+      default -> b.loadConstant(op.elements).invokestatic(PANEL, "copy", MethodTypeDesc.of(BUFFER, BUFFER, data, CD_int));
+    }
+  }
+
   private static void record(CodeBuilder b, MethodTypeDesc type, PanelOp op, Method call, String label) {
     int pass = b.allocateLocal(TypeKind.REFERENCE);
     b.astore(pass);
@@ -161,8 +184,7 @@ final class PanelCalls {
           b.aload(pass).checkcast(PANEL).iload(1).invokevirtual(PANEL, "texture", MethodTypeDesc.of(CD_int, CD_int));
         else b.loadLocal(kind, b.parameterSlot(i));
         if (kind == TypeKind.REFERENCE) {
-          b.loadConstant(op.elements).invokestatic(PANEL, "copy",
-              MethodTypeDesc.of(BUFFER, BUFFER, ClassDesc.of("java.nio.Buffer"), CD_int));
+          payload(b, op);
         } else {
           var put = switch (kind) {
             case BYTE, BOOLEAN -> "put";

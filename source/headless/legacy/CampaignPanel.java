@@ -137,6 +137,7 @@ final class CampaignPanel {
 
   private static ByteBuffer components(ByteBuffer b) {
     int bytes = b.getInt();
+    if (bytes == -1) return null; // glBitmap with no image, only a raster displacement
     var values = b.slice(b.position(), bytes).order(b.order());
     b.position(b.position() + bytes);
     return values;

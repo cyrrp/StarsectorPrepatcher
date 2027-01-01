@@ -76,7 +76,7 @@ public enum PanelOp {
   }
 
   final String owner, method, descriptor;
-  // A negative count carries a length-prefixed copy of the remaining NIO range.
+  // A negative count carries a length-prefixed copy of the NIO range used by the command.
   final int elements;
 
   PanelOp(String arguments) { this(11, arguments); }
