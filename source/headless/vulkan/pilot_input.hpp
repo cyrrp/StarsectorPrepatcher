@@ -62,11 +62,12 @@ struct PilotInput {
     // 56 bits of the reply belong to this batch, leaving a byte for panel actions.
     // FLC1 keeps the original X11 state in the low word and the RC10 character in the high word.
     struct LegacyEvent { int32_t type, code, x, y, modifiers; };
-    enum class Scene { Direct, Waiting, Visible };
+    enum class Scene { Direct, Waiting, Sampled, Visible };
     Scene scene{};
     enum class Reset { None, Clear, Inactive };
     Reset reset{};
     bool route{}, stock{}, focused=true;
+    bool waiting() const { return scene==Scene::Waiting || scene==Scene::Sampled; }
     bool gameCursor() const { return scene==Scene::Visible && focused; }
     std::deque<Event> queue;
     size_t routed{};
@@ -188,7 +189,7 @@ struct PilotInput {
 
     void event(Event e, bool dispatch=false) {
         auto kind=e.kind;
-        if (scene==Scene::Waiting) {
+        if (waiting() || !focused) {
             if (kind!=keyDown && kind!=keyUp) pointer(e.x,e.y);
             return;
         }
@@ -225,7 +226,7 @@ struct PilotInput {
         cancelDrag();
         // An older queued middle-button press must not restart a cancelled drag.
         for (auto& e:queue) e.resized=true;
-        if (!width || scene==Scene::Waiting) project(eventWidth,eventHeight);
+        if (!width || waiting()) project(eventWidth,eventHeight);
     }
 
     // Window callbacks may have already advanced past the next queued event.

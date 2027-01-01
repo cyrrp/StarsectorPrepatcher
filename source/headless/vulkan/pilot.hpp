@@ -791,6 +791,8 @@ struct Pilot {
         // The same window survives owner changes. Focus, pointer and extent may
         // all have changed while the new JVM was loading.
         scene.window->samplePointer();
+        // Record subsequent focus loss, but still ignore gestures on the retained image.
+        input.scene=PilotInput::Scene::Sampled;
         if (input.width!=width || input.height!=height) windowSize(input.width,input.height);
         std::array<int32_t,5> info{15,scene.panels.textureUnits(),int(input.focused),
             int(input.mouseX),height-1-int(input.mouseY)};

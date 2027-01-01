@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Play stock RC10 missions through the Linux Vulkan window, then replay the complete journal."""
 import argparse
+import base64
 import csv
 from pathlib import Path
 import re
@@ -101,8 +102,15 @@ def drive(window, roster, missions):
             window.x("windowfocus", window.id, "sleep", ".35", "key", "space")
         combat("flight", 0)
         if name == "forlornhope":
-            window.x("windowfocus", 0, "windowfocus", window.id)
+            before = journal.stat().st_size
+            window.x("windowfocus", 0, "mousedown", 4, "mouseup", 4, "windowfocus", window.id)
             combat("refocused", paused)
+            # CAMPAIGN_FLIGHT has a 28-byte header and a 24-byte record per input event.
+            for row in journal.read_bytes()[before:].split(b"\n")[:-1]:
+                if row.startswith(b"C\t") and not row.endswith(b"\t-"):
+                    packet = base64.b64decode(row.rsplit(b"\t", 1)[-1])
+                    if 6 in packet[28::24]:  # MOUSE_SCROLL
+                        raise RuntimeError("The mission received a wheel event while inactive")
             window.x("key", "space")
             combat("resumed", 0)
         window.x("key", "Tab")

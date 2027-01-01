@@ -185,7 +185,9 @@ struct PlatformWindow : std::streambuf {
                 if (kind==XCB_ENTER_NOTIFY || kind==XCB_LEAVE_NOTIFY) {
                     cursorInside=kind==XCB_ENTER_NOTIFY;
                     syncFocus();
-                } else if (kind==XCB_FOCUS_IN || kind==XCB_FOCUS_OUT) syncFocus();
+                } else if (kind==XCB_FOCUS_IN) syncFocus();
+                // The server may already have processed FocusIn. Respect the events in between.
+                else if (kind==XCB_FOCUS_OUT) syncCursor();
             }
             if (kind == XCB_MAP_NOTIFY) mapped=true;
             if (kind == XCB_CONFIGURE_NOTIFY) {
@@ -376,7 +378,7 @@ struct Window : PlatformWindow {
             if (!dirty) check(rc);
             // Mapping or moving a window under a stationary pointer need not generate motion.
             // Waiting updates the physical coordinates without queueing an event for RC10.
-            if (controls && controls->scene==PilotInput::Scene::Waiting) samplePointer();
+            if (controls && controls->waiting()) samplePointer();
             return true;
         }
     }
@@ -429,7 +431,7 @@ struct Window : PlatformWindow {
         // Scene already waited for this submission's fence before reusing its resources.
         if (!chain) return;
         // Drain the events that still refer to the retained image, including a slow first panel.
-        bool first=!retained && controls && controls->scene==PilotInput::Scene::Waiting;
+        bool first=!retained && controls && controls->waiting();
         if (first) events();
         VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
