@@ -345,6 +345,11 @@ struct Window : PlatformWindow {
             .imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT, .preTransform=caps.currentTransform,
             .compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode=VK_PRESENT_MODE_FIFO_KHR,
             .clipped=VK_TRUE};
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        // Keep a free image while the compositor reads the previous window frame.
+        if (controls && (!caps.maxImageCount || caps.maxImageCount>=3))
+            info.minImageCount=std::max(caps.minImageCount,3u);
+#endif
         check(vkCreateSwapchainKHR(device, &info, nullptr, &chain));
         uint32_t n;
         check(vkGetSwapchainImagesKHR(device, chain, &n, nullptr));
@@ -439,6 +444,11 @@ struct Window : PlatformWindow {
         VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
         auto rc = vkQueuePresentKHR(queue, &info);
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        // Pace the window with the compositor. On Optimus, saturating the FIFO
+        // alone can stall Present for almost half a second on an idle GPU.
+        if (controls && !retained && rc==VK_SUCCESS) DwmFlush();
+#endif
         if (!retained && (rc == VK_SUCCESS || rc == VK_SUBOPTIMAL_KHR)) {
             ++presented;
             if (first) {

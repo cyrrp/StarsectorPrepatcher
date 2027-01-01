@@ -1,5 +1,6 @@
 #pragma once
 #include <windowsx.h>
+#include <dwmapi.h>
 
 // WSI and input run on the same thread. Keep the HWND alive until Vulkan releases the surface.
 struct PlatformWindow {
