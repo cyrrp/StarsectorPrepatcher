@@ -156,7 +156,7 @@ def ordinary(opt):
     opt.out.mkdir(parents=True, mode=0o700)
     with TemporaryDirectory(prefix="Слоты RC10 ", dir=opt.out) as folder:
         saves = Path(folder)
-        for turn in ("new", "load", "backup", "import"):
+        for turn in ("new", "load", "native", "rotated", "backup", "import"):
             run = argparse.Namespace(**vars(opt))
             run.out = opt.out / turn
             with client(run, 1280, 800, saves=saves) as window:
@@ -181,7 +181,7 @@ def ordinary(opt):
                     time.sleep(.9)
                     window.click(535, 141)
                     window.button("Load slot", (461, 680, 554, 710), 496, 696, pixels=90)
-                    stamp = "0" if turn == "import" else saved
+                    stamp = "0" if turn in ("native", "import") else saved
                     logged(f"Campaign frame=0 time={stamp} stop=PAUSE")
                 window.wait("stock logistics", lambda: lettering(window.picture((0, 683, 234, 795))) > 5900)
                 window.picture().save(run.out / "loaded.png")
@@ -203,22 +203,34 @@ def ordinary(opt):
             slot = slots[0].parent
             primary = slot / "campaign.xml"
             streams = slot / "campaign.rng"
+            reserve = slot / "campaign.rng.bak"
+            backup = slot / "campaign.xml.bak"
             if turn == "new":
                 original = (digest(primary), digest(streams))
-            elif turn == "import":
-                if streams.exists() or digest(primary) != original[0]:
-                    raise RuntimeError("Loading changed the ordinary RC10 save")
-            elif (digest(slot / "campaign.xml.bak"), digest(slot / "campaign.rng.bak")) != original:
-                raise RuntimeError("The second save did not preserve the matching XML and RNG")
-            if turn == "load":
+            elif turn == "load":
+                if (digest(backup), digest(reserve)) != original or digest(primary) == original[0]:
+                    raise RuntimeError("Expected a second XML and the first matching XML and RNG as backup")
+                # Model the stock launcher overwriting the XML on pause. Its Save leaves
+                # the previous RNG at the primary path, now paired with the backup XML.
+                second = digest(primary)
+                reserve.replace(streams)
+            elif turn == "native":
+                if digest(primary) != second or digest(streams) != original[1]:
+                    raise RuntimeError("Import changed files from the ordinary launcher")
                 primary.write_text("<damaged/>", encoding="utf-8")
+            elif turn == "rotated":
+                if (digest(backup), digest(streams)) != original:
+                    raise RuntimeError("The original pair must survive recovery without rotation")
+                streams.replace(reserve)  # Interrupted save with no primary RNG.
             elif turn == "backup":
-                # Import the first RC10 XML in isolation, as if saved by the original launcher.
-                (slot / "campaign.xml.bak").replace(primary)
+                if streams.exists() or (digest(backup), digest(reserve)) != original:
+                    raise RuntimeError("Loading changed the backup pair")
+                backup.replace(primary)
                 (slot / "descriptor.xml.bak").replace(slot / "descriptor.xml")
-                streams.unlink()
-                (slot / "campaign.rng.bak").unlink()
-    print(f"PASS temporary RC10 XML and RNG across four launches including backup recovery and import in {opt.out}")
+                reserve.unlink()
+            elif streams.exists() or digest(primary) != original[0]:
+                raise RuntimeError("Loading changed the ordinary RC10 save")
+    print(f"PASS temporary RC10 XML and RNG across six launches including backup recovery and import in {opt.out}")
 
 
 def main():

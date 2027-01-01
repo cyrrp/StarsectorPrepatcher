@@ -6,12 +6,17 @@ import java.io.IOException;
 import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -99,7 +104,7 @@ public class CampaignRandom {
   }
 
   // Random's own serialization includes its current seed and the cached nextGaussian value.
-  record SavedStreams(Path source, long seed, String id, long start, long timestamp,
+  record SavedStreams(Path source, String checksum, long seed, String id, long start, long timestamp,
       Map<String, SimulationRandomStream> streams) {
     Path slot() { return source.getParent(); }
 
@@ -110,6 +115,20 @@ public class CampaignRandom {
       return slot.resolve("campaign.rng");
     }
 
+    // The ordinary launcher rotates the XML without touching our files. Two saves on
+    // pause can even have identical clocks. Match the bytes RC10 wrote, compressed or not.
+    private static String checksum(Path xml) {
+      try (var input = Files.newInputStream(xml, LinkOption.NOFOLLOW_LINKS)) {
+        var hash = MessageDigest.getInstance("SHA-256");
+        input.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), hash));
+        return HexFormat.of().formatHex(hash.digest());
+      } catch (IOException e) {
+        throw new UncheckedIOException("Could not read " + xml, e);
+      } catch (NoSuchAlgorithmException e) {
+        throw new AssertionError(e);
+      }
+    }
+
     static void save(Path saves, CampaignEngine sector, long start) {
       var target = file(saves, saves.resolve(sector.getSaveDirName()));
       try {
@@ -117,6 +136,7 @@ public class CampaignRandom {
         try {
           try (var write = new ObjectOutputStream(Files.newOutputStream(temp))) {
             write.writeUTF(sector.getSaveDirName());
+            write.writeUTF(checksum(target.resolveSibling("campaign.xml")));
             write.writeLong(owner().seed);
             write.writeUTF(sector.getSeedString());
             write.writeLong(start);
@@ -140,13 +160,19 @@ public class CampaignRandom {
     static SavedStreams read(Path saves, Path selected) {
       try {
         var target = file(saves, selected);
+        var backup = target.resolveSibling("campaign.rng.bak");
+        if (NewCampaign.externalSaves() && Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+          if (Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) return read(backup);
+          long seed = derive(0, target.getParent().getFileName().toString());
+          return new SavedStreams(target, null, seed, null, 0, 0, null);
+        }
         try {
           return read(target);
         } catch (IllegalStateException unavailable) {
           // A live F9 or Load must leave the running sector intact. Only a fresh title owner
           // can start from the backup seed, then check which XML RC10 actually selected.
           if (active()) throw unavailable;
-          return read(target.resolveSibling("campaign.rng.bak"));
+          return read(backup);
         }
       } catch (IllegalArgumentException | IllegalStateException failure) {
         throw new CampaignCheckpoint.LoadFailure("Could not read the campaign streams for "
@@ -157,31 +183,43 @@ public class CampaignRandom {
     @SuppressWarnings("unchecked")
     private static SavedStreams read(Path target) {
       var slot = target.getParent();
-      if (NewCampaign.externalSaves() && Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
-        // An ordinary RC10 save has no random streams. Only the slot name is
-        // known until the original loader has produced the sector.
-        long seed = derive(0, slot.getFileName().toString());
-        return new SavedStreams(target, seed, null, 0, 0, null);
-      }
       try (var read = new ObjectInputStream(Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS))) {
         read.setObjectInputFilter(ObjectInputFilter.Config.createFilter(TreeMap.class.getName() + ";"
             + SimulationRandomStream.class.getName() + ";" + Random.class.getName() + ";!*"));
         if (!read.readUTF().equals(slot.getFileName().toString()))
           throw new IllegalStateException("Simulation streams belong to a different slot");
+        String checksum = read.readUTF();
         long seed = read.readLong();
         String id = read.readUTF();
         long start = read.readLong();
         long timestamp = read.readLong();
         var streams = (Map<String, SimulationRandomStream>) read.readObject();
-        return new SavedStreams(target, seed, id, start, timestamp, streams);
+        if (streams == null || checksum.length() != 64 || seed <= 0)
+          throw new IllegalStateException("Incomplete campaign streams");
+        return new SavedStreams(target, checksum, seed, id, start, timestamp, streams);
       } catch (IOException | ClassNotFoundException e) {
         throw new IllegalStateException("Could not restore simulation streams at " + target, e);
       }
     }
 
     long restore(CampaignEngine sector) {
-      var expected = slot().resolve(owner().backup ? "campaign.rng.bak" : "campaign.rng");
-      return (source.equals(expected) ? this : read(expected)).apply(sector);
+      boolean backup = owner().backup;
+      boolean external = NewCampaign.externalSaves();
+      if (streams != null) {
+        var hash = checksum(slot().resolve(backup ? "campaign.xml.bak" : "campaign.xml"));
+        var paired = slot().resolve(backup ? "campaign.rng.bak" : "campaign.rng");
+        var other = slot().resolve(backup ? "campaign.rng" : "campaign.rng.bak");
+        for (var candidate : external ? List.of(paired, other) : List.of(paired)) {
+          if (external && Files.notExists(candidate, LinkOption.NOFOLLOW_LINKS)) continue;
+          var saved = source.equals(candidate) ? this : read(candidate);
+          if (hash.equals(saved.checksum)) return saved.apply(sector);
+        }
+      }
+      if (!external) throw new IllegalStateException("No matching streams for private campaign XML");
+      // An ordinary RC10 save starts new streams only after the loader has finished.
+      long time = sector.getClock().getTimestamp();
+      owner().seed = derive(time, sector.getSeedString());
+      return time;
     }
 
     private static long derive(long time, String name) {
@@ -189,11 +227,6 @@ public class CampaignRandom {
     }
 
     private long apply(CampaignEngine sector) {
-      if (streams == null) {
-        long time = sector.getClock().getTimestamp();
-        owner().seed = derive(time, sector.getSeedString());
-        return time;
-      }
       if (seed != owner().seed || !id.equals(sector.getSeedString()) || timestamp != sector.getClock().getTimestamp()
           || !slot().getFileName().toString().equals(sector.getSaveDirName()))
         throw new IllegalStateException("Unexpected campaign or slot");
