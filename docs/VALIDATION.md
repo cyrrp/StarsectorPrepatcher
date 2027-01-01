@@ -1390,6 +1390,15 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPi
     -- 42 < "$OUT/game/run/pilot.tsv"
 ```
 
+Для проверки между Linux и Windows использовать временные копии с одинаковыми
+ресурсами, составом модов, игровыми параметрами `settings.json` и настройками
+Prepatcher. В частности, проверить `defaultBattleSize` и `maxBattleSize` до Deploy,
+параметры генерации врат и экономики до New Game. Сверить новые журналы при
+разном порядке перечисления подкаталогов `data/variants`. В Ambush открыть Esc
+после ручного развёртывания. Сравнить отпечаток RNG на том же кадре и все
+следующие строки `C`. Повтор кампании должен пройти F5, F9 и обе последующие
+загрузки в новых JVM с общим временным корнем.
+
 На Linux [оконная проверка Missions](../experiments/headless/tests/mission-window.py)
 запускает `--profile core --game --record` на отдельном дисплее Xvfb. Нужны
 xdotool, Pillow и Vulkan с поддержкой X11. Передать новый каталог вне установки.
