@@ -34,11 +34,11 @@ final class CampaignPlay implements AutoCloseable {
   private final PanelCommands panel;
   private final CampaignInput input;
 
-  CampaignPlay(CampaignSession session, boolean samplePointer) throws ReflectiveOperationException {
+  CampaignPlay(CampaignSession session) throws ReflectiveOperationException {
     this.session = session;
     capture = new CampaignCapture(state);
     panel = new PanelCommands();
-    input = new CampaignInput(samplePointer);
+    input = new CampaignInput();
   }
 
   // The RC10 title screen can remove a save between two journaled sectors.
@@ -69,7 +69,8 @@ final class CampaignPlay implements AutoCloseable {
     return HeadlessAgent.loadPlayerCampaign(slot(name).toAbsolutePath().normalize(), Path.of(".."));
   }
 
-  static boolean launch(PilotLink link, TitleOwner.Choice choice, Path journal) throws Exception {
+  static boolean launch(PilotLink link, TitleOwner.Choice choice, CreationJournal creation, Path journal)
+      throws Exception {
     CampaignSession session;
     String removed = journal == null ? "" : removedSlots();
     String header;
@@ -80,23 +81,17 @@ final class CampaignPlay implements AutoCloseable {
       } catch (CampaignCheckpoint.LoadFailure refused) {
         return backToTitle(link, refused.getMessage());
       }
-      header = "L2\t" + name;
+      header = Play.windowRecord() + removed + "L2\t" + name + "\n";
       System.out.println("Loaded private sector " + name);
     } else {
-      var creation = (TitleOwner.NewGame) choice;
-      long seed = creation.seed();
-      var character = creation.character();
-      System.out.println("Creating private sector seed=" + seed);
-      session = HeadlessAgent.startPlayerCampaign(seed, character, Path.of(".."));
-      header = journal == null ? null : "N2\t" + seed + "\t" + Base64.getEncoder().encodeToString(character);
+      var game = (TitleOwner.NewGame) choice;
+      header = creation == null ? null : creation.accept(removed, game.character());
+      System.out.println("Creating private sector seed=" + game.character().getSeed());
+      session = HeadlessAgent.startPlayerCampaign(game, Path.of(".."));
     }
     try (var log = journal == null ? null : Files.newBufferedWriter(journal);
-        var pilot = new CampaignPlay(session, true)) {
-      if (log != null) {
-        log.write(Play.windowRecord());
-        log.write(removed);
-        log.write(header + "\n");
-      }
+        var pilot = new CampaignPlay(session)) {
+      if (log != null) log.write(header);
       try {
         pilot.run(link, log);
       } catch (CampaignFlight.Stopped stopped) {

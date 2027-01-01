@@ -30,7 +30,7 @@ public final class GameResources {
 
   private final boolean content;
   private boolean started;
-  private static int initialWidth, initialHeight;
+  private static int initialWidth = 1024, initialHeight = 768; // Autonomous sessions have no window.
 
   /** Called before configuring RC10 in the local client and when replaying its window input. */
   public static void initialWindow(int width, int height) {
@@ -38,8 +38,6 @@ public final class GameResources {
     initialWidth = width;
     initialHeight = height;
   }
-
-  static boolean hasWindowSize() { return initialWidth != 0; }
 
   private GameResources(boolean content) {
     this.content = content;
@@ -80,8 +78,7 @@ public final class GameResources {
     Global.setSettings((SettingsAPI) s.getMethod("new_super").invoke(null));
     Global.setFocusManager((FocusManagerAPI) Class.forName("com.fs.starfarer.ui.W").getMethod("o00000").invoke(null));
     s.getMethod("o00000", float.class, int.class).invoke(null, 1f, 0);
-    if (hasWindowSize()) screen(initialWidth, initialHeight);
-    else screen(1024, 768); // autonomous harness and recordings predating window input
+    screen(initialWidth, initialHeight);
     var sound = Class.forName("com.fs.starfarer.combat.CombatMain$3").getDeclaredConstructor();
     sound.setAccessible(true);
     Global.setSoundPlayer((SoundPlayerAPI) sound.newInstance());

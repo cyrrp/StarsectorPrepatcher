@@ -16,16 +16,13 @@ import java.util.Base64;
 /** Replay a trusted private session without a window, publication of materials or sampling the world. */
 public final class ReplayCampaign {
   private static void run(BufferedReader rows) throws Exception {
-    var header = rows.readLine().split("\t");
-    if (header[0].equals("W")) {
-      GameResources.initialWindow(Integer.parseInt(header[1]), Integer.parseInt(header[2]));
-      if (header.length == 4) PanelCommands.textureUnits(Integer.parseInt(header[3]));
-      header = rows.readLine().split("\t", 3);
-    }
-    ShipMaterials.select();
+    var window = rows.readLine().split("\t");
+    if (window.length != 4 || !window[0].equals("W")) throw new AssertionError("Expected initial client dimensions");
+    GameResources.initialWindow(Integer.parseInt(window[1]), Integer.parseInt(window[2]));
+    PanelCommands.textureUnits(Integer.parseInt(window[3]));
+    ShipMaterials.select(true);
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
-    // Esc selects its ship preview from unlocked Codex entries, consuming battle RNG.
-    com.fs.starfarer.api.impl.codex.CodexDataV2.init();
+    var header = rows.readLine().split("\t");
     while (header.length == 2 && header[0].equals("D")) {
       var file = CampaignPlay.slot(header[1]);
       if (!Files.isDirectory(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)
@@ -33,25 +30,22 @@ public final class ReplayCampaign {
         throw new AssertionError("Expected a private campaign slot " + header[1]);
       com.fs.starfarer.campaign.save.CampaignGameManager.class.getMethod("new", java.io.File.class)
           .invoke(null, file.toFile());
-      header = rows.readLine().split("\t", 3);
+      header = rows.readLine().split("\t");
     }
     CampaignSession session;
-    boolean samplePointer = header[0].equals("N2") || header[0].equals("L2");
-    if (header.length == 3 && header[0].equals(samplePointer ? "N2" : "N"))
-      session = HeadlessAgent.startPlayerCampaign(Long.parseLong(header[1]),
-          Base64.getDecoder().decode(header[2]), Path.of(".."));
-    else if (header.length == 2 && header[0].equals(samplePointer ? "L2" : "L"))
+    if (header[0].equals("N3")) {
+      var choice = CreationJournal.replay(header, rows);
+      session = HeadlessAgent.startPlayerCampaign(choice, Path.of(".."));
+    } else if (header.length == 2 && header[0].equals("L2")) {
+      com.fs.starfarer.api.impl.codex.CodexDataV2.init();
       session = CampaignPlay.load(header[1]);
-    else throw new AssertionError("Expected accepted character or private slot");
-    try (var pilot = new CampaignPlay(session, samplePointer)) {
+    } else throw new AssertionError("Expected accepted New Game choices or private slot");
+    try (var pilot = new CampaignPlay(session)) {
       CampaignSession.Snapshot snapshot = session.snapshot();
       String row = rows.readLine();
       if (row == null) throw new AssertionError("No campaign frames");
-      boolean legacy = row.split("\t", -1).length == 11;
-      if (legacy) System.err.println("Legacy campaign journal: pause under dialogs cannot be verified");
       while (true) {
         String actual = CampaignPlay.frame(snapshot, pilot.camera());
-        if (legacy) actual = actual.substring(0, actual.lastIndexOf('\t'));
         if (!actual.equals(row)) throw new AssertionError("Campaign divergence\nrecorded " + row + "\nreplayed " + actual);
         if (pilot.titleReady()) {
           if (rows.readLine() != null) throw new AssertionError("Unexpected input after title transition");
@@ -68,7 +62,7 @@ public final class ReplayCampaign {
         // A successor frame is the commit point for the preceding input batch.
         if (row == null) break;
         snapshot = pilot.advance();
-        if (row.startsWith(samplePointer ? "B2\t" : "B\t")) {
+        if (row.startsWith("B2\t")) {
           try {
             snapshot = pilot.replayFight(rows, row);
           } catch (CampaignFlight.Stopped stopped) {

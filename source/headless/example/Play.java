@@ -425,7 +425,8 @@ public final class Play {
   }
 
   @SuppressWarnings("try")
-  private static TitleOwner.Choice title(PilotLink link, long seed, ByteBuffer resume) throws Exception {
+  private static TitleOwner.Choice title(PilotLink link, long seed, ByteBuffer resume, CreationJournal creation)
+      throws Exception {
     String error = null;
     if (resume != null) {
       int action = resume.getInt();
@@ -433,11 +434,11 @@ public final class Play {
       TitleOwner.restore(text(resume), resume.getInt() != 0);
       if (action == LOAD_ERROR) error = StandardCharsets.UTF_8.decode(resume).toString();
     }
-    try (var input = new CampaignInput(true); var scope = StandaloneBattle.open();
+    try (var input = new CampaignInput(); var scope = StandaloneBattle.open();
         var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
       input.bind();
       var scene = scope.title(seed);
-      var menu = new TitleOwner(new PanelCommands());
+      var menu = new TitleOwner(new PanelCommands(), creation == null ? null : creation::begin);
       scene.attach(menu);
       if (error != null) menu.loadError(error);
       link.nebula(CombatBackground.nebula());
@@ -450,10 +451,8 @@ public final class Play {
         long deadline = System.nanoTime();
         while (link.connected() && result == null) {
           var command = CampaignPlay.poll(link, CAMPAIGN_INPUT);
-          if (command != null) {
-            if (command.getInt(0) == WINDOW) menu.resize(command.getInt(4), command.getInt(8));
-            else CampaignPlay.controls(input, command, CAMPAIGN_INPUT);
-          }
+          if (creation != null) creation.input(command);
+          if (command != null) CreationJournal.controls(input, menu, command);
           // TitleScreenState traverses the screen before processing input and advancing the demo.
           var panel = menu.draw();
           var shot = scene.snapshot();
@@ -513,7 +512,8 @@ public final class Play {
       if (fullGame) {
         TextureCapture.stream(window::image);
         while (window.connected()) {
-          var request = title(window, seed, resume);
+          var creation = log == null ? null : new CreationJournal(seed);
+          var request = title(window, seed, resume, creation);
           resume = null;
           if (request == null) break;
           // Finish the last POS2 even when the next scene is application exit.
@@ -524,7 +524,7 @@ public final class Play {
           }
           ShipMaterials.nextMission();
           if (!(request instanceof TitleOwner.Briefing selected)) {
-            restart = CampaignPlay.launch(window, request, log == null ? null : out.resolve("campaign.tsv"));
+            restart = CampaignPlay.launch(window, request, creation, log == null ? null : out.resolve("campaign.tsv"));
             break;
           }
           var plan = selected.mission();

@@ -92,10 +92,9 @@ final class CampaignFlight implements CampaignSession.Flight {
   }
 
   @Override public void run(long seed, FleetMission mission) throws Exception {
-    boolean samplePointer = replay == null || ("B2\t" + seed).equals(header);
-    check((samplePointer ? "B2\t" : "B\t") + seed, header);
+    check("B2\t" + seed, header);
     System.out.printf("Campaign battle seed=%d deploy=%b%n", seed, mission.awaitingDeployment());
-    try (var input = new CampaignInput(samplePointer); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
+    try (var input = new CampaignInput(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
       if (link != null) {
         link.nebula(CombatBackground.nebula());
         link.background(CombatBackground.snapshot());
@@ -114,17 +113,12 @@ final class CampaignFlight implements CampaignSession.Flight {
       long deadline = System.nanoTime();
       CombatSession session = null;
       Play flight = null;
-      boolean legacy = false;
       for (int frame = 0; ; ++frame) {
         String row = null, encoded = "-";
         ByteBuffer packet;
         if (replay != null) {
           row = replay.readLine();
           if (row == null) throw new Stopped("Recorded battle stopped at frame " + frame);
-          if (frame == 0) {
-            legacy = row.split("\t", -1).length == 7;
-            if (legacy) System.err.println("Legacy combat journal: controls and deployment cannot be verified");
-          }
           encoded = row.substring(row.lastIndexOf('\t') + 1);
           packet = encoded.equals("-") ? null
               : ByteBuffer.wrap(Base64.getDecoder().decode(encoded)).order(ByteOrder.LITTLE_ENDIAN);
@@ -180,7 +174,7 @@ final class CampaignFlight implements CampaignSession.Flight {
           var ship = engine.getPlayerShip();
           check("C\t" + frame + "\t" + tick + "\t" + flags() + "\t" + Long.toHexString(CombatRandom.fingerprint())
               + "\t" + ship.getLocation().x + "," + ship.getLocation().y + "," + ship.getHitpoints()
-              + (legacy ? "" : "\t" + deployment(engine, flight)) + "\t" + encoded, row);
+              + "\t" + deployment(engine, flight) + "\t" + encoded, row);
         }
         if (ui.quitToTitle()) throw new Stopped("Campaign exit confirmed in battle");
         if (ui.finished()) {

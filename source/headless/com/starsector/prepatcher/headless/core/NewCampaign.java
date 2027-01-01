@@ -12,7 +12,6 @@ import com.fs.starfarer.launcher.ModManager;
 import com.fs.starfarer.settings.StarfarerSettings;
 import com.fs.starfarer.title.TitleScreenState;
 import com.fs.state.AppDriver;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -160,8 +159,7 @@ public class NewCampaign {
   // Keep the verifier from resolving RC10 hierarchy edges while the agent is being installed.
   static final class Rc10 {
     static Runnable prepareMenu() throws ReflectiveOperationException {
-      // CharacterStats.readResolve consults the title's listener manager. Set up the empty menu
-      // before activating a world stream, just as RC10 does before choosing a sector seed.
+      // RC10 creates the empty menu before activating the sector RNG.
       CampaignEngine.getInstance();
       // Completed missions advance RC10's salvage seed sequence. Replays enter the sector directly.
       var field = com.fs.starfarer.api.util.Misc.class.getDeclaredField("seedUniquifier");
@@ -171,15 +169,9 @@ public class NewCampaign {
       return () -> sequence.set(initial);
     }
 
-    static CharacterCreationData read(long seed, byte[] character) throws ReflectiveOperationException {
-      var cc = new OOoO();
-      var serializer = CampaignGameManager.class.getMethod("new", String.class)
-          .invoke(null, CampaignGameManager.õ00000);
-      // Let the game resolve its own scripts and references, including the root captured by both callbacks.
-      Object loaded = serializer.getClass().getMethod("fromXML", String.class, Object.class)
-          .invoke(serializer, new String(character, StandardCharsets.UTF_8), cc);
-      if (loaded != cc || cc.getSeed() != seed || cc.getSeedString() == null)
-        throw new IllegalArgumentException("Invalid RC10 character or mismatched seed");
+    static CharacterCreationData accept(TitleOwner.NewGame game) {
+      var cc = game.character();
+      if (cc.getSeedString() == null) throw new IllegalArgumentException("Missing RC10 campaign seed");
       CampaignEngine.resetInstance();
       return cc;
     }

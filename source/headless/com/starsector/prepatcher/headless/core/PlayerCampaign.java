@@ -183,14 +183,11 @@ public final class PlayerCampaign {
   // intervening paused campaign frames run with their own clock and random streams.
   private static <T> T scoped(Runnable start, Callable<T> action) throws Exception {
     return StandaloneEncounter.combat(start, () -> {
-      // Old journals used separate map and combat screens. A live window keeps its size.
-      if (!GameResources.hasWindowSize()) GameResources.screen(1024, 640);
       InputClock.begin(CombatSession.TICKS_PER_SECOND);
       try {
         return action.call();
       } finally {
         InputClock.end();
-        if (!GameResources.hasWindowSize()) GameResources.screen(1280, 800);
       }
     });
   }

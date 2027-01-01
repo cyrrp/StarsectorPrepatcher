@@ -5,7 +5,6 @@ import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.api.mission.MissionDefinitionAPI;
 import com.fs.starfarer.api.util.Misc;
-import com.fs.starfarer.campaign.save.CampaignGameManager;
 import com.fs.starfarer.campaign.save.LoadGameDialog;
 import com.fs.starfarer.campaign.save.OOoO;
 import com.fs.starfarer.launcher.C;
@@ -16,7 +15,6 @@ import com.fs.state.AppDriver;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -28,7 +26,7 @@ import org.lwjgl.util.vector.Vector2f;
 /** The stock title screen, including its mission preview and new-game dialogs, belongs to the owner. */
 public final class TitleOwner {
   public sealed interface Choice {}
-  public record NewGame(long seed, byte[] character) implements Choice {}
+  public record NewGame(OOoO character) implements Choice {}
   public record Load(String slot) implements Choice {}
   public record Briefing(MissionSelection mission) implements Choice {}
   public enum Exit implements Choice { INSTANCE }
@@ -45,6 +43,7 @@ public final class TitleOwner {
   private final Method process = method("processInput", type, float.class);
   private final TitleProjection projection = new TitleProjection(screen);
   private final PanelCommands panel;
+  private final Runnable onNewGame;
   private Choice pending;
 
   public void clearMenu(boolean campaign) throws ReflectiveOperationException {
@@ -63,7 +62,8 @@ public final class TitleOwner {
     return method;
   }
 
-  public TitleOwner(PanelCommands panel) throws Exception {
+  public TitleOwner(PanelCommands panel, Runnable onNewGame) throws Exception {
+    this.onNewGame = onNewGame;
     ScreenActions.TITLE.require(screen.getClass());
     this.panel = panel;
     var seeds = Misc.class.getDeclaredField("seedUniquifier");
@@ -80,6 +80,11 @@ public final class TitleOwner {
     GameResources.activate(screen, GameState.TITLE);
     method("prepare").invoke(screen);
     screen.getFader().fadeIn();
+  }
+
+  /** A replay enters the same dialog directly, without revisiting earlier menus. */
+  public void newGame() {
+    screen.menuItemSelected(ooOO.o.o.ø00000);
   }
 
   public void resize(int width, int height) throws ReflectiveOperationException {
@@ -153,6 +158,7 @@ public final class TitleOwner {
       screen.goToState(com.fs.starfarer.combat.CombatState.STATE_ID);
       return true;
     }
+    if (item == ooOO.o.o.ø00000 && owner.onNewGame != null) owner.onNewGame.run();
     if (item != ooOO.o.o.OO0000) return false;
     // Continue. The original handler would immediately deserialize the sector here.
     var directory = C.Ó00000().ÔO0000().get("continue", null);
@@ -177,11 +183,7 @@ public final class TitleOwner {
     // When no skill points remain RC10 calls this method recursively with the same final dialog.
     if (result != 0 || !dialog.getClass().getName().equals("com.fs.starfarer.campaign.save.super")) return false;
     try {
-      var cc = (OOoO) dialog.getClass().getMethod("getGameData").invoke(dialog);
-      var serializer = CampaignGameManager.class.getMethod("new", String.class)
-          .invoke(null, CampaignGameManager.õ00000);
-      String xml = (String) serializer.getClass().getMethod("toXML", Object.class).invoke(serializer, cc);
-      owner.pending = new NewGame(cc.getSeed(), xml.getBytes(StandardCharsets.UTF_8));
+      owner.pending = new NewGame((OOoO) dialog.getClass().getMethod("getGameData").invoke(dialog));
       return true;
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException("Could not accept RC10 character", e);

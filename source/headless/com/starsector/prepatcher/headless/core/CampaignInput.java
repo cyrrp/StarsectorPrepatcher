@@ -16,7 +16,6 @@ import java.util.List;
 
 /** Rebuild the native events and the state RC10 polls between events, on the sector thread. */
 public final class CampaignInput implements AutoCloseable {
-  private final boolean samplePointer;
   private final PilotControls.Device device = new PilotControls.Device();
   private final List<InputEventAPI> events = new ArrayList<>();
   private final Constructor<?> event;
@@ -40,8 +39,7 @@ public final class CampaignInput implements AutoCloseable {
     BUTTON_PRESSED.setBoolean(null, false);
   }
 
-  public CampaignInput(boolean samplePointer) throws ReflectiveOperationException {
-    this.samplePointer = samplePointer;
+  public CampaignInput() throws ReflectiveOperationException {
     event = EVENT.getConstructor(InputEventClass.class, InputEventType.class, int.class, int.class, int.class, char.class);
     modifiers = BUTTON_PRESSED.getDeclaringClass().getDeclaredMethod("o00000", EVENT);
     modifiers.setAccessible(true);
@@ -125,7 +123,7 @@ public final class CampaignInput implements AutoCloseable {
   public List<InputEventAPI> poll() throws ReflectiveOperationException {
     bind();
     // RC10's mouse pump emits position before buttons and keys even without motion.
-    if (samplePointer && device.active && !hasPosition()) {
+    if (device.active && !hasPosition()) {
       var cursor = (InputEventAPI) event.newInstance(MOUSE_EVENT, MOUSE_MOVE, device.mouseX, device.mouseY, -1, '\0');
       modifiers.invoke(null, cursor);
       events.add(0, cursor);

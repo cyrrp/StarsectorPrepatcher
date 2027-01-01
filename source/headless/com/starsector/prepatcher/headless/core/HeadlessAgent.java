@@ -254,13 +254,12 @@ public final class HeadlessAgent implements ClassFileTransformer {
     restoreCampaignSeed = NewCampaign.Rc10.prepareMenu();
   }
 
-  /** Accept only RC10 character data accepted by this session's RC10 title screen. */
-  public static CampaignSession startPlayerCampaign(long seed, byte[] character, Path privateRoot) throws Exception {
-    Objects.requireNonNull(character);
+  /** Keep the original creation scripts, their captured references and the accepted root together. */
+  public static CampaignSession startPlayerCampaign(TitleOwner.NewGame game, Path privateRoot) throws Exception {
     Objects.requireNonNull(privateRoot);
     beginPlayerCampaign();
-    return startCampaign(profile.worldRandom(seed),
-        factory -> factory.create(() -> NewCampaign.Rc10.read(seed, character), privateRoot));
+    return startCampaign(profile.worldRandom(game.character().getSeed()),
+        factory -> factory.create(() -> NewCampaign.Rc10.accept(game), privateRoot));
   }
 
   /** Open an existing private slot without creating a character or generating another sector. */
@@ -277,7 +276,6 @@ public final class HeadlessAgent implements ClassFileTransformer {
       throw new IllegalStateException("Expected an idle title session");
     restoreCampaignSeed.run();
     restoreCampaignSeed = null;
-    if (!GameResources.hasWindowSize()) GameResources.screen(1280, 800);
     GameResources.registerShuttle();
   }
 

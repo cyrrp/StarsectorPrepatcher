@@ -120,6 +120,10 @@ def drive(window):
         raise RuntimeError(f"Continue and Load did not select the same private slot: {names}")
 
     rows = archive(1)
+    first = next(i for i, row in enumerate(rows) if row.startswith(b"F\t"))
+    if (not rows[1].startswith(b"N3\t") or first < 4 or not rows[first - 1].endswith(b"\tA")
+            or any(b"\tT\t" not in row for row in rows[2:first - 1])):
+        raise RuntimeError("Missing or incomplete New Game input before the first campaign frame")
     sizes = []
     for row in rows:
         if row.startswith(b"I\t"):

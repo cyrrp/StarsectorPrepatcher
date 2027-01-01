@@ -12,7 +12,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 PLAY_SOURCES = tuple(HERE / "example" / file for file in
-                     ("Play.java", "HudSnapshot.java", "CampaignPlay.java", "CampaignFlight.java"))
+                     ("Play.java", "HudSnapshot.java", "CampaignPlay.java", "CampaignFlight.java", "CreationJournal.java"))
 RESTART = 42
 FLIGHT_OPTIONS = ("indexed-assets", "workers=3", "queries", "fr-plugin-order", "events", "defer-trails", "defer-arcs")
 CAMPAIGN_OPTIONS = (*FLIGHT_OPTIONS, "campaign", "encounters", "checkpoints")
