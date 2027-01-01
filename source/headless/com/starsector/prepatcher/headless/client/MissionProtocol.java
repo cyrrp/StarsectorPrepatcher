@@ -45,8 +45,7 @@ public final class MissionProtocol {
         ? 28 : 16;
   }
 
-  // Several display frames can arrive during a synchronous save. Retain every
-  // event, the last polled pointer and the reset (if any) at the head of the batch.
+  // The display can outpace the owner. Never move an action to a different camera.
   static ByteBuffer appendInput(ByteBuffer earlier, ByteBuffer next) {
     int action = earlier.getInt(0);
     if (action == WINDOW && next.getInt(0) == WINDOW) return next;
@@ -54,8 +53,13 @@ public final class MissionProtocol {
     int header = inputHeader(earlier);
     if (earlier.limit() < header || next.limit() < header || next.getInt(0) != action || (next.getInt(4) & 16) != 0
         || ((earlier.getInt(4) ^ next.getInt(4)) & (128 | SECTOR_VIEW)) != 0) return null;
-    // Replace an empty poll even when the camera changed. Actual mouse moves
-    // must keep the projection under which they were received.
+    // Consecutive motion samples can be newer than the next simulation tick.
+    // Keep the latest pointer and its projection, and the full drag displacement.
+    if (header == 28 && earlier.limit() == header + 24 && next.limit() == header + 24
+        && earlier.get(header) == 2 && next.get(header) == 2 && earlier.get(header + 1) == next.get(header + 1)) {
+      for (int p = header + 16; p < header + 24; p += 4) next.putInt(p, earlier.getInt(p) + next.getInt(p));
+      return next.putInt(4, earlier.getInt(4));
+    }
     if (header == 28 && earlier.limit() > header
         && (earlier.getLong(16) != next.getLong(16) || earlier.getInt(24) != next.getInt(24))) return null;
     for (int p = header; p < earlier.limit(); p += 24)

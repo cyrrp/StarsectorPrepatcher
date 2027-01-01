@@ -281,7 +281,7 @@ public final class Play {
         var request = title(window, seed, resume, creation, showRates);
         resume = null;
         if (request == null) break;
-        // Finish the last POS2 even when the next scene is application exit.
+        // Finish the last POS3 even when the next scene is application exit.
         window.changeScene();
         if (request == TitleOwner.Exit.INSTANCE) {
           window.finishMenu();

@@ -28,7 +28,7 @@ import java.util.zip.Deflater;
 
 /** Local AF_UNIX links for frames and device-clocked stereo. Only immutable frames pass to the sender. */
 public final class PilotLink implements AutoCloseable {
-  private static final int FRAME = 0x32534f50; // POS2
+  private static final int FRAME = 0x33534f50; // POS3
   private static final int COMPRESSED = 0x315a4554; // TEZ1
   private static final int REPLACEMENT = 0x315a5254; // TRZ1
   private static final int MISSION = 0x314e534d, DIALOG = 0x3149554d; // MSN1, MUI1
@@ -403,12 +403,12 @@ public final class PilotLink implements AutoCloseable {
   }
 
   private void enqueue(ByteBuffer action) {
-    if (!actions.isEmpty()) {
+    // A replaced camera-only poll can expose an earlier motion sample.
+    while (!actions.isEmpty()) {
       var batch = MissionProtocol.appendInput(actions.getLast(), action);
-      if (batch != null) {
-        actions.removeLast();
-        action = batch;
-      }
+      if (batch == null) break;
+      actions.removeLast();
+      action = batch;
     }
     actions.addLast(action);
   }
@@ -774,8 +774,8 @@ public final class PilotLink implements AutoCloseable {
         var header = buffer(8).putInt(FRAME).putInt(last.camera.length + stars.remaining() + parts.remaining()
             + jets.remaining() + shields.remaining() + ordnance.remaining() + terrain.remaining() + planets.remaining()
             + foreground.remaining() + last.panels.length + packet.remaining());
-        write(header.flip(), ByteBuffer.wrap(last.camera), stars, parts, jets, shields, ordnance, terrain, planets, foreground,
-            ByteBuffer.wrap(last.panels), packet);
+        write(header.flip(), packet, ByteBuffer.wrap(last.camera), stars, parts, jets, shields, ordnance, terrain, planets, foreground,
+            ByteBuffer.wrap(last.panels));
       }
       if (frames.isEmpty()) LockSupport.park();
     }

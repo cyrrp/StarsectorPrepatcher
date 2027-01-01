@@ -196,8 +196,9 @@ struct PilotInput {
         if (eventWidth==width && eventHeight==height) e.view=presented;
         e.width=eventWidth;
         e.height=eventHeight;
+        // Keep the latest pointer sample together with its own view. Do not replace routed input.
         if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state
-                && queue.back().width==e.width && queue.back().height==e.height && queue.back().view==e.view)
+                && queue.back().width==e.width && queue.back().height==e.height)
             queue.back()=e;
         else queue.push_back(e);
     }

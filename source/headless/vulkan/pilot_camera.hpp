@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <utility>
 
 // Estimate the pace of completed ticks, independently of screen refresh and
 // packet batching. Only the two retained poses can contribute to a frame.
@@ -9,14 +11,18 @@ struct DisplayClock {
     using Time = std::chrono::steady_clock::time_point;
     Time drawn{}, changed{};
     int last=-1;
+    uint32_t retainedAt{};
     double phase{}, rate{}, history{}, error{};
 
     // Keep an unfinished pose across a short delivery. As the retained pair
-    // grows, prefer a fresh start near the endpoint and leave room for two ticks.
-    bool pending(int from,int tick,Time now) const {
+    // grows, prefer a fresh start near the endpoint.
+    bool newPair(int from,int tick,bool fits,uint32_t presented,Time now) {
+        auto shown=std::exchange(retainedAt,presented);
+        if (tick<0 || !fits) return true;
+        if (shown==presented) return false;
         double step=std::chrono::duration<double>(now-drawn).count()*rate;
         double slack=std::max(.1*step,.125*(tick-from-3));
-        return tick==last && tick-from<=6 && step>0 && phase+step+slack<tick;
+        return tick!=last || step<=0 || phase+step+slack>=tick;
     }
 
     double sample(int from,int tick,Time now,bool cut=false) {

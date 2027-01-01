@@ -6,11 +6,15 @@
 #include <sstream>
 
 // An HLV1 hull travelling three pixels per tick, with its pivot at the centre.
-static void send(Views& v,int tick) {
+static std::string pose(int tick,float scale=1.f) {
     auto bits=[](float f){ return std::bit_cast<uint32_t>(f); };
-    uint32_t wire[25]={0x31564c48,sizeof(wire),uint32_t(tick),bits(tick/60.f),0,0,1,0,0,0,
+    uint32_t wire[25]={0x31564c48,sizeof(wire),uint32_t(tick),bits(scale*tick/60.f),0,0,1,0,0,0,
                        1,0,bits(3.f*tick),0,bits(90),bits(16),bits(16),bits(8),bits(8)};
-    std::istringstream input(std::string(reinterpret_cast<char*>(wire),sizeof wire));
+    return {reinterpret_cast<char*>(wire),sizeof wire};
+}
+
+static void send(Views& v,const std::string& packet) {
+    std::istringstream input(packet);
     v.read(input);
     v.instances(true);
 }
@@ -27,34 +31,34 @@ static void check(int tps,int fps,bool jitter,int initial=0,std::array<int,2> ba
     };
     DisplayClock clock;
     Views previous, current;
-    int tick=0, from=0, n=0, still=0;
+    int tick=0, n=0, still=0;
     int message=0, due=batches[0];
     double next=arrival(due), last=0, sum=0, lag=0;
     bool switched=false;
     const bool single=batches[0]==1 && batches[1]==1;
-    send(current,0);
+    send(current,pose(0));
     for (int i=0;i<fps*16;++i) {
         double seconds=double(i)/fps;
         auto now=DisplayClock::Time(duration_cast<steady_clock::duration>(duration<double>(seconds)));
         if (seconds>=next) {
-            if (!clock.pending(from,tick,now)) {
-                previous.retain(current);
-                from=tick;
-            }
             do {
                 tick=due;
+                auto packet=pose(tick);
+                if (clock.newPair(previous.tick(),current.tick(),previous.covers(packet),i,now))
+                    previous.retain(current);
+                send(current,packet);
                 due+=batches[++message%2];
                 next=arrival(due);
             } while (seconds>=next);
-            send(current,tick);
         }
         // A paused window can idle for 80 ms. The unpause INS1 arrives before
-        // the next POS2, with no change in either endpoint.
+        // the next POS3, with no change in either endpoint.
         if (single && initial==60 && tps==60 && fps==60 && !jitter && i>=2*fps) {
-            if (i==2*fps) clock.sample(from,tick,now,true);
+            if (i==2*fps) clock.sample(previous.tick(),current.tick(),now,true);
             now+=80ms;
         }
-        double t=clock.sample(from,tick,now,!previous.continuous(current));
+        int from=previous.tick();
+        double t=clock.sample(from,current.tick(),now,!previous.continuous(current));
         auto packet=t==1 ? current.instances() : previous.instances(false,&current,t);
         if (packet.data.size()!=sizeof(Instance)) throw std::runtime_error("Expected one hull");
         Instance hull;
@@ -79,7 +83,24 @@ static void check(int tps,int fps,bool jitter,int initial=0,std::array<int,2> ba
         throw std::runtime_error("Irregular hull velocity or avoidable delay");
 }
 
+// A burst may cross the eight-tick or game-time limit without a present.
+static void burst(float scale,int held) {
+    DisplayClock clock;
+    Views previous,current;
+    send(current,pose(0));
+    for (int tick : {3,6,9,10}) {
+        auto packet=pose(tick,scale);
+        if (clock.newPair(previous.tick(),current.tick(),previous.covers(packet),1,{}))
+            previous.retain(current);
+        send(current,packet);
+        if (!previous.continuous(current)) throw std::runtime_error("Missed usable snapshot");
+    }
+    if (previous.tick()!=held) throw std::runtime_error("Premature or late snapshot replacement");
+}
+
 int main() {
+    burst(1,6);
+    burst(2.5f,9);
     for (int tps:{15,20,60}) for (int fps:{60,120}) for (bool jitter:{false,true}) check(tps,fps,jitter);
     for (int fps:{30,40}) for (bool jitter:{false,true}) check(60,fps,jitter);
     for (int tps:{15,20}) for (int fps:{60,120}) {

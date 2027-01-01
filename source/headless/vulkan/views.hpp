@@ -341,25 +341,64 @@ private:
     bool clipped{};
     uint64_t signals{}, received[single + 1]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
     std::vector<Effect> active;
-    // A sprite can expire or a trail can turn between the two retained poses.
+    struct Head {
+        int32_t emitter, segment;
+        float x, y, vx, vy, alpha;
+        uint32_t argb;
+        float width, ttl, minimum, maximum, mult;
+        uint32_t flags;
+        float time;
+    };
+    static_assert(sizeof(Head) == 60);
+
+    // Delay only the new heads between retained poses. The first step can
+    // advance immediately: its history already covers both ends of that step.
+    struct TrailStep {
+        float from, to;
+        bool gap;
+        size_t first;
+    };
     struct Interval {
         Header first;
         std::vector<Effect> events;
-        std::vector<std::pair<float, Exhaust>> trails;
+        std::vector<TrailStep> steps;
+        std::vector<Head> heads;
+        mutable size_t consumed = 0;
     };
     std::optional<Interval> interval;
 
     static bool within(const Header& from, const Header& to) {
-        return to.tick - from.tick <= 8 && to.elapsed > from.elapsed && to.elapsed - from.elapsed <= .15f;
+        return to.tick > from.tick && int64_t(to.tick) - from.tick <= 8 && to.elapsed > from.elapsed && to.elapsed - from.elapsed <= .15f;
+    }
+
+    mutable std::optional<Exhaust> exhaust;
+
+    void push(const Head& h) const {
+        exhaust->point(h.emitter,h.segment,h.argb,h.width,h.ttl,h.minimum,h.mult,
+                       h.flags & 3, !(h.flags & 4), h.x,h.y,h.vx,h.vy,h.alpha,h.time,h.flags & 24);
+    }
+
+    bool beginTrails(bool gap) {
+        if (interval && lastTick > interval->first.tick) {
+            interval->steps.push_back({lastElapsed,header.elapsed,gap,interval->heads.size()});
+            return true;
+        }
+        exhaust->begin(header.elapsed,gap);
+        return false;
     }
 
     const Exhaust* trailsAt(double time) const {
-        if (interval) for (const auto& [end, frame] : interval->trails)
-            if (time <= end) return &frame;
+        if (interval) {
+            const auto& i = *interval;
+            while (i.consumed < i.steps.size() && time > i.steps[i.consumed].from) {
+                auto& step = i.steps[i.consumed++];
+                exhaust->begin(step.to,step.gap);
+                size_t end = i.consumed < i.steps.size() ? i.steps[i.consumed].first : i.heads.size();
+                for (auto k = step.first; k < end; ++k) push(i.heads[k]);
+            }
+        }
         return exhaust ? &*exhaust : nullptr;
     }
-
-    std::optional<Exhaust> exhaust;
     uint64_t trailHeads = 0;
     uint32_t previousHeads = 0;
 
@@ -367,15 +406,6 @@ private:
     // batches via their end tick + 1. Old tag 13 has no such information.
     void heads(const Effect& e, Window w, std::span<const char> records,
                std::array<float,8> times, uint64_t signalsLeft) {
-        struct Head {
-            int32_t emitter, segment;
-            float x, y, vx, vy, alpha;
-            uint32_t argb;
-            float width, ttl, minimum, maximum, mult;
-            uint32_t flags;
-            float time;
-        };
-        static_assert(sizeof(Head) == 60);
         if (e.tick != header.tick || (e.kind == 13 ? e.ordinal != 0 : e.ordinal > e.seed) || e.seed < uint64_t(w.first) ||
             e.seed > uint64_t(e.tick) || int64_t(e.seed) <= lastTick || w.total != w.count)
             throw std::runtime_error("Invalid exhaust batch");
@@ -386,7 +416,7 @@ private:
         trailHeads += records.size()/sizeof(Head);
         if (!exhaust) exhaust.emplace();
         bool gap = e.kind == 14 ? !e.ordinal || e.ordinal != previousHeads : e.seed != previousHeads;
-        exhaust->begin(header.elapsed, gap);
+        bool deferred = beginTrails(gap);
         previousHeads = uint32_t(e.tick) + 1;
         std::map<int32_t,Head> seen;
         while (!records.empty()) {
@@ -395,7 +425,7 @@ private:
             records = records.subspan(sizeof(h));
             validate({h.x,h.y,h.vx,h.vy,h.alpha,h.width,h.ttl,h.minimum,h.maximum,h.mult,h.time});
             auto offset = h.flags >> 8;
-            if (h.emitter <= 0 || h.segment < 0 || h.alpha <= 0 || (h.flags & 3) == 3 ||
+            if (h.time > header.elapsed || h.emitter <= 0 || h.segment < 0 || h.alpha <= 0 || (h.flags & 3) == 3 ||
                 (h.flags & ~0x71fu) || offset > header.tick-e.seed ||
                 (offset == uint32_t(header.tick) ? h.time != 0 : h.time <= std::max(lastElapsed,w.previous)) ||
                 (times[offset] >= 0 && times[offset] != h.time))
@@ -405,8 +435,8 @@ private:
             if (prev.emitter && (h.segment <= prev.segment || offset > prev.flags >> 8 || (prev.flags & 24) != 8))
                 throw std::runtime_error("Invalid exhaust sequence");
             prev = h;
-            exhaust->point(h.emitter,h.segment,h.argb,h.width,h.ttl,h.minimum,h.mult,
-                           h.flags & 3, !(h.flags & 4), h.x,h.y,h.vx,h.vy,h.alpha,h.time,h.flags & 24);
+            if (deferred) interval->heads.push_back(h);
+            else push(h);
         }
         double upper = std::numeric_limits<double>::infinity();
         for (float time : times) if (time >= 0) {
@@ -448,10 +478,9 @@ private:
         std::array<uint64_t,single + 1> next{};
         std::array<float,8> times;
         times.fill(-1);
-        // Save a trail interval only when a later packet would overwrite it before retain().
-        if (interval) {
-            if (gap > 0 || !within(interval->first, header)) interval.reset();
-            else if (exhaust && lastTick > interval->first.tick) interval->trails.emplace_back(lastElapsed, *exhaust);
+        if (interval && (gap > 0 || !within(interval->first, header))) {
+            trailsAt(lastElapsed);
+            interval.reset();
         }
         bool hasHeads = false;
         auto omitted = w.total - w.count;
@@ -535,7 +564,7 @@ private:
             throw std::runtime_error("Invalid live replay counts");
         // A newly received snapshot without heads can mean a pause. The link on
         // the next sample tells us whether an intervening point batch was lost.
-        if (exhaust && !hasHeads) exhaust->begin(header.elapsed, false);
+        if (exhaust && !hasHeads) beginTrails(false);
         other += fresh - (w.total - repeated);
         signals = w.through;
         dropped += w.total - w.count;
@@ -767,8 +796,17 @@ public:
         }
     }
 
-    template<typename Source, typename... Sections>
-    void readPilot(Source& source, Sections&&... sections) {
+    // Peek at the HLV5 endpoint before replacing the retained pose.
+    bool covers(std::span<const char> packet) const {
+        if (!shipStride || packet.size()<sizeof(Header)) return false;
+        Header next;
+        std::memcpy(&next,packet.data(),sizeof next);
+        return within(header,next);
+    }
+
+    template<typename Source>
+    void readParts(Source& source) {
+        if (version != '5') throw std::runtime_error("Expected pilot HLV5");
         uint32_t prefix[2];
         if (!source.read(reinterpret_cast<char*>(prefix), sizeof(prefix)) || prefix[0] != 0x314e5057 ||
             prefix[1] > capacity) throw std::runtime_error("Invalid WPN1 header");
@@ -832,10 +870,6 @@ public:
                     !r.du || !r.dv || !material(r.texture)) throw std::runtime_error("Invalid SHOT sprite");
             }
         }
-        // Subsequent POS2 readers consume only their own full tags before HLV5.
-        (sections(source), ...);
-        read(source);
-        if (version != '5') throw std::runtime_error("Expected pilot HLV5");
         pilot = true;
     }
 
@@ -885,7 +919,8 @@ public:
         current.clipped |= clipped; // Include overflow while presenting intermediate frames.
         lostTicks = current.lostTicks;
         header = current.header;
-        previousPose = header.elapsed;
+        lastTick = header.tick;
+        lastElapsed = previousPose = header.elapsed;
         shipStride = current.shipStride;
         body.swap(current.body);
         pilot = current.pilot;
@@ -897,10 +932,13 @@ public:
         hasShots = current.hasShots;
         active = current.active;
         if (current.version == '5') {
+            current.trailsAt(header.elapsed);
             if (!current.interval) current.interval.emplace();
             current.interval->first = header;
             current.interval->events.clear();
-            current.interval->trails.clear();
+            current.interval->steps.clear();
+            current.interval->heads.clear();
+            current.interval->consumed = 0;
         }
         textures = current.textures;
         atlasW = current.atlasW;
@@ -1376,7 +1414,9 @@ public:
             if (batch.size() + sampled.size() == capacity) clipped = true;
             else render(r);
         }
-        auto trails = (target ? *target : *this).trailsAt(time);
+        // The live reader builds endpoint indices before the clock selects a pose.
+        auto trails = index && pilot && interval && !interval->steps.empty()
+            ? nullptr : (target ? *target : *this).trailsAt(time);
         if (trails) trails->draw(time, [&](float x, float y, float tx, float ty, float w, float tw,
                                            float r, float g, float b, float alpha, float blend) {
             if (batch.size() + sampled.size() == capacity) { clipped = true; return; }

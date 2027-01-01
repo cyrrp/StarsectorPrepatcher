@@ -446,9 +446,9 @@ struct Window : PlatformWindow {
     void present(VkQueue queue, bool retained=false) {
         // Scene already waited for this submission's fence before reusing its resources.
         if (!chain) return;
-        // Drain the events that still refer to the retained image, including a slow first panel.
+        // Events received while drawing still refer to the previous image.
         bool first=!retained && controls && controls->waiting();
-        if (first) events();
+        if (!retained && controls) events();
         VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
         auto rc = vkQueuePresentKHR(queue, &info);

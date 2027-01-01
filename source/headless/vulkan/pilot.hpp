@@ -8,7 +8,7 @@
 // zlib ABI. uncompress2 reports both byte counts, so trailing input is rejected.
 extern "C" int uncompress2(unsigned char*, unsigned long*, const unsigned char*, unsigned long*);
 
-// POS2 carries the camera, world, owner-drawn panel and a complete HLV5 sample.
+// POS3 carries the camera, world, owner-drawn panel and a complete HLV5 sample.
 struct Pilot {
     PilotInput input;
     int width{}, height{};
@@ -27,8 +27,6 @@ struct Pilot {
     Views views, previous;
     std::vector<Instance> overlay;
     PilotStream stream;
-    int32_t gap{};
-    uint32_t retainedAt{};
     bool following=true, frozen=true;
     float arenaHeight{}, pilotX{}, pilotY{};
     float offsetX{}, offsetY{}, zoom=height;
@@ -250,7 +248,7 @@ struct Pilot {
         for (auto& s : layer) s=sprite(src,tag);
     }
 
-    // The opening deployment already needs the grid. Flight receives the texture before POS2.
+    // The opening deployment already needs the grid. Flight receives the texture before POS3.
     void cloudPage(Bytes& in) {
         auto id=in.get<uint32_t>(), left=in.get<uint32_t>(), below=in.get<uint32_t>(), rows=in.get<uint32_t>();
         float size=in.number();
@@ -328,32 +326,25 @@ struct Pilot {
         }
     }
 
-    bool newPair(int from,int tick) {
-        if (tick>=0 && retainedAt==scene.window->presented) return false;
-        retainedAt=scene.window->presented;
-        return tick<0 || !display.pending(from,tick,Clock::now());
-    }
-
     void frame(Bytes& in) {
         applyReplacements();
         auto before=views.tick();
-        // Advance the lower endpoint at most once per successful present.
-        // Every POS2 still advances the reader's effect cursors and validates the new endpoint.
-        bool retain=newPair(previous.tick(),before);
+        bool retain=display.newPair(previous.tick(),before,previous.covers({in.data,in.remaining}),
+                                    scene.window->presented,Clock::now());
         if (retain) {
-            gap=0;
             if (before>=0) previous.retain(views);
             priorTitle=currentTitle;
             priorVideo=video;
             priorTerrain.swap(terrainMotion);
         }
+        views.read(in);
         uint32_t menuBytes=0;
         if (in.startsWith("TTL1")) {
             in.get<uint32_t>();
             state.cameraX=in.number();
             state.cameraY=in.number();
             currentTitle={state.cameraX,state.cameraY};
-            if (views.tick()<0) priorTitle=currentTitle;
+            if (before<0) priorTitle=currentTitle;
             auto spanX=in.number();
             state.span=in.number();
             menuBytes=in.get<uint32_t>();
@@ -364,33 +355,32 @@ struct Pilot {
             for (const auto& star:scene.sky.stars) mipImage(star.id,true);
         } else cameraInput(in);
         lines.clear();
-        views.readPilot(in,[&](Bytes& src) {
-            spriteLayer(src,"TER2",terrain);
-            sampleTerrain();
-            scene.planets.read(src,views,retain);
-            spriteLayer(src,"SPR1",sprites);
-            if (menuBytes) {
-                if (menuBytes>src.remaining) throw std::runtime_error("Short title panel");
-                Bytes ui{src.data,menuBytes};
-                commands(ui,Panel::Title);
-                src.data+=menuBytes;
-                src.remaining-=menuBytes;
-                return;
-            }
-            if (src.startsWith("LIN1")) {
-                src.get<uint32_t>();
-                auto size=src.get<uint32_t>();
-                if (!size || size%32 || size>src.remaining || size/32>capacity)
+        views.readParts(in);
+        spriteLayer(in,"TER2",terrain);
+        sampleTerrain();
+        scene.planets.read(in,views,retain);
+        spriteLayer(in,"SPR1",sprites);
+        if (menuBytes) {
+            if (menuBytes>in.remaining) throw std::runtime_error("Short title panel");
+            Bytes ui{in.data,menuBytes};
+            commands(ui,Panel::Title);
+            in.data+=menuBytes;
+            in.remaining-=menuBytes;
+        } else {
+            if (in.startsWith("LIN1")) {
+                in.get<uint32_t>();
+                auto size=in.get<uint32_t>();
+                if (!size || size%32 || size>in.remaining || size/32>capacity)
                     throw std::runtime_error("Invalid LIN1 length");
                 lines.resize(size/32);
                 for (auto& l : lines) {
-                    l={src.number(),src.number(),src.number(),src.number(),src.number(),src.number(),
-                       src.number(),src.get<uint32_t>()};
+                    l={in.number(),in.number(),in.number(),in.number(),in.number(),in.number(),
+                       in.number(),in.get<uint32_t>()};
                     if (!(l.width>0)) throw std::runtime_error("Invalid LIN1 width");
                 }
             }
-            nestedPanel(src);
-        });
+            nestedPanel(in);
+        }
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
         if (before<0 && !nebula.empty() && !views.material(nebula.front().id))
             throw std::runtime_error("Missing nebula texture");
@@ -399,7 +389,6 @@ struct Pilot {
         for (auto& s : terrain) if (s.full()) mipImage(s.id);
         for (auto& s : sprites) if (s.full()) mipImage(s.id);
         views.instances(true);
-        if (before>=0) gap+=views.tick()-before;
         state.tick=views.tick();
         ++received;
         if (menuBytes) return;
@@ -491,7 +480,8 @@ struct Pilot {
         spriteLayer(in,"TER1",terrain);
         scene.jumps.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"JMP1"); });
         scene.jumps.materials([&](uint32_t id) { mipImage(id); });
-        bool retain=newPair(priorSector.tick,currentSector.tick);
+        bool retain=display.newPair(priorSector.tick,currentSector.tick,int64_t(state.tick)-priorSector.tick<=8,
+                                    scene.window->presented,Clock::now());
         if (retain) priorSector=currentSector;
         currentSector={int(state.tick),progress&0x7fffffffu,state.cameraX,state.cameraY,state.span};
         scene.details.read(in,views,terrain.size(),128*state.span/height,retain);
@@ -582,7 +572,7 @@ struct Pilot {
             discardInput();
             resetScene(Panel::Waiting);
             break;
-        case 0x32534f50: frame(in); break;  // POS2
+        case 0x33534f50: frame(in); break;  // POS3
         case 0x31534e49: { // INS1. Same physics tick, new controls and camera.
             if (views.tick()<0) throw std::runtime_error("Missing pilot pose");
             cameraInput(in);
@@ -656,7 +646,7 @@ struct Pilot {
             if (have==sizeof(prefix)) {
                 // The texture budget applies to one TXR1. An owner frame can
                 // include multiple panel images and a full world snapshot.
-                bool frame=prefix.type==0x32534f50 || prefix.type==0x31434553 ||  // POS2, SEC1
+                bool frame=prefix.type==0x33534f50 || prefix.type==0x31434553 ||  // POS3, SEC1
                     prefix.type==0x31495543 || prefix.type==0x31534e49;           // CUI1, INS1
                 if (!prefix.bytes || prefix.bytes>(frame ? uint32_t(INT32_MAX) : 64u*1024*1024+24))
                     throw std::runtime_error("Invalid pilot packet");
@@ -939,7 +929,7 @@ struct Pilot {
                     input.scroll.clear();
                 }
                 bool cut=(!title && (input.paused || frozen || cameraJump())) || !previous.continuous(views);
-                double t=display.sample(views.tick()-gap,views.tick(),Clock::now(),cut);
+                double t=display.sample(previous.tick(),views.tick(),Clock::now(),cut);
                 bool interpolate=t<1;
                 if (!title) camera(1-t);
                 presentPose(t);
