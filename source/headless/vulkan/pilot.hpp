@@ -473,7 +473,7 @@ struct Pilot {
         spriteLayer(in,"TER1",terrain);
         scene.jumps.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"JMP1"); });
         scene.jumps.materials([&](uint32_t id) { mipImage(id); });
-        scene.details.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"DEC1"); });
+        scene.details.read(in,views,terrain.size());
         scene.details.materials([&](uint32_t id) { mipImage(id,true); });
         scene.planets.read(in,views);
         scene.planets.materials([this](uint32_t id) { mipImage(id); });

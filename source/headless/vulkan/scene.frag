@@ -51,15 +51,6 @@ void main() {
         pixel.a *= coverage.x * coverage.y;
         return;
     }
-    if (kind == 25) {
-        // Four smoothed corner strips, each arm one quarter of the square.
-        vec2 along = clamp(0.5 - max(0.5 * style.y - abs(local), abs(local) - style.y),0.0,1.0);
-        vec2 width = clamp(1.25 - abs(abs(local) - style.y),0.0,1.0);
-        vec2 coverage = tint.a * along * width.yx;
-        pixel.a = coverage.x + coverage.y;
-        if (style.x == 25.0) pixel.a -= coverage.x * coverage.y;
-        return;
-    }
     if (kind == 18 || kind == 19) {
         if (!weaponPixel()) discard;
         pixel *= livePixel(uv);

@@ -870,11 +870,7 @@ public final class PilotLink implements AutoCloseable {
     var b = buffer(bytes).putInt(0x31434544).putInt(0);
     for (var detail : details) {
       int i = detail.after();
-      if (detail instanceof CampaignScene.Shadow s) {
-        if (starts[i] == starts[i-1] || !available(s.mask().surface().id())) continue;
-        b.putInt(starts[i]).putInt(1);
-        sprite(b, s.mask());
-      } else if (detail instanceof CampaignScene.Ring ring) {
+      if (detail instanceof CampaignScene.Ring ring) {
         if (!available(ring.band().id()) || (ring.band().argb() >>> 24) == 0) continue;
         b.putInt(starts[i]).putInt(3).putFloat(ring.x()).putFloat(ring.y());
         strip(b, ring.band());
@@ -900,8 +896,6 @@ public final class PilotLink implements AutoCloseable {
             .putFloat(s.u0()).putFloat(s.u1()).putFloat(s.v()).putFloat(s.dv());
         for (var point : s.sections())
           b.putFloat(point.innerX()).putFloat(point.innerY()).putFloat(point.outerX()).putFloat(point.outerY()).putInt(point.argb());
-      } else if (detail instanceof CampaignScene.Brackets m) {
-        b.putInt(starts[i]).putInt(2).putFloat(m.x()).putFloat(m.y()).putFloat(m.size()).putInt(m.argb()).putInt(m.glow());
       }
     }
     return b.position() == 8 ? EMPTY : b.putInt(4, b.position() - 8).flip();

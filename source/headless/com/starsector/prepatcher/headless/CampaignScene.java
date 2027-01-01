@@ -17,7 +17,7 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
   }
 
   /** Extra draws immediately after the indicated number of world sprites. */
-  public sealed interface Detail permits Shadow, Brackets, Ring, PlanetLayer, Strip, Stroke, Mesh, IndicatorLayer { int after(); }
+  public sealed interface Detail permits Ring, PlanetLayer, Strip, Stroke, Mesh, IndicatorLayer { int after(); }
   public enum Factor { ZERO, ONE, SRC_COLOR, INV_SRC_COLOR, SRC_ALPHA, INV_SRC_ALPHA, DST_ALPHA, INV_DST_ALPHA,
     DST_COLOR, INV_DST_COLOR, SRC_ALPHA_SATURATE }
   public enum Equation { ADD, SUBTRACT, REVERSE_SUBTRACT, MIN, MAX }
@@ -29,8 +29,6 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
     public Mesh { vertices = List.copyOf(vertices); }
   }
 
-  public record Shadow(int after, OverlaySprite mask) implements Detail {}
-  public record Brackets(int after, float x, float y, float size, int argb, int glow) implements Detail {}
   public record Ring(int after, float x, float y, Band band) implements Detail {}
   public record PlanetLayer(int after) implements Detail {}
 

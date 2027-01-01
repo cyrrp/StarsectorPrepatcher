@@ -209,8 +209,7 @@ public final class ShipMaterials {
     planets(entries, scene.planets());
     for (var sprite : scene.objects()) supply(entries, sprite.surface().id());
     for (var detail : scene.details()) {
-      if (detail instanceof CampaignScene.Shadow shade) supply(entries, shade.mask().surface().id());
-      else if (detail instanceof CampaignScene.Ring ring) supply(entries, ring.band().id());
+      if (detail instanceof CampaignScene.Ring ring) supply(entries, ring.band().id());
       else if (detail instanceof CampaignScene.Mesh mesh && mesh.id() != 0) supply(entries, mesh.id());
       else if (detail instanceof CampaignScene.Strip strip) supply(entries, strip.id());
     }

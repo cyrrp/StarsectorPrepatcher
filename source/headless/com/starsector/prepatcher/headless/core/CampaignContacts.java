@@ -8,7 +8,6 @@ import com.fs.starfarer.api.campaign.SectorEntityToken.VisibilityLevel;
 import com.fs.starfarer.api.impl.campaign.terrain.DebrisFieldTerrainPlugin;
 import com.fs.starfarer.api.impl.campaign.terrain.BaseTiledTerrain;
 import com.fs.starfarer.api.impl.campaign.terrain.StarCoronaTerrainPlugin;
-import com.fs.starfarer.api.util.Misc;
 import com.fs.starfarer.campaign.ActionIndicator;
 import com.fs.starfarer.campaign.CampaignState;
 import com.fs.starfarer.campaign.BaseCampaignEntity;
@@ -26,7 +25,6 @@ import com.starsector.prepatcher.headless.CampaignScene.Detail;
 import com.starsector.prepatcher.headless.CampaignScene.IndicatorLayer;
 import com.starsector.prepatcher.headless.CampaignScene.Jump;
 import com.starsector.prepatcher.headless.CampaignScene.PlanetLayer;
-import com.starsector.prepatcher.headless.CampaignScene.Shadow;
 import com.starsector.prepatcher.headless.CombatView.OverlaySprite;
 import com.starsector.prepatcher.headless.CombatView.Surface;
 import java.awt.Color;
@@ -58,8 +56,7 @@ public final class CampaignContacts {
   private static final CampaignEngineLayers[] ORDER = CampaignEngineLayers.values();
   private static final VarHandle LAYERS = field(LayeredRenderer.class, "layers"),
       FIRST = field(CustomCampaignEntity.class, "firstLayer"), SENSOR = field(BaseCampaignEntity.class, "sensorFader"),
-      CONTACT = field(BaseCampaignEntity.class, "sensorContactFader"),
-      ROCK = field(CampaignAsteroid.class, "sprite"), ROCK_MASK = field(CampaignAsteroid.class, "shadowMask");
+      CONTACT = field(BaseCampaignEntity.class, "sensorContactFader");
 
   private static final VarHandle PINGS = field(CampaignEngine.class, "pings");
 
@@ -118,22 +115,6 @@ public final class CampaignContacts {
     out.add(new OverlaySprite(argb, additive, x + s.getOffsetX(), y + s.getOffsetY(), angle, surface));
   }
 
-  private static void asteroid(List<OverlaySprite> out, List<Detail> details, CampaignAsteroid rock, CombatViewport camera) {
-    var p = rock.getLocation();
-    if (!camera.isNearViewport(p, rock.getRadius() + 100)) return;
-    float a = camera.getAlphaMult() * sensorFade(rock);
-    var source = rock.getLightSource();
-    var color = source != null ? rock.getLightColor() : null;
-    var s = (Sprite) ROCK.get(rock);
-    int before = out.size();
-    sprite(out, s, p.x, p.y, s.getWidth(), s.getHeight(), rock.getFacing(), color != null ? color : Color.WHITE, a, false);
-    if (out.size() > before && color != null && !source.hasTag("ambient_ls")) {
-      var m = (Sprite) ROCK_MASK.get(rock);
-      float angle = Misc.getAngleInDegreesStrict(p, source.getLocation());
-      details.add(new Shadow(out.size(), image(m, p.x, p.y, m.getWidth(), m.getHeight(), angle, a)));
-    }
-  }
-
   private final WorldGeometry geometry = new WorldGeometry();
 
   private void entity(List<OverlaySprite> out, List<Detail> details, CampaignEngineLayers layer, BaseCampaignEntity e,
@@ -148,23 +129,18 @@ public final class CampaignContacts {
       if (f > 0) geometry.draw(details, out.size(), camera, () -> cf.render(layer, camera));
       return;
     }
-    Sprite s;
-    Color light = Color.WHITE;
-    if (e instanceof CustomCampaignEntity custom) {
-      if (FIRST.get(custom) != layer || !custom.isShowInCampaign()) return;
-      f *= sensorFade(custom) * contactFade(custom);
-      if (f <= 0) return;
-      if (custom.getFleetForVisual() instanceof CampaignFleet) {
-        if (!camera.isNearViewport(p, 450) || !identified(custom)) return;
-        geometry.draw(details, out.size(), camera, () -> custom.render(layer, camera));
-        return;
-      }
-      s = custom.getSprite();
-      if (custom.getLightSource() != null && custom.getLightColor() != null && custom.getSpec().isUseLightColor())
-        light = custom.getLightColor();
-    } else if (e instanceof CampaignOrbitalStation station) s = station.getSprite();
-    else return;
+    if (!(e instanceof CustomCampaignEntity custom) || FIRST.get(custom) != layer || !custom.isShowInCampaign()) return;
+    f *= sensorFade(custom) * contactFade(custom);
+    if (f <= 0) return;
+    if (custom.getFleetForVisual() instanceof CampaignFleet) {
+      if (!camera.isNearViewport(p, 450) || !identified(custom)) return;
+      geometry.draw(details, out.size(), camera, () -> custom.render(layer, camera));
+      return;
+    }
+    Sprite s = custom.getSprite();
     if (s == null || !camera.isNearViewport(p, Math.max(s.getWidth(), s.getHeight()) + 100) || !identified(e)) return;
+    Color light = custom.getLightSource() != null && custom.getLightColor() != null && custom.getSpec().isUseLightColor()
+        ? custom.getLightColor() : Color.WHITE;
     sprite(out, s, p.x, p.y, s.getWidth(), s.getHeight(), e.getFacing() - 90, light, f, false);
   }
 
@@ -182,11 +158,14 @@ public final class CampaignContacts {
         if (item instanceof JumpPoint point) CampaignJumps.point(out, jumps, point, camera);
         else if (item instanceof NascentGravityWell well) CampaignJumps.well(out, well, camera);
         else if (item instanceof RingBand band) CampaignRings.ring(details, out.size(), band, camera);
-        else if (item instanceof CampaignAsteroid rock && layer == CampaignEngineLayers.ASTEROIDS)
-          asteroid(out, details, rock, camera);
-        else if (item instanceof CampaignTerrain t && t.getPlugin() instanceof DebrisFieldTerrainPlugin debris)
-          CampaignDebris.sample(out, details, t, debris, camera, camera.getAlphaMult() * sensorFade(t) * contactFade(t));
-        else if (item instanceof CampaignTerrain t && t.getPlugin() instanceof BaseTiledTerrain)
+        else if (item instanceof CampaignAsteroid rock && layer == CampaignEngineLayers.ASTEROIDS) {
+          // Skip the recording setup for distant rocks, using the same cull as CampaignAsteroid.render.
+          if (camera.isNearViewport(rock.getLocation(), rock.getRadius() + 100))
+            geometry.draw(details, out.size(), camera, () -> rock.render(layer, camera));
+        } else if (item instanceof CampaignOrbitalStation station && layer == CampaignEngineLayers.STATIONS) {
+          if (identified(station)) geometry.draw(details, out.size(), camera, () -> station.render(layer, camera));
+        } else if (item instanceof CampaignTerrain t && (t.getPlugin() instanceof BaseTiledTerrain
+            || t.getPlugin() instanceof DebrisFieldTerrainPlugin))
           geometry.draw(details, out.size(), camera, () -> t.render(layer, camera));
         else if (item instanceof CampaignTerrain t && t.getPlugin() instanceof StarCoronaTerrainPlugin corona)
           CampaignCorona.sample(details, out.size(), corona, camera);

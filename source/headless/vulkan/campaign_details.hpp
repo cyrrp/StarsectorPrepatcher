@@ -4,7 +4,6 @@
 
 // DEC1 preserves the world order, including the final pass above planetary halos.
 struct CampaignDetails {
-    struct Brackets { float x,y,size; uint32_t color,glow; };
     struct Ring { float x,y; CampaignBand band; };
     struct PlanetLayer {};
     struct IndicatorLayer {};
@@ -71,13 +70,13 @@ struct CampaignDetails {
     };
     struct Item {
         uint32_t after;
-        std::variant<Views::OverlaySprite,Brackets,Ring,PlanetLayer,Strip,Mesh,Stroke,IndicatorLayer> draw;
+        std::variant<Ring,PlanetLayer,Strip,Mesh,Stroke,IndicatorLayer> draw;
     };
     std::vector<Item> items;
     uint32_t slots{};
 
     template<class Reader>
-    void read(Reader& frame,const Views& views,size_t count,auto sprite) {
+    void read(Reader& frame,const Views& views,size_t count) {
         slots=0;
         items.clear();
         if (!frame.startsWith("DEC1")) return;
@@ -109,15 +108,6 @@ struct CampaignDetails {
                     if (line.x1==line.x2 && line.y1==line.y2)
                         throw std::runtime_error("Invalid DEC1 segment");
                 }
-            } else if (type==1 && d.after) {
-                d.draw=sprite(in);
-                slots+=3;
-            } else if (type==2) {
-                auto& b=d.draw.emplace<Brackets>();
-                b.x=in.number(); b.y=in.number(); b.size=in.number();
-                b.color=word(); b.glow=word();
-                if (b.size<=0) throw std::runtime_error("Invalid DEC1 brackets");
-                slots+=1+bool(b.glow>>24);
             } else if (type==3) {
                 auto& r=d.draw.emplace<Ring>();
                 r.x=in.number(); r.y=in.number();
@@ -156,7 +146,6 @@ struct CampaignDetails {
 
     void materials(auto load) const {
         for (auto& item:items) {
-            if (auto* mask=std::get_if<Views::OverlaySprite>(&item.draw);mask && mask->full()) load(mask->id);
             if (auto* ring=std::get_if<Ring>(&item.draw)) load(ring->band.id);
             if (auto* strip=std::get_if<Strip>(&item.draw)) load(strip->id);
             if (auto* mesh=std::get_if<Mesh>(&item.draw);mesh && mesh->id) load(mesh->id);

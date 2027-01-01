@@ -90,7 +90,7 @@ struct Scene {
     VkPipelineLayout layout{};
     VkPipeline pipeline{}, additive{};
     VkShaderModule vert{}, frag{};
-    VkPipeline globe{}, glow{}, alphaMask{}, copyAlpha{}, multiplyAlpha{}, destination{};
+    VkPipeline globe{}, glow{}, alphaMask{}, destination{};
     std::unordered_map<uint32_t,VkPipeline> worldPipelines;
     VkShaderModule planetVert{}, planetFrag{};
     VkExtent2D renderExtent{width,height}, projection{width,height};
@@ -141,8 +141,6 @@ struct Scene {
             vkDestroyPipeline(device, glow, nullptr);
             for (auto [key,handle]:worldPipelines) vkDestroyPipeline(device,handle,nullptr);
             vkDestroyPipeline(device, alphaMask, nullptr);
-            vkDestroyPipeline(device, copyAlpha, nullptr);
-            vkDestroyPipeline(device, multiplyAlpha, nullptr);
             vkDestroyPipeline(device, destination, nullptr);
             vkDestroyShaderModule(device, planetVert, nullptr);
             vkDestroyShaderModule(device, planetFrag, nullptr);
@@ -648,17 +646,6 @@ struct Scene {
                 } else if (auto* stroke=std::get_if<CampaignDetails::Stroke>(&d.draw)) {
                     runs.push_back({start,uint32_t(stroke->lines.size()),worldPipeline(stroke->blend)});
                     stroke->draw(tile);
-                } else if (auto* mask=std::get_if<Views::OverlaySprite>(&d.draw)) {
-                    const auto& s=terrain[d.after-1];
-                    float w=mask->width*1.41f+2;
-                    if (std::abs(s.x-x)>halfX+w*.5f || std::abs(s.y-y)>halfY+w*.5f) return;
-                    // Isolate the source alpha, multiply it by the light mask, then blend RGB.
-                    runs.push_back({start,2,copyAlpha,Run::separate});
-                    tile({{{s.x,s.y,w,w},{1,0,0,1},{0,0,0,0}},{}});
-                    tile(views->overlay(s));
-                    runs.push_back({start,1,multiplyAlpha,Run::separate});
-                    runs.push_back({start,1,destination,Run::separate});
-                    tile(views->overlay(*mask));
                 } else if (auto* ring=std::get_if<CampaignDetails::Ring>(&d.draw)) {
                     strip(ring->band,ring->x,ring->y,1);
                 } else if (auto* mesh=std::get_if<CampaignDetails::Mesh>(&d.draw)) {
@@ -667,15 +654,6 @@ struct Scene {
                 } else if (auto* band=std::get_if<CampaignDetails::Strip>(&d.draw)) {
                     runs.push_back({start,uint32_t(band->sections.size()-1),additive,Run::separate});
                     band->draw(*views,tile);
-                } else {
-                    auto& mark=std::get<CampaignDetails::Brackets>(d.draw);
-                    auto brackets=[&](uint32_t color,bool glow) {
-                        auto tint=Planets::color(color);
-                        runs.push_back({start,1,glow ? additive : pipeline});
-                        tile({{{mark.x,mark.y,mark.size,mark.size},{1,0,glow?25.5f:25.f,0},{tint[0],tint[1],tint[2],tint[3]}},{}});
-                    };
-                    brackets(mark.color,false);
-                    if (mark.glow>>24) brackets(mark.glow,true);
                 }
             };
             size_t cursor=0;
@@ -826,11 +804,6 @@ struct Scene {
                 blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
                 blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
                 check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&alphaMask));
-                blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
-                check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&copyAlpha));
-                blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
-                blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
-                check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&multiplyAlpha));
                 blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
                 blend.srcColorBlendFactor=VK_BLEND_FACTOR_DST_ALPHA;
                 blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
