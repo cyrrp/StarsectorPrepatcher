@@ -2,7 +2,9 @@
 setlocal DisableDelayedExpansion
 set "GAME=%~dp0.."
 set "FIRST=%~1"
-if defined FIRST if not "%FIRST:~0,2%"=="--" set "GAME=%~1"
+if not defined FIRST goto launch
+if not "%FIRST:~0,2%"=="--" set "GAME=%~1"
+:launch
 set "_JAVA_OPTIONS="
 set "JAVA_TOOL_OPTIONS="
 set "JDK_JAVA_OPTIONS="

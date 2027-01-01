@@ -50,7 +50,8 @@ struct PilotInput {
             auto& k=queue[i];
             // Handle adjacent keys in one RC10 frame. The next mouse action
             // belongs to the panel selected by that group of keys.
-            if (k.kind>=captureLoss || k.width!=queue.front().width || k.height!=queue.front().height ||
+            // takeReset() can leave an event for the next window size at the front.
+            if (k.kind>=captureLoss || k.width!=width || k.height!=height ||
                     (encounter && i && queue[i-1].kind<=keyUp && k.kind>keyUp)) {
                 routed=i;
                 break;

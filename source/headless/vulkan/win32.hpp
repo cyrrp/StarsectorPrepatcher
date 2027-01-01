@@ -97,6 +97,12 @@ struct PlatformWindow {
         }
         if (failure) std::rethrow_exception(failure);
         if (closed) throw Closed{};
+        // A maximized work area minus the caption can be smaller than ptMinTrackSize.
+        if (controls && dirty && IsZoomed(id)) {
+            auto size=clientSize();
+            if (size.width && size.height && (size.width<PilotInput::minWidth || size.height<PilotInput::minHeight))
+                ShowWindow(id,SW_RESTORE);
+        }
     }
 
     void wait(int ms,HANDLE ready=nullptr) {
