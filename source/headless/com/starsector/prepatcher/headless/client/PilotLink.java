@@ -360,7 +360,7 @@ public final class PilotLink implements AutoCloseable {
     synchronized (pending) {
       if (pending.size() >= 8) {
         var queued = pending.iterator();
-        // The first pose binds the display fleet before its deployment messages.
+        // Preserve the initial pose through sender backpressure.
         while (queued.hasNext()) if (queued.next() instanceof Sample s && s.frame.view().tick() != 0) {
           queued.remove();
           break;
@@ -959,7 +959,12 @@ public final class PilotLink implements AutoCloseable {
       frames.clear();
       Publication message;
       synchronized (pending) {
-        while (pending.peekFirst() instanceof Sample) frames.add((Sample) pending.removeFirst());
+        // Tick zero stays queued even if the sampler evicts the next pose.
+        // HLV5 describes a gap before a batch, never in the middle of one.
+        while (pending.peekFirst() instanceof Sample next) {
+          if (!frames.isEmpty() && next.frame.view().tick() != frames.getLast().frame.view().tick() + 1) break;
+          frames.add((Sample) pending.removeFirst());
+        }
         message = frames.isEmpty() ? pending.pollFirst() : null;
       }
       if (message instanceof Sector sector) {
