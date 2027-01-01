@@ -5,6 +5,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.*;
+import org.lwjgl.opengl.GL11;
 
 /** Read LWJGL 2 client arrays at draw time. Copy the actual components, excluding stride padding. */
 public final class PanelArrays {
@@ -56,7 +57,7 @@ public final class PanelArrays {
 
   private static Pointer pointer(int kind, int size, int type, int stride, Buffer data) {
     if (data == null) {
-      PanelCommands.unsupported("GL11 VBO pointer");
+      DrawPass.unsupported("GL11 VBO pointer");
       return null;
     }
     int bytes = switch (type) {
@@ -69,7 +70,7 @@ public final class PanelArrays {
       default -> 0;
     };
     if (size < (kind == VERTEX ? 2 : kind == COLOR ? 3 : 1) || size > 4 || stride < 0 || bytes == 0) {
-      PanelCommands.unsupported("GL11 client pointer");
+      DrawPass.unsupported("GL11 client pointer");
       return null;
     }
     // LWJGL takes the current address, keeps the backing storage live, and counts the stride in bytes.
@@ -93,7 +94,7 @@ public final class PanelArrays {
 
   public void glPopClientAttrib() {
     if (saved == null) {
-      PanelCommands.unsupported("glPopClientAttrib underflow");
+      DrawPass.unsupported("glPopClientAttrib underflow");
       return;
     }
     if ((saved.mask & CLIENT_VERTEX_ARRAY_BIT) != 0) {
@@ -111,7 +112,7 @@ public final class PanelArrays {
       case 0x8076 -> COLOR;
       case 0x8078 -> TEX;
       default -> {
-        PanelCommands.unsupported("GL11 client state " + state);
+        DrawPass.unsupported("GL11 client state " + state);
         yield 0;
       }
     };
@@ -156,7 +157,7 @@ public final class PanelArrays {
       default -> 0;
     };
     var indices = new Pointer(MemorySegment.ofBuffer(data), 1, type, width, width);
-    if (width == 0 || !indices.contains((long) count - 1)) PanelCommands.unsupported("GL11 client indices");
+    if (width == 0 || !indices.contains((long) count - 1)) DrawPass.unsupported("GL11 client indices");
     else draw(mode, 0, count, indices);
   }
 
@@ -178,10 +179,10 @@ public final class PanelArrays {
   // Keep the draw call as well as its native component types. In particular drivers
   // may split an indexed GL_QUADS primitive differently from immediate mode.
   private void draw(int mode, int first, int count, Pointer indices) {
-    var out = PanelCommands.output();
-    if (out == null || count == 0 || !bound(VERTEX)) return;
-    if (first < 0 || count < 0 || mode < 0 || mode > 9 || size(indices, count) > out.remaining()) {
-      PanelCommands.unsupported("GL11 client array draw");
+    var pass = DrawPass.current();
+    if (pass.blocked() || count == 0 || !bound(VERTEX)) return;
+    if (first < 0 || count < 0 || mode < 0 || mode > 9) {
+      DrawPass.unsupported("GL11 client array draw");
       return;
     }
     long n = count;
@@ -189,11 +190,22 @@ public final class PanelArrays {
       n = 0;
       for (int j = 0; j < count; j++) n = Math.max(n, (long) indices.get(j, 0) + 1);
     }
+    if (!available(first + n - 1)) {
+      DrawPass.unsupported("GL11 client array range");
+      return;
+    }
+    if (pass instanceof WorldGeometry) {
+      GL11.glBegin(mode);
+      for (int i = 0; i < count; ++i) glArrayElement(indices == null ? first + i : (int) indices.get(i, 0));
+      GL11.glEnd();
+      return;
+    }
+    var out = ((PanelCommands) pass).commands;
     var colors = bound(COLOR) ? color : null;
     var coords = bound(TEX) ? tex : null;
-    if (!available(first + n - 1) || 9 + size(vertex, n) + size(colors, n) + size(coords, n)
+    if (9 + size(vertex, n) + size(colors, n) + size(coords, n)
         + size(indices, count) > out.remaining()) {
-      PanelCommands.unsupported("GL11 client array range");
+      DrawPass.unsupported("GL11 client array range");
       return;
     }
     out.put((byte) drawArrays.ordinal()).putInt(mode).putInt(count);
@@ -205,17 +217,13 @@ public final class PanelArrays {
 
   // glArrayElement may be called inside glBegin/glEnd, where rebinding arrays is illegal.
   public void glArrayElement(int i) {
-    var out = PanelCommands.output();
-    if (out == null || enabled == 0) return;
+    if (DrawPass.current().blocked() || enabled == 0) return;
     if (i < 0 || !available(i)) {
-      PanelCommands.unsupported("glArrayElement index");
+      DrawPass.unsupported("glArrayElement index");
       return;
     }
-    if (bound(COLOR)) out.put((byte) glColor4d.ordinal()).putDouble(color.color(i, 0)).putDouble(color.color(i, 1))
-        .putDouble(color.color(i, 2)).putDouble(color.color(i, 3));
-    if (bound(TEX)) out.put((byte) glTexCoord4d.ordinal()).putDouble(tex.get(i, 0)).putDouble(tex.get(i, 1))
-        .putDouble(tex.get(i, 2)).putDouble(tex.get(i, 3));
-    if (bound(VERTEX)) out.put((byte) glVertex4d.ordinal()).putDouble(vertex.get(i, 0)).putDouble(vertex.get(i, 1))
-        .putDouble(vertex.get(i, 2)).putDouble(vertex.get(i, 3));
+    if (bound(COLOR)) GL11.glColor4d(color.color(i, 0), color.color(i, 1), color.color(i, 2), color.color(i, 3));
+    if (bound(TEX)) GL11.glTexCoord4d(tex.get(i, 0), tex.get(i, 1), tex.get(i, 2), tex.get(i, 3));
+    if (bound(VERTEX)) GL11.glVertex4d(vertex.get(i, 0), vertex.get(i, 1), vertex.get(i, 2), vertex.get(i, 3));
   }
 }

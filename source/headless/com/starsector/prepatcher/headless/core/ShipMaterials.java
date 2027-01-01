@@ -211,6 +211,7 @@ public final class ShipMaterials {
     for (var detail : scene.details()) {
       if (detail instanceof CampaignScene.Shadow shade) supply(entries, shade.mask().surface().id());
       else if (detail instanceof CampaignScene.Ring ring) supply(entries, ring.band().id());
+      else if (detail instanceof CampaignScene.Mesh mesh && mesh.id() != 0) supply(entries, mesh.id());
       else if (detail instanceof CampaignScene.Strip strip) supply(entries, strip.id());
     }
     for (var jump : scene.jumps()) {
@@ -222,7 +223,6 @@ public final class ShipMaterials {
         for (var layer : jump.icon().materials()) if (layer.id() > 0) supply(entries, layer.id());
       for (var band : jump.bands()) supply(entries, band.id());
     }
-    for (var sprite : scene.indicators()) supply(entries, sprite.surface().id());
     TextureCapture.publishPending();
   }
 

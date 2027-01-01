@@ -1,6 +1,5 @@
 package com.starsector.prepatcher.headless.core;
 
-import com.fs.graphics.util.GLListManager;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
 import java.lang.reflect.Field;
@@ -8,36 +7,16 @@ import java.lang.reflect.Method;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.BitSet;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /** Capture the UI pass on the campaign thread. All device work belongs to the display process. */
-public final class PanelCommands {
-  private static final ThreadLocal<PanelCommands> pass = new ThreadLocal<>();
+public final class PanelCommands extends DrawPass {
   private static int textureUnits;
-  private static final Set<String> warnings = ConcurrentHashMap.newKeySet();
-  public final PanelState state = new PanelState();
-  public final PanelArrays arrays = new PanelArrays();
 
   public static int textureUnits() { return textureUnits; }
 
   public static void textureUnits(int units) {
     if (units < 1) throw new IllegalArgumentException("Invalid display texture units");
     textureUnits = units;
-  }
-
-  public static PanelCommands current() { return pass.get(); }
-
-  public static ByteBuffer output() {
-    var p = current();
-    return p == null || p.blocked() ? null : p.commands;
-  }
-
-  public boolean blocked() { return state.blocked(); }
-  public boolean offscreen() { return state.offscreen(); }
-
-  public static void unsupported(String operation) {
-    if (warnings.add(operation)) System.err.println("[Headless] Skipped panel operation " + operation);
   }
 
   public int texture(int id) {
@@ -118,17 +97,12 @@ public final class PanelCommands {
     textures.clear();
     var settings = com.fs.starfarer.api.Global.getSettings();
     int width = (int) settings.getScreenWidth(), height = (int) settings.getScreenHeight();
-    state.reset(width, height);
     commands.clear().putInt(0).putInt(width).putInt(height);
-    boolean previous = GLListManager.suspend;
-    GLListManager.suspend = true;
-    pass.set(this);
+    begin(width, height);
     try {
       render.draw();
     } finally {
-      pass.remove();
-      arrays.reset();
-      GLListManager.suspend = previous;
+      end();
     }
     // Each frame carries its own resource names. A slow display may skip any earlier frame.
     commands.putInt(0, commands.position());

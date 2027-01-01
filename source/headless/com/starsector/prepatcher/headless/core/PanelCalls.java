@@ -12,26 +12,29 @@ import java.lang.reflect.Modifier;
 import java.util.HashMap;
 import java.util.Map;
 
-/** One dispatch at the LWJGL boundary. The original methods remain live outside a panel pass. */
+/** One dispatch at the LWJGL boundary. The original methods remain live outside a drawing pass. */
 final class PanelCalls {
   private static final String GL = "org/lwjgl/opengl/";
   private static final String PROJECTION = "com/fs/graphics/util/B";
-  private static final ClassDesc PASS = PanelCommands.class.describeConstable().orElseThrow();
+  private static final ClassDesc PANEL = PanelCommands.class.describeConstable().orElseThrow();
+  private static final ClassDesc PASS = DrawPass.class.describeConstable().orElseThrow();
+  private static final ClassDesc WORLD = WorldGeometry.class.describeConstable().orElseThrow();
   private static final ClassDesc BUFFER = ClassDesc.of("java.nio.ByteBuffer");
-  private static final Map<String, Method> handlers = handlers();
+  private static final Map<String, Method> handlers = handlers(PanelState.class, PanelArrays.class);
+  private static final Map<String, Method> world = handlers(WorldGeometry.class);
   private static volatile boolean gl11, projections;
 
   static void require() {
     if (!gl11 || !projections) throw new IllegalStateException("RC10 panel recorder not installed");
   }
 
-  private static Map<String, Method> handlers() {
+  private static Map<String, Method> handlers(Class<?>... types) {
     var map = new HashMap<String, Method>();
-    for (var type : new Class<?>[] {PanelState.class, PanelArrays.class}) {
+    for (var type : types) {
       for (var m : type.getDeclaredMethods()) {
         if (!Modifier.isPublic(m.getModifiers()) || Modifier.isStatic(m.getModifiers())) continue;
         var key = m.getName() + MethodType.methodType(m.getReturnType(), m.getParameterTypes()).descriptorString();
-        if (map.put(key, m) != null) throw new IllegalStateException("Duplicate panel handler " + key);
+        if (map.put(key, m) != null) throw new IllegalStateException("Duplicate drawing handler " + key);
       }
     }
     return map;
@@ -79,31 +82,42 @@ final class PanelCalls {
     return result;
   }
 
+  private static void invoke(CodeBuilder b, ClassDesc owner, Method method, MethodTypeDesc type) {
+    for (int i = 0; i < type.parameterCount(); i++)
+      b.loadLocal(TypeKind.from(type.parameterType(i)), b.parameterSlot(i));
+    b.invokevirtual(owner, method.getName(), type);
+  }
+
   private static void record(CodeBuilder b, MethodTypeDesc type, PanelOp op, Method call, String label) {
     int pass = b.allocateLocal(TypeKind.REFERENCE);
     b.astore(pass);
     if (call != null) {
       var owner = call.getDeclaringClass().describeConstable().orElseThrow();
       b.aload(pass).getfield(PASS, call.getDeclaringClass() == PanelState.class ? "state" : "arrays", owner);
-      for (int i = 0; i < type.parameterCount(); i++)
-        b.loadLocal(TypeKind.from(type.parameterType(i)), b.parameterSlot(i));
-      b.invokevirtual(owner, call.getName(), type);
+      invoke(b, owner, call, type);
     }
     if (op != null) {
       if (op == PanelOp.glBegin || op == PanelOp.glEnd || op.method.startsWith("glVertex")
           || op.method.startsWith("glRect") || op == PanelOp.glClear)
         b.aload(pass).invokevirtual(PASS, op == PanelOp.glClear ? "offscreen" : "blocked",
             MethodTypeDesc.of(CD_boolean)).ifThen(CodeBuilder::return_);
-      b.aload(pass).getfield(PASS, "commands", BUFFER)
+      // Both destinations see the same state, queries, client arrays and skipped targets.
+      // World vertices stay on the owner and are never written to the panel command buffer.
+      Method emit = world.get(op.method + op.descriptor);
+      b.aload(pass).instanceOf(WORLD).ifThen(c -> {
+        if (emit != null) invoke(c.aload(pass).checkcast(WORLD), WORLD, emit, type);
+        c.return_();
+      });
+      b.aload(pass).checkcast(PANEL).getfield(PANEL, "commands", BUFFER)
           .loadConstant(op.ordinal()).invokevirtual(BUFFER, "put", MethodTypeDesc.of(BUFFER, CD_byte));
       for (int i = 0; i < type.parameterCount(); i++) {
         var param = type.parameterType(i);
         var kind = TypeKind.from(param);
         if (op == PanelOp.glBindTexture && i == 1)
-          b.aload(pass).iload(1).invokevirtual(PASS, "texture", MethodTypeDesc.of(CD_int, CD_int));
+          b.aload(pass).checkcast(PANEL).iload(1).invokevirtual(PANEL, "texture", MethodTypeDesc.of(CD_int, CD_int));
         else b.loadLocal(kind, b.parameterSlot(i));
         if (kind == TypeKind.REFERENCE) {
-          b.loadConstant(op.elements).invokestatic(PASS, "copy",
+          b.loadConstant(op.elements).invokestatic(PANEL, "copy",
               MethodTypeDesc.of(BUFFER, BUFFER, ClassDesc.of("java.nio.Buffer"), CD_int));
         } else {
           var put = switch (kind) {

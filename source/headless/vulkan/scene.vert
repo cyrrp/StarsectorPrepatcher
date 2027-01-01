@@ -19,10 +19,23 @@ const vec2 corners[6] = vec2[](vec2(-1,-1),vec2(1,-1),vec2(1,1),
                                vec2(-1,-1),vec2(1,1),vec2(-1,1));
 
 void main() {
-    local = corners[gl_VertexIndex];
+    local = corners[gl_VertexIndex % 6];
     vec2 axis = orientation.xy;
     style = orientation.zw;
 #ifdef SAMPLED
+    if (style.x >= 29.0 && style.x <= 31.0) {
+        const int quad[6] = int[](0,1,2,0,2,3);
+        const int strip[6] = int[](0,1,3,0,3,2);
+        int q = gl_VertexIndex / 6, i = gl_VertexIndex % 6;
+        int offset = style.x == 29.0 ? 2*q + strip[i] : style.x == 30.0 ? 4*q + quad[i] : gl_VertexIndex;
+        Tile vertex = sprites[gl_InstanceIndex + offset];
+        uv = vertex.rect.zw;
+        tint = vertex.color;
+        maskUV = vertex.color;
+        bounds = region;
+        gl_Position = vec4((vertex.rect.xy - camera.center) * camera.scale, 0, 1);
+        return;
+    }
     if (style.x == 8.5) {
         // Hyperspace uses four independent positions and UVs from a shared 15 by 15 mesh.
         // Clamp to the entire image so adjacent cells share the same bilinear taps.
@@ -48,9 +61,10 @@ void main() {
         return;
     }
     if (style.x == 28.0) {
-        // Smooth world segment, with width measured in screen pixels and alpha at each end.
+        // Smooth world segment, with width measured in screen pixels and color at each end.
         vec2 delta = rect.zw - rect.xy;
-        bounds = vec4(.5 * length(delta) / camera.pixel,.5 * style.y,orientation.x,0);
+        bounds = vec4(.5 * length(delta) / camera.pixel,.5 * style.y,0,0);
+        maskUV = region;
         local *= bounds.xy + .5;
         axis = normalize(delta);
         vec2 p = rect.xy - camera.center + .5 * delta + mat2(axis,vec2(-axis.y,axis.x)) * local * camera.pixel;

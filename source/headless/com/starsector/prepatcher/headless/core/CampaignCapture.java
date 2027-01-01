@@ -14,7 +14,7 @@ import org.lwjgl.util.vector.Vector2f;
 public final class CampaignCapture {
   private final CampaignContacts contacts = new CampaignContacts();
   private final Method center, reinitRenderer;
-  private boolean skip;
+  private CampaignContacts.Scene scene;
 
   public CampaignCapture(CampaignState state) throws ReflectiveOperationException {
     center = CampaignState.class.getDeclaredMethod("getViewCenter");
@@ -31,7 +31,7 @@ public final class CampaignCapture {
   }
 
   public void advance(CampaignEngine engine, Camera camera) {
-    skip = engine.isSkipNextRender();
+    boolean skip = engine.isSkipNextRender();
     CampaignBackground.advance(engine, camera.x, camera.y);
     if (!engine.getViewport().isExternalControl()) {
       var settings = Global.getSettings();
@@ -40,6 +40,7 @@ public final class CampaignCapture {
     }
     // Market info can suppress one world pass. CampaignEngine.render consumes this request.
     if (skip) {
+      scene = null;
       engine.setSkipNextRender(false);
       return;
     }
@@ -53,17 +54,17 @@ public final class CampaignCapture {
       }
     }
     CampaignJumps.advance(engine);
+    scene = contacts.snapshot(engine);
   }
 
   public CampaignScene snapshot(CampaignEngine engine, int frame) {
     var viewport = engine.getViewport();
     var position = viewport.getCenter();
-    if (skip) return new CampaignScene(frame, position.x, position.y, viewport.getVisibleHeight(),
-        null, List.of(), PlanetScene.EMPTY, List.of(), List.of(), List.of(), List.of());
+    if (scene == null) return new CampaignScene(frame, position.x, position.y, viewport.getVisibleHeight(),
+        null, List.of(), PlanetScene.EMPTY, List.of(), List.of(), List.of());
     var sky = CampaignBackground.snapshot(engine);
     var bodies = PlanetCapture.snapshot(engine);
-    var scene = contacts.snapshot(engine);
     return new CampaignScene(frame, position.x, position.y, viewport.getVisibleHeight(), sky.sky(), sky.warp(),
-        bodies, scene.objects(), scene.jumps(), scene.details(), scene.indicators());
+        bodies, scene.objects(), scene.jumps(), scene.details());
   }
 }

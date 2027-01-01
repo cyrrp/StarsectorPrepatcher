@@ -851,13 +851,14 @@ public final class PilotLink implements AutoCloseable {
     return b.putInt(4, b.position() - 8).flip();
   }
 
-  // DEC1 inserts campaign artwork at the chosen TER1 and SPR1 boundaries.
-  private ByteBuffer details(List<CampaignScene.Detail> details, int[] starts, int[] markers) {
+  // DEC1 inserts campaign artwork in world order, including indicators above the glow.
+  private ByteBuffer details(List<CampaignScene.Detail> details, int[] starts) {
     if (details.isEmpty()) return EMPTY;
     int bytes = 8;
     for (var detail : details) {
-      if (detail instanceof CampaignScene.Strip s) bytes += 32 + 20 * s.sections().size();
-      else if (detail instanceof CampaignScene.Stroke s) bytes += 24 + 24 * s.lines().size();
+      if (detail instanceof CampaignScene.Mesh m) bytes += 24 + 20 * m.vertices().size();
+      else if (detail instanceof CampaignScene.Strip s) bytes += 32 + 20 * s.sections().size();
+      else if (detail instanceof CampaignScene.Stroke s) bytes += 20 + 24 * s.lines().size();
       else bytes += 56;
     }
     var b = buffer(bytes).putInt(0x31434544).putInt(0);
@@ -872,13 +873,21 @@ public final class PilotLink implements AutoCloseable {
         b.putInt(starts[i]).putInt(3).putFloat(ring.x()).putFloat(ring.y());
         strip(b, ring.band());
       } else if (detail instanceof CampaignScene.Stroke s) {
-        b.putInt(starts[i]).putInt(6).putInt(markers[s.markers()]).putFloat(s.width())
+        b.putInt(starts[i]).putInt(6).putFloat(s.width())
             .putInt(s.additive() ? 1 : 0).putInt(s.lines().size());
         for (var line : s.lines())
           b.putFloat(line.x1()).putFloat(line.y1()).putFloat(line.x2()).putFloat(line.y2())
-              .putInt(line.argb()).putInt(line.endAlpha());
+              .putInt(line.argb()).putInt(line.endArgb());
+      } else if (detail instanceof CampaignScene.IndicatorLayer) {
+        b.putInt(starts[i]).putInt(8);
       } else if (detail instanceof CampaignScene.PlanetLayer) {
-        if (starts[i] > 0) b.putInt(starts[i]).putInt(4);
+        b.putInt(starts[i]).putInt(4);
+      } else if (detail instanceof CampaignScene.Mesh m) {
+        if (m.id() != 0 && !available(m.id())) continue;
+        b.putInt(starts[i]).putInt(7).putInt(m.id()).putInt(m.blend().ordinal())
+            .putInt(m.topology().ordinal()).putInt(m.vertices().size());
+        for (var v : m.vertices())
+          b.putFloat(v.x()).putFloat(v.y()).putFloat(v.u()).putFloat(v.v()).putInt(v.argb());
       } else if (detail instanceof CampaignScene.Strip s) {
         if (!available(s.id())) continue;
         b.putInt(starts[i]).putInt(5).putInt(s.id()).putInt(s.sections().size())
@@ -906,14 +915,12 @@ public final class PilotLink implements AutoCloseable {
     var starts = scene.jumps().isEmpty() && scene.details().isEmpty() ? null : new int[scene.objects().size() + 1];
     var objects = sprites(0x31524554, scene.objects(), starts);
     var jumps = jumps(scene.jumps(), starts);
-    var markers = new int[scene.indicators().size() + 1];
-    var indicators = sprites(0x31525053, scene.indicators(), markers);
-    var details = details(scene.details(), starts, markers);
+    var details = details(scene.details(), starts);
     var bodies = planets(scene.planets());
     var panel = sector.panel();
-    world.putInt(4, world.position() - 8 + objects.remaining() + jumps.remaining() + details.remaining() + bodies.remaining() + indicators.remaining()
+    world.putInt(4, world.position() - 8 + objects.remaining() + jumps.remaining() + details.remaining() + bodies.remaining()
         + panel.remaining());
-    write(world.flip(), objects, jumps, details, bodies, indicators, panel);
+    write(world.flip(), objects, jumps, details, bodies, panel);
   }
 
   private void textures(Sample sample) throws IOException {

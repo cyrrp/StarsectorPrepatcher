@@ -471,12 +471,10 @@ struct Pilot {
         scene.jumps.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"JMP1"); });
         scene.jumps.materials([&](uint32_t id) { mipImage(id); });
         scene.details.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"DEC1"); });
-        scene.details.materials([&](uint32_t id) { mipImage(id); });
+        scene.details.materials([&](uint32_t id) { mipImage(id,true); });
         scene.planets.read(in,views);
-        spriteLayer(in,"SPR1",sprites);
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s:terrain) mipImage(s.id,true);
-        for (auto& s:sprites) mipImage(s.id,true);
         commands(in,Panel::Sector);
         sound.listener(state.cameraX,state.cameraY);
     }
@@ -878,7 +876,7 @@ struct Pilot {
 
     void campaign() {
         scene.snapshot({});
-        scene.overlay({},state.cameraX,state.cameraY,state.span,&views,{},terrain,{},sprites);
+        scene.overlay({},state.cameraX,state.cameraY,state.span,&views,{},terrain);
         scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,1,scene.projection);
         submitLayer(state.tick/60.f);
         scene.draw(state.cameraX,state.cameraY,state.span);

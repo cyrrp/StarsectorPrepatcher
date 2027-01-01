@@ -17,7 +17,7 @@ import java.util.Arrays;
 import org.lwjgl.util.vector.Matrix4f;
 import org.lwjgl.util.vector.Vector3f;
 
-/** State read back by UI code while GL calls are recorded without a context. */
+/** Shared matrix and attribute stacks for GL queries, panel playback and projected world vertices. */
 public final class PanelState {
   // glPushAttrib can save all enables or just the ones in a particular group.
   private static final int[] CAPS = {GL_SCISSOR_TEST, GL_BLEND, GL_ALPHA_TEST, GL_DEPTH_TEST,
@@ -30,14 +30,30 @@ public final class PanelState {
     return 0;
   }
 
-  private static final class Attributes {
+  static final class Attributes {
     final int[] scissor = new int[4], viewport = new int[4];
     final int[] bindings = new int[GL_TEXTURE31 - GL_TEXTURE0 + 1];
     int enables;
+    int src, dst, channels, argb;
+    float width, point, u, v, r, q;
     int mask, mode, active, missing, texturing;
 
     void copy(Attributes from, int mask) {
       this.mask = mask;
+      if ((mask & GL_COLOR_BUFFER_BIT) != 0) {
+        src = from.src;
+        dst = from.dst;
+        channels = from.channels;
+      }
+      if ((mask & GL_CURRENT_BIT) != 0) {
+        argb = from.argb;
+        u = from.u;
+        v = from.v;
+        r = from.r;
+        q = from.q;
+      }
+      if ((mask & GL_LINE_BIT) != 0) width = from.width;
+      if ((mask & GL_POINT_BIT) != 0) point = from.point;
       if ((mask & GL_ENABLE_BIT) != 0) enables = from.enables;
       else {
         int bits = 0;
@@ -77,6 +93,11 @@ public final class PanelState {
   }
 
   private final Attributes state = new Attributes();
+
+  Matrix4f model() { return model.value; }
+  Attributes attributes() { return state; }
+  Matrix4f coordinates() { return textures[0] == null ? null : textures[0].value; }
+
   private final MatrixStack model = new MatrixStack(), projection = new MatrixStack();
   private final MatrixStack[] textures = new MatrixStack[GL_TEXTURE31 - GL_TEXTURE0 + 1];
   private final Matrix4f operand = new Matrix4f();
@@ -93,7 +114,7 @@ public final class PanelState {
 
   // Names only. A generated private target must stay distinct from the main panel (0).
   public int glGenFramebuffers() {
-    PanelCommands.unsupported("glGenFramebuffers");
+    DrawPass.unsupported("glGenFramebuffers");
     return ++nextFramebuffer;
   }
 
@@ -113,12 +134,12 @@ public final class PanelState {
   public void glBindFramebuffer(int target, int name) {
     if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) drawFramebuffer = name;
     if (target == GL_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER) readFramebuffer = name;
-    if (name != 0) PanelCommands.unsupported("glBindFramebuffer");
+    if (name != 0) DrawPass.unsupported("glBindFramebuffer");
   }
 
   public void glUseProgram(int id) {
     program = id;
-    if (id != 0) PanelCommands.unsupported("glUseProgram");
+    if (id != 0) DrawPass.unsupported("glUseProgram");
   }
 
   private int unit() { return 1 << (state.active - GL_TEXTURE0); }
@@ -131,6 +152,12 @@ public final class PanelState {
   void reset(int width, int height) {
     drawFramebuffer = readFramebuffer = program = 0;
     state.texturing = 1;
+    state.src = GL_SRC_ALPHA;
+    state.dst = GL_ONE_MINUS_SRC_ALPHA;
+    state.channels = 15;
+    state.argb = -1;
+    state.u = state.v = state.r = 0;
+    state.q = state.width = state.point = 1;
     state.missing = 0;
     attribDepth = 0;
     model.reset();
@@ -152,7 +179,7 @@ public final class PanelState {
     if (cap == GL_TEXTURE_2D) return (state.texturing & unit()) != 0;
     int bit = enableBit(cap);
     if (bit != 0) return (state.enables & bit) != 0;
-    PanelCommands.unsupported("glIsEnabled(" + cap + ")");
+    DrawPass.unsupported("glIsEnabled(" + cap + ")");
     return false;
   }
 
@@ -169,7 +196,7 @@ public final class PanelState {
       case GL_DRAW_FRAMEBUFFER_BINDING -> drawFramebuffer;
       case GL_READ_FRAMEBUFFER_BINDING -> readFramebuffer;
       default -> {
-        PanelCommands.unsupported("glGetInteger(" + name + ")");
+        DrawPass.unsupported("glGetInteger(" + name + ")");
         yield 0;
       }
     };
@@ -193,13 +220,13 @@ public final class PanelState {
   public void glGetFloat(int name, FloatBuffer out) {
     var m = matrix(name);
     if (m != null) m.store(out.duplicate());
-    else PanelCommands.unsupported("glGetFloat(" + name + ", FloatBuffer)");
+    else DrawPass.unsupported("glGetFloat(" + name + ", FloatBuffer)");
   }
 
   public void glGetDouble(int name, DoubleBuffer out) {
     var m = matrix(name);
     if (m == null) {
-      PanelCommands.unsupported("glGetDouble(" + name + ", DoubleBuffer)");
+      DrawPass.unsupported("glGetDouble(" + name + ", DoubleBuffer)");
       return;
     }
     m.store(elements.clear());
@@ -234,7 +261,7 @@ public final class PanelState {
 
   public void glActiveTexture(int unit) {
     if (unit >= GL_TEXTURE0 && unit <= GL_TEXTURE31) state.active = unit;
-    else PanelCommands.unsupported("glActiveTexture(" + unit + ")");
+    else DrawPass.unsupported("glActiveTexture(" + unit + ")");
   }
 
   public void glBindTexture(int target, int texture) {

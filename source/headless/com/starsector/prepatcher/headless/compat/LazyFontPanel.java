@@ -1,8 +1,8 @@
 package com.starsector.prepatcher.headless.compat;
 
-import static com.starsector.prepatcher.headless.core.PanelOp.*;
+import static org.lwjgl.opengl.GL11.*;
 
-import com.starsector.prepatcher.headless.core.PanelCommands;
+import com.starsector.prepatcher.headless.core.DrawPass;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
@@ -16,20 +16,19 @@ public final class LazyFontPanel {
   private LazyFontPanel() {}
 
   public static void draw(int mode, int first, int count, FloatBuffer data) {
-    var out = PanelCommands.output();
-    if (out == null || count == 0) return;
+    var pass = DrawPass.current();
+    if (pass == null || pass.blocked() || count == 0) return;
     int stride = data.remaining() / count;
     if (mode != 7 || first != 0 || stride != 4 && stride != 8 || data.remaining() != count * stride)
       throw new IllegalStateException("Unexpected LazyFont glyph layout");
-    out.put((byte) glBegin.ordinal()).putInt(mode);
+    glBegin(mode);
     for (int i = data.position(); i < data.limit(); i += stride) {
       // LazyLib appends RGBA only for spans with individual colours. Otherwise its glColor sets the base.
-      if (stride == 8) out.put((byte) glColor4f.ordinal()).putFloat(data.get(i + 4)).putFloat(data.get(i + 5))
-          .putFloat(data.get(i + 6)).putFloat(data.get(i + 7));
-      out.put((byte) glTexCoord2f.ordinal()).putFloat(data.get(i)).putFloat(data.get(i + 1));
-      out.put((byte) glVertex2f.ordinal()).putFloat(data.get(i + 2)).putFloat(data.get(i + 3));
+      if (stride == 8) glColor4f(data.get(i + 4), data.get(i + 5), data.get(i + 6), data.get(i + 7));
+      glTexCoord2f(data.get(i), data.get(i + 1));
+      glVertex2f(data.get(i + 2), data.get(i + 3));
     }
-    out.put((byte) glEnd.ordinal());
+    glEnd();
   }
 
   static byte[] apply(byte[] input) {

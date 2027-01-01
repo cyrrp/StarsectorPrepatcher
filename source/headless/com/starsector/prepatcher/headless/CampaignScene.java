@@ -6,7 +6,7 @@ import java.util.List;
 
 /** Visible world only. Every list belongs to the same viewport and completed campaign frame. */
 public record CampaignScene(int frame, float x, float y, float span, Background sky, List<Warp> warp,
-    PlanetScene planets, List<OverlaySprite> objects, List<Jump> jumps, List<Detail> details, List<OverlaySprite> indicators) {
+    PlanetScene planets, List<OverlaySprite> objects, List<Jump> jumps, List<Detail> details) {
   /** Displacements of the interior of RC10's 16 by 16 hyperspace mesh, with y changing fastest. */
   public record Warp(float dx, float dy) {}
 
@@ -17,17 +17,24 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
   }
 
   /** Extra draws immediately after the indicated number of world sprites. */
-  public sealed interface Detail permits Shadow, Brackets, Ring, PlanetLayer, Strip, Stroke { int after(); }
+  public sealed interface Detail permits Shadow, Brackets, Ring, PlanetLayer, Strip, Stroke, Mesh, IndicatorLayer { int after(); }
+  public enum Blend { NORMAL, ADDITIVE, ALPHA, COPY, MULTIPLY, DESTINATION, REPLACE }
+  public enum Topology { QUADS, STRIP, TRIANGLES }
+  public record Vertex(float x, float y, float u, float v, int argb) {}
+  public record Mesh(int after, int id, Blend blend, Topology topology, List<Vertex> vertices) implements Detail {
+    public Mesh { vertices = List.copyOf(vertices); }
+  }
+
   public record Shadow(int after, OverlaySprite mask) implements Detail {}
   public record Brackets(int after, float x, float y, float size, int argb, int glow) implements Detail {}
   public record Ring(int after, float x, float y, Band band) implements Detail {}
   public record PlanetLayer(int after) implements Detail {}
 
-  /** Smooth world lines above the planet glow, interleaved with question marks in entity order. */
-  public record Stroke(int after, int markers, float width, boolean additive, List<Segment> lines) implements Detail {
+  public record IndicatorLayer(int after) implements Detail {}
+  public record Stroke(int after, float width, boolean additive, List<Segment> lines) implements Detail {
     public Stroke { lines = List.copyOf(lines); }
   }
-  public record Segment(float x1, float y1, float x2, float y2, int argb, int endAlpha) {}
+  public record Segment(float x1, float y1, float x2, float y2, int argb, int endArgb) {}
 
   /** A sampled additive quad strip, sharing one color per inner and outer vertex pair. */
   public record Strip(int after, int id, float u0, float u1, float v, float dv, List<Section> sections) implements Detail {
@@ -47,7 +54,6 @@ public record CampaignScene(int frame, float x, float y, float span, Background 
     jumps = List.copyOf(jumps);
     details = List.copyOf(details);
     objects = List.copyOf(objects);
-    indicators = List.copyOf(indicators);
     warp = List.copyOf(warp);
   }
 }

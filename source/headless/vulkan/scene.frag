@@ -47,7 +47,8 @@ void main() {
     if (kind == 28) {
         vec2 coverage = clamp(bounds.xy + .5 - abs(local),0.0,1.0);
         float t = clamp(.5 + .5 * local.x / bounds.x,0.0,1.0);
-        pixel.a = mix(tint.a,bounds.z,t) * coverage.x * coverage.y;
+        pixel = mix(tint,maskUV,t);
+        pixel.a *= coverage.x * coverage.y;
         return;
     }
     if (kind == 25) {
@@ -104,6 +105,11 @@ void main() {
     }
 #endif
 #ifdef SAMPLED
+    if (kind >= 29 && kind <= 31) {
+        pixel = maskUV;
+        if (style.y > 0) pixel *= mipPixel(vec2(uv.x,1.0-uv.y),bounds);
+        return;
+    }
     if (kind == 24 || kind == 27) {
         // The aurora's flare color and intensity vary along the strip.
         pixel = (kind == 27 ? maskUV : tint) * mipPixel(vec2(uv.x,1.0-uv.y),bounds);

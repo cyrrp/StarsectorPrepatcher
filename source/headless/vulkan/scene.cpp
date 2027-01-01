@@ -89,7 +89,7 @@ struct Scene {
     VkPipelineLayout layout{};
     VkPipeline pipeline{}, additive{};
     VkShaderModule vert{}, frag{};
-    VkPipeline globe{}, glow{}, alphaMask{}, copyAlpha{}, multiplyAlpha{}, destination{};
+    VkPipeline globe{}, glow{}, alphaMask{}, copyAlpha{}, multiplyAlpha{}, destination{}, replace{};
     VkShaderModule planetVert{}, planetFrag{};
     VkExtent2D renderExtent{width,height}, projection{width,height};
     VkImage image{};
@@ -113,7 +113,8 @@ struct Scene {
     struct Run {
         uint32_t first,count;
         bool additive;
-        enum Kind { sprite,mask,copy,multiply,dest,icon,strip } kind=sprite;
+        enum Kind { sprite,mask,copy,multiply,dest,icon,strip,replace } kind=sprite;
+        uint32_t vertices=6;
     };
     std::vector<Run> runs;
 
@@ -136,6 +137,7 @@ struct Scene {
             vkDestroyPipeline(device, additive, nullptr);
             vkDestroyPipeline(device, globe, nullptr);
             vkDestroyPipeline(device, glow, nullptr);
+            vkDestroyPipeline(device, replace, nullptr);
             vkDestroyPipeline(device, alphaMask, nullptr);
             vkDestroyPipeline(device, copyAlpha, nullptr);
             vkDestroyPipeline(device, multiplyAlpha, nullptr);
@@ -591,13 +593,12 @@ struct Scene {
     // The cockpit has its own screen-space camera, even at maximum scene capacity.
     void overlay(std::span<const Instance> hud, float x, float y, float span, const Views* views=nullptr,
                  std::span<const Views::OverlaySprite> sprites={}, std::span<const Views::OverlaySprite> terrain={},
-                 std::span<const Views::OverlaySprite> nebula={},
-                 std::span<const Views::OverlaySprite> indicators={}) {
-        if (!overlayLimit || hud.size()+sprites.size()+terrain.size()+indicators.size()+jumps.slots+details.slots>overlayLimit ||
-            ((!sprites.empty() || !terrain.empty() || !nebula.empty() || !indicators.empty() || !jumps.points.empty() || !details.items.empty() || !details.strokes.empty()) && (!views || !atlas)))
+                 std::span<const Views::OverlaySprite> nebula={}) {
+        if (!overlayLimit || hud.size()+sprites.size()+terrain.size()+jumps.slots+details.slots>overlayLimit ||
+            ((!sprites.empty() || !terrain.empty() || !nebula.empty() || !jumps.points.empty() || !details.items.empty()) && (!views || !atlas)))
             throw std::runtime_error("Invalid HUD batch");
         overlayCount = hud.size();
-        beforePlanets=0;
+        beforePlanets=indicatorRuns=0;
         foreground.clear();
         auto* dst = static_cast<std::byte*>(vertices) + stride * capacity;
         for (auto& item : hud) {
@@ -626,7 +627,7 @@ struct Scene {
             float halfY=span*.5f, halfX=halfY*projection.width/projection.height;
             for (auto& s : nebula) {
                 if (std::abs(s.x-x)>halfX+s.width*.5f || std::abs(s.y-y)>halfY+s.height*.5f) continue;
-                if (start+terrain.size()+indicators.size()+jumps.slots+details.slots>=capacity+overlayLimit) throw std::runtime_error("Cloud batch too large");
+                if (start+terrain.size()+jumps.slots+details.slots>=capacity+overlayLimit) throw std::runtime_error("Cloud batch too large");
                 append(s,runs,split);
             }
             auto strip=[&](const CampaignBand& b,float cx,float cy,float scale) {
@@ -634,9 +635,15 @@ struct Scene {
                 b.draw(*views,cx,cy,scale,tile);
             };
             auto detail=details.items.begin();
+            std::optional<size_t> above;
             auto drawDetail=[&](const CampaignDetails::Item& d) {
                 if (std::holds_alternative<CampaignDetails::PlanetLayer>(d.draw)) {
                     beforePlanets=runs.size()-split;
+                } else if (std::holds_alternative<CampaignDetails::IndicatorLayer>(d.draw)) {
+                    above=runs.size();
+                } else if (auto* stroke=std::get_if<CampaignDetails::Stroke>(&d.draw)) {
+                    runs.push_back({start,uint32_t(stroke->lines.size()),stroke->additive});
+                    stroke->draw(tile);
                 } else if (auto* mask=std::get_if<Views::OverlaySprite>(&d.draw)) {
                     const auto& s=terrain[d.after-1];
                     float w=mask->width*1.41f+2;
@@ -650,6 +657,11 @@ struct Scene {
                     tile(views->overlay(*mask));
                 } else if (auto* ring=std::get_if<CampaignDetails::Ring>(&d.draw)) {
                     strip(ring->band,ring->x,ring->y,1);
+                } else if (auto* mesh=std::get_if<CampaignDetails::Mesh>(&d.draw)) {
+                    using Mesh=CampaignDetails::Mesh;
+                    constexpr Run::Kind blends[]{Run::strip,Run::strip,Run::mask,Run::copy,Run::multiply,Run::dest,Run::replace};
+                    runs.push_back({start,1,mesh->blend==Mesh::additive,blends[mesh->blend],mesh->indexCount()});
+                    mesh->draw(*views,tile);
                 } else if (auto* band=std::get_if<CampaignDetails::Strip>(&d.draw)) {
                     runs.push_back({start,uint32_t(band->sections.size()-1),true,Run::strip});
                     band->draw(*views,tile);
@@ -696,18 +708,9 @@ struct Scene {
                 for (auto& band:p.bands) strip(band,p.x,p.y,p.scale);
             }
             until(terrain.size());
+            if (above) indicatorRuns=runs.size()-*above;
             std::rotate(runs.begin(),runs.begin()+split,runs.end());
         }
-        auto afterWorld=runs.size();
-        size_t marker=0;
-        for (auto& stroke:details.strokes) {
-            if (stroke.markers>indicators.size()) throw std::runtime_error("Invalid DEC1 marker index");
-            while (marker<stroke.markers) append(indicators[marker++],runs,afterWorld);
-            runs.push_back({start,uint32_t(stroke.lines.size()),stroke.additive});
-            stroke.draw(tile);
-        }
-        while (marker<indicators.size()) append(indicators[marker++],runs,afterWorld);
-        indicatorRuns=runs.size()-afterWorld;
         skyRuns=0;
         if (!views || !sky.id) return;
         auto n=sky.draw(dst,capacity+overlayLimit-start,*views,atlasSize.width,atlasSize.height,x,y,span,projection);
@@ -794,6 +797,9 @@ struct Scene {
             blend.srcColorBlendFactor=VK_BLEND_FACTOR_DST_ALPHA;
             blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
             check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&destination));
+            blend=saved;
+            blend.blendEnable=VK_FALSE;
+            check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&replace));
             blend=saved;
         }
         if (layer->active()) {
@@ -960,11 +966,11 @@ struct Scene {
                     vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
                     continue;
                 }
-                auto pipe=run.kind==Run::mask ? alphaMask : run.kind==Run::dest ? destination :
+                auto pipe=run.kind==Run::replace ? replace : run.kind==Run::mask ? alphaMask : run.kind==Run::dest ? destination :
                           run.kind==Run::copy ? copyAlpha : run.kind==Run::multiply ? multiplyAlpha :
                           run.additive ? additive : pipeline;
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
-                vkCmdDraw(cmd,6,run.count,0,run.first);
+                vkCmdDraw(cmd,run.vertices,run.count,0,run.first);
             }
         };
         // Background bodies precede the starfield. World halos are above the ships.
@@ -1009,7 +1015,7 @@ struct Scene {
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(camera),&camera);
             for (auto run : foreground) {
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,run.additive ? additive : pipeline);
-                vkCmdDraw(cmd,6,run.count,0,run.first);
+                vkCmdDraw(cmd,run.vertices,run.count,0,run.first);
             }
             vkCmdEndRendering(cmd);
         }

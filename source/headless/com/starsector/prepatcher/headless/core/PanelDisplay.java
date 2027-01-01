@@ -14,7 +14,7 @@ import java.util.stream.Collectors;
 final class PanelDisplay {
   private static final String DISPLAY = "org/lwjgl/opengl/Display";
   private static final byte[] MARKER = DISPLAY.getBytes(StandardCharsets.US_ASCII);
-  private static final ClassDesc COMMANDS = PanelCommands.class.describeConstable().orElseThrow();
+  private static final ClassDesc COMMANDS = DrawPass.class.describeConstable().orElseThrow();
   private static final MethodTypeDesc CURRENT = MethodTypeDesc.of(COMMANDS);
 
   static byte[] apply(ClassLoader loader, String name, byte[] input) {
