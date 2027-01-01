@@ -58,6 +58,12 @@ public final class ReplayPilot {
         load();
         replay(seed, rows);
         while ((line = rows.readLine()) != null) {
+          if (line.equals("0\tOWNER")) {
+            // Deploy lazily builds CampaignUIPersistentData on a fresh sector.
+            com.fs.starfarer.campaign.CampaignEngine.resetInstance();
+            com.fs.starfarer.campaign.CampaignEngine.getInstance();
+            line = rows.readLine();
+          }
           window(line, false);
           replay(seed, rows);
         }

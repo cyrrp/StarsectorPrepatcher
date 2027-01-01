@@ -248,6 +248,7 @@ public final class Play {
     try (var log = Boolean.parseBoolean(args[1]) ? Files.newBufferedWriter(out.resolve("pilot.tsv"),
             java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) : null;
         var window = PilotLink.accept(out.resolve("play.sock"), Play::materials)) {
+      boolean continued = log != null && Files.size(out.resolve("pilot.tsv")) != 0;
       ByteBuffer resume = null;
       var size = window.awaitAction();
       if (size != null && size.getInt(0) == RESUME) {
@@ -280,6 +281,10 @@ public final class Play {
           break;
         }
         var plan = selected.mission();
+        if (continued) {
+          log.write("0\tOWNER\n");
+          continued = false;
+        }
         if (log != null && plan.tutorial() == null) recordSelection(log, plan);
         try (var scope = StandaloneBattle.open()) {
           var mission = scope.mission(seed, plan);
