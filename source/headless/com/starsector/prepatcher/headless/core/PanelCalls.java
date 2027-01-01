@@ -54,6 +54,7 @@ final class PanelCalls {
         case "glUseProgramObjectARB" -> "glUseProgram";
         case "glBindFramebufferEXT" -> "glBindFramebuffer";
         case "glGenFramebuffersEXT" -> "glGenFramebuffers";
+        case "glDeleteFramebuffersEXT" -> "glDeleteFramebuffers";
         default -> method;
       };
       var call = handlers.get(handler + descriptor);

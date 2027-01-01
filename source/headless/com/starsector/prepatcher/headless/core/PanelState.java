@@ -101,6 +101,15 @@ public final class PanelState {
     for (int i = names.position(); i < names.limit(); ++i) names.put(i, glGenFramebuffers());
   }
 
+  public void glDeleteFramebuffers(int name) {
+    if (drawFramebuffer == name) drawFramebuffer = 0;
+    if (readFramebuffer == name) readFramebuffer = 0;
+  }
+
+  public void glDeleteFramebuffers(IntBuffer names) {
+    for (int i = names.position(); i < names.limit(); ++i) glDeleteFramebuffers(names.get(i));
+  }
+
   public void glBindFramebuffer(int target, int name) {
     if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) drawFramebuffer = name;
     if (target == GL_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER) readFramebuffer = name;
