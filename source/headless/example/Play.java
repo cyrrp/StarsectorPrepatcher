@@ -162,8 +162,8 @@ public final class Play {
 
   // Sample after loading. Retain any earlier resizes in the same initial input,
   // so neither live play nor replay has to advance a frame to reach the sample.
-  static ByteBuffer panelInfo(PilotLink link) throws IOException {
-    link.dialog(signal(PANEL_INFO));
+  static ByteBuffer panelInfo(PilotLink link, ByteBuffer request) throws IOException {
+    link.dialog(request);
     var sizes = new java.util.ArrayList<ByteBuffer>();
     for (ByteBuffer display; (display = link.awaitAction()) != null;) {
       if (display.getInt(0) == WINDOW) {
@@ -188,7 +188,7 @@ public final class Play {
   }
 
   @SuppressWarnings("try")
-  private static TitleOwner.Choice title(PilotLink link, long seed, ByteBuffer resume, CreationJournal creation)
+  private static TitleOwner.Choice title(PilotLink link, long seed, ByteBuffer resume, CreationJournal creation, boolean showRates)
       throws Exception {
     String error = null;
     if (resume != null) {
@@ -207,7 +207,7 @@ public final class Play {
       link.nebula(CombatBackground.nebula());
       TitleOwner.Choice result = null;
       try {
-        var display = panelInfo(link);
+        var display = panelInfo(link, packet(PANEL_INFO, 4).putInt(showRates ? 1 : 0).flip());
         if (display == null) return null;
         pointer(input, display);
         while (display.hasRemaining()) menu.resize(display.getInt(), display.getInt());
@@ -264,11 +264,13 @@ public final class Play {
         HeadlessAgent.loadMenu(order, window.stereo());
         return null;
       });
+      // Capture the modded setting before TitleOwner suppresses the engine's own meter.
+      boolean showRates = Global.getSettings().getBoolean("renderVersionAndIdle");
       Files.deleteIfExists(out.resolve("play.sock"));
       if (!window.connected()) return false;
       while (window.connected()) {
         var creation = log == null ? null : new CreationJournal(seed);
-        var request = title(window, seed, resume, creation);
+        var request = title(window, seed, resume, creation, showRates);
         resume = null;
         if (request == null) break;
         // Finish the last POS2 even when the next scene is application exit.

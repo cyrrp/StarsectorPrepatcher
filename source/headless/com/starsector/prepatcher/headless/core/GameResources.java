@@ -200,9 +200,8 @@ public final class GameResources {
     Class.forName("com.fs.starfarer.F.B").getMethod("Object").invoke(null);
     // Constructing even a temporary campaign engine before RC10 loads aptitude_data.csv
     // makes CharacterStats cache an empty aptitude list for the entire process.
-    if (!content && !campaign) CampaignEngine.getInstance();
     new ResourceLoaderState().init(AppDriver.getInstance().getSession());
-    if (content) {
+    if (content || !campaign) {
       var sector = CampaignEngine.getInstance();
       if (sector.getPlayerFaction() == null || Global.getFactory() != sector)
         throw new IllegalStateException("Incomplete campaign bootstrap");

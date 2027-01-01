@@ -99,7 +99,7 @@ final class CampaignFlight implements CampaignSession.Flight {
     run(seed, mission, (frame, screen, tick) -> {
       if (!link.connected()) throw new Stopped("Window closed during battle");
       if (frame != 0) return CampaignPlay.poll(link, CAMPAIGN_FLIGHT);
-      var sample = Play.panelInfo(link);
+      var sample = Play.panelInfo(link, signal(PANEL_INFO));
       if (sample == null) throw new Stopped("Window closed during deployment");
       return sample;
     });

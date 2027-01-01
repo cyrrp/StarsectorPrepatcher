@@ -85,7 +85,17 @@ struct PlatformWindow {
         if (GetForegroundWindow()==id && !IsIconic(id) && ClientToScreen(id,&p)) SetCursorPos(p.x,p.y);
     }
 
+    bool activeWindow() const {
+        return GetForegroundWindow()==id && GetFocus()==id && !IsIconic(id);
+    }
+
     void events() {
+        // Foreground activation may complete between polls after WM_SETFOCUS.
+        // Recover before TranslateMessage, but let queued input precede any loss.
+        if (controls && !controls->focused && activeWindow()) {
+            focus(id,true);
+            syncCursor();
+        }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) closed = true;
@@ -96,10 +106,8 @@ struct PlatformWindow {
         }
         if (failure) std::rethrow_exception(failure);
         if (closed) throw Closed{};
-        // Foreground activation can finish after WM_SETFOCUS while ShowWindow
-        // is returning. Reconcile only after dispatching the ordered edges.
         if (controls) {
-            bool active=GetForegroundWindow()==id && GetFocus()==id && !IsIconic(id);
+            bool active=activeWindow();
             if (controls->focused!=active) {
                 focus(id,active);
                 syncCursor();

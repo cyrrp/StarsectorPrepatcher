@@ -16,6 +16,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.TreeMap;
 
 /** Recreate mod callbacks by repeating only the accepted New Game dialog. */
 final class CreationJournal {
@@ -49,10 +50,16 @@ final class CreationJournal {
   }
 
   private static String setup(OOoO cc) {
+    // Check the accepted character before sector generation or mod scripts can change it.
+    var stats = cc.getCharacterData().getPerson().getStats();
+    var skills = new TreeMap<String, Float>();
+    for (var skill : stats.getSkillsCopy())
+      if (skill.getLevel() > 0) skills.put(skill.getSkill().getId(), skill.getLevel());
     return text(cc.getStartingShip() + "\t" + cc.getStartingShips() + "\t" + cc.getDifficulty() + "\t"
         + cc.isIronMode() + "\t" + cc.isExtMode() + "\t" + cc.isCampaignHelpEnabled() + "\t"
         + cc.getSectorSize() + "\t" + cc.getSectorAge() + "\t" + cc.getStartingLocationName() + "\t"
-        + cc.getScriptsBeforeTimePass().size() + "\t" + cc.getScripts().size());
+        + cc.getScriptsBeforeTimePass().size() + "\t" + cc.getScripts().size()
+        + "\t" + stats.getPoints() + "\t" + skills);
   }
 
   // Random names, portraits, person IDs and seeds can differ even with the same menu input.

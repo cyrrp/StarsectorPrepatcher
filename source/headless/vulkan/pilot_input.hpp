@@ -4,6 +4,7 @@
 #include <xcb/xcb.h>
 #endif
 #include <algorithm>
+#include <bitset>
 #include <cstdint>
 #include <cmath>
 #include <cstdlib>
@@ -160,12 +161,14 @@ struct PilotInput {
         cancelDrag();
         scroll.clear();
         for (auto& k : down) k = 0;
+        acceptedKeys.reset();
+        acceptedButtons.reset();
     }
 
     void event(Event e) {
         auto kind=e.kind;
+        if (kind<=buttonUp && (e.detail<0 || e.detail>255)) return;
         if (kind<=keyUp) {
-            if (e.detail<0 || e.detail>255) return;
             // Keep physical edges in OS order. Dispatching an older key after blur()
             // must not mark it held again after the keymap has been resampled.
             e.pressed=kind==keyDown && !down[e.detail];
@@ -174,6 +177,14 @@ struct PilotInput {
         if (waiting() || !focused) {
             if (kind!=keyDown && kind!=keyUp) pointer(e.x,e.y);
             return;
+        }
+        // Pair releases with presses admitted after the last scene or focus
+        // reset. A key held on activation can be physically down without a press.
+        if (kind<=buttonUp) {
+            auto& accepted=kind<=keyUp ? acceptedKeys : acceptedButtons;
+            bool press=kind==keyDown || kind==buttonDown;
+            if (!press && !accepted[e.detail]) return;
+            accepted[e.detail]=press;
         }
         // The first event in a new client area follows its WINDOW, even in a single OS poll.
         e.width=eventWidth;
@@ -209,6 +220,7 @@ private:
     int lastX{},lastY{};
     bool dragging{}, inside{}, positioned{};
     uint8_t down[256]{};
+    std::bitset<256> acceptedKeys, acceptedButtons;
 
     void pointer(int x,int y) {
         lastX=x;

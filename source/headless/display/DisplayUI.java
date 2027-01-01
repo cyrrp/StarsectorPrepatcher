@@ -22,7 +22,7 @@ public final class DisplayUI implements AutoCloseable {
   private final java.awt.Frame hidden;
   private final PanelRenderer panel;
   private final Coverage coverage;
-  private final Counter counter;
+  private Counter counter;
 
   public DisplayUI(int width, int height) throws Exception {
     GameResources.initialWindow(width, height);
@@ -47,7 +47,6 @@ public final class DisplayUI implements AutoCloseable {
       resources.load(true);
       GLListManager.suspend = true;
       panel = new PanelRenderer();
-      counter = com.fs.starfarer.api.Global.getSettings().getBoolean("renderVersionAndIdle") ? new Counter() : null;
       Display.setVSyncEnabled(false);
       glDisable(GL_DITHER);
       coverage = new Coverage();
@@ -267,7 +266,10 @@ public final class DisplayUI implements AutoCloseable {
     coverage.begin();
     GL14.glBlendEquation(GL14.GL_FUNC_ADD);
     ByteBuffer reply = panel.draw(packet, width, height);
-    if (counter != null) counter.draw(packet, width, height);
+    if ((packet.getInt(32) & 1024) != 0) {
+      if (counter == null) counter = new Counter();
+      counter.draw(packet, width, height);
+    }
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pixels.id);

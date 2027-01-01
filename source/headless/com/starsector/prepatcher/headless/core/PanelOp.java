@@ -67,7 +67,7 @@ public enum PanelOp {
   glBlendEquation(14, "I"), glBlendColor(14, "FFFF"), glBlendFuncSeparate(14, "IIII"),
   glBlendEquationSeparate(20, "II"), glStencilFuncSeparate(20, "IIII"), glStencilMaskSeparate(20, "II"),
   glStencilOpSeparate(20, "IIII"),
-  view("FFFFF", "o00000"), screen("FFF", "o00000"), popView("", "Õ00000"),
+  view("FFFFF", "o00000"), screen("FFF", "o00000"),
   // Synthesized by PanelArrays at a glDrawArrays or glDrawElements call.
   drawArrays("", null, "", 0),
   // Rows normalized on the owner, independent of the display's pixel store.

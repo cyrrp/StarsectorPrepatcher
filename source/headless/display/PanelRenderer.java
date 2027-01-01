@@ -37,6 +37,9 @@ final class PanelRenderer {
 
   private final int units = glGetInteger(GL13.GL_MAX_TEXTURE_UNITS);
   private final PanelInput input = new PanelInput();
+  // Reserve the outer GL_ALL_ATTRIB_BITS save. A failed push must never leave
+  // its paired pop free to remove the display's protection.
+  private final int attributeLimit = glGetInteger(GL_MAX_ATTRIB_STACK_DEPTH) - 1;
   private int attributeDepth;
   private int previousFlags = -1, pointerX, pointerY;
   private float lastX, lastY, lastSpan;
@@ -79,6 +82,10 @@ final class PanelRenderer {
     return new Sprite(name).getTexture();
   }
 
+  private void popAttributes() {
+    if (attributeDepth > 0 && --attributeDepth < attributeLimit) glPopAttrib();
+  }
+
   ByteBuffer draw(ByteBuffer frame, int width, int height) throws ReflectiveOperationException, java.io.IOException {
     if (frame.getInt(0) != 0x31434c46) throw new IllegalArgumentException("Expected FLC1");
     var events = input.read(frame, width, height);
@@ -111,10 +118,7 @@ final class PanelRenderer {
     } finally {
       for (int id : transientTextures) glDeleteTextures(id);
       transientTextures.clear();
-      while (attributeDepth > 0) {
-        glPopAttrib();
-        attributeDepth--;
-      }
+      while (attributeDepth > 0) popAttributes();
       glPopClientAttrib();
       glPopAttrib();
     }
@@ -246,12 +250,6 @@ final class PanelRenderer {
           attributeDepth++;
           glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
         }
-        case popView -> {
-          if (attributeDepth > 0) {
-            com.fs.graphics.util.B.Õ00000();
-            attributeDepth--;
-          }
-        }
         case drawArrays -> arrays(b);
         case upload -> upload(b);
         case glBegin -> glBegin(b.getInt());
@@ -260,15 +258,10 @@ final class PanelRenderer {
         case glEnable -> glEnable(b.getInt());
         case glDisable -> glDisable(b.getInt());
         case glPushAttrib -> {
-          glPushAttrib(b.getInt());
-          attributeDepth++;
+          int mask = b.getInt();
+          if (attributeDepth++ < attributeLimit) glPushAttrib(mask);
         }
-        case glPopAttrib -> {
-          if (attributeDepth > 0) {
-            glPopAttrib();
-            attributeDepth--;
-          }
-        }
+        case glPopAttrib -> popAttributes();
         case glColor3b -> glColor3b(b.get(), b.get(), b.get());
         case glColor3ub -> glColor3ub(b.get(), b.get(), b.get());
         case glColor3f -> glColor3f(b.getFloat(), b.getFloat(), b.getFloat());

@@ -41,7 +41,7 @@ struct Pilot {
     enum class Panel { Waiting, Sampling, Title, Sector, Encounter, NewOwner };
     Panel panel=Panel::Waiting;
     uint32_t generation{}, campaignSteps{};
-    bool encounterDialog{}, shownHud{}, shownMap{}, loadingFrame{};
+    bool encounterDialog{}, shownHud{}, shownMap{}, loadingFrame{}, showRates{};
     struct {
         uint32_t source{};
         float x{}, y{}, dx{}, dy{};
@@ -100,7 +100,7 @@ struct Pilot {
         // Actions are only queued while active. Focus may since have moved on.
         bool inactive=loss || (!input.focused && input.queue.empty());
         f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0)
-            | (flight ? 512 : panel==Panel::Sector ? 256 : 0);
+            | (flight ? 512 : panel==Panel::Sector ? 256 : 0) | (showRates ? 1024 : 0);
         bool& shown=input.tactical && !video.active ? shownMap : shownHud;
         bool playing=flight && views.tick()>=0;
         bool initial=playing && !shown;
@@ -522,6 +522,8 @@ struct Pilot {
             }
             case 15: // PANEL_INFO, after RC10 prepares a new menu or battle.
                 if (panel!=Panel::Waiting) throw std::runtime_error("Unexpected panel request");
+                // Each new title supplies the owner's effective RC10 setting, retained across its scenes.
+                if (in.remaining) showRates=in.get<uint32_t>()!=0;
                 panel=Panel::Sampling;
                 break;
             default: throw std::runtime_error("Unknown owner request");

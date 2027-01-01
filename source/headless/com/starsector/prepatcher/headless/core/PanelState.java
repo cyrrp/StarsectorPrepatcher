@@ -232,6 +232,7 @@ public final class PanelState {
       case GL_BLEND_DST_ALPHA -> state.dstAlpha;
       case GL_BLEND_EQUATION -> state.equation;
       case GL_BLEND_EQUATION_ALPHA -> state.alphaEquation;
+      case GL_ATTRIB_STACK_DEPTH -> attribDepth;
       case GL_CLIENT_ATTRIB_STACK_DEPTH -> DrawPass.current().arrays.depth();
       case GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_ALIGNMENT,
            GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
@@ -502,14 +503,5 @@ public final class PanelState {
     glPushMatrix();
     glLoadIdentity();
     glTranslatef(.01f, .01f, 0);
-  }
-
-  public void popView() {
-    glPopMatrix();
-    glMatrixMode(GL_PROJECTION);
-    glPopMatrix();
-    glMatrixMode(GL_MODELVIEW);
-    glPopMatrix();
-    glPopAttrib();
   }
 }
