@@ -9,7 +9,8 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 cp="$work:$core/starfarer.api.jar:$core/lwjgl_util.jar:$core/json.jar:$core/log4j-1.2.9.jar:$core/lwjgl.jar"
 fr="$core/fr-linux.jar"
-"$jdk/bin/javac" -proc:none -cp "$cp" -d "$work" ../../../../source/headless/com/starsector/prepatcher/headless/{SimulationRandomStream,core/ScriptHierarchy,core/ArcGeometry,CombatEvent,core/*Random*,compat/ModRandom*}.java \
+cp+=":$(bash ../library.sh "$game" "$work" "${2:-}")"
+"$jdk/bin/javac" -proc:none -cp "$cp" -d "$work" \
     ../../src/SimulationRandom*.java SwarmAgent.java SwarmTest.java
 echo "Premain-Class: SwarmAgent" > "$work/manifest"
 "$jdk/bin/jar" cfm "$work/agent.jar" "$work/manifest" -C "$work" SwarmAgent.class

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Standalone RNG, bytecode and replay checks. No game startup.
 set -euo pipefail
-session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 here=$(cd "$(dirname "$0")" && pwd)
 game=${1:?Pass the RC10 mod pack directory}
 jdk="$game/jdk-28+13-linux/bin"
@@ -22,10 +21,12 @@ cp+=":${arc[0]}:${swp[0]}:${hydro[0]}:${jade[0]}:$mods/FDS/jars/FDS.jar"
 cp+=":$mods/Rigel_Security/jars/Rigel_Security.jar"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+cp+=":$(bash "$here/../library.sh" "$game" "$tmp" "${2:-}")"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$here"/../../src/SimulationRandom*.java "$session"/{core/ScriptHierarchy,core/ArcGeometry,core/*Random*,compat/ModRandom*,CombatEvent,SimulationRandomStream}.java "$here"/*.java \
+    "$here"/../../src/SimulationRandom*.java "$here"/*.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
-"$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx96m -cp "$tmp/classes" CombatRandomCheck
+"$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx96m \
+    -cp "$(bash "$here/../library.sh" "$game" "$tmp" "${3:-}" core)" "$here/CombatRandomCheck.java"
 echo 'Premain-Class: RandomChecks' > "$tmp/manifest"
 "$jdk/jar" --create --file "$tmp/test.jar" --manifest "$tmp/manifest" -C "$tmp/classes" .
 for run in 1 2; do

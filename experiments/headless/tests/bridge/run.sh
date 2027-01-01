@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Compare separate profiles and a campaign with two encounters in one process, without game startup.
 set -euo pipefail
-session=$(realpath "$(dirname "$0")/../../../../source/headless/com/starsector/prepatcher/headless")
 here=$(cd "$(dirname "$0")" && pwd)
 base=${HEADLESS_BASE:-"$here"/../..}
 game=${1:?Pass the RC10 mod pack directory}
@@ -12,10 +11,10 @@ cp+=":$game/mods/LazyLib/jars/LazyLib.jar:$game/mods/LazyLib/jars/internal/Kotli
 cp+=":$game/mods/ApproLight/jars/ApproLightCore.jar"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+cp+=":$(bash "$here/../library.sh" "$game" "$tmp" "${2:-}")"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
     "$here"/../../src/{CampaignRandom,SimulationRandom,SimulationRandomCalls}.java "$here"/*.java \
-    "$session"/core/{SimulationHooks,DebrisEvents,InputQueries}.java \
-    "$base"/src/CampaignRandomCalls.java "$session"/{core/ScriptHierarchy,core/ArcGeometry,core/*Random*,compat/ModCampaignRandom*,compat/ModRandom*,CombatEvent,SimulationRandomStream}.java \
+    "$base"/src/CampaignRandomCalls.java \
     "$base"/tests/random/RepairFixture.java \
     "$base"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 printf 'Premain-Class: BridgeCheck\nCan-Retransform-Classes: true\n' > "$tmp/manifest"

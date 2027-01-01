@@ -82,9 +82,16 @@ public final class PromotionCheck extends ClassLoader {
     } finally {
       CampaignRandom.finish(null);
     }
+    reject(raw, Opcode.IFNULL, Opcode.IFNONNULL, "Unknown salvage RNG source");
+    reject(raw, Opcode.IFEQ, Opcode.IFNE, "Unknown officer promotion RNG");
+  }
+
+  private void reject(byte[] raw, Opcode branch, Opcode inverted, String reason) {
+    var runtime = ClassDesc.of("com.starsector.prepatcher.headless.core.CampaignRandom");
+    var core = new com.starsector.prepatcher.headless.core.CampaignRandomCalls(runtime);
     byte[] altered = CF.transformClass(CF.parse(raw),
         ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString(METHOD), (b, e) -> {
-          if (e instanceof BranchInstruction i && i.opcode() == Opcode.IFNULL) b.ifnonnull(i.target());
+          if (e instanceof BranchInstruction i && i.opcode() == branch) b.branch(inverted, i.target());
           else b.with(e);
         }));
     if (core.transform(this, TYPE, null, null, altered) != null) throw new AssertionError("Partial transformation");
@@ -98,7 +105,7 @@ public final class PromotionCheck extends ClassLoader {
       CampaignRandomCalls.apply(this, TYPE, altered);
       throw new AssertionError("Changed override test was accepted");
     } catch (IllegalStateException expectedFailure) {
-      if (!expectedFailure.getMessage().contains("officer promotion RNG")) throw expectedFailure;
+      if (!reason.equals(expectedFailure.getMessage())) throw expectedFailure;
     }
   }
 

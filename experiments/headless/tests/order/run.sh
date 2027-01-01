@@ -14,9 +14,9 @@ cd "$tmp"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d core \
     "$session"/{CombatEvent,core/CombatOrder,core/CombatRegistry}.java "$here"/CoreOrderCheck.java
 "$jdk/java" -Xverify:all -XX:ActiveProcessorCount=2 -Xmx256m -cp "core:$cp" CoreOrderCheck
+cp+=":$(bash "$here/../library.sh" "$game" "$tmp" "${2:-}")"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d classes \
     "$here"/../../src/{OrderProbe,SimulationRandom*,TickBoundary}.java \
-    "$session"/{core/*,compat/ModRandom*,compat/MagicHud,CombatEvent,CombatView,CombatSeeds,SimulationRandomStream}.java \
     "$here"/*.java "$here"/../random/RepairFixture.java \
     "$here"/../../../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java
 echo "Premain-Class: FleetChecks" > manifest

@@ -21,9 +21,8 @@ tsc=("$mods"/*/jars/Starsector-TSC.jar)
 cp+=":${tsc[0]}"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+cp+=":$(bash "$here/../library.sh" "$game" "$tmp" "${2:-}")"
 "$jdk/javac" -Xlint:all -Werror -proc:none -cp "$cp" -d "$tmp/classes" \
-    "$lab"/../../source/headless/com/starsector/prepatcher/headless/{SimulationRandomStream,core/IdentityRemoval,core/LazyRay,core/ScriptHierarchy,core/ArcGeometry,CombatEvent,core/*Random*,compat/ModRandom*}.java \
-    "$lab"/../../source/headless/com/starsector/prepatcher/headless/compat/ProjectileScan*.java \
     "$lab"/src/{RunPhase,Counts,ProjectileProbe,SimulationRandom*,stubs/timer/Sys}.java \
     "$lab"/tests/random/RepairFixture.java "$lab"/../../source/agent/com/starsector/prepatcher/agent/IllegalObfuscatedMemberNameRepair.java \
     "$here"/*.java

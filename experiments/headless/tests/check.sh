@@ -36,8 +36,9 @@ for suite in autofit bridge campaign clock codex contours contrails debris deman
     script="$tests/$suite/run.sh"
     [[ -f "$script" ]] || script="$tests/$suite/check.sh"
     case "$suite" in
-        debris) bash "$script" "$core" ;;
-        magic) bash "$script" "$game" "$scratch/session.jar" ;;
+        debris) bash "$script" "$core" "$scratch/core.jar" ;;
+        random) bash "$script" "$game" "$scratch/session.jar" "$scratch/core.jar" ;;
+        bridge|magic|order|projectiles|stake|stinger|swarm|trace|veritas) bash "$script" "$game" "$scratch/session.jar" ;;
         *) bash "$script" "$game" ;;
     esac
 done
