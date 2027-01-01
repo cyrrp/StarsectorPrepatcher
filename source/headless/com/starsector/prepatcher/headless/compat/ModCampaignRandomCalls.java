@@ -337,10 +337,11 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
     return bound;
   }
 
-  private boolean simulationConstructor(CodeBuilder b, String key, InvokeInstruction i) {
+  private boolean campaignConstructor(CodeBuilder b, String key, InvokeInstruction i) {
     if (i.opcode() != Opcode.INVOKESPECIAL || !i.owner().asInternalName().equals(RANDOM)
         || !i.name().equalsString("<init>") || !i.type().equalsString("()V")) return false;
-    b.invokestatic(runtime, "simulating", sig("()Z"));
+    // The initial economy and fleet advances run during generation too. Keep reloads separate.
+    b.invokestatic(runtime, "generating", sig("()Z")).invokestatic(runtime, "simulating", sig("()Z")).ior();
     seedConstructor(b, key, i);
     return true;
   }
@@ -898,7 +899,7 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       if (!selected) {
         // Outside a known route, select only Random().
         mb.transformCode(body, (b, e) -> {
-          if (e instanceof InvokeInstruction i && simulationConstructor(b, key, i)) changed[0] = true;
+          if (e instanceof InvokeInstruction i && campaignConstructor(b, key, i)) changed[0] = true;
           else b.with(e);
         });
         return;
@@ -1037,7 +1038,7 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
         protected boolean replace(CodeBuilder b, InvokeInstruction call) {
           boolean implicit = defaultRandom;
           defaultRandom = false;
-          if (listener && simulationConstructor(b, key, call)) return true;
+          if (listener && campaignConstructor(b, key, call)) return true;
           return kotlin && collection(b, key, call, implicit, name.equals(RAT_EXTENSIONS)) || super.replace(b, call);
         }
 
