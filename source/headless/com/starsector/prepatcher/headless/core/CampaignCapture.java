@@ -1,6 +1,7 @@
 package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.campaign.BaseLocation;
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
 import com.starsector.prepatcher.headless.CampaignScene;
@@ -12,12 +13,14 @@ import org.lwjgl.util.vector.Vector2f;
 /** Both a live session and a replay perform RC10's viewport work before the panel pass. */
 public final class CampaignCapture {
   private final CampaignContacts contacts = new CampaignContacts();
-  private final Method center;
+  private final Method center, reinitRenderer;
   private boolean skip;
 
   public CampaignCapture(CampaignState state) throws ReflectiveOperationException {
     center = CampaignState.class.getDeclaredMethod("getViewCenter");
     center.setAccessible(true);
+    reinitRenderer = BaseLocation.class.getDeclaredMethod("reinitRenderer");
+    reinitRenderer.setAccessible(true);
   }
 
   public record Camera(float x, float y, float zoom) {}
@@ -36,8 +39,20 @@ public final class CampaignCapture {
       engine.setViewport(camera.x - w / 2, camera.y - h / 2, w, h);
     }
     // Market info can suppress one world pass. CampaignEngine.render consumes this request.
-    if (skip) engine.setSkipNextRender(false);
-    else CampaignJumps.advance(engine);
+    if (skip) {
+      engine.setSkipNextRender(false);
+      return;
+    }
+    // BaseLocation.render restores the transient layer table before the first world pass after loading.
+    var location = engine.getCurrentLocation();
+    if (location.getRenderer() == null) {
+      try {
+        reinitRenderer.invoke(location);
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException("Cannot restore RC10 campaign layers", e);
+      }
+    }
+    CampaignJumps.advance(engine);
   }
 
   public CampaignScene snapshot(CampaignEngine engine, int frame) {
