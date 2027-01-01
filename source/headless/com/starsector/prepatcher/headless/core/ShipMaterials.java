@@ -35,15 +35,13 @@ public final class ShipMaterials {
     this.replacements = replacements;
   }
 
-  public static boolean streaming() { return current != null; }
-
   public static ShipMaterials frame() {
     var frame = current;
     return frame == null ? FILES : frame;
   }
 
   /** Only a full RGBA8 upload to a known RC10 texture can supersede its file. */
-  public static synchronized void upload(int format, int width, int height, int border, int channels, int type,
+  private static synchronized void upload(int format, int width, int height, int border, int channels, int type,
       ByteBuffer pixels) {
     int id = CpuTextureStore.bound();
     var before = CpuTextureStore.image(id);
@@ -77,12 +75,24 @@ public final class ShipMaterials {
     var owner = ShipMaterials.class.describeConstable().orElseThrow();
     InitPaths.observeFiles(owner);
     TextureCapture.automatic(owner, () -> {
+      CpuTextureStore.onUpload(null);
       current = null;
       sources = null;
       published.clear();
     });
     sources = new ConcurrentHashMap<>();
-    if (stream) current = FILES;
+    if (stream) {
+      current = FILES;
+      CpuTextureStore.onUpload(ShipMaterials::upload);
+    }
+  }
+
+  public static void finishStream() throws IOException {
+    try {
+      nextMission();
+    } finally {
+      TextureCapture.finishStream();
+    }
   }
 
   /** Keep the loaded source catalog. RC10 may now repurpose a texture ID for a different scene. */
@@ -135,7 +145,7 @@ public final class ShipMaterials {
       if (path.startsWith(MODS)) panelKey = "mods/" + MODS.relativize(path).toString().replace(File.separatorChar, '/');
     }
     var previous = entries.put(id, new Source(key, file, storage, panelKey));
-    if (previous != null && streaming()) forget(id, previous);
+    if (previous != null && current != null) forget(id, previous);
   }
 
   /** Before publishing a view, upload only newly visible, unfiltered, file-backed IDs. */

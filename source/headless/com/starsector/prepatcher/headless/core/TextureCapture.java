@@ -40,15 +40,10 @@ public final class TextureCapture {
 
   static Transfer stream() { return transfer; }
 
-  public static synchronized void finishStream() throws IOException {
-    if (transfer == null) throw new IllegalStateException("Not streaming");
-    try {
-      ShipMaterials.nextMission();
-    } finally {
-      transfer = null;
-      requested = null;
-      release.run();
-    }
+  static synchronized void finishStream() {
+    transfer = null;
+    requested = null;
+    release.run();
   }
 
   private static final class Snapshot {

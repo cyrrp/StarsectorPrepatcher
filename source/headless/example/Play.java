@@ -559,7 +559,7 @@ public final class Play {
       }
     }
     HeadlessAgent.check();
-    if (textures == null) TextureCapture.finishStream();
+    if (textures == null) ShipMaterials.finishStream();
     else TextureCapture.export(textures);
     return restart;
   }

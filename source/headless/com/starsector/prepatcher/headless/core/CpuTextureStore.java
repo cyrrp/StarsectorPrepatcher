@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.headless.core;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -64,6 +65,24 @@ public final class CpuTextureStore {
 
   public static boolean exists(int id) {
     return id != 0 && images.containsKey(id);
+  }
+
+  // The standalone device only tracks storage. A live client can also consume the pixels.
+  @FunctionalInterface
+  interface Upload {
+    void image(int format, int width, int height, int border, int channels, int type, ByteBuffer pixels);
+  }
+
+  private static volatile Upload upload;
+
+  static void onUpload(Upload listener) { upload = listener; }
+
+  public static boolean streaming() { return upload != null; }
+
+  public static void upload(int format, int width, int height, int border, int channels, int type, ByteBuffer pixels) {
+    var listener = upload;
+    if (listener == null) define(format, width, height, false);
+    else listener.image(format, width, height, border, channels, type, pixels);
   }
 
   public static void define(int format, int width, int height, boolean compressed) {
