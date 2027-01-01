@@ -489,7 +489,10 @@ public final class Play {
           if (request == null) break;
           // Finish the last POS2 even when the next scene is application exit.
           window.changeScene();
-          if (request == TitleOwner.Exit.INSTANCE) break;
+          if (request == TitleOwner.Exit.INSTANCE) {
+            window.finishMenu();
+            break;
+          }
           ShipMaterials.nextMission();
           if (!(request instanceof TitleOwner.Briefing selected)) {
             restart = CampaignPlay.launch(window, request, log == null ? null : out.resolve("campaign.tsv"));
