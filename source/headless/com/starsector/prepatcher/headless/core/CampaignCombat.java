@@ -3,6 +3,7 @@ package com.starsector.prepatcher.headless.core;
 import static com.fs.starfarer.api.combat.CollisionClass.*;
 
 import com.fs.graphics.Sprite;
+import com.fs.graphics.anim.AnimationManager;
 import com.fs.graphics.util.B;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.CombatEngineLayers;
@@ -124,6 +125,8 @@ public final class CampaignCombat {
     panel.processInput(events);
     panel.advance(dt);
     ui.getTargetReticleRenderer().o00000(dt);
+    // The arc renderer uses this clock even when the map or Space stops physics.
+    AnimationManager.getInstance("CENonPauseanim").advanceAll(dt);
     messageStep.invoke(ui.getMessageWidget(), dt);
     if (tutorial() != null) tutorial().advance(dt);
     if (opening() && !ui.isShowingDeploymentDialog()) {
@@ -186,7 +189,7 @@ public final class CampaignCombat {
   private void render() throws ReflectiveOperationException {
     var room = ui.getWarroom();
     boolean chart = map() || room.isFadingOut();
-    boolean overAlly = (!map() || room.isShowingVideoFeed()) && indicators();
+    boolean overAlly = indicators(room.isShowingVideoFeed());
     if (dialog() || map()) engine.renderAboveWidgetsInUICoords();
     if (chart) room.renderBelowCombatWidgets();
     if (!ui.isHideHud() || dialog()) {
@@ -209,7 +212,7 @@ public final class CampaignCombat {
     pointer.render(PilotControls.x(), PilotControls.y() - pointer.getHeight());
   }
 
-  private boolean indicators() throws ReflectiveOperationException {
+  private boolean indicators(boolean feed) throws ReflectiveOperationException {
     boolean overAlly = false;
     var view = engine.getViewport();
     var player = engine.getPlayerShip();
@@ -218,7 +221,7 @@ public final class CampaignCombat {
     var reticle = ui.getTargetReticleRenderer();
     if (!ui.isHideHud() && !map() && target != null && engine.isInPlay(target) && fog.isVisible(target))
       reticle.o00000(target, 1f);
-    if (!dialog()) {
+    if ((!map() || feed) && !dialog()) {
       var point = new Vector2f(view.convertScreenXToWorldX(PilotControls.x()),
           view.convertScreenYToWorldY(PilotControls.y()));
       if (N.o00000(player, true, point, NONE, SHIP, FIGHTER) instanceof Ship hit && hit.isTargetable()) {
@@ -230,22 +233,26 @@ public final class CampaignCombat {
         }
       }
     }
-    if (ui.isHideHud()) return overAlly;
+    boolean hud = !ui.isHideHud() && (!map() || feed);
+    boolean aiming = !feed && player != null && !player.isHulk();
+    if (!hud && !aiming) return overAlly;
     B.o00000(view.getLLX(), view.getLLX() + view.getVisibleWidth(), view.getLLY(),
         view.getLLY() + view.getVisibleHeight(), 1000f);
-    for (var entry : engine.getShips()) {
-      var ship = (Ship) entry;
-      ship.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
-      if (ship.isFighter() || ship == target || ship.isStation() || ship.isStationModule()) continue;
-      if (ship == player || ship.getOwner() == engine.getPlayerId()
-          && view.isNearViewport(ship.getLocation(), -ship.getCollisionRadius() * 1.25f))
-        reticle.o00000(ship, .75f);
+    if (hud) {
+      for (var entry : engine.getShips()) {
+        var ship = (Ship) entry;
+        ship.render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
+        if (ship.isFighter() || ship == target || ship.isStation() || ship.isStationModule()) continue;
+        if (ship == player || ship.getOwner() == engine.getPlayerId()
+            && view.isNearViewport(ship.getLocation(), -ship.getCollisionRadius() * 1.25f))
+          reticle.o00000(ship, .75f);
+      }
+      for (var objective : engine.getObjectives())
+        ((BattleObjective) objective).render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
+      for (var objective : engine.getObjectives())
+        ((BattleObjective) objective).render(CombatEngineLayers.JUST_BELOW_WIDGETS, view);
     }
-    for (var objective : engine.getObjectives())
-      ((BattleObjective) objective).render(CombatEngineLayers.FF_INDICATORS_LAYER, view);
-    for (var objective : engine.getObjectives())
-      ((BattleObjective) objective).render(CombatEngineLayers.JUST_BELOW_WIDGETS, view);
-    if (!map() && player != null && !player.isHulk()) {
+    if (aiming) {
       arcs.String();
       waypointDraw.invoke(waypoints, view.getAlphaMult());
     }

@@ -356,7 +356,7 @@ public final class CombatSession {
     if (flying) pilot.prepare(engine, input, held, edges, x, y, panel);
     before.invoke(engine.getCombatMap(), dt, input);
     // Some animation clocks are read by gameplay callbacks. No view or frame is needed.
-    AnimationManager.getInstance("CENonPauseanim").advanceAll(dt);
+    if (panel == null) AnimationManager.getInstance("CENonPauseanim").advanceAll(dt);
     AnimationManager.getInstance("CEanim")
         .advanceAll(engine.isPaused() ? 0f : dt * engine.getTimeMult().getModifiedValue());
     if (flying) pilot.control(engine, input, x, y, dt, panel != null);

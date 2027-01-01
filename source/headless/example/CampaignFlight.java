@@ -68,7 +68,9 @@ final class CampaignFlight implements CampaignSession.Flight {
     ripples.advance(elapsed, arrivals);
     var video = ui.video();
     var tutorial = ui.tutorial();
-    int length = commands.remaining() + 8 + ripples.bytes() + (video == null ? 0 : 12) + (tutorial == null ? 0 : 8);
+    boolean distort = !ui.dialog() && (!ui.map() || video != null && video.active());
+    int length = commands.remaining() + 8 + (distort ? ripples.bytes() : 0)
+        + (video == null ? 0 : 12) + (tutorial == null ? 0 : 8);
     var packet = ByteBuffer.allocate(length + 8).order(ByteOrder.LITTLE_ENDIAN);
     int pan = tutorial == null ? 0 : tutorial.shouldTurnOffMousePan() ? 512 : 256;
     packet.putInt(COMBAT_PANEL).putInt(length).putInt(flags() | pan | (video == null ? 0 : video.active() ? 64 : 128));
@@ -76,7 +78,7 @@ final class CampaignFlight implements CampaignSession.Flight {
     // Keep the cursor and the widget's hover decision on the same input frame.
     if (tutorial != null) packet.putFloat(PilotControls.x()).putFloat(PilotControls.y());
     packet.putInt(commands.remaining()).put(commands);
-    ripples.write(packet);
+    if (distort) ripples.write(packet);
     return packet.array();
   }
 
