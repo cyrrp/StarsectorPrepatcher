@@ -28,6 +28,7 @@ struct Pilot {
     std::vector<Instance> overlay;
     PilotStream stream;
     int32_t gap{};
+    uint32_t retainedAt{};
     bool following=true, frozen=true;
     float arenaHeight{}, pilotX{}, pilotY{};
     float offsetX{}, offsetY{}, zoom=height;
@@ -46,13 +47,13 @@ struct Pilot {
     VkExtent2D panelSize{};
     enum class Panel { Waiting, Sampling, Title, Sector, Encounter, NewOwner };
     Panel panel=Panel::Waiting;
-    uint32_t generation{}, campaignSteps{};
+    uint32_t generation{};
     bool encounterDialog{}, shownHud{}, shownMap{}, loadingFrame{}, showRates{};
     struct {
         uint32_t source{};
         float x{}, y{}, dx{}, dy{};
         bool active{};
-    } video;
+    } video, priorVideo;
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
@@ -62,7 +63,7 @@ struct Pilot {
     struct Center { float x, y; } priorTitle{}, currentTitle{};
     struct TerrainPose { float x, y, angle; };
     struct Motion { TerrainPose prior, current; size_t index; };
-    std::unordered_map<uint32_t, Motion> terrainMotion;
+    std::unordered_map<uint32_t, Motion> terrainMotion, priorTerrain;
     struct Rates {
         Clock::time_point start{};
         uint32_t ticks{}, frames{};
@@ -91,7 +92,7 @@ struct Pilot {
 
     void submitLayer(float time,bool present=true) {
         auto& f=layerFrame;
-        if (present) rates.sample(panel==Panel::Sector ? campaignSteps : state.tick,scene.window->presented);
+        if (present) rates.sample(panel==Panel::Sector ? currentSector.steps : state.tick,scene.window->presented);
         f.tps=rates.tps;
         f.fps=rates.fps;
         f.elapsed=time;
@@ -285,21 +286,20 @@ struct Pilot {
 
     // TER2 packs the per-battle asteroid key above the blend bit. Objectives have no key.
     void sampleTerrain() {
-        decltype(terrainMotion) current;
-        current.reserve(terrain.size());
+        terrainMotion.clear();
+        terrainMotion.reserve(terrain.size());
         for (size_t i=0;i<terrain.size();++i) {
             auto& s=terrain[i];
             auto key=s.additive>>1;
             if (!key) continue;
             s.additive&=1;
             TerrainPose pose{s.x,s.y,s.angle};
-            auto old=terrainMotion.find(key);
-            auto first=old==terrainMotion.end() ? pose : old->second.current;
+            auto old=priorTerrain.find(key);
+            auto first=old==priorTerrain.end() ? pose : old->second.current;
             if (std::hypot(pose.x-first.x,pose.y-first.y)>128.f) first=pose;
-            if (!current.emplace(key,Motion{first,pose,i}).second)
+            if (!terrainMotion.emplace(key,Motion{first,pose,i}).second)
                 throw std::runtime_error("Duplicate asteroid key");
         }
-        terrainMotion.swap(current);
     }
 
     // Sample immutable endpoints; a pair of poses can be presented many times.
@@ -319,12 +319,23 @@ struct Pilot {
 
     void frame(Bytes& in) {
         applyReplacements();
+        auto before=views.tick();
+        // Advance the presentation pair once per successful present, even across a skipped acquire.
+        // Every POS2 still advances the reader's effect cursors and validates the new endpoint.
+        bool retain=before<0 || retainedAt!=scene.window->presented;
+        if (retain) {
+            retainedAt=scene.window->presented;
+            gap=0;
+            if (before>=0) previous.retain(views);
+            priorTitle=currentTitle;
+            priorVideo=video;
+            priorTerrain.swap(terrainMotion);
+        }
         uint32_t menuBytes=0;
         if (in.startsWith("TTL1")) {
             in.get<uint32_t>();
             state.cameraX=in.number();
             state.cameraY=in.number();
-            priorTitle=currentTitle;
             currentTitle={state.cameraX,state.cameraY};
             if (views.tick()<0) priorTitle=currentTitle;
             auto spanX=in.number();
@@ -336,14 +347,11 @@ struct Pilot {
             scene.sky.image(in,views);
             for (const auto& star:scene.sky.stars) mipImage(star.id,true);
         } else cameraInput(in);
-        auto& target=state.target;
-        auto before=views.tick();
-        if (before>=0) previous.retain(views);
         lines.clear();
         views.readPilot(in,[&](Bytes& src) {
             spriteLayer(src,"TER2",terrain);
             sampleTerrain();
-            scene.planets.read(src,views);
+            scene.planets.read(src,views,retain);
             spriteLayer(src,"SPR1",sprites);
             if (menuBytes) {
                 if (menuBytes>src.remaining) throw std::runtime_error("Short title panel");
@@ -375,27 +383,37 @@ struct Pilot {
         for (auto& s : terrain) if (s.full()) mipImage(s.id);
         for (auto& s : sprites) if (s.full()) mipImage(s.id);
         views.instances(true);
-        gap=before<0 ? 0 : views.tick()-before;
+        if (before>=0) gap+=views.tick()-before;
         state.tick=views.tick();
         ++received;
         if (menuBytes) return;
 
-        std::vector<Ship> now;
-        now.reserve(state.ships.size());
-        playerBackX=playerBackY=0;
-        views.contacts([&](auto s) {
-            now.push_back({s.id,s.owner,s.x,s.y,s.hp});
-            auto prior=std::find_if(state.ships.begin(),state.ships.end(),[&](const auto& p){return p.id==s.id;});
-            if (prior==state.ships.end()) return;
-            if (s.id==state.player && prior->owner==s.owner && std::hypot(s.x-prior->x,s.y-prior->y)<=128.f) {
-                playerBackX=prior->x-s.x;
-                playerBackY=prior->y-s.y;
-            }
-            if (s.id==target.id) { target.dx=prior->x-s.x; target.dy=prior->y-s.y; }
-        });
-        state.ships.swap(now);
-        if (target.id && std::none_of(state.ships.begin(),state.ships.end(),[&](auto& p){return p.id==target.id && p.hp>0;}))
+        state.ships.clear();
+        views.contacts([&](auto s) { state.ships.push_back({s.id,s.owner,s.x,s.y,s.hp}); });
+        if (state.target.id && std::none_of(state.ships.begin(),state.ships.end(),
+                [&](auto& p){return p.id==state.target.id && p.hp>0;}))
             throw std::runtime_error("Missing pilot target");
+        trackCamera();
+    }
+
+    // INS1 can select another pivot without advancing the physics tick.
+    void trackCamera() {
+        auto& target=state.target;
+        playerBackX=playerBackY=target.dx=target.dy=0;
+        previous.contacts([&](auto old) {
+            if (old.id!=state.player && old.id!=target.id) return;
+            for (const auto& s:state.ships) if (s.id==old.id && s.owner==old.owner) {
+                if (s.id==state.player) { playerBackX=old.x-s.x; playerBackY=old.y-s.y; }
+                if (s.id==target.id) { target.dx=old.x-s.x; target.dy=old.y-s.y; }
+            }
+        });
+    }
+
+    bool cameraJump() const {
+        if (!following && !input.center) return false;
+        if (video.source && !viewOffset.focused) return std::hypot(video.dx,video.dy)>128.f;
+        return std::hypot(playerBackX,playerBackY)>128.f ||
+            (viewOffset.focused && std::hypot(state.target.dx,state.target.dy)>128.f);
     }
 
     void logFlight() const {
@@ -411,7 +429,7 @@ struct Pilot {
         panelSize={};
         panel=next;
         encounterDialog=shownHud=shownMap=loadingFrame=false;
-        video={};
+        priorVideo=video={};
         views=Views{};
         previous=Views{};
         display={};
@@ -424,6 +442,7 @@ struct Pilot {
         sprites.clear();
         terrain.clear();
         terrainMotion.clear();
+        priorTerrain.clear();
         nebula.clear();
         state={};
         viewOffset=PilotCamera{};
@@ -444,7 +463,8 @@ struct Pilot {
         applyReplacements();
         if (views.tick()>=0) throw std::runtime_error("Campaign outside the local menu");
         state.tick=in.get<int32_t>();
-        campaignSteps=in.get<uint32_t>();
+        uint32_t progress=in.get<uint32_t>();
+        state.paused=progress>>31;
         state.cameraX=in.number();
         state.cameraY=in.number();
         state.span=in.number();
@@ -454,10 +474,15 @@ struct Pilot {
         spriteLayer(in,"TER1",terrain);
         scene.jumps.read(in,views,terrain.size(),[&](Bytes& src) { return sprite(src,"JMP1"); });
         scene.jumps.materials([&](uint32_t id) { mipImage(id); });
-        bool first=!scene.details.pending;
-        scene.details.read(in,views,terrain.size(),128*state.span/height);
+        bool retain=currentSector.tick<0 || retainedAt!=scene.window->presented;
+        if (retain) {
+            priorSector=currentSector;
+            retainedAt=scene.window->presented;
+        }
+        currentSector={int(state.tick),progress&0x7fffffffu,state.cameraX,state.cameraY,state.span};
+        scene.details.read(in,views,terrain.size(),128*state.span/height,retain);
         scene.details.materials([&](uint32_t id) { mipImage(id,true); });
-        scene.planets.read(in,views,first);
+        scene.planets.read(in,views,retain);
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s:terrain) mipImage(s.id,true);
         commands(in,Panel::Sector);
@@ -496,8 +521,12 @@ struct Pilot {
                 // showVideoFeed zeroes the current pan, even with the map paused.
                 if (camera==feed) viewOffset.x=viewOffset.y=0;
                 following=true;
-                video={source,x,y};
-            } else video={source,x,y,video.x-x,video.y-y};
+            }
+            video={source,x,y};
+            if (source==priorVideo.source) {
+                video.dx=priorVideo.x-x;
+                video.dy=priorVideo.y-y;
+            }
             video.active=camera==feed;
         } else video={};
         if (pan) {
@@ -544,6 +573,7 @@ struct Pilot {
             if (views.tick()<0) throw std::runtime_error("Missing pilot pose");
             cameraInput(in);
             nestedPanel(in);
+            trackCamera();
             break;
         }
         case 0x3149554d: { // MUI1, ordered requests issued by the owner.
@@ -786,14 +816,19 @@ struct Pilot {
         return false;
     }
 
+    void present() {
+        auto count=scene.window->presented;
+        scene.draw(state.cameraX,state.cameraY,state.span);
+        checkMissionDisplay();
+        routeInput();
+        if (count!=scene.window->presented) scene.window->pace();
+    }
+
     float sectorPose() {
-        if (scene.details.pending) {
-            priorSector=currentSector;
-            currentSector={int(state.tick),campaignSteps,state.cameraX,state.cameraY,state.span};
-        }
         auto& a=priorSector;
         auto& b=currentSector;
-        bool cut=a.steps==b.steps || a.span!=b.span || std::hypot(a.x-b.x,a.y-b.y)>128*b.span/height;
+        bool cut=panel!=Panel::Sector || state.paused || a.steps==b.steps || a.span!=b.span ||
+                 std::hypot(a.x-b.x,a.y-b.y)>128*b.span/height;
         float t=display.sample(a.tick,b.tick,Clock::now(),cut);
         state.cameraX=std::lerp(a.x,b.x,t);
         state.cameraY=std::lerp(a.y,b.y,t);
@@ -801,15 +836,13 @@ struct Pilot {
     }
 
     void campaign() {
-        float t=panel==Panel::Sector ? sectorPose() : 1;
-        scene.details.present(t);
+        float t=sectorPose();
+        scene.details.lag=1-t;
         scene.snapshot({});
         scene.overlay({},state.cameraX,state.cameraY,state.span,&views,{},terrain);
         scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,t,scene.projection);
         submitLayer(state.tick/60.f);
-        scene.draw(state.cameraX,state.cameraY,state.span);
-        checkMissionDisplay();
-        routeInput();
+        present();
     }
 
     void drawLines() {
@@ -886,7 +919,7 @@ struct Pilot {
                     input.cancelDrag();
                     input.scroll.clear();
                 }
-                bool cut=(!title && (input.paused || frozen)) || !previous.continuous(views);
+                bool cut=(!title && (input.paused || frozen || cameraJump())) || !previous.continuous(views);
                 double t=display.sample(views.tick()-gap,views.tick(),Clock::now(),cut);
                 bool interpolate=t<1;
                 if (!title) camera(1-t);
@@ -901,9 +934,7 @@ struct Pilot {
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
                 scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,t,scene.projection);
                 submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
-                scene.draw(state.cameraX,state.cameraY,state.span);
-                checkMissionDisplay();
-                routeInput();
+                present();
                 ++frames;
                 // Wake early for controls or an arriving state. Paused windows only need
                 // to repaint on demand and keep the host informed that the pilot is here.

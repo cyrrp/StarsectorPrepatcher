@@ -37,6 +37,6 @@ public final class LiveTerrain {
   // The sender receives just this frame's primitive array, never the tracker or live objects.
   public IntUnaryOperator keys() {
     var frame = keys;
-    return frame == null ? i -> 0 : i -> frame[i];
+    return i -> frame != null && i < frame.length ? frame[i] : 0;
   }
 }

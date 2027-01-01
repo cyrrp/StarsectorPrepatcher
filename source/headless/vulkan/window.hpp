@@ -435,6 +435,14 @@ struct Window : PlatformWindow {
                              0, 0, nullptr, 0, nullptr, 1, &dst);
     }
 
+    // Give the owner its input before waiting for the compositor. On Optimus,
+    // saturating the FIFO alone can stall Present for almost half a second.
+    void pace() {
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        if (!dirty) DwmFlush();
+#endif
+    }
+
     void present(VkQueue queue, bool retained=false) {
         // Scene already waited for this submission's fence before reusing its resources.
         if (!chain) return;
@@ -444,11 +452,6 @@ struct Window : PlatformWindow {
         VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
         auto rc = vkQueuePresentKHR(queue, &info);
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-        // Pace the window with the compositor. On Optimus, saturating the FIFO
-        // alone can stall Present for almost half a second on an idle GPU.
-        if (controls && !retained && rc==VK_SUCCESS) DwmFlush();
-#endif
         if (!retained && (rc == VK_SUCCESS || rc == VK_SUBOPTIMAL_KHR)) {
             ++presented;
             if (first) {

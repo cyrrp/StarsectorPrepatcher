@@ -9,7 +9,7 @@ struct DisplayClock {
     using Time = std::chrono::steady_clock::time_point;
     Time drawn{}, changed{};
     int last=-1;
-    double phase{}, rate{}, history{};
+    double phase{}, rate{}, history{}, error{};
 
     double sample(int from,int tick,Time now,bool cut=false) {
         double dt=std::chrono::duration<double>(now-drawn).count();
@@ -18,17 +18,24 @@ struct DisplayClock {
         if (cut || last<0 || from>=tick || double(tick)-from>8 || advance<0 || advance>8 ||
             dt<0 || dt>.15 || (advance && interval>.15)) {
             drawn=changed=now;
-            last=tick;
+            last=cut ? -1 : tick;
             phase=tick;
-            rate=history=0;
+            error=rate=history=0;
             return 1;
         }
         drawn=now;
         if (advance && interval>0) {
             // Weight by real elapsed time. Two bundled ticks count twice.
-            // A single late tick can just miss a refresh. Larger deficits
-            // call for a fresh estimate, e.g. when simulation drops to 15 Hz.
-            if (rate*interval>advance+1.5) history=0;
+            // A refresh crossing cancels itself. A sustained change in
+            // either direction needs a fresh estimate, including recovery.
+            double drift=rate*interval-advance;
+            if (history) {
+                error=drift*error<0 ? drift : error+drift;
+                if (std::abs(error)>1.5) {
+                    if (error<0) phase=std::max(phase,double(from));
+                    error=history=0;
+                }
+            }
             rate=(history*rate+advance)/(history+interval);
             history=std::min(.5,history+interval);
             last=tick;
@@ -38,7 +45,7 @@ struct DisplayClock {
         if (advance) {
             // Correct drift gradually. A steady 1:1 or slower display needs
             // no extra tick of latency. At high FPS spread one tick over its frames.
-            double target=tick-std::max(0.,1-step);
+            double target=std::min(double(tick),from+step);
             next=std::lerp(next,target,interval/(.5+interval));
         }
         phase=std::clamp(next,std::max(phase,double(from)),double(tick));

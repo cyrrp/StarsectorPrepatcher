@@ -12,14 +12,7 @@ struct CampaignDetails {
     // Promote an endpoint only once per displayed SEC1, not once per socket
     // packet. Dropped samples and extra draws keep the same reference as the camera.
     std::unordered_map<uint32_t,Point> shown, incoming;
-    bool pending{};
     float lag{};
-
-    void present(float t) {
-        if (pending) shown.swap(incoming);
-        pending=false;
-        lag=1-t;
-    }
 
     struct Stroke {
         Point delta{};
@@ -94,11 +87,11 @@ struct CampaignDetails {
     uint32_t slots{};
 
     template<class Reader>
-    void read(Reader& frame,const Views& views,size_t count,float limit) {
+    void read(Reader& frame,const Views& views,size_t count,float limit,bool retain) {
         slots=0;
         items.clear();
+        if (retain) shown.swap(incoming);
         incoming.clear();
-        pending=true;
         if (!frame.startsWith("DEC1")) return;
         frame.template get<uint32_t>();
         auto size=frame.template get<uint32_t>();

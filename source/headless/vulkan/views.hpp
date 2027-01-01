@@ -342,7 +342,7 @@ private:
     uint64_t signals{}, received[single + 1]{}, lostTicks{}, lostSignals{}, dropped{}, other{};
     std::vector<Effect> active;
     // With HLV5 interpolation, a sprite can start and expire between two inputs.
-    // Keep only fresh events before the endpoint, separate from the live replay cursor.
+    // Keep fresh events since retain(), independently of the live replay cursor.
     std::optional<std::vector<Effect>> interval;
 
     std::optional<Exhaust> exhaust;
@@ -434,7 +434,8 @@ private:
         std::array<uint64_t,single + 1> next{};
         std::array<float,8> times;
         times.fill(-1);
-        if (interval) interval->clear();
+        // Past eight ticks the pair can no longer interpolate. Bound storage through long resizes.
+        if (interval && !interval->empty() && header.tick-interval->front().tick>=8) interval->clear();
         bool hasHeads = false;
         auto omitted = w.total - w.count;
         auto fresh = w.through - std::max(w.before, signals);
@@ -506,7 +507,8 @@ private:
                 if (lastTick >= 0 && a.time <= lastElapsed) throw std::runtime_error("Late live event");
                 if (known) ++received[a.kind];
                 else ++other;
-                if (known && interval && a.tick < header.tick) interval->push_back(a);
+                // This endpoint can become an intermediate tick before the next presentation.
+                if (known && interval) interval->push_back(a);
                 if (live) active.push_back(a);
             }
         }
@@ -877,7 +879,10 @@ public:
         ordnance.swap(current.ordnance);
         hasShots = current.hasShots;
         active = current.active;
-        if (current.version == '5' && !current.interval) current.interval.emplace();
+        if (current.version == '5') {
+            if (current.interval) current.interval->clear();
+            else current.interval.emplace();
+        }
         textures = current.textures;
         atlasW = current.atlasW;
         atlasH = current.atlasH;
@@ -1250,7 +1255,9 @@ public:
         auto first = active.begin();
         if (active.size() + incoming.size() > maxEffects) {
             // Either span can contain expired effects. Count only survivors at this pose.
-            auto room = maxEffects - std::count_if(incoming.begin(), incoming.end(), visible);
+            size_t room=maxEffects, start=incoming.size();
+            while (start && room) if (visible(incoming[--start])) --room;
+            incoming=incoming.subspan(start);
             first = active.end();
             while (first != active.begin() && room) {
                 if (visible(*--first)) --room;
