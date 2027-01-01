@@ -41,16 +41,37 @@ final class CampaignPlay implements AutoCloseable {
     input = new CampaignInput();
   }
 
-  static CampaignSession load(String name) throws Exception {
-    var child = Path.of(name);
-    if (child.isAbsolute() || child.getNameCount() != 1 || !child.getFileName().toString().equals(name))
+  // The RC10 title screen can remove a save between two journaled sectors.
+  // Delete leaves the stream files in place, reserving the directory name.
+  private static String removedSlots() throws IOException {
+    var rows = new StringBuilder();
+    try (var dirs = Files.list(Path.of("../saves"))) {
+      for (var dir : dirs.sorted().toList()) {
+        if (Files.isRegularFile(dir.resolve("campaign.rng"))
+            && Files.notExists(dir.resolve("descriptor.xml")) && Files.notExists(dir.resolve("descriptor.xml.bak"))
+            && Files.notExists(dir.resolve("campaign.xml")) && Files.notExists(dir.resolve("campaign.xml.bak")))
+          rows.append("D\t").append(dir.getFileName()).append('\n');
+      }
+    }
+    return rows.toString();
+  }
+
+  static Path slot(String name) throws IOException {
+    // RC10 Delete compares File names with the original relative path.
+    var root = Path.of("../saves");
+    var child = root.resolve(name).normalize();
+    if (!root.equals(child.getParent()) || !name.equals(child.getFileName().toString()))
       throw new IOException("Expected one private slot name");
-    return HeadlessAgent.loadPlayerCampaign(Path.of("../saves").resolve(child).toAbsolutePath().normalize(),
-        Path.of(".."));
+    return child;
+  }
+
+  static CampaignSession load(String name) throws Exception {
+    return HeadlessAgent.loadPlayerCampaign(slot(name).toAbsolutePath().normalize(), Path.of(".."));
   }
 
   static boolean launch(PilotLink link, TitleOwner.Choice choice, Path journal) throws Exception {
     CampaignSession session;
+    String removed = journal == null ? "" : removedSlots();
     String header;
     if (choice instanceof TitleOwner.Load slot) {
       String name = slot.slot();
@@ -73,6 +94,7 @@ final class CampaignPlay implements AutoCloseable {
         var pilot = new CampaignPlay(session)) {
       if (log != null) {
         log.write(Play.windowRecord());
+        log.write(removed);
         log.write(header + "\n");
       }
       try {

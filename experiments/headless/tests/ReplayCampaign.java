@@ -26,6 +26,15 @@ public final class ReplayCampaign {
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
     // Esc selects its ship preview from unlocked Codex entries, consuming battle RNG.
     com.fs.starfarer.api.impl.codex.CodexDataV2.init();
+    while (header.length == 2 && header[0].equals("D")) {
+      var file = CampaignPlay.slot(header[1]);
+      if (!Files.isDirectory(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+          || !Files.isRegularFile(file.resolve("campaign.rng")))
+        throw new AssertionError("Expected a private campaign slot " + header[1]);
+      com.fs.starfarer.campaign.save.CampaignGameManager.class.getMethod("new", java.io.File.class)
+          .invoke(null, file.toFile());
+      header = rows.readLine().split("\t", 3);
+    }
     CampaignSession session;
     if (header.length == 3 && header[0].equals("N"))
       session = HeadlessAgent.startPlayerCampaign(Long.parseLong(header[1]),
