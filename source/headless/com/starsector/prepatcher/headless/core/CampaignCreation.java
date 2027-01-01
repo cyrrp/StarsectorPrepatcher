@@ -1,8 +1,7 @@
 package com.starsector.prepatcher.headless.core;
 
 import java.lang.classfile.*;
-import java.lang.classfile.instruction.InvokeInstruction;
-import java.lang.classfile.instruction.NewObjectInstruction;
+import java.lang.classfile.instruction.*;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
@@ -66,6 +65,30 @@ public class CampaignCreation implements ClassFileTransformer {
     return detachVsync(current, descriptor, observer, false);
   }
 
+  private static int compressionFlag(CodeModel body) {
+    var ops = body.elementStream().filter(Instruction.class::isInstance).toList();
+    int flag = -1;
+    boolean bound = false;
+    for (int i = 1; i < ops.size(); i++) {
+      if (!(ops.get(i) instanceof InvokeInstruction call)) continue;
+      if (call.opcode() == Opcode.INVOKESTATIC && call.type().equalsString("(Ljava/lang/String;)Z")
+          && call.owner().asInternalName().equals("com/fs/starfarer/settings/StarfarerSettings")
+          && ops.get(i - 1) instanceof ConstantInstruction k && "compressSaveGameData".equals(k.constantValue())
+          && ops.get(i + 1) instanceof StoreInstruction store && store.typeKind() == TypeKind.INT) {
+        if (flag >= 0) throw new IllegalStateException("Duplicate RC10 save format");
+        flag = store.slot();
+      }
+      if (call.owner().asInternalName().equals("com/fs/starfarer/campaign/save/SaveGameData")
+          && call.name().equalsString("setCompressed") && call.type().equalsString("(Z)V")) {
+        if (bound || !(ops.get(i - 1) instanceof LoadInstruction load) || load.slot() != flag)
+          throw new IllegalStateException("Unexpected RC10 descriptor format");
+        bound = true;
+      }
+    }
+    if (!bound) throw new IllegalStateException("Missing RC10 save format");
+    return flag;
+  }
+
   private static byte[] detachVsync(byte[] current, String descriptor, ClassDesc observer, boolean privateLoad) {
     // Keep RC10's OutputStream frame for local 21. Inferring BufferedOutputStream
     // here would invalidate the later PP saveOutputBufferDedup transformation.
@@ -74,7 +97,9 @@ public class CampaignCreation implements ClassFileTransformer {
     var method = model.methods().stream()
         .filter(m -> m.methodName().equalsString("o00000") && m.methodType().equalsString(descriptor)).findFirst()
         .orElseThrow();
-    var frames = method.code().orElseThrow().findAttribute(Attributes.stackMapTable()).orElseThrow();
+    var body = method.code().orElseThrow();
+    var frames = body.findAttribute(Attributes.stackMapTable()).orElseThrow();
+    int compressed = observer != null && descriptor.equals(SAVE) ? compressionFlag(body) : -1;
     int[] calls = {0, 0, 0};
     boolean[] zero = {false};
     CodeTransform vsync = (b, e) -> {
@@ -104,8 +129,7 @@ public class CampaignCreation implements ClassFileTransformer {
           && i.name().equalsString("o00000") && i.type().equalsString("(J)V")) {
         // RC10 records the save time once, after all successful afterGameSave callbacks.
         calls[1]++;
-        // Local 7 is the setting RC10 used to select the payload and build the descriptor.
-        b.iload(7).invokestatic(observer, "saved", MethodTypeDesc.ofDescriptor("(JZ)V"));
+        b.iload(compressed).invokestatic(observer, "saved", MethodTypeDesc.ofDescriptor("(JZ)V"));
       } else if (privateLoad && calls[2] == 0 && e instanceof InvokeInstruction i
           && i.opcode() == Opcode.INVOKEVIRTUAL
           && i.owner().asInternalName().equals("com/fs/starfarer/campaign/save/SaveGameData")

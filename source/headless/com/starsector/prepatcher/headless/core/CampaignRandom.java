@@ -38,6 +38,7 @@ public class CampaignRandom {
   protected Map<String, SimulationRandomStream> active = generation;
   boolean compressed;
   String saveSuffix;
+  private Path primaryStreams;
   private boolean inEncounter;
   private String contact;
   protected Random tradePicker;
@@ -130,26 +131,45 @@ public class CampaignRandom {
       }
     }
 
+    private static boolean keepBackup(Path payload, Path backup, boolean compressed) {
+      var scope = owner();
+      var primary = scope.primaryStreams;
+      // The selected primary and the last successful save are already verified.
+      if (primary != null && primary.getParent().equals(backup.getParent()) && scope.compressed == compressed)
+        return backup.equals(primary);
+      if (!NewCampaign.externalSaves()) return false;
+      // A format switch can rotate a different file. Check its actual backup only on this
+      // uncommon path or after an import, recovery or save to a different slot.
+      var previous = payload.resolveSibling(payload.getFileName() + ".bak");
+      if (!Files.isRegularFile(previous, LinkOption.NOFOLLOW_LINKS)) return backup.equals(primary);
+      var saved = read(backup, false);
+      return saved != null && saved.checksum.equals(checksum(previous));
+    }
+
     static void save(Path saves, CampaignEngine sector, long start, boolean compressed) {
       var target = file(saves, saves.resolve(sector.getSaveDirName()));
+      var payload = target.resolveSibling(compressed ? "campaign.zip" : "campaign.xml");
       try {
         var temp = Files.createTempFile(target.getParent(), "campaign.rng", ".tmp");
         try {
           try (var write = new ObjectOutputStream(Files.newOutputStream(temp))) {
             write.writeUTF(sector.getSaveDirName());
-            write.writeUTF(checksum(target.resolveSibling(compressed ? "campaign.zip" : "campaign.xml")));
+            write.writeUTF(checksum(payload));
             write.writeLong(owner().seed);
             write.writeUTF(sector.getSeedString());
             write.writeLong(start);
             write.writeLong(sector.getClock().getTimestamp());
             write.writeObject(owner().simulation);
           }
-          // RC10 replaces its backup on every save. An older RNG cannot follow the newer XML.
           var backup = target.resolveSibling("campaign.rng.bak");
-          if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
-            Files.move(target, backup, StandardCopyOption.REPLACE_EXISTING);
-          else Files.deleteIfExists(backup);
+          if (!keepBackup(payload, backup, compressed)) {
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
+              Files.move(target, backup, StandardCopyOption.REPLACE_EXISTING);
+            else Files.deleteIfExists(backup);
+          }
           Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+          owner().primaryStreams = target;
+          owner().compressed = compressed;
         } finally {
           Files.deleteIfExists(temp);
         }
@@ -217,6 +237,7 @@ public class CampaignRandom {
               || !slot().getFileName().toString().equals(sector.getSaveDirName())) continue;
           if (!external && saved.seed != scope.seed) throw new IllegalStateException("Unexpected campaign seed");
           // A native import can start a different generation of streams in the same slot.
+          if (scope.saveSuffix.isEmpty()) scope.primaryStreams = candidate;
           scope.seed = saved.seed;
           scope.simulation.putAll(saved.streams);
           return saved.start;

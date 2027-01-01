@@ -207,6 +207,9 @@ def ordinary(opt):
             backup = primary.with_name(primary.name + ".bak")
             if turn == "new":
                 original = (digest(primary), digest(streams))
+                # After an interrupted rotation the matching streams can already be in the backup.
+                streams.replace(reserve)
+                streams.write_bytes(b"invalid primary")
             elif turn == "load":
                 if (digest(backup), digest(reserve)) != original or digest(primary) == original[0]:
                     raise RuntimeError("Expected the original payload and RNG together in the backup")
