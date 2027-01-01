@@ -50,6 +50,8 @@ record PanelImage(int width, int height, ByteBuffer rgba, Map<Integer, Integer> 
     return image;
   }
 
+  int size() { return 8 + (rgba == null ? 0 : rgba.remaining()); }
+
   void write(ByteBuffer out) {
     out.putInt(width).putInt(height);
     if (rgba != null) out.put(rgba.duplicate());

@@ -17,7 +17,7 @@ namespace glbridge {
 // One local mapping shared by the Vulkan process and the LWJGL display JVM.
 // Reuse the slot only after its reply. The receiver can use a different physical GPU.
 class MappedLayer final : public Overlay {
-    static constexpr size_t header=64, limit=4<<20, control=header+limit;
+    static constexpr size_t header=64, chunk=4<<20, control=header+chunk;
     VkExtent2D panel{};
     size_t pixels{};
     bool ripples{};
@@ -55,7 +55,7 @@ class MappedLayer final : public Overlay {
         int fd=::open(path,(output ? O_RDONLY : O_RDWR)|O_CLOEXEC);
         if (fd<0) return nullptr;
         // The pixel region follows the control block in the same memfd. Map from a page boundary.
-        size_t offset=output ? limit : 0;
+        size_t offset=output ? chunk : 0;
         if (output) bytes+=header;
         struct stat st{};
         void* addr=fstat(fd,&st)==0 && uint64_t(st.st_size)>=offset+bytes ?
@@ -103,11 +103,12 @@ class MappedLayer final : public Overlay {
         slot=nullptr;
         answer={};
     }
-    bool exchange() {
-        auto n=int32_t(packet.size());
-        std::memcpy(slot+12,&n,4);
-        std::memcpy(slot+header,packet.data(),packet.size());
-        packet={};
+    bool transfer() {
+        // Word 12 counts all remaining bytes, including those in the current chunk.
+        auto count=std::min(packet.size(),chunk);
+        std::memcpy(slot+header,packet.data(),count);
+        publish(12,int32_t(packet.size()));
+        packet=packet.subspan(count);
         publish(0,++sequence);
         // Intel WGL can take over 500 ms to finish a draw even after the
         // cockpit opens. Keep ordinary replies below the pilot's 1 s deadman.
@@ -124,7 +125,13 @@ class MappedLayer final : public Overlay {
             std::this_thread::sleep_for(std::chrono::microseconds(400));
         }
 #endif
-        std::memcpy(&n,slot+16,4);
+        return true;
+    }
+    bool exchange() {
+        do {
+            if (!transfer()) return false;
+        } while (!packet.empty());
+        auto n=read(16);
         if (n<0 || n>65536) throw std::runtime_error("Invalid panel response");
         answer={slot+header,size_t(n)};
         std::memcpy(&mask,slot+24,8);
@@ -172,7 +179,6 @@ public:
     uint64_t reply() const override { return mask; }
     std::span<const std::byte> response() const override { return answer; }
     void frame(std::span<const std::byte> bytesIn, bool startup=false) override {
-        if (bytesIn.size()>limit) throw std::runtime_error("Oversized panel input");
         VkExtent2D size{};
         if (bytesIn.size()>=48) std::memcpy(&size,bytesIn.data()+40,sizeof size);
         if (size.width!=panel.width || size.height!=panel.height)

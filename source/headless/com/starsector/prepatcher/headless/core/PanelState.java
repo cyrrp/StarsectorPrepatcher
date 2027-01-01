@@ -332,7 +332,7 @@ public final class PanelState {
         state.bindings[i] = 0;
         state.missing &= ~(1 << i);
         if (DrawPass.current() instanceof PanelCommands panel) {
-          var out = panel.commands;
+          var out = panel.reserve(5 + 9 + 5);
           if (state.active != GL_TEXTURE0 + i) out.put((byte) PanelOp.glActiveTexture.ordinal()).putInt(GL_TEXTURE0 + i);
           out.put((byte) PanelOp.glBindTexture.ordinal()).putInt(GL_TEXTURE_2D).putInt(0);
           if (state.active != GL_TEXTURE0 + i) out.put((byte) PanelOp.glActiveTexture.ordinal()).putInt(state.active);
@@ -358,7 +358,7 @@ public final class PanelState {
       var image = PanelImage.upload(bound(), width, height, pixels, panel.arrays);
       if (image != null) {
         missingTexture(false);
-        image.write(panel.commands.put((byte) PanelOp.upload.ordinal()));
+        image.write(panel.reserve(1 + image.size()).put((byte) PanelOp.upload.ordinal()));
         return;
       }
     }

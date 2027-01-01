@@ -41,7 +41,7 @@ public final class PanelCommands extends DrawPass {
   private static ByteBuffer range(ByteBuffer out, Buffer data, long bytes) {
     var source = MemorySegment.ofBuffer(data);
     if (bytes < 0 || bytes > source.byteSize()) throw new IllegalArgumentException("Invalid panel buffer range");
-    if (bytes > out.remaining() - 4L) throw new BufferOverflowException();
+    if (bytes > out.remaining() - 4L) out = ((PanelCommands) current()).reserve(Math.toIntExact(bytes + 4));
     out.putInt((int) bytes);
     MemorySegment.copy(source, 0, MemorySegment.ofBuffer(out), 0, bytes);
     return out.position(out.position() + (int) bytes);
@@ -114,9 +114,17 @@ public final class PanelCommands extends DrawPass {
 
   private final BitSet textures = new BitSet();
   private final HashMap<Integer, PanelImage> initial = new HashMap<>();
-  // FLC1 header and events plus the CUI1 length and optional RPL1 field share the same slot.
-  private static final int PANEL_BYTES = (4 << 20) - 48 - 56 * 20 - 4 - 8 - HudCommands.MAX_RIPPLES * 64;
-  public final ByteBuffer commands = ByteBuffer.allocate(PANEL_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+  private ByteBuffer commands = ByteBuffer.allocate(256 << 10).order(ByteOrder.LITTLE_ENDIAN);
+
+  /** Reserve before writing. Retrying the render pass could advance game or mod state twice. */
+  public ByteBuffer reserve(int bytes) {
+    if (commands.remaining() < bytes) {
+      int capacity = Math.max(Math.addExact(commands.position(), bytes), commands.capacity() + commands.capacity() / 2);
+      commands = ByteBuffer.allocate(capacity).order(ByteOrder.LITTLE_ENDIAN).put(commands.flip());
+    }
+    return commands;
+  }
+
   private final Method dim;
   private final Field alpha;
   private com.fs.graphics.Sprite cursor;
@@ -160,14 +168,6 @@ public final class PanelCommands extends DrawPass {
   }
 
   ByteBuffer capture(Render render) throws ReflectiveOperationException {
-    try {
-      return record(render);
-    } catch (java.nio.BufferOverflowException e) {
-      throw new IllegalStateException("RC10 panel exceeds " + PANEL_BYTES + " bytes", e);
-    }
-  }
-
-  private ByteBuffer record(Render render) throws ReflectiveOperationException {
     textures.clear();
     initial.clear();
     var settings = com.fs.starfarer.api.Global.getSettings();
@@ -184,13 +184,13 @@ public final class PanelCommands extends DrawPass {
     for (int id = textures.nextSetBit(1); id >= 0; id = textures.nextSetBit(id + 1)) {
       var image = initial.get(id);
       if (image != null) {
-        commands.putInt(id).putInt(~image.parameters().size());
+        reserve(8 + 8 * image.parameters().size() + image.size()).putInt(id).putInt(~image.parameters().size());
         image.parameters().forEach((key, value) -> commands.putInt(key).putInt(value));
         image.write(commands);
         continue;
       }
       byte[] name = ShipMaterials.resource(id).getBytes(StandardCharsets.UTF_8);
-      commands.putInt(id).putInt(name.length).put(name);
+      reserve(8 + name.length).putInt(id).putInt(name.length).put(name);
     }
     return commands.flip();
   }

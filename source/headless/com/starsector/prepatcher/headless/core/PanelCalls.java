@@ -177,7 +177,9 @@ final class PanelCalls {
           c.loadConstant("world " + label).invokestatic(PASS, "unsupported", MethodTypeDesc.of(CD_void, CD_String));
         c.return_();
       });
-      b.aload(pass).checkcast(PANEL).getfield(PANEL, "commands", BUFFER)
+      // Eight bytes cover every fixed argument or vector component. Variable payloads reserve their own range.
+      int space = 1 + 8 * (type.parameterCount() + Math.max(op.elements, 0));
+      b.aload(pass).checkcast(PANEL).loadConstant(space).invokevirtual(PANEL, "reserve", MethodTypeDesc.of(BUFFER, CD_int))
           .loadConstant(op.ordinal()).invokevirtual(BUFFER, "put", MethodTypeDesc.of(BUFFER, CD_byte));
       for (int i = 0; i < type.parameterCount(); i++) {
         var param = type.parameterType(i);

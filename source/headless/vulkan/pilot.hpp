@@ -483,7 +483,7 @@ struct Pilot {
     }
 
     void commands(Bytes& in,Panel owner) {
-        if (in.remaining<4 || in.remaining>(4u<<20)-sizeof(LayerFrame)) throw std::runtime_error("Invalid campaign panel");
+        if (in.remaining<4) throw std::runtime_error("Invalid campaign panel");
         auto header=in;
         if (owner==Panel::Encounter) header.get<uint32_t>(); // size before the optional distortion field
         header.get<uint32_t>();

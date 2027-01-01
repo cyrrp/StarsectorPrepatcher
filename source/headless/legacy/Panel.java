@@ -18,7 +18,7 @@ import java.util.concurrent.locks.LockSupport;
 
 /** LWJGL 2 owner of the display side of mapped_layer.hpp. Exactly one request may be outstanding. */
 public final class Panel {
-  private static final int HEADER = 64, MAX_MESSAGE = 4 << 20;
+  private static final int HEADER = 64, CHUNK = 4 << 20;
   private static final String GRAPHICS = System.getProperty("headless.graphics");
   private static final VarHandle WORD = MethodHandles.byteBufferViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
@@ -70,7 +70,7 @@ public final class Panel {
          var reply = windows ? new WinEvent(id, "-reply") : null;
          var output = windows ? FileChannel.open(Path.of(args[0] + ".rgba"), StandardOpenOption.CREATE_NEW,
              StandardOpenOption.READ, StandardOpenOption.WRITE) : null;
-         var pixels = new Pixels(windows ? output : file, windows ? 0 : HEADER + MAX_MESSAGE)) {
+         var pixels = new Pixels(windows ? output : file, windows ? 0 : HEADER + CHUNK)) {
       if (windows) slot.putLong(32, id);
       try {
         // The window supplies its actual client area before RC10 builds the first screen.
@@ -145,6 +145,8 @@ public final class Panel {
     try (var ui = new DisplayUI(variants, mode, slot.getInt(HEADER + 40), slot.getInt(HEADER + 44));
          var shader = GRAPHICS == null ? null : new RippleField(Path.of(GRAPHICS))) {
       int completed = 0, distorted = 0;
+      ByteBuffer joined = null;
+      int remaining = 0;
       slot.putInt(48, org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL13.GL_MAX_TEXTURE_UNITS));
       WORD.setRelease(slot, 8, 1);
       System.out.println("Display ready " + org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
@@ -156,8 +158,25 @@ public final class Panel {
           continue;
         }
         int size = slot.getInt(12);
-        if (size < DisplayUI.EVENTS || size > MAX_MESSAGE) throw new IllegalArgumentException("Invalid input packet");
-        var input = slot.slice(HEADER, size).order(ByteOrder.LITTLE_ENDIAN);
+        if (remaining == 0 ? size < DisplayUI.EVENTS : size != remaining)
+          throw new IllegalArgumentException("Invalid input packet");
+        var input = slot.slice(HEADER, Math.min(size, CHUNK)).order(ByteOrder.LITTLE_ENDIAN);
+        // Long panels use the same mapping. Acknowledge each piece but draw and poll input only once.
+        if (size > CHUNK || remaining != 0) {
+          if (remaining == 0) {
+            if (joined == null || joined.capacity() < size)
+              joined = ByteBuffer.allocateDirect(Integer.highestOneBit(size - 1) << 1).order(ByteOrder.LITTLE_ENDIAN);
+            joined.clear().limit(size);
+          }
+          joined.put(input);
+          remaining = joined.remaining();
+          if (remaining > 0) {
+            WORD.setRelease(slot, 4, completed = serial);
+            if (reply != null) reply.signal();
+            continue;
+          }
+          input = joined.flip();
+        }
         int width = input.getInt(40), height = input.getInt(44);
         if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid window dimensions");
         ui.resize(width, height);
@@ -182,7 +201,7 @@ public final class Panel {
 
   public static void main(String[] args) {
     try (var file = FileChannel.open(Path.of(args[0]), StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-      if (file.size() != HEADER + MAX_MESSAGE)
+      if (file.size() != HEADER + CHUNK)
         throw new IllegalArgumentException("Invalid panel mapping");
       var slot = file.map(FileChannel.MapMode.READ_WRITE, 0, file.size()).order(ByteOrder.LITTLE_ENDIAN);
       if ((slot.getInt(60) != 0) != (GRAPHICS != null)) throw new IllegalArgumentException("Inconsistent ripple field");

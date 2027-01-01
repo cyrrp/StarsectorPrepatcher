@@ -294,13 +294,9 @@ public final class PanelArrays {
       GL11.glEnd();
       return;
     }
-    var out = ((PanelCommands) pass).commands;
     long bytes = 9 + size(indices, count);
     for (int i = 0; i < pointers.length; i++) bytes += size(bound(i) ? pointers[i] : null, n);
-    if (bytes > out.remaining()) {
-      DrawPass.unsupported("GL11 client array range");
-      return;
-    }
+    var out = ((PanelCommands) pass).reserve(Math.toIntExact(bytes));
     out.put((byte) drawArrays.ordinal()).putInt(mode).putInt(count);
     for (int i = 0; i < pointers.length; i++) write(out, bound(i) ? pointers[i] : null, first, n);
     write(out, indices, 0, count);
