@@ -203,6 +203,9 @@ def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=No
 def program(work, mounts, profile, entry, *, sources=(), options=(), client=False, vm_args=(), args=(),
             output=None, timeout=None, library=None, read_catalog=None, write_catalog=False, saves=None):
     """Run a host in the unnamed package. Compile only the files supplied by the caller."""
+    if saves is not None and (not client or "checkpoints" not in options
+                              or entry.resolve() != HERE / "example" / "Play.java"):
+        raise ValueError("Only Play can mount an external save directory")
     if not entry.stem.replace("$", "_").isidentifier():
         raise ValueError(f"Expected a Java main class name, got {entry.name}")
     if write_catalog:
@@ -242,8 +245,6 @@ def program(work, mounts, profile, entry, *, sources=(), options=(), client=Fals
         output.mkdir(parents=True)
     flags = ["-DworldStreams=true"] if "campaign" in options else []
     if saves is not None:
-        if not client or "checkpoints" not in options:
-            raise ValueError("Only Play can mount an external save directory")
         flags += ["-Dheadless.savesDir=/lab/saves", "-Dcom.fs.starfarer.settings.paths.saves=/lab/saves"]
     cmd = sandbox(work, [*mounts, (host, "/lab/host")], profile, output=output, timeout=timeout, saves=saves)
     return [*cmd, entry.stem, ",".join(options), edition,

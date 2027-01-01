@@ -58,6 +58,7 @@ public final class WindowsHost {
     if (seed <= 0) throw new IllegalArgumentException("Expected a positive seed");
     if (saves != null) {
       if (record) throw new IllegalArgumentException("--record needs private saves. Omit --saves-dir to record a reproducible session.");
+      if (game.startsWith(saves)) throw new IllegalArgumentException("--saves-dir must not contain the game installation");
       if (!Files.isDirectory(saves) || !Files.isReadable(saves) || !Files.isWritable(saves))
         throw new IllegalArgumentException("--saves-dir requires a readable, writable directory");
     }

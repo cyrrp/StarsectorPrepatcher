@@ -16,12 +16,18 @@ import java.util.Base64;
 /** Replay a trusted private session without a window, publication of materials or sampling the world. */
 public final class ReplayCampaign {
   private static void run(BufferedReader rows) throws Exception {
+    if (System.getProperty("headless.savesDir") != null)
+      throw new IllegalStateException("Campaign replay requires private saves");
     var window = rows.readLine().split("\t");
     if (window.length != 4 || !window[0].equals("W")) throw new AssertionError("Expected initial client dimensions");
     GameResources.initialWindow(Integer.parseInt(window[1]), Integer.parseInt(window[2]));
     PanelCommands.textureUnits(Integer.parseInt(window[3]));
     ShipMaterials.select(true);
     HeadlessAgent.loadMenu(Files.readAllLines(Path.of("../order.txt")));
+    // Check the effective RC10 path before any recorded title action, including Delete.
+    var saves = Path.of("../saves").toAbsolutePath().normalize();
+    if (!Path.of(com.fs.starfarer.settings.StarfarerSettings.oÓ0000()).toRealPath().equals(saves))
+      throw new IllegalStateException("Unexpected RC10 replay save directory");
     var header = rows.readLine().split("\t");
     while (header.length == 2 && header[0].equals("D")) {
       var file = CampaignPlay.slot(header[1]);

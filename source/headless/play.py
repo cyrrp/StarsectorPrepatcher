@@ -55,6 +55,8 @@ def host(opt, folder, exe):
     saves = opt.saves_dir
     if saves is not None:
         saves = saves.expanduser().resolve(strict=True)
+        if game.is_relative_to(saves):
+            raise ValueError("--saves-dir must not contain the game installation")
         if not saves.is_dir() or not os.access(saves, os.R_OK | os.W_OK | os.X_OK):
             raise ValueError("--saves-dir requires a readable, writable directory")
         if destination.is_relative_to(saves) or folder.is_relative_to(saves):
