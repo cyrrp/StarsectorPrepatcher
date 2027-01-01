@@ -5,12 +5,13 @@
 #include "win32.hpp"
 #else
 #include "xkb.hpp"
+#include "x11_focus.hpp"
 struct PlatformWindow : std::streambuf {
     static constexpr auto extension = VK_KHR_XCB_SURFACE_EXTENSION_NAME;
     struct Closed {};
     xcb_connection_t* x{};
     KeyboardText keyboard;
-    xcb_window_t id{};
+    xcb_window_t id{}, root{};
     xcb_cursor_t blank{};
     bool cursorInside{};
     xcb_atom_t protocols{}, close{};
@@ -36,18 +37,17 @@ struct PlatformWindow : std::streambuf {
         if (!x || xcb_connection_has_error(x)) throw std::runtime_error("Cannot connect to X11");
         auto it = xcb_setup_roots_iterator(xcb_get_setup(x));
         while (screen-- > 0) xcb_screen_next(&it);
+        root=it.data->root;
         id = xcb_generate_id(x);
         uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY | (controls ? PilotInput::mask : 0u);
-        if (controls && controls->scene!=PilotInput::Scene::Direct)
-            mask|=XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW;
         unsigned w=width, h=height;
         if (controls) {
             // A window manager maximizes on a single monitor. Only an unmanaged
             // display (e.g. the test X server) needs an explicit full-screen size.
-            auto* root=xcb_get_window_attributes_reply(x,xcb_get_window_attributes(x,it.data->root),nullptr);
-            if (!root) throw std::runtime_error("Missing X11 screen");
-            bool managed=root->all_event_masks&XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT;
-            std::free(root);
+            auto* attrs=xcb_get_window_attributes_reply(x,xcb_get_window_attributes(x,root),nullptr);
+            if (!attrs) throw std::runtime_error("Missing X11 screen");
+            bool managed=attrs->all_event_masks&XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT;
+            std::free(attrs);
             w=managed ? PilotInput::minWidth : std::max<int>(PilotInput::minWidth,it.data->width_in_pixels);
             h=managed ? PilotInput::minHeight : std::max<int>(PilotInput::minHeight,it.data->height_in_pixels);
         }
@@ -89,13 +89,14 @@ struct PlatformWindow : std::streambuf {
             if (!mapped) std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
         // A window can first map behind the active one without receiving FocusOut.
-        if (controls) syncFocus();
+        if (controls) {
+            cursorInside=hasPointer(x,id,root);
+            syncFocus();
+        }
     }
 
     void syncFocus() {
-        auto* focus=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
-        bool active=focus && (focus->focus==id || (cursorInside && focus->focus==XCB_INPUT_FOCUS_POINTER_ROOT));
-        std::free(focus);
+        bool active=hasFocus(x,id,cursorInside);
         if (controls->focused && !active) controls->blur();
         if (controls->focused!=active) controls->syncKeys=active;
         controls->focused=active;
@@ -123,19 +124,17 @@ struct PlatformWindow : std::streambuf {
     }
 
     void samplePointer() {
+        cursorInside=hasPointer(x,id,root);
+        syncFocus();
         auto* p=xcb_query_pointer_reply(x,xcb_query_pointer(x,id),nullptr);
         if (p && p->same_screen) controls->event(PilotInput::Event{PilotInput::motion,0,p->win_x,p->win_y,p->mask});
         std::free(p);
     }
 
     void centerCursor() {
-        auto focus=xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr);
-        if (!focus) return;
-        if (focus->focus==id) {
-            xcb_warp_pointer(x,XCB_NONE,id,0,0,0,0,extent.width/2,extent.height/2);
-            xcb_flush(x);
-        }
-        std::free(focus);
+        if (!hasFocus(x,id,hasPointer(x,id,root))) return;
+        xcb_warp_pointer(x,XCB_NONE,id,0,0,0,0,extent.width/2,extent.height/2);
+        xcb_flush(x);
     }
 
     VkExtent2D clientSize() {

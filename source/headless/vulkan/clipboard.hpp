@@ -35,7 +35,7 @@ inline int32_t clipboardText(HWND window,std::span<std::byte> bytes) {
 }
 }
 #else
-#include <xcb/xcb.h>
+#include "x11_focus.hpp"
 #include <poll.h>
 #include <memory>
 #include <chrono>
@@ -46,14 +46,15 @@ namespace glbridge {
 // Keep selection replies on a separate connection. Keys queued on the real window,
 // including Escape and modifier releases, stay in order during the transfer.
 inline int32_t clipboardText(xcb_window_t window,std::span<std::byte> bytes) {
-    std::unique_ptr<xcb_connection_t,decltype(&xcb_disconnect)> connection(xcb_connect(nullptr,nullptr),xcb_disconnect);
+    int screen;
+    std::unique_ptr<xcb_connection_t,decltype(&xcb_disconnect)> connection(xcb_connect(nullptr,&screen),xcb_disconnect);
     auto* x=connection.get();
     if (xcb_connection_has_error(x)) return 0;
     auto own=[]<class T>(T* p) { return std::unique_ptr<T,decltype(&std::free)>(p,std::free); };
-    auto focused=[&] {
-        auto focus=own(xcb_get_input_focus_reply(x,xcb_get_input_focus(x),nullptr));
-        return focus && focus->focus==window;
-    };
+    auto it=xcb_setup_roots_iterator(xcb_get_setup(x));
+    while (screen-- > 0) xcb_screen_next(&it);
+    auto root=it.data->root;
+    auto focused=[&] { return hasFocus(x,window,hasPointer(x,window,root)); };
     if (!focused()) return 0;
     auto atom=[&](const char* name) {
         auto r=own(xcb_intern_atom_reply(x,xcb_intern_atom(x,0,std::strlen(name),name),nullptr));
@@ -61,7 +62,6 @@ inline int32_t clipboardText(xcb_window_t window,std::span<std::byte> bytes) {
     };
     auto clipboard=atom("CLIPBOARD"), utf8=atom("UTF8_STRING");
     if (!clipboard || !utf8) return 0;
-    auto root=xcb_setup_roots_iterator(xcb_get_setup(x)).data->root;
     auto target=xcb_generate_id(x);
     xcb_create_window(x,0,target,root,0,0,1,1,0,XCB_WINDOW_CLASS_INPUT_ONLY,XCB_COPY_FROM_PARENT,0,nullptr);
     xcb_convert_selection(x,target,clipboard,utf8,XCB_ATOM_STRING,XCB_CURRENT_TIME);
