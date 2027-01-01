@@ -58,5 +58,8 @@ cp -r "$vk/vulkan" "$vk/vk_video" "$work/"
     grep -hoE 'VKAPI_CALL vk[[:alnum:]_]+' "$work"/vulkan/{vulkan_core,vulkan_win32}.h | cut -d' ' -f2 | sort -u
 } >"$work/vulkan.def"
 "${DLLTOOL:-x86_64-w64-mingw32-dlltool}" -d "$work/vulkan.def" -l "$work/libvulkan-1.a"
+# CREATEPROCESS_MANIFEST_RESOURCE_ID (1), RT_MANIFEST (24).
+printf '1 24 "../windows/scene-vk.manifest"\n' | \
+    "${WINDRES:-x86_64-w64-mingw32-windres}" --preprocessor=cat -l 0 -J rc -O coff -o "$work/manifest.o"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -DVK_USE_PLATFORM_WIN32_KHR \
-    -I"$work" -static -s -L"$work" scene.cpp -o "$out/scene-vk.exe" -lvulkan-1 -lz -lgdi32 -luser32 -lwinmm -lws2_32
+    -I"$work" -static -s -L"$work" scene.cpp "$work/manifest.o" -o "$out/scene-vk.exe" -lvulkan-1 -lz -lgdi32 -luser32 -lwinmm -lws2_32

@@ -30,26 +30,28 @@ struct PlatformWindow {
 
     void open(PilotInput* controller = nullptr) {
         controls = controller;
-        SetProcessDPIAware();
         WNDCLASSW wc{};
         wc.lpfnWndProc = dispatch;
         wc.hInstance = instance;
         wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
         wc.lpszClassName = L"PrepatcherScene";
         klass = RegisterClassW(&wc);
-        RECT r{0,0,width,height};
+        if (!klass) throw std::runtime_error("Cannot initialize Win32 window");
+        POINT client{width,height};
         if (controls) {
             RECT work{};
             if (!SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)) throw std::runtime_error("No desktop work area");
-            r.right=std::max<LONG>(PilotInput::minWidth,(work.right-work.left)*3/4);
-            r.bottom=std::max<LONG>(PilotInput::minHeight,(work.bottom-work.top)*3/4);
+            client.x=std::max<LONG>(PilotInput::minWidth,(work.right-work.left)*3/4);
+            client.y=std::max<LONG>(PilotInput::minHeight,(work.bottom-work.top)*3/4);
         }
-        if (!klass || !AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE))
-            throw std::runtime_error("Cannot initialize Win32 window");
         id = CreateWindowExW(0, wc.lpszClassName, controls ? L"Prepatcher | Loading" : L"scene-vk",
-            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right-r.left, r.bottom-r.top,
+            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
             nullptr, nullptr, instance, this);
         if (!id) throw std::runtime_error("Cannot create Win32 window");
+        // CW_USEDEFAULT may have selected a monitor with a different DPI.
+        auto frame=outerSize(id,client);
+        if (!SetWindowPos(id,nullptr,0,0,frame.x,frame.y,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))
+            throw std::runtime_error("Cannot size Win32 window");
         ShowWindow(id, controls ? SW_SHOWMAXIMIZED : SW_SHOW);
         events();
     }
@@ -85,17 +87,38 @@ struct PlatformWindow {
     }
 
 private:
+    // The minimum is in physical client pixels. Only the frame scales with the monitor.
+    static POINT outerSize(HWND hwnd, POINT client, UINT dpi=0) {
+        // The direct client also runs on systems without the Windows 10 1607 DPI APIs.
+        using WindowDpi=UINT (WINAPI*)(HWND);
+        using Adjust=BOOL (WINAPI*)(LPRECT,DWORD,BOOL,DWORD,UINT);
+        static const auto user=GetModuleHandleW(L"user32.dll");
+        static const auto windowDpi=std::bit_cast<WindowDpi>(GetProcAddress(user,"GetDpiForWindow"));
+        static const auto adjust=std::bit_cast<Adjust>(GetProcAddress(user,"AdjustWindowRectExForDpi"));
+        RECT r{0,0,client.x,client.y};
+        BOOL ok=adjust && windowDpi ? adjust(&r,WS_OVERLAPPEDWINDOW,FALSE,0,dpi ? dpi : windowDpi(hwnd))
+                                     : AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
+        if (!ok) throw std::runtime_error("Cannot measure Win32 frame");
+        return {r.right-r.left,r.bottom-r.top};
+    }
+
     static LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (msg == WM_NCCREATE)
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, LONG_PTR(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams));
         auto* self = reinterpret_cast<PlatformWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self) try {
+            constexpr POINT minimum{PilotInput::minWidth,PilotInput::minHeight};
+            if (msg == WM_DPICHANGED) {
+                const auto& r=*reinterpret_cast<const RECT*>(l);
+                auto limit=self->controls ? outerSize(hwnd,minimum,LOWORD(w)) : POINT{};
+                if (!SetWindowPos(hwnd,nullptr,r.left,r.top,std::max(r.right-r.left,limit.x),
+                        std::max(r.bottom-r.top,limit.y),SWP_NOZORDER|SWP_NOACTIVATE))
+                    throw std::runtime_error("Cannot move window to new DPI");
+                return 0;
+            }
             if (self->controls && msg == WM_GETMINMAXINFO) {
-                RECT r{0,0,PilotInput::minWidth,PilotInput::minHeight};
-                if (!AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE))
-                    throw std::runtime_error("Cannot set Win32 minimum size");
                 auto& bounds=*reinterpret_cast<MINMAXINFO*>(l);
-                bounds.ptMinTrackSize={r.right-r.left,r.bottom-r.top};
+                bounds.ptMinTrackSize=outerSize(hwnd,minimum);
                 bounds.ptMaxSize.x=std::max(bounds.ptMaxSize.x,bounds.ptMinTrackSize.x);
                 bounds.ptMaxSize.y=std::max(bounds.ptMaxSize.y,bounds.ptMinTrackSize.y);
                 return 0;
