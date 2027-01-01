@@ -6,27 +6,20 @@ import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.stream.Collectors;
 
 /** Resolve the viewport in 2D draw helpers before LWJGL attempts to initialise its native Display. */
 final class PanelDisplay {
-  private static final String DISPLAY = "org/lwjgl/opengl/Display";
-  private static final byte[] MARKER = DISPLAY.getBytes(StandardCharsets.US_ASCII);
   private static final ClassDesc COMMANDS = DrawPass.class.describeConstable().orElseThrow();
   private static final MethodTypeDesc CURRENT = MethodTypeDesc.of(COMMANDS);
 
   static byte[] apply(ClassLoader loader, String name, byte[] input) {
-    if (name.startsWith("org/lwjgl/")) return null;
-    for (int p = 0; p <= input.length - MARKER.length; p++)
-      if (input[p] == 'o' && Arrays.equals(input, p, p + MARKER.length, MARKER, 0, MARKER.length))
-        return resolve(loader, input);
-    return null;
+    if (name.startsWith("org/lwjgl/") || !InputQueries.mentionsDisplay(input)) return null;
+    return resolve(loader, input);
   }
 
   private static String metric(InvokeInstruction i) {
-    if (i.opcode() != Opcode.INVOKESTATIC || !i.owner().asInternalName().equals(DISPLAY)) return null;
+    if (i.opcode() != Opcode.INVOKESTATIC || !i.owner().asInternalName().equals(InputQueries.DISPLAY)) return null;
     String key = i.name().stringValue() + i.type().stringValue();
     return switch (key) {
       case "getWidth()I", "getHeight()I", "getPixelScaleFactor()F" -> key;
