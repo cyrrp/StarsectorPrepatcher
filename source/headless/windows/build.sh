@@ -28,7 +28,7 @@ compile() {
 }
 base="$game/starsector-core"
 compile host "$out/all.jar:$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$game/mikohime/lwjgl_util.jar" \
-    "$src/example/"{Play,HudSnapshot,CampaignPlay}.java
+    "$src/example/"{Play,HudSnapshot,CampaignPlay,CampaignFlight}.java
 ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$base/json.jar"
 ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
 compile display "$out/core.jar:$ui:$game/mods/MagicLib/jars/MagicLib.jar:$game/mods/LazyLib/jars/internal/Kotlin-Runtime.jar" \

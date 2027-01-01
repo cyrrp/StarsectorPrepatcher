@@ -93,8 +93,14 @@ public final class CampaignCombat {
     finished = destination != null || !dialog() && engine.isCombatOver() && (boolean) clear.invoke(engine.getWhiteout());
     for (var event : events) {
       if (!finished && !dialog && !dialog() && !event.isConsumed() && event.isKeyDownEvent()) controls(event);
-      if (dialog || map || dialog() || map() || finished) event.consume();
+      if (event.isConsumed()) continue;
+      if (dialog || dialog() || finished || (map || map()) && !event.isControlDownEvent("C2_TOGGLE_AUTOPILOT"))
+        event.consume();
     }
+  }
+
+  public void fly(CombatSession session, List<InputEventAPI> events) throws ReflectiveOperationException {
+    session.flight(events);
   }
 
   private void controls(InputEventAPI event) throws ReflectiveOperationException {

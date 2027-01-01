@@ -51,6 +51,8 @@ final class CampaignPlay implements AutoCloseable {
       var session = HeadlessAgent.startPlayerCampaign(seed, character, Path.of(".."));
       try (var pilot = new CampaignPlay(session)) {
         pilot.run(link, log);
+      } catch (CampaignFlight.Stopped stopped) {
+        System.out.println(stopped.getMessage());
       } finally {
         HeadlessAgent.finishCampaign();
       }
@@ -80,11 +82,13 @@ final class CampaignPlay implements AutoCloseable {
     return session.frame(input.poll());
   }
 
-  void controls(ByteBuffer b) throws ReflectiveOperationException, IOException {
-    if (b.remaining() < 16 || b.getInt() != CAMPAIGN_INPUT || b.remaining() % 24 != 12)
+  static void controls(CampaignInput input, ByteBuffer b, int action) throws ReflectiveOperationException, IOException {
+    int header = action == CAMPAIGN_FLIGHT ? 28 : 16;
+    if (b.remaining() < header || (b.remaining() - header) % 24 != 0 || b.getInt() != action)
       throw new IOException("Expected campaign controls");
     int flags = b.getInt(), px = b.getInt(), py = b.getInt();
     input.pointer(px, py, (flags & 16) != 0, (flags & 128) == 0);
+    b.position(header);
     while (b.hasRemaining()) {
       var type = types[b.get()];
       int mods = b.get();
@@ -92,6 +96,41 @@ final class CampaignPlay implements AutoCloseable {
       int x = b.getInt(), y = b.getInt(), value = b.getInt(), dx = b.getInt(), dy = b.getInt();
       input.add(type, x, y, value, ch, dx, dy, (mods & 1) != 0, (mods & 2) != 0, (mods & 4) != 0, (mods & 8) != 0);
     }
+  }
+
+  void controls(ByteBuffer packet) throws ReflectiveOperationException, IOException {
+    controls(input, packet, CAMPAIGN_INPUT);
+  }
+
+  CampaignSession.Snapshot fight(CampaignSession.Flight flight) throws Exception {
+    input.pointer(640, 400, true, true);
+    input.close();
+    var result = session.fight(flight);
+    input.pointer(640, 400, true, true);
+    input.poll();
+    return result;
+  }
+
+  CampaignSession.Snapshot replayFight(java.io.BufferedReader rows, String header) throws Exception {
+    if (!session.battleReady()) throw new AssertionError("Unexpected campaign battle");
+    return fight(new CampaignFlight(null, panel, null, rows, header));
+  }
+
+  // The display may still be finishing a reply from the previous scene.
+  static ByteBuffer poll(PilotLink link, int type) throws IOException {
+    while (link.poll() instanceof PilotLink.MissionAction action) {
+      var command = action.command();
+      if (command.getInt(0) == type) return command;
+      if (command.getInt(0) != CAMPAIGN_INPUT && command.getInt(0) != CAMPAIGN_FLIGHT)
+        throw new IOException("Unexpected action during campaign");
+    }
+    return null;
+  }
+
+  static long pace(PilotLink link, long deadline) throws IOException {
+    deadline = Math.max(deadline + PERIOD, System.nanoTime() - PERIOD);
+    while (link.connected() && System.nanoTime() < deadline) LockSupport.parkNanos(deadline - System.nanoTime());
+    return deadline;
   }
 
   private void run(PilotLink link, BufferedWriter log) throws Exception {
@@ -118,12 +157,11 @@ final class CampaignPlay implements AutoCloseable {
             snapshot.elapsedMs(), snapshot.stop(), snapshot.dialog(), snapshot.plugin(), scene.objects().size());
         lastStop = snapshot.stop();
       }
-      deadline = Math.max(deadline + PERIOD, System.nanoTime() - PERIOD);
-      while (link.connected() && System.nanoTime() < deadline) LockSupport.parkNanos(deadline - System.nanoTime());
+      deadline = pace(link, deadline);
       if (!link.connected()) break;
       // The next batch may start with a focus reset. Finish earlier actions first.
-      if (link.poll() instanceof PilotLink.MissionAction action) {
-        var command = action.command();
+      var command = poll(link, CAMPAIGN_INPUT);
+      if (command != null) {
         if (log != null) {
           var bytes = new byte[command.remaining()];
           command.duplicate().get(bytes);
@@ -132,6 +170,15 @@ final class CampaignPlay implements AutoCloseable {
         controls(command);
       }
       snapshot = advance();
+      if (session.battleReady()) {
+        link.changeScene();
+        ShipMaterials.nextMission();
+        snapshot = fight(new CampaignFlight(link, panel, log, null, null));
+        link.changeScene();
+        ShipMaterials.nextMission();
+        deadline = System.nanoTime();
+        System.out.println("Campaign returned " + snapshot);
+      }
     }
   }
 }

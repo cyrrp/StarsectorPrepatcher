@@ -10,7 +10,9 @@ public final class MissionProtocol {
 
   // MSN1, including the accepted briefing in the pilot journal.
   public static final int SELECT = 1, DEPLOY = 2, ORDERS = 3, ASK_EXIT = 4, END = 5, CONTINUE = 6, DISMISS = 7,
-      NEW_GAME = 8, CAMPAIGN_INPUT = 9;
+      NEW_GAME = 8, CAMPAIGN_INPUT = 9, CAMPAIGN_FLIGHT = 10;
+
+  public static final int COMBAT_PANEL = 0x31495543; // CUI1
 
   // MUI1. Ordered notifications and dialog responses from the mission owner.
   public static final int RESERVE = 1, RESULTS = 2, MENU = 3, EXIT_DIALOG = 4, CENTER_CURSOR = 5, MESSAGES = 6,
@@ -35,9 +37,10 @@ public final class MissionProtocol {
   // Several display frames can arrive during a synchronous save. Retain every
   // event, the last polled pointer and the reset (if any) at the head of the batch.
   static ByteBuffer appendInput(ByteBuffer earlier, ByteBuffer next) {
-    int header = 16;
-    if (earlier.limit() < header || next.limit() < header || earlier.getInt(0) != CAMPAIGN_INPUT
-        || next.getInt(0) != CAMPAIGN_INPUT || (next.getInt(4) & 16) != 0
+    int action = earlier.getInt(0);
+    if (action != CAMPAIGN_INPUT && action != CAMPAIGN_FLIGHT) return null;
+    int header = action == CAMPAIGN_INPUT ? 16 : 28;
+    if (earlier.limit() < header || next.limit() < header || next.getInt(0) != action || (next.getInt(4) & 16) != 0
         || ((earlier.getInt(4) ^ next.getInt(4)) & 128) != 0) return null;
     int size = earlier.limit() + next.limit() - header;
     if (size > 65536) return null;
@@ -46,7 +49,7 @@ public final class MissionProtocol {
       result = ByteBuffer.allocate(Math.min(65536, 2 * size)).order(ByteOrder.LITTLE_ENDIAN);
       result.put(earlier).flip();
     }
-    result.putLong(8, next.getLong(8));
+    result.put(8, next, 8, header - 8);
     return result.position(result.limit()).limit(size).put(next.position(header)).flip();
   }
 }

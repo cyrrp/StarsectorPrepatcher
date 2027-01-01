@@ -366,6 +366,7 @@ public final class PilotLink implements AutoCloseable {
     }
     LockSupport.unpark(sender);
     while (!change.sent && connected()) LockSupport.park();
+    resetFlight();
   }
 
   private static ByteBuffer buffer(int bytes) {
@@ -532,6 +533,14 @@ public final class PilotLink implements AutoCloseable {
   /** Acknowledgement of the displayed result is the barrier after the last sample. */
   public void returnToMenu() {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
+    resetFlight();
+    synchronized (pending) {
+      pending.addLast(Menu.RETURN);
+    }
+    LockSupport.unpark(sender);
+  }
+
+  private void resetFlight() {
     nextTick = 0;
     elapsed = 0;
     signals = 0;
@@ -544,16 +553,18 @@ public final class PilotLink implements AutoCloseable {
     synchronized (actions) {
       input = new Control(input.sequence, 0, 0, new byte[0], 0, 0, true, 0);
     }
-    synchronized (pending) {
-      pending.addLast(Menu.RETURN);
-    }
-    LockSupport.unpark(sender);
+  }
+
+  /** Initial campaign deployment can render before the first physics pose exists. */
+  public void deployment(byte[] packet) {
+    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
+    sendUpdate(ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN), true);
   }
 
   public void dialog(ByteBuffer payload) {
     if (Thread.currentThread() != owner || payload.remaining() < 4 || payload.remaining() > 64000)
       throw new IllegalArgumentException("Invalid mission dialog");
-    sendUpdate(buffer(8 + payload.remaining()).putInt(DIALOG).putInt(payload.remaining()).put(payload.duplicate()).flip());
+    sendUpdate(buffer(8 + payload.remaining()).putInt(DIALOG).putInt(payload.remaining()).put(payload.duplicate()).flip(), false);
   }
 
   /** Refresh the pilot's controls, camera and optional stock HUD without publishing a physics tick. */
@@ -561,12 +572,17 @@ public final class PilotLink implements AutoCloseable {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
     int bytes = 4 + console.length + (hud == null ? 0 : hud.length);
     var packet = buffer(8 + bytes).putInt(READOUT).putInt(bytes).putInt(shipFlags).put(console);
+    int start = packet.position();
     if (hud != null) packet.put(hud);
-    sendUpdate(packet.flip());
+    packet.flip();
+    sendUpdate(packet, hud != null && hud.length >= 4 && packet.getInt(start) == MissionProtocol.COMBAT_PANEL);
   }
 
-  private void sendUpdate(ByteBuffer packet) {
+  private void sendUpdate(ByteBuffer packet, boolean replacePanel) {
     synchronized (pending) {
+      // Only a complete recording of the owner's widgets supersedes the preceding one.
+      if (replacePanel && pending.peekLast() instanceof Dialog last && last.packet().getInt(0) == packet.getInt(0))
+        pending.removeLast();
       if (pending.size() >= 64) throw new IllegalStateException("Mission display backlog");
       pending.addLast(new Dialog(packet));
     }
@@ -885,21 +901,18 @@ public final class PilotLink implements AutoCloseable {
         sendSector(sector);
         continue;
       }
-      if (message instanceof SceneChange change) {
-        supplied.clear();
-        write(buffer(12).putInt(0x31545352).putInt(4).putInt(0).flip()); // RST1
-        change.sent = true;
-        LockSupport.unpark(owner);
-        continue;
-      }
-      if (message == Menu.RETURN) {
+      if (message instanceof SceneChange || message == Menu.RETURN) {
         tick = -1;
         sent = 0;
         codec = new ViewPublisher(null, true, java.util.Set.of(), true);
         recent.clear();
         supplied.clear();
         playLoops(List.of());
-        write(buffer(12).putInt(DIALOG).putInt(4).putInt(MissionProtocol.MENU).flip());
+        if (message instanceof SceneChange change) {
+          write(buffer(12).putInt(0x31545352).putInt(4).putInt(0).flip()); // RST1
+          change.sent = true;
+          LockSupport.unpark(owner);
+        } else write(buffer(12).putInt(DIALOG).putInt(4).putInt(MissionProtocol.MENU).flip());
         continue;
       }
       if (message instanceof Dialog dialog) {

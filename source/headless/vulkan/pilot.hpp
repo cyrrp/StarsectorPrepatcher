@@ -40,7 +40,9 @@ struct Pilot {
     std::vector<char> sending;
     size_t sent{};
     std::vector<std::byte> dialog, campaignUI;
-    bool changingScene{};
+    enum class Panel { Menu, Waiting, Sector, Encounter };
+    Panel panel=Panel::Menu;
+    bool encounterDialog{};
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
@@ -70,19 +72,24 @@ struct Pilot {
         if (missions && std::exchange(input.cancelPanel,false)) f.flags|=16;
         if (!dialog.empty()) f.flags|=64;
         if (missions && !input.focused) f.flags|=128;
-        bool sector=!campaignUI.empty();
+        bool sector=panel==Panel::Sector;
         f.count=input.collect(f.events,sector);
         auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
         auto events=std::as_bytes(std::span{&f,1}).first(used);
-        if (sector) {
-            auto pointer=input.sectorPointer();
-            f.mouseX=pointer.x;
-            f.mouseY=799-pointer.y;
-            f.flags=(f.flags&(16|128))|256;
+        if (sector || panel==Panel::Encounter) {
+            if (sector) {
+                auto pointer=input.sectorPointer();
+                f.mouseX=pointer.x;
+                f.mouseY=799-pointer.y;
+            } else {
+                f.mouseX=input.mouseX;
+                f.mouseY=height-1-input.mouseY;
+            }
+            f.flags=(f.flags&(16|128))|(sector ? 256 : 512);
             layerBytes.resize(used+campaignUI.size());
             std::memcpy(layerBytes.data(),events.data(),used);
             std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
-            scene.layer->frame(layerBytes,true);
+            scene.layer->frame(layerBytes,sector || views.tick()<0);
             return;
         }
         bool stock=input.stock && !hudData.empty();
@@ -315,6 +322,7 @@ struct Pilot {
                 }
             }
             if (src.startsWith("HUD1")) instruments(src);
+            if (src.startsWith("CUI1")) nestedPanel(src);
         });
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
         if (before<0 && !nebula.empty() && !views.material(nebula.front().id))
@@ -358,6 +366,8 @@ struct Pilot {
 
     void clearWorld() {
         campaignUI.clear();
+        panel=Panel::Menu;
+        encounterDialog=false;
         views=Views{};
         previous=Views{};
         scene.sky={};
@@ -408,11 +418,39 @@ struct Pilot {
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s:terrain) mipImage(s.id,true);
         for (auto& s:sprites) mipImage(s.id,true);
+        commands(in,Panel::Sector);
+        sound.listener(state.cameraX,state.cameraY);
+    }
+
+    void commands(Bytes& in,Panel owner) {
         if (in.remaining<4 || in.remaining>(4u<<20)-sizeof(LayerFrame)) throw std::runtime_error("Invalid campaign panel");
         campaignUI.resize(in.remaining);
         in.read(reinterpret_cast<char*>(campaignUI.data()),in.remaining);
-        changingScene=false;
-        sound.listener(state.cameraX,state.cameraY);
+        panel=owner;
+    }
+
+    void encounter(Bytes& in) {
+        auto flags=in.get<uint32_t>();
+        if (!missions || flags>15) throw std::runtime_error("Invalid encounter controls");
+        frozen=flags&1;
+        input.paused=frozen || !input.focused;
+        input.tactical=flags&2;
+        encounterDialog=flags&4;
+        if (input.tactical || encounterDialog) {
+            input.cancelDrag();
+            input.scroll.clear();
+        }
+        commands(in,Panel::Encounter);
+    }
+
+    void nestedPanel(Bytes& in) {
+        in.get<uint32_t>();
+        auto n=in.get<uint32_t>();
+        if (n>in.remaining) throw std::runtime_error("Short encounter panel");
+        Bytes part{in.data,n};
+        encounter(part);
+        in.data+=n;
+        in.remaining-=n;
     }
 
     void message() {
@@ -422,10 +460,12 @@ struct Pilot {
         case 0x315a4554: image(in,true); break;  // TEZ1
         case 0x31474b42: scene.sky.read(in,views); break; // BKG1
         case 0x31434553: sector(in); break; // SEC1
+        case 0x31495543: encounter(in); break; // CUI1 before deployment
         case 0x31545352: // RST1. Old location may have reused texture names.
             if (!missions || in.get<uint32_t>()!=0) throw std::runtime_error("Invalid scene change");
-            clearWorld();
-            changingScene=true;
+            returnToMenu();
+            panel=Panel::Waiting;
+            state.span=height;
             break;
         case 0x32534f50: frame(in); break;  // POS2
         case 0x31534e49: { // INS1. Same physics tick, new controls and camera.
@@ -436,6 +476,7 @@ struct Pilot {
             for (auto& ship : state.ships) if (ship.id==state.player)
                 ship.flags=(ship.flags&~3u)|flags;
             if (in.startsWith("HUD1")) instruments(in);
+            if (in.startsWith("CUI1")) nestedPanel(in);
             break;
         }
         case 0x3149554d: { // MUI1. Deliver once even when several simulation poses are ready.
@@ -449,7 +490,10 @@ struct Pilot {
             case 4: break; // Escape dialog
             case 5: scene.window->centerCursor(); in=kind; break;
             case 6: break; // RC10 message widget
-            case 7: cloudPage(kind); break;
+            case 7:
+                cloudPage(kind);
+                if (panel!=Panel::Menu) in=kind;
+                break;
             default: throw std::runtime_error("Unknown mission dialog");
             }
             if (!in.remaining) break;
@@ -574,9 +618,10 @@ struct Pilot {
         lastDisplay=now;
         // The current mouse target uses this frame's view. Movement towards
         // the cursor and zoom changes appear on the next displayed frame.
-        if (!input.tactical && !input.help) {
+        if (!input.tactical && !input.help && !encounterDialog) {
             for (auto step : input.scroll) viewOffset.wheel(step);
-            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,dt,sx,sy,768);
+            viewOffset.advance(input.mouseX-width*.5f,height*.5f-1-input.mouseY,dt,sx,sy,
+                               panel==Panel::Encounter ? height : 768);
         }
         input.scroll.clear();
     }
@@ -652,7 +697,7 @@ struct Pilot {
         submitLayer(state.tick/60.f);
         scene.draw(state.cameraX,state.cameraY,state.span);
         checkMissionDisplay();
-        input.resume(scene.layer->reply());
+        input.ownerEvents(false);
         forward();
         flush();
     }
@@ -712,9 +757,10 @@ struct Pilot {
                 sound.mute(input.muted);
                 sound.pause(input.paused);
                 if (!receive()) break;
-                if (changingScene || !campaignUI.empty()) {
+                bool encounter=panel==Panel::Encounter;
+                if (panel==Panel::Waiting || panel==Panel::Sector || (encounter && views.tick()<0)) {
                     // Retain the last presented image until the new scene and panel arrive together.
-                    if (!changingScene) campaign();
+                    if (panel!=Panel::Waiting) campaign();
                     stream.wait(*scene.window,!sending.empty(),2);
                     continue;
                 }
@@ -725,8 +771,10 @@ struct Pilot {
                 if (!frames) {
                     if (!missions) input.blur();
                     input.help=false;
-                    input.tactical=missions && deploying;
-                    input.paused=!missions || deploying || !input.focused;
+                    if (!encounter) {
+                        input.tactical=missions && deploying;
+                        input.paused=!missions || deploying || !input.focused;
+                    }
                     input.cancelDrag();
                     input.scroll.clear();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
@@ -734,7 +782,7 @@ struct Pilot {
 #endif
                 }
                 input.route=ready && panels;
-                input.stock=ready && nativeHud && !hudData.empty();
+                input.stock=ready && (encounter || (nativeHud && !hudData.empty()));
                 auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
                 bool interpolate=!(input.paused || frozen) && t<1 && previous.continuous(views);
                 camera(interpolate ? 1-t : 0);
@@ -755,7 +803,11 @@ struct Pilot {
                     submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
                 scene.draw(state.cameraX,state.cameraY,state.span);
                 checkMissionDisplay();
-                if (input.route) {
+                if (encounter) {
+                    input.ownerEvents(!input.tactical && !encounterDialog);
+                    forward();
+                    flush();
+                } else if (input.route) {
                     if (scene.layer->active()) input.resume(scene.layer->reply());
                     else input.stopRouting();
                     transmit(false);

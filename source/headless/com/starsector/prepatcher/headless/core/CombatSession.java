@@ -4,6 +4,7 @@ import com.fs.graphics.anim.AnimationManager;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
 import com.fs.starfarer.api.combat.ShipCommand;
+import com.fs.starfarer.api.input.InputEventAPI;
 import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.CombatEvent;
 import com.starsector.prepatcher.headless.CombatView;
@@ -211,7 +212,7 @@ public final class CombatSession {
   }
 
   public void step(List<Order> orders, Aim aim) throws ReflectiveOperationException {
-    step(orders, aim, 0, null, 0, 0);
+    step(orders, aim, 0, null, 0, 0, null);
   }
 
   /** Run the installed player's controls on a tick. Each edge carries the PIN2 key and its release bit. */
@@ -247,7 +248,7 @@ public final class CombatSession {
     pilot.begin(engine, held, x, y, llx, lly, zoom);
     try {
       if (!paused) {
-        step(List.of(), null, held, edges, x, y);
+        step(List.of(), null, held, edges, x, y, null);
         return;
       }
       stepping = true;
@@ -255,7 +256,7 @@ public final class CombatSession {
       try {
         engine.setPaused(true);
         // The paused engine runs Ship.advance(0) for queued player commands and dispatches plugin input.
-        frame(0f, held, edges, x, y);
+        frame(0f, held, edges, x, y, null);
       } finally {
         engine.setPaused(wasPaused);
       }
@@ -265,7 +266,25 @@ public final class CombatSession {
     }
   }
 
-  private void step(List<Order> orders, Aim aim, int held, byte[] edges, float x, float y)
+  /** The campaign combat panel and the ship share the active RC10 device and event objects. */
+  void flight(List<InputEventAPI> events) throws ReflectiveOperationException {
+    checkBoundary();
+    followFlagship();
+    if (pilot == null) pilot = new PilotControls(engine, inputs.getDeclaringClass());
+    var view = engine.getViewport();
+    float x = view.convertScreenXToWorldX(PilotControls.x());
+    float y = view.convertScreenYToWorldY(PilotControls.y());
+    if (!engine.isPaused()) {
+      step(List.of(), null, 0, null, x, y, events);
+    } else if (!events.isEmpty()) {
+      stepping = true;
+      frame(0f, 0, null, x, y, events);
+      stepping = false;
+    }
+  }
+
+  private void step(List<Order> orders, Aim aim, int held, byte[] edges, float x, float y,
+      List<InputEventAPI> panel)
       throws ReflectiveOperationException {
     checkBoundary();
     var commands = List.copyOf(orders);
@@ -296,7 +315,7 @@ public final class CombatSession {
       };
       ship.giveCommand(order.command, target, order.group);
     }
-    frame(DT, held, edges, x, y);
+    frame(DT, held, edges, x, y, panel);
     registry.afterAdvance(engine);
     if (aim != null) {
       var ship = registry.ship(aim.ship);
@@ -308,20 +327,22 @@ public final class CombatSession {
     stepping = false;
   }
 
-  private void frame(float dt, int held, byte[] edges, float x, float y) throws ReflectiveOperationException {
+  private void frame(float dt, int held, byte[] edges, float x, float y, List<InputEventAPI> panel)
+      throws ReflectiveOperationException {
     Object input = inputs.newInstance();
-    if (edges != null) pilot.prepare(engine, input, held, edges, x, y);
+    boolean flying = edges != null || panel != null;
+    if (flying) pilot.prepare(engine, input, held, edges, x, y, panel);
     before.invoke(engine.getCombatMap(), dt, input);
     // Some animation clocks are read by gameplay callbacks. No view or frame is needed.
     AnimationManager.getInstance("CENonPauseanim").advanceAll(dt);
     AnimationManager.getInstance("CEanim")
         .advanceAll(engine.isPaused() ? 0f : dt * engine.getTimeMult().getModifiedValue());
-    if (edges != null) pilot.control(engine, input, x, y, dt);
+    if (flying) pilot.control(engine, input, x, y, dt, panel != null);
     float start = engine.getTotalElapsedTime(false);
     advance.invoke(engine, dt, input);
     float elapsed = engine.getTotalElapsedTime(false);
     if (dt == 0 ? elapsed != start : !(elapsed > start && Float.isFinite(elapsed)))
       throw new IllegalStateException("Invalid simulation time after combat tick " + tick);
-    if (edges != null) pilot.after(engine, input);
+    if (flying) pilot.after(engine, input);
   }
 }

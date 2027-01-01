@@ -1,0 +1,137 @@
+import static com.starsector.prepatcher.headless.client.MissionProtocol.*;
+
+import com.fs.starfarer.combat.CombatEngine;
+import com.starsector.prepatcher.headless.CombatSeeds;
+import com.starsector.prepatcher.headless.client.CombatSignals;
+import com.starsector.prepatcher.headless.client.PilotLink;
+import com.starsector.prepatcher.headless.core.CampaignCombat;
+import com.starsector.prepatcher.headless.core.CampaignInput;
+import com.starsector.prepatcher.headless.core.CampaignSession;
+import com.starsector.prepatcher.headless.core.CombatBackground;
+import com.starsector.prepatcher.headless.core.CombatRandom;
+import com.starsector.prepatcher.headless.core.CombatSession;
+import com.starsector.prepatcher.headless.core.FleetMission;
+import com.starsector.prepatcher.headless.core.PanelCommands;
+import com.starsector.prepatcher.headless.core.PilotControls;
+import com.starsector.prepatcher.headless.core.PilotSounds;
+import com.starsector.prepatcher.headless.core.ShipMaterials;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Base64;
+
+/** A single engagement inside the active sector. Playback drives the same device, widgets and simulation. */
+final class CampaignFlight implements CampaignSession.Flight {
+  static final class Stopped extends Exception {
+    private static final long serialVersionUID = 1L;
+    Stopped(String reason) { super(reason); }
+  }
+
+  private final PilotLink link;
+  private final PanelCommands panel;
+  private final BufferedWriter log;
+  private final BufferedReader replay;
+  private final String header;
+
+  CampaignFlight(PilotLink link, PanelCommands panel, BufferedWriter log, BufferedReader replay, String header) {
+    this.link = link;
+    this.panel = panel;
+    this.log = log;
+    this.replay = replay;
+    this.header = header;
+  }
+
+  private void check(String actual, String expected) throws java.io.IOException {
+    if (replay != null && !actual.equals(expected))
+      throw new AssertionError("Campaign battle divergence\nrecorded " + expected + "\nreplayed " + actual);
+    if (log != null) log.write(actual + "\n");
+  }
+
+  @Override public void run(long seed, FleetMission mission) throws Exception {
+    check("B\t" + seed, header);
+    System.out.printf("Campaign battle seed=%d deploy=%b%n", seed, mission.awaitingDeployment());
+    try (var input = new CampaignInput(); var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
+      if (link != null) {
+        link.nebula(CombatBackground.nebula());
+        link.background(CombatBackground.snapshot(), ShipMaterials::publish);
+        PilotSounds.listen(link::effect);
+        PilotControls.onCenter(() -> link.dialog(signal(CENTER_CURSOR)));
+      }
+      var ui = new CampaignCombat(mission);
+      var engine = CombatEngine.getInstance();
+      var view = engine.getViewport();
+      var position = engine.getPlayerShip().getLocation();
+      view.set(position.x - 512, position.y - 320, 1024, 640);
+      view.setViewMult(1f);
+      long deadline = System.nanoTime();
+      CombatSession session = null;
+      Play flight = null;
+      for (int frame = 0; ; ++frame) {
+        String row = null, encoded = "-";
+        ByteBuffer packet;
+        if (replay != null) {
+          row = replay.readLine();
+          if (row == null) throw new Stopped("Recorded battle stopped at frame " + frame);
+          encoded = row.substring(row.lastIndexOf('\t') + 1);
+          packet = encoded.equals("-") ? null
+              : ByteBuffer.wrap(Base64.getDecoder().decode(encoded)).order(ByteOrder.LITTLE_ENDIAN);
+        } else {
+          if (!link.connected()) throw new Stopped("Window closed during campaign battle");
+          packet = CampaignPlay.poll(link, CAMPAIGN_FLIGHT);
+          if (log != null && packet != null) {
+            var bytes = new byte[packet.remaining()];
+            packet.duplicate().get(bytes);
+            encoded = Base64.getEncoder().encodeToString(bytes);
+          }
+        }
+        if (packet != null) {
+          CampaignPlay.controls(input, packet, CAMPAIGN_FLIGHT);
+          float x = packet.getFloat(16), y = packet.getFloat(20), z = packet.getFloat(24) / 640;
+          if (!(z >= .01f && z <= 1000 && Math.abs(x) <= 1_000_000 && Math.abs(y) <= 1_000_000))
+            throw new IllegalArgumentException("Invalid combat viewport");
+          view.set(x - 512*z, y - 320*z, 1024*z, 640*z);
+          view.setViewMult(z);
+        }
+        var events = input.poll();
+        if (!PilotControls.activeWindow()) engine.setPaused(true);
+        ui.advance(events, 1f / CombatSession.TICKS_PER_SECOND);
+        int flags = (ui.paused() ? 1 : 0) | (ui.map() ? 2 : 0) | (ui.dialog() ? 4 : 0)
+            | (ui.opening() ? 8 : 0) | (ui.finished() ? 16 : 0) | (ui.quitToTitle() ? 32 : 0);
+        if (!ui.finished()) {
+          if (session == null && !ui.opening()) session = mission.start(true);
+          var commands = ui.draw(panel);
+          byte[] data = null;
+          if (link != null) {
+            int length = commands.remaining() + 4;
+            data = ByteBuffer.allocate(length + 8).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(COMBAT_PANEL).putInt(length).putInt(flags).put(commands).array();
+          }
+          if (ui.opening()) {
+            if (link != null) link.deployment(data);
+          } else if (flight == null) {
+            flight = new Play(session, mission, signals, link, data);
+            System.out.printf("Campaign pilot ready ship=%s map=%b paused=%b%n",
+                engine.getPlayerShip().getName(), ui.map(), ui.paused());
+          } else flight.fly(ui, events, data);
+        }
+        int tick = session == null ? -1 : session.tick();
+        if (log != null || replay != null) {
+          var ship = engine.getPlayerShip();
+          check("C\t" + frame + "\t" + tick + "\t" + flags + "\t" + Long.toHexString(CombatRandom.fingerprint())
+              + "\t" + ship.getLocation().x + "," + ship.getLocation().y + "," + ship.getHitpoints()
+              + "\t" + encoded, row);
+        }
+        if (ui.quitToTitle()) throw new Stopped("Campaign exit confirmed in battle");
+        if (ui.finished()) {
+          System.out.printf("Engagement ended tick=%d frame=%d%n", tick, frame);
+          return;
+        }
+        if (link != null) deadline = CampaignPlay.pace(link, deadline);
+      }
+    } finally {
+      PilotControls.onCenter(null);
+      PilotSounds.listen(null);
+    }
+  }
+}

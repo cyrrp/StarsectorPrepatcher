@@ -106,7 +106,8 @@ def host(opt, folder, exe):
         panels = mode, mapping
         argv.extend(["--local-ui", mode])
     cmd = launch.program(work, mounts, opt.profile, HERE / "example/Play.java", options=options,
-                         sources=[HERE / "example/HudSnapshot.java", HERE / "example/CampaignPlay.java"], args=argv,
+                         sources=[HERE / "example/HudSnapshot.java", HERE / "example/CampaignPlay.java",
+                                  HERE / "example/CampaignFlight.java"], args=argv,
                          output=out, client=True, library=opt.library)
     try:
         with ExitStack() as stack:

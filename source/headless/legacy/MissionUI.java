@@ -79,6 +79,7 @@ final class MissionUI {
 
   boolean fullScreen(ByteBuffer frame) {
     int flags = frame.getInt(32);
+    if ((flags & 512) != 0) return false;
     if ((flags & (2 | 8)) != 0 || ui != null && ui.isShowingDialog()) return true;
     return (flags & 64) != 0 && frame.getInt(44 + 20 * frame.getInt(36)) != MESSAGES;
   }
@@ -407,7 +408,7 @@ final class MissionUI {
     glColor4f(1, 1, 1, 1);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    if (sector) {
+    if (sector || (flags & 512) != 0) {
       if (campaign == null) {
         campaign = new CampaignPanel();
         generating = false;
@@ -419,9 +420,7 @@ final class MissionUI {
       glPopMatrix();
       pointer();
       GLListManager.nextFrame();
-      if (campaign.needsInput(flags, events)) {
-        reply = campaign.input(input.x(), input.y(), flags, events);
-      }
+      reply = campaign.input(input.x(), input.y(), frame, events);
       return mask;
     }
     if (generating) {

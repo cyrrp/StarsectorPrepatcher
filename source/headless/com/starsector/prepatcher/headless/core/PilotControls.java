@@ -147,7 +147,7 @@ public final class PilotControls {
   }
 
   @SuppressWarnings("unchecked")
-  void prepare(CombatEngine engine, Object input, int held, byte[] edges, float x, float y)
+  void prepare(CombatEngine engine, Object input, int held, byte[] edges, float x, float y, List<InputEventAPI> panel)
       throws ReflectiveOperationException {
     // The tactical selector and target camera still belong to the player after losing the flagship.
     if (engine.getPlayerShip() != player) return;
@@ -158,6 +158,15 @@ public final class PilotControls {
         ui.setTargetShip(locked = null);
         focus(false);
       } else ui.setVideoFeedSource(locked);
+    }
+
+    if (panel != null) {
+      for (var e : panel) {
+        if (e.isConsumed()) continue;
+        if (e.isControlDownEvent("SHIP_TARGET_SHIP")) pick = target(new Vector2f(x, y));
+        ((List<InputEventAPI>) input).add(e);
+      }
+      return;
     }
 
     // Focus loss and the tactical map can clear held keys without sending releases.
@@ -181,7 +190,8 @@ public final class PilotControls {
     return player.isAlive() && engine.getPlayerShip() == player && engine.isInPlay(player);
   }
 
-  void control(CombatEngine engine, Object input, float x, float y, float dt) throws ReflectiveOperationException {
+  void control(CombatEngine engine, Object input, float x, float y, float dt, boolean panel)
+      throws ReflectiveOperationException {
     // ShipInfo clears the previous lock when it first sets the transfer hint, after
     // target picking and before engine.advance. The next R can select a target again.
     if (player.isHulk() && !transferHintShown && engine.getPlayerShip() == player
@@ -190,8 +200,8 @@ public final class PilotControls {
       player.setShipTarget(null);
       transferHintShown = true;
     }
-    if (!canFly(engine)) return;
-    if (viewport) {
+    if (!canFly(engine) || panel && (ui.isShowingCommandUI() || ui.isShowingDialog())) return;
+    if (panel || viewport) {
       control.invoke(ui, input, dt);
       return;
     }

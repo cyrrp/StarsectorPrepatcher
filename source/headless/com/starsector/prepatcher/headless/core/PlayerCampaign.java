@@ -62,11 +62,14 @@ final class PlayerCampaign extends CampaignState {
   // intervening paused campaign frames run with their own clock and random streams.
   private static <T> T scoped(Runnable start, Callable<T> action) throws Exception {
     return StandaloneEncounter.combat(start, () -> {
+      // The map loader creates the star field from the current logical screen size.
+      GameResources.screen(1024, 640);
       InputClock.begin(CombatSession.TICKS_PER_SECOND);
       try {
         return action.call();
       } finally {
         InputClock.end();
+        GameResources.screen(1280, 800);
       }
     });
   }

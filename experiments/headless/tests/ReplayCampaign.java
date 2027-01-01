@@ -41,6 +41,17 @@ public final class ReplayCampaign {
         // A successor frame is the commit point for the preceding input batch.
         if (row == null) break;
         snapshot = pilot.advance();
+        if (row.startsWith("B\t")) {
+          try {
+            snapshot = pilot.replayFight(rows, row);
+          } catch (CampaignFlight.Stopped stopped) {
+            if (rows.readLine() != null) throw new AssertionError("Unexpected input after battle exit");
+            System.out.println("PASS campaign through interrupted battle: " + stopped.getMessage());
+            return;
+          }
+          row = rows.readLine();
+          if (row == null) break;
+        }
       }
       System.out.println("PASS campaign frames=" + (snapshot.tick() + 1) + " time=" + snapshot.elapsedMs()
           + " stop=" + snapshot.stop() + " plugin=" + snapshot.plugin());

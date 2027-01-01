@@ -811,6 +811,16 @@ Refit, Cargo, Map, Intel и Command, проверить повторные ще�
 угла. Задержать новые материалы после `RST1` на несколько кадров и убедиться,
 что клиент продолжает показывать предыдущую сцену без повторного входа в меню.
 
+Дождаться встречи с пиратами, принять бой и выбрать часть кораблей в Deploy.
+Проверить видимость карты и паузу после развёртывания, закрыть карту по Tab,
+включить автопилот на паузе, открыть и отменить вызов резерва через G.
+Сравнить командные очки и состав с RC10. Дождаться разгрома противника,
+проверить штатное сообщение и вернуться в исходный диалог. Повторить с заявкой
+победы через Esc и с двумя боями одной встречи. Между входом в бой и возвратом
+часы сектора, кадр и счётчики рынков неизменны. Проверить однократное применение
+потерь, наград и отношений, сбор добычи и продолжение полёта. В отдельном прогоне
+закрыть окно с открытой картой и повторить журнал до последнего полного кадра.
+
 Для того же сектора снять парные кадры штатного GL и Vulkan на нескольких
 масштабах. Проверить тени и выделение обломков, пояс астероидов, стыки колец,
 слои туманности перед планетами и над флотами. На границе системы и гиперпространства
@@ -826,13 +836,17 @@ Refit, Cargo, Map, Intel и Command, проверить повторные ще�
 Повторить свою запись без графических процессов с тем же профилем. Сравниваются
 центр и масштаб, игровые часы, пауза, тип диалога, класс обработчика и счётчики
 рынков на каждом кадре. Пакеты последнего кадра применяются только при наличии
-следующего кадра в журнале. Повтор исполняет шаги камеры и оригинального интерфейса
+следующего кадра сектора или входа в бой. Сверить каждый боевой кадр, включая
+отпечаток RNG, номер такта, флаги виджетов и состояние флагмана.
+Повтор исполняет шаги камеры и оригинального интерфейса
 без публикации текстур и видимых объектов.
 
 ```bash
 python3 -B source/headless/play.py "$GAME" --profile core --refit --record --out "$OUT/new"
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayCampaign.java \
-    --source source/headless/example/CampaignPlay.java --profile core --client \
+    --source source/headless/example/Play.java --source source/headless/example/HudSnapshot.java \
+    --source source/headless/example/CampaignPlay.java \
+    --source source/headless/example/CampaignFlight.java --profile core --client \
     --options campaign,encounters,checkpoints,indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \
     < "$OUT/new/run/campaign.tsv"
 ```
@@ -995,7 +1009,8 @@ RC10 расположение корпуса и дуг оружия, номер 
 
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPilot.java \
-    --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java --source source/headless/example/HudSnapshot.java \
+    --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java \
+    --source source/headless/example/CampaignFlight.java --source source/headless/example/HudSnapshot.java \
     --profile mini --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,defer-trails,defer-arcs \
     -- 42 hammerhead_Balanced lasher_Standard 880 < "$OUT/flight/run/pilot.tsv"
@@ -1008,7 +1023,8 @@ python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPi
 
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/ReplayPilot.java \
-    --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java --source source/headless/example/HudSnapshot.java \
+    --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java \
+    --source source/headless/example/CampaignFlight.java --source source/headless/example/HudSnapshot.java \
     --profile mini --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,defer-trails,defer-arcs \
     -- 42 < "$OUT/refit/run/pilot.tsv"
@@ -1030,6 +1046,7 @@ R и T по союзнику, подкрепления из доступного
 ```bash
 python3 -B source/headless/launch.py "$GAME" experiments/headless/tests/MissionReplayCheck.java \
     --source experiments/headless/tests/ReplayPilot.java --source source/headless/example/Play.java --source source/headless/example/CampaignPlay.java \
+    --source source/headless/example/CampaignFlight.java \
     --source source/headless/example/HudSnapshot.java --source source/headless/legacy/MissionResult.java \
     --profile core --client \
     --options indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs \

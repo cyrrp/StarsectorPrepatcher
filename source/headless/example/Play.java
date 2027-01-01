@@ -2,11 +2,13 @@ import static com.starsector.prepatcher.headless.client.MissionProtocol.*;
 
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.combat.ShipAPI;
+import com.fs.starfarer.api.input.InputEventAPI;
 import com.starsector.prepatcher.headless.CombatSeeds;
 import com.starsector.prepatcher.headless.CombatView;
 import com.starsector.prepatcher.headless.client.CombatSignals;
 import com.starsector.prepatcher.headless.client.PilotLink;
 import com.starsector.prepatcher.headless.client.PilotLink.Control;
+import com.starsector.prepatcher.headless.core.CampaignCombat;
 import com.starsector.prepatcher.headless.core.CombatBackground;
 import com.starsector.prepatcher.headless.core.CombatMission.Placement;
 import com.starsector.prepatcher.headless.core.CombatRandom;
@@ -57,11 +59,15 @@ public final class Play {
   private boolean exiting, claim, ended, retreatAnnounced;
 
   Play(StandaloneBattle.Deployment deployment, CombatSignals signals, PilotLink link, BufferedWriter log) {
-    this(deployment.session(), deployment.shipIds(), signals, link, log, null, null);
+    this(deployment.session(), deployment.shipIds(), signals, link, log, null, null, null);
+  }
+
+  Play(CombatSession session, FleetMission mission, CombatSignals signals, PilotLink link, byte[] panel) {
+    this(session, List.of(), signals, link, null, null, mission, panel);
   }
 
   private Play(CombatSession session, List<Integer> ids, CombatSignals signals, PilotLink link,
-      BufferedWriter log, HudSnapshot hud, FleetMission mission) {
+      BufferedWriter log, HudSnapshot hud, FleetMission mission, byte[] panel) {
     this.mission = mission;
     this.hud = hud;
     battle = session;
@@ -78,7 +84,7 @@ public final class Play {
       flagship = hud == null ? null : deployed(player);
     }
     opponent = mission == null && hud != null ? deployed(ids.get(1)) : null;
-    update(HudCommands.Frame.EMPTY);
+    update(HudCommands.Frame.EMPTY, panel);
   }
 
   private static ShipAPI deployed(int id) {
@@ -167,14 +173,14 @@ public final class Play {
     return (ship.isPhased() ? 1 : 0) | (ship.getShield() != null && ship.getShield().isOn() ? 2 : 0);
   }
 
-  private void refresh() {
+  private void refresh(byte[] ownerPanel) {
     instruments();
     if (link == null) return;
-    link.instruments(shipFlags(), console(), panel(List.of()));
-    if (mission != null) hud.sendMessages(link);
+    link.instruments(shipFlags(), console(), ownerPanel == null ? panel(List.of()) : ownerPanel);
+    if (mission != null && hud != null) hud.sendMessages(link);
   }
 
-  private void update(HudCommands.Frame commands) {
+  private void update(HudCommands.Frame commands, byte[] ownerPanel) {
     if (mission != null) {
       // CombatState.traverse does this before the next iteration. Checking orders may create
       // an idle order, so it belongs to the owner and replay, even without a display.
@@ -190,10 +196,23 @@ public final class Play {
     for (var s : view.ships()) if (s.id() == player) ship = s;
     if (link == null) return;
     battle.events().forEach(signals::add);
-    byte[] panels = panel(commands.ripples());
+    byte[] panels = ownerPanel == null ? panel(commands.ripples()) : ownerPanel;
     link.publish(signals.commit(view, CombatRandom.fingerprint()), console(), battle.appearance(commands.sprites()),
         overlay(commands.lines(), panels));
-    if (mission != null) hud.sendMessages(link);
+    if (mission != null && hud != null) hud.sendMessages(link);
+  }
+
+  /** RC10 already processed the campaign war room. Send only remaining events to the same ship. */
+  void fly(CampaignCombat ui, List<InputEventAPI> events, byte[] panel) throws ReflectiveOperationException {
+    if (ui.paused()) {
+      ui.fly(battle, events);
+      refresh(panel);
+    } else {
+      var view = CombatEngine.getInstance().getViewport();
+      if (link != null) PilotSounds.beginStep(view.getCenter().x, view.getCenter().y);
+      var commands = HudCommands.capture(view.getLLX(), view.getLLY(), view.getViewMult(), () -> ui.fly(battle, events));
+      update(commands, panel);
+    }
   }
 
   void step(Control c) throws ReflectiveOperationException, IOException {
@@ -201,15 +220,15 @@ public final class Play {
     byte[] edges = c.edges();
     if (c.paused()) {
       battle.pausedInput(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
-      refresh();
+      refresh(null);
     } else {
       HudCommands.Step advance = () -> battle.fly(c.held(), edges, c.x(), c.y(), c.llx(), c.lly(), c.zoom());
       if (link == null) {
         advance.run();
-        update(HudCommands.Frame.EMPTY);
+        update(HudCommands.Frame.EMPTY, null);
       } else {
         PilotSounds.beginStep(c.llx() + 512 * c.zoom(), c.lly() + 384 * c.zoom());
-        update(HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance));
+        update(HudCommands.capture(c.llx(), c.lly(), c.zoom(), advance), null);
       }
     }
     if (log != null) {
@@ -250,7 +269,7 @@ public final class Play {
   }
 
   static Play replay(FleetMission mission, CombatSession session, BufferedWriter log) {
-    return new Play(session, List.of(), null, null, log, null, mission);
+    return new Play(session, List.of(), null, null, log, null, mission, null);
   }
 
   void action(ByteBuffer command) throws IOException, ReflectiveOperationException {
@@ -280,7 +299,7 @@ public final class Play {
       return;
     }
     // The fleet and its reserve change even when no physics tick may run.
-    refresh();
+    refresh(null);
   }
 
   boolean finished() {
@@ -437,7 +456,7 @@ public final class Play {
             PilotSounds.listen(link::effect);
             if (refit) PilotControls.onCenter(() -> link.dialog(signal(CENTER_CURSOR)));
             try {
-              if (!new Play(session, ids, signals, link, log, hud, mission).run()) break;
+              if (!new Play(session, ids, signals, link, log, hud, mission, null).run()) break;
             } finally {
               PilotControls.onCenter(null);
               PilotSounds.listen(null);
