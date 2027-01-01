@@ -302,7 +302,7 @@ public final class WindowsHost {
         "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED", "-Djava.awt.headless=" + !panel,
         "-Duser.home=" + home, "-Djava.util.prefs.userRoot=" + home, "-Djava.io.tmpdir=" + tmp,
         "-Dlog4j.configuration=" + core.resolve("quiet.properties").toUri(),
-        "-Djava.library.path=" + (panel ? game.resolve("mikohime/windows") : "../nonexistent")));
+        "-Djava.library.path=" + game.resolve("mikohime/windows")));
     cmd.add("-Djava.util.prefs.PreferencesFactory=SessionPreferences");
     for (String name : List.of("mods", "logs", "saves", "screenshots")) {
       cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=../" + name);
@@ -313,6 +313,7 @@ public final class WindowsHost {
       cmd.add("-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar");
     } else {
       cmd.add("-DworldStreams=true");
+      cmd.add("-Dheadless.openal=" + mods.get(PP).resolve("lib/windows/StarsectorPrepatcherOpenAL.dll").toAbsolutePath());
       cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + ",campaign,encounters,checkpoints"
           + (ripples ? ",ripples" : ""));
       cmd.addAll(agents(mods));
@@ -339,9 +340,6 @@ public final class WindowsHost {
   private int play(Path work, Path exe) throws Exception {
     var mods = mods();
     var child = prepare(work, mods, false);
-    // The pilot loads its mixer from the same Prepatcher installation as the agent.
-    child.environment().put("SSP_PILOT_OPENAL",
-        mods.get(PP).resolve("lib/windows/StarsectorPrepatcherOpenAL.dll").toAbsolutePath().toString());
     child.command().addAll(List.of("Play", Long.toString(seed), Boolean.toString(record)));
     if (out != null) {
       System.out.println("Host log: " + out.resolve("host.log"));

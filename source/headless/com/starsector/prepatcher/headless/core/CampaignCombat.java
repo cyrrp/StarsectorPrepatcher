@@ -41,6 +41,7 @@ public final class CampaignCombat {
   public CampaignCombat(FleetMission mission) throws ReflectiveOperationException {
     this.mission = mission;
     engine = CombatEngine.getInstance();
+    com.fs.starfarer.String.F.ÔO0000();
     standalone = TitleScreenState.STATE_ID.equals(engine.getStateToReturnTo());
     ui = (CombatState) engine.getCombatUI();
     hideHud = field("hideHud");
@@ -128,6 +129,11 @@ public final class CampaignCombat {
     // The arc renderer uses this clock even when the map or Space stops physics.
     AnimationManager.getInstance("CENonPauseanim").advanceAll(dt);
     messageStep.invoke(ui.getMessageWidget(), dt);
+    var center = engine.getViewport().getCenter();
+    var listener = ui.getEntityToFollow();
+    if (listener == null) listener = player;
+    var velocity = listener == null ? new Vector2f() : listener.getVelocity();
+    com.fs.starfarer.String.oO0O.o00000(dt, center.x, center.y, velocity.x, velocity.y, 1800);
     if (tutorial() != null) tutorial().advance(dt);
     if (opening() && !ui.isShowingDeploymentDialog()) {
       mission.closeDeployment();

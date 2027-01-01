@@ -230,25 +230,29 @@ public final class HeadlessAgent implements ClassFileTransformer {
         instrumentation.addTransformer(new HeadlessAgent(TitleClipboard::apply), true);
         instrumentation.addTransformer(new HeadlessAgent(ScreenActions::apply), true);
       }
-      instrumentation.addTransformer(new HeadlessAgent(PilotSounds::apply), true);
       if (!campaignMode) instrumentation.addTransformer(new HeadlessAgent(PilotMessages::apply), true);
     }
   }
 
   /** Called by the host after both agents' premain methods. Reuse resources across missions. */
   public static void loadCombat(List<String> expectedOrder) throws Exception {
-    load(expectedOrder, null, false);
+    load(expectedOrder, null, false, null);
   }
 
   /** Enable RC10 polling for interactive flight and deterministic input replay. */
   public static void loadPilot(List<String> expectedOrder) throws Exception {
-    load(expectedOrder, null, true);
+    load(expectedOrder, null, true, null);
   }
 
   /** Bind the private title session once. Standalone missions precede the optional sector. */
   public static void loadMenu(List<String> expectedOrder) throws Exception {
+    loadMenu(expectedOrder, null);
+  }
+
+  public static void loadMenu(List<String> expectedOrder, java.nio.channels.SocketChannel stereo) throws Exception {
     if (!encounters) throw new IllegalStateException("The menu requires campaign,encounters");
-    load(expectedOrder, profile.menuWorldType(), true);
+    if (stereo != null) instrumentation.addTransformer(new HeadlessAgent(GameAudio::apply), true);
+    load(expectedOrder, profile.menuWorldType(), true, stereo);
     restoreCampaignSeed = NewCampaign.Rc10.prepareMenu();
   }
 
@@ -287,7 +291,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
     Objects.requireNonNull(configure);
     Objects.requireNonNull(privateRoot);
     var world = profile.worldRandom(seed);
-    load(expectedOrder, world.getClass(), false);
+    load(expectedOrder, world.getClass(), false, null);
     var character = NewCampaign.configured(seed, configure);
     return startCampaign(world, factory -> factory.create(character, privateRoot));
   }
@@ -341,23 +345,24 @@ public final class HeadlessAgent implements ClassFileTransformer {
     return imageWorkers != 0 || catalogInput != null || catalogOutput != null || TextureCatalog.selected();
   }
 
-  private static void load(List<String> expectedOrder, Class<? extends CampaignRandom> world, boolean pilot)
-      throws Exception {
+  private static void load(List<String> expectedOrder, Class<? extends CampaignRandom> world, boolean pilot,
+      java.nio.channels.SocketChannel stereo) throws Exception {
     try (var catalog = catalogInput != null ? TextureCatalog.reuse(catalogInput)
         : catalogOutput != null ? TextureCatalog.record() : null) {
       start(world, pilot);
-      loadResources(expectedOrder);
+      loadResources(expectedOrder, stereo);
       if (catalogOutput != null) catalog.save(catalogOutput);
     }
   }
 
-  private static void loadResources(List<String> expectedOrder) throws Exception {
+  private static void loadResources(List<String> expectedOrder, java.nio.channels.SocketChannel stereo) throws Exception {
     try {
       if (campaignMode) CampaignMarkets.requireHooks();
       var resources = GameResources.configure(expectedOrder, (mods, jars) -> runtime.resources(jars));
       check();
       if (indexedAssets) InitPaths.requireInstalled();
       if (queries && !EnabledModIndex.installed()) throw new IllegalStateException("Missing ModManager lookup hook");
+      if (stereo != null) GameAudio.start(stereo);
       resources.load(campaignMode);
       if (indexedAssets) Spreadsheet.requireInstalled();
       if (indexedAssets && !SpecSource.installed()) throw new IllegalStateException("Missing SpecStore lookup hook");

@@ -20,7 +20,6 @@ import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.Instruments;
 import com.starsector.prepatcher.headless.core.PanelCommands;
-import com.starsector.prepatcher.headless.core.PilotSounds;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import com.starsector.prepatcher.headless.core.TextureCapture;
@@ -124,7 +123,6 @@ public final class Play {
       refresh();
     } else {
       var view = CombatEngine.getInstance().getViewport();
-      if (link != null) PilotSounds.beginStep(view.getCenter().x, view.getCenter().y);
       var commands = HudCommands.capture(view.getLLX(), view.getLLY(), view.getViewMult(), () -> ui.fly(battle, events));
       update(commands);
     }
@@ -259,10 +257,9 @@ public final class Play {
       if (size.getInt(0) != WINDOW) throw new IOException("Expected initial client dimensions");
       GameResources.initialWindow(size.getInt(4), size.getInt(8));
       var order = Files.readAllLines(Path.of("../order.txt"));
-      HeadlessAgent.loadMenu(order);
+      HeadlessAgent.loadMenu(order, window.stereo());
       Files.deleteIfExists(out.resolve("play.sock"));
       if (!window.connected()) return false;
-      window.audio((int) com.fs.starfarer.settings.StarfarerSettings.ö00000("maxFXSources"));
       TextureCapture.stream(window::image);
       while (window.connected()) {
         var creation = log == null ? null : new CreationJournal(seed);
@@ -306,6 +303,8 @@ public final class Play {
         window.changeScene();
         ShipMaterials.nextMission();
       }
+    } finally {
+      com.starsector.prepatcher.headless.core.GameAudio.stop();
     }
     HeadlessAgent.check();
     ShipMaterials.finishStream();

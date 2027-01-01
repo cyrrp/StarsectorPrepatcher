@@ -294,7 +294,6 @@ struct Pilot {
             nestedPanel(src);
         });
         if (!views.bound()) throw std::runtime_error("Missing pilot bindings");
-        sound.frame(views.tick());
         if (before<0 && !nebula.empty() && !views.material(nebula.front().id))
             throw std::runtime_error("Missing nebula texture");
         views.shieldImages([this](uint32_t id) { mipImage(id); });
@@ -335,7 +334,6 @@ struct Pilot {
         input.scene=PilotInput::Scene::Waiting;
         scene.window->syncCursor();
         if (views.tick()>=0 && panel!=Panel::Title) logFlight();
-        sound.reset(next==Panel::NewOwner);
         campaignUI.clear();
         panelSize={};
         panel=next;
@@ -385,7 +383,6 @@ struct Pilot {
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s:terrain) mipImage(s.id,true);
         commands(in,Panel::Sector);
-        sound.listener(state.cameraX,state.cameraY);
     }
 
     void commands(Bytes& in,Panel owner) {
@@ -499,40 +496,6 @@ struct Pilot {
             }
             break;
         }
-        case 0x31584641:                  // AFX1
-            sound.open(in.get<uint32_t>());
-            std::cerr<<"Flight audio="<<sound.available()<<"\n";
-            break;
-        case 0x32584653:                  // SFX2
-        case 0x32504f4c: {                // LOP2
-            bool loops=prefix.type==0x32504f4c;
-            auto n=loops ? in.get<uint32_t>() : 1u;
-            if (n>PilotAudio::channels) throw std::runtime_error("Too many engine loops");
-            unsigned used=0;
-            for (unsigned i=0;i<n;++i) {
-                auto channel=loops ? in.get<uint32_t>() : 0u;
-                if (channel>PilotAudio::channels || (loops && !channel) || (used&(1u<<channel)))
-                    throw std::runtime_error("Invalid engine channel");
-                used|=1u<<channel;
-                auto id=in.get<uint32_t>();
-                float pitch=in.number(), gain=in.number(), x=in.number(), y=in.number();
-                auto bytes=loops ? in.get<uint32_t>() : in.remaining;
-                if (bytes<4 || bytes>in.remaining) throw std::runtime_error("Invalid sound size");
-                auto n=in.get<uint32_t>();
-                bytes-=4;
-                if (n>bytes || (n && bytes-n<4) || (!n && bytes)) throw std::runtime_error("Invalid sound name");
-                std::string name(in.data,n);
-                in.data+=n;
-                in.remaining-=n;
-                auto hz=n ? in.get<uint32_t>() : 0u;
-                bytes-=n ? n+4 : 0;
-                sound.effect(id,name,hz,{in.data,bytes},pitch,gain,x,y,channel);
-                in.data+=bytes;
-                in.remaining-=bytes;
-            }
-            if (loops) sound.publishLoops();
-            break;
-        }
         default: throw std::runtime_error("Unknown pilot packet");
         }
         if (in.remaining) throw std::runtime_error("Trailing pilot data");
@@ -629,7 +592,6 @@ struct Pilot {
             offsetY+=viewOffset.y;
         }
         project();
-        sound.listener(state.cameraX,state.cameraY);
         state.paused=input.paused || frozen;
         auto now=Clock::now();
         auto dt=frames ? std::chrono::duration<float>(now-lastDisplay).count() : 1.f/60;
@@ -762,6 +724,7 @@ struct Pilot {
 
     int run(const char* path,const std::filesystem::path& shaders) {
         stream.connect(path);
+        sound.connect(path);
         scene.readback=false;
         scene.window.emplace().open(&input);
         scene.open();
@@ -778,7 +741,6 @@ struct Pilot {
                 // Events collected by wait() or still pending belong to the last displayed panel.
                 scene.window->events();
                 sound.mute(input.muted);
-                sound.pause(input.paused);
                 if (!receive()) break;
                 if (panel==Panel::NewOwner) {
                     generation=0;
@@ -786,6 +748,7 @@ struct Pilot {
                     sending.clear();
                     sent=0;
                     if (!stream.reconnect(path,*scene.window)) return 0;
+                    sound.connect(path);
                     forward(resume);
                     resume.clear();
                     windowSize(input.width,input.height);

@@ -16,7 +16,6 @@ import com.starsector.prepatcher.headless.core.FleetOrders;
 import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.PilotControls;
-import com.starsector.prepatcher.headless.core.PilotSounds;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.nio.ByteBuffer;
@@ -113,7 +112,6 @@ final class CampaignFlight implements CampaignSession.Flight {
       if (link != null) {
         link.nebula(CombatBackground.nebula());
         link.background(CombatBackground.snapshot());
-        PilotSounds.listen(link::effect);
         PilotControls.onCenter(() -> link.dialog(signal(CENTER_CURSOR)));
       }
       ui = new CampaignCombat(mission);
@@ -200,7 +198,6 @@ final class CampaignFlight implements CampaignSession.Flight {
       }
     } finally {
       PilotControls.onCenter(null);
-      PilotSounds.listen(null);
     }
   }
 }

@@ -48,9 +48,6 @@ done
 "$glsl" -V gl_layer.vert -o "$out/gl_layer.vert.spv"
 "$glsl" -V gl_layer.frag -o "$out/panel.frag.spv"
 "$glsl" -V warp.frag -o "$out/warp.frag.spv"
-# Use the headers shipped with Prepatcher's private mixer. No system OpenAL import library.
-tar -xzf "$src/../../lib/windows/openal-soft-1.25.2.tar.gz" -C "$work" --strip-components=2 \
-    openal-soft-1.25.2/include/AL
 # Use only the platform-independent Vulkan headers from the host. MinGW supplies Win32.
 cp -r "$vk/vulkan" "$vk/vk_video" "$work/"
 {

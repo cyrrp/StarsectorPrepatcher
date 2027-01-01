@@ -35,6 +35,7 @@ if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return; fi
 lib=../nonexistent
 unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
 host=$1
+if [[ "$host" == Play ]]; then lib=../mikohime/linux; fi
 agents=("-javaagent:StarsectorPrepatcherHeadless.jar${2:+=${2}}")
 if [[ ! -f StarsectorPrepatcherHeadless.jar ]]; then
     JAVA_HOME=/jdk bash /lab/headless/build.sh /lab/set StarsectorPrepatcherHeadless.jar "$3"
@@ -51,6 +52,7 @@ if [[ "$host" != Play || ! -f classes/Play.class ]]; then
     /jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/host/*.java
 fi
 props=()
+if [[ "$host" == Play ]]; then props+=(-Dheadless.openal="$lib/libopenal64.so"); fi
 while [[ "$1" != -- ]]; do props+=("$1"); shift; done
 shift
 run_rc10 "${props[@]}" -cp "$cp" "$host" "$@"

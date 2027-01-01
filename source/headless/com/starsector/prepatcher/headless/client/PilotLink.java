@@ -18,7 +18,6 @@ import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -26,7 +25,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 import java.util.zip.Deflater;
 
-/** One local AF_UNIX connection to the window. Only immutable frames pass to the sender. */
+/** Local AF_UNIX links for frames and device-clocked stereo. Only immutable frames pass to the sender. */
 public final class PilotLink implements AutoCloseable {
   private static final int FRAME = 0x32534f50; // POS2
   private static final int COMPRESSED = 0x315a4554; // TEZ1
@@ -53,102 +52,9 @@ public final class PilotLink implements AutoCloseable {
   }
   private record Dialog(ByteBuffer packet) implements Publication {}
   private record Sample(CombatFrame frame, long before, float previous, byte[] camera, CombatView.Appearance art,
-      byte[] panels, CombatView.Background stars, Materials images,
-      List<Effect> sounds, List<Effect> loops) implements Publication {
-  }
+      byte[] panels, CombatView.Background stars, Materials images) implements Publication {}
 
-  private record Effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
-    ByteBuffer parameters(ByteBuffer b, int id) {
-      return b.putInt(id).putFloat(pitch).putFloat(gain).putFloat(x).putFloat(y);
-    }
-  }
-  private record Clip(int id, byte[] name, ByteBuffer data) {
-    int bytes() { return name.length + data.remaining(); }
-  }
-  private record Heard(Effect sound, float time) {}
-  private final ArrayDeque<Heard> recent = new ArrayDeque<>();
-  private final ArrayList<Effect> sounds = new ArrayList<>();
-  private final ArrayList<Effect> loops = new ArrayList<>();
-  private boolean sentLoops;
-  private final HashMap<String, Integer> clips = new HashMap<>();
-  private static final byte[] KNOWN = new byte[0];
-
-  public void audio(int sources) {
-    sendUpdate(buffer(12).putInt(0x31584641).putInt(4).putInt(Math.max(0, sources)).flip(), false); // AFX1
-  }
-
-  public void effect(int channel, String key, float pitch, float gain, float x, float y, Supplier<ByteBuffer> pcm) {
-    if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
-    if (channel < 0 || channel > 10) throw new IllegalArgumentException("Invalid engine channel");
-    var pending = channel == 0 ? sounds : loops;
-    // Paused script frames can renew a loop before the next physical publication.
-    if (channel != 0) pending.removeIf(effect -> effect.channel == channel);
-    if (pending.size() < (channel == 0 ? 32 : 10))
-      pending.add(new Effect(channel, key, pitch, gain, x, y, pcm));
-  }
-
-  // SFX2 / LOP2 IDs belong to one owner. The first use names the file and supplies rate + mono PCM16 LE.
-  private void play(Effect s, float time) throws IOException {
-    // RC10 coalesces nearby repeats. Use game time even when several frames travel together.
-    while (!recent.isEmpty() && time - recent.getFirst().time > .05f) recent.removeFirst();
-    for (var hit : recent) {
-      var last = hit.sound;
-      float dx = last.x - s.x, dy = last.y - s.y;
-      if (s.key.equals(last.key) && Math.abs(last.pitch - s.pitch) < .2f
-          && Math.abs(last.gain - s.gain) < .2f && dx * dx + dy * dy <= 300 * 300) return;
-    }
-    var clip = clip(s);
-    if (clip == null) return;
-    if (recent.size() == 128) recent.removeFirst();
-    recent.addLast(new Heard(s, time));
-    var header = buffer(28 + clip.name.length).putInt(0x32584653).putInt(20 + clip.bytes());
-    write(s.parameters(header, clip.id).put(clip.name).flip(), clip.data);
-  }
-
-  // LOP2 is a complete set for the last transmitted tick. An empty set releases all loops.
-  private void playLoops(List<Effect> active) throws IOException {
-    if (active.isEmpty() && !sentLoops) return;
-    var parts = new ArrayList<ByteBuffer>(1 + active.size() * 2);
-    var header = buffer(12).putInt(0x32504f4c);
-    parts.add(header);
-    int bytes = 4;
-    for (var s : active) {
-      var clip = clip(s);
-      if (clip == null) continue;
-      var part = s.parameters(buffer(28 + clip.name.length).putInt(s.channel), clip.id).putInt(clip.bytes());
-      parts.add(part.put(clip.name).flip());
-      parts.add(clip.data);
-      bytes += part.remaining() + clip.data.remaining();
-    }
-    int count = parts.size() / 2;
-    if (count == 0 && !sentLoops) return;
-    sentLoops = count != 0;
-    header.putInt(bytes).putInt(count).flip();
-    write(parts.toArray(ByteBuffer[]::new));
-  }
-
-  private Clip clip(Effect s) {
-    var id = clips.get(s.key);
-    byte[] name = KNOWN;
-    ByteBuffer data;
-    if (id == null) {
-      data = s.pcm.get();
-      if (data == null || data.remaining() <= 4 || data.remaining() > (1 << 20) + 4) {
-        clips.put(s.key, 0);
-        return null;
-      }
-      var key = s.key.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-      name = buffer(4 + key.length).putInt(key.length).put(key).array();
-      id = clips.size() + 1;
-      clips.put(s.key, id);
-    } else {
-      if (id == 0) return null;
-      data = buffer(4); // Zero name length is the only field for a known ID.
-    }
-    return new Clip(id, name, data);
-  }
-
-  private final SocketChannel socket;
+  private final SocketChannel socket, stereo;
   private final Thread owner = Thread.currentThread(), reader, sender;
   private final Supplier<Materials> materials;
   private final ArrayDeque<ByteBuffer> actions = new ArrayDeque<>();
@@ -194,11 +100,22 @@ public final class PilotLink implements AutoCloseable {
     try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
       // The controller observes the path until Play is ready to consume input.
       listener.bind(UnixDomainSocketAddress.of(endpoint));
-      return new PilotLink(listener.accept(), materials);
+      // The window connects in this order on every new owner. Large frames
+      // must never hold up the speaker clock.
+      var socket = listener.accept();
+      try {
+        return new PilotLink(socket, listener.accept(), materials);
+      } catch (IOException failure) {
+        socket.close();
+        throw failure;
+      }
     }
   }
 
-  private PilotLink(SocketChannel socket, Supplier<Materials> materials) {
+  public SocketChannel stereo() { return stereo; }
+
+  private PilotLink(SocketChannel socket, SocketChannel stereo, Supplier<Materials> materials) {
+    this.stereo = stereo;
     this.socket = socket;
     this.materials = materials;
     reader = Thread.ofPlatform().name("Pilot commands").inheritInheritableThreadLocals(false).start(() -> {
@@ -253,10 +170,7 @@ public final class PilotLink implements AutoCloseable {
       CombatView.Background stars) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
-    var sample = new Sample(frame, signals, elapsed, camera, art, panels, stars, materials.get(),
-        List.copyOf(sounds), List.copyOf(loops));
-    sounds.clear();
-    loops.clear();
+    var sample = new Sample(frame, signals, elapsed, camera, art, panels, stars, materials.get());
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
@@ -516,8 +430,6 @@ public final class PilotLink implements AutoCloseable {
     signals = 0;
     background = null;
     nebulaTexture = 0;
-    sounds.clear();
-    loops.clear();
   }
 
   /** Initial campaign deployment can render before the first physics pose exists. */
@@ -792,9 +704,7 @@ public final class PilotLink implements AutoCloseable {
         tick = -1;
         sent = 0;
         codec = new ViewPublisher(null, true, java.util.Set.of(), true);
-        recent.clear();
         supplied.clear();
-        playLoops(List.of());
         write(change.packet);
         change.sent = true;
         LockSupport.unpark(owner);
@@ -833,8 +743,6 @@ public final class PilotLink implements AutoCloseable {
             + foreground.remaining() + last.panels.length + packet.remaining());
         write(header.flip(), ByteBuffer.wrap(last.camera), stars, parts, jets, shields, ordnance, terrain, planets, foreground,
             ByteBuffer.wrap(last.panels), packet);
-        for (var sample : frames) for (var effect : sample.sounds) play(effect, sample.frame.view().elapsed());
-        playLoops(last.loops);
       }
       if (frames.isEmpty()) LockSupport.park();
     }
@@ -845,6 +753,7 @@ public final class PilotLink implements AutoCloseable {
     done = true;
     LockSupport.unpark(sender);
     try {
+      stereo.close();
       socket.close();
       reader.join();
       sender.join();
