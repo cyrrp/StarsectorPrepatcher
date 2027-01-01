@@ -22,10 +22,8 @@ run_rc10() {
         --enable-final-field-mutation=ALL-UNNAMED)
     flags+=("${agents[@]}"
         -javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar)
-    if [[ "$HEAP" != 3g ]]; then flags+=(-Djava.util.Arrays.useLegacyMergeSort=true); fi
-    if [[ "$HEAP" != 3g || ${host:-} == Play || ${host:-} == ReplayCampaign ]]; then
-        flags+=(-Djdk.xml.maxElementDepth=0)
-    fi
+    if [[ "$PROFILE" == pack ]]; then flags+=(-Djava.util.Arrays.useLegacyMergeSort=true); fi
+    flags+=(-Djdk.xml.maxElementDepth=0)
     local timer=()
     if [[ -n ${TIME_LIMIT:-} ]]; then timer=(timeout -k 8s "$TIME_LIMIT"); fi
     "${timer[@]}" /jdk/bin/java "${flags[@]}" "$@"
@@ -49,16 +47,12 @@ if [[ "$3" == core && "$4" == client ]]; then
 fi
 shift 4
 # The stage freezes one set of sources and dependencies for all of its owner JVMs.
-if [[ "$host" != Play || ! -f classes/Play.class ]]; then
+if [[ -f /lab/host/host.jar ]]; then
+    cp="/lab/host/host.jar:$cp"
+elif [[ "$host" != Play || ! -f classes/Play.class ]]; then
     /jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath "" -cp "$cp" -d classes /lab/host/*.java
 fi
 props=()
-# Leave the display and autonomous profiles at their original heap sizes.
-if [[ "$HEAP" != 3g && ( "$host" == Play || "$host" == ReplayCampaign || "$host" == ReplayPilot ) ]]; then
-    HEAP=26g
-    props+=(-XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational
-            -XX:+UseCompactObjectHeaders -XX:+UseStringDeduplication)
-fi
 if [[ "$host" == Play ]]; then props+=(-Dheadless.openal="$lib/libopenal64.so"); fi
 while [[ "$1" != -- ]]; do props+=("$1"); shift; done
 shift

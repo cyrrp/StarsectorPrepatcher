@@ -7,6 +7,8 @@ import launch
 def panels(game, root, assets, graphics=None):
     """Replay the owner's panel commands on LWJGL 2, isolated from the user's X server."""
     work, mounts, _ = launch.prepare(game, root, "core")
+    if launch.PACKAGED:
+        mounts += [(launch.HERE / jar, "/lab/set/starsector-core/" + jar) for jar in ("display.jar", "core.jar")]
     # Keep owner-selected images outside RC10's display-side mod discovery.
     mounts += [(mod, "/lab/mods/" + mod.name) for mod in assets]
     mounts += [(game / "mikohime/linux", "/lab/set/mikohime/linux"),

@@ -1,6 +1,7 @@
 """Build a disposable Linux RC10 process using the selected game's assets and this checkout's agent."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -10,7 +11,9 @@ import tempfile
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
-PROJECT = HERE.parents[1]
+PACKAGED = (HERE / "host.jar").is_file()
+PROJECT = HERE / "StarsectorPrepatcher" if PACKAGED else HERE.parents[1]
+PLAY = HERE / ("host.jar" if PACKAGED else "example/Play.java")
 PP = "starsector_prepatcher"
 MINI = {PP, "lw_lazylib", "MagicLib", "lunalib", "shaderLib", "vayramerged"}
 # A Linux-only spelling discrepancy in the descriptors of two installed mods.
@@ -145,7 +148,11 @@ def prepare(game, root, profile, campaign=False, extra=(), *, selected=None):
     stage = mods / "StarsectorPrepatcher"
     if campaign:
         agent = stage / "agent/StarsectorPrepatcherAgent.jar"
-        subprocess.run(["bash", str(PROJECT / "source/headless/campaign/build.sh"), str(game), str(agent)], check=True)
+        if PACKAGED:
+            agent.parent.mkdir()
+            shutil.copyfile(HERE / "CampaignAgent.jar", agent)
+        else:
+            subprocess.run(["bash", HERE / "campaign/build.sh", game, agent], check=True)
     else:
         shutil.copytree(PROJECT / "agent", stage / "agent")
     for name in ("jars", "lib"):
@@ -167,11 +174,13 @@ def prepare(game, root, profile, campaign=False, extra=(), *, selected=None):
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(source, target)
     (core / "cp").write_text(":".join(jars))
-    # Freeze the Java sources and their build scripts for every owner in the session.
-    # The display reads its own sources through /lab/ui.
-    shutil.copytree(HERE / "com", root / "headless/com")
-    for name in ("build.sh", "jvm.sh"):
-        shutil.copyfile(HERE / name, root / "headless" / name)
+    # Freeze the checkout sources when running development builds. A package already contains its JARs.
+    scripts = root / "headless"
+    scripts.mkdir()
+    if not PACKAGED:
+        shutil.copytree(HERE / "com", scripts / "com")
+        shutil.copyfile(HERE / "build.sh", scripts / "build.sh")
+    shutil.copyfile(HERE / "jvm.sh", scripts / "jvm.sh")
     shutil.copyfile(HERE / "quiet.properties", core / "quiet.properties")
     mounts = [(game / "jdk-28+13-linux", "/jdk"), (root / "hosts", "/etc/hosts"),
               (root / "headless", "/lab/headless")]
@@ -199,7 +208,7 @@ def prepare(game, root, profile, campaign=False, extra=(), *, selected=None):
     return work, mounts, selected
 
 
-def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=None, timeout=None, saves=None):
+def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=None, timeout=None, saves=None, heap=None):
     args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session",
             "--cap-drop", "ALL", "--clearenv", "--tmpfs", "/tmp", "--proc", "/proc",
             "--dev", "/dev", "--dir", "/home", "--hostname", "lab"]
@@ -214,7 +223,7 @@ def sandbox(work, mounts, profile, launcher="/lab/headless/jvm.sh", *, output=No
         args += ["--ro-bind", str(source), target] if source is not None else ["--tmpfs", target]
     env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/lab/set/home",
            "XDG_CONFIG_HOME": "/lab/set/home/.config", "XDG_DATA_HOME": "/lab/set/home/.local/share",
-           "TMPDIR": "/lab/set/tmp", "HEAP": "10g" if profile == "pack" else "3g"}
+           "TMPDIR": "/lab/set/tmp", "PROFILE": profile, "HEAP": heap or ("10g" if profile == "pack" else "3g")}
     if timeout:
         env["TIME_LIMIT"] = timeout
     for k, v in env.items():
@@ -226,7 +235,7 @@ def program(work, mounts, profile, entry, *, sources=(), options=(), client=Fals
             output=None, timeout=None, library=None, read_catalog=None, write_catalog=False, saves=None):
     """Run a host in the unnamed package. Compile only the files supplied by the caller."""
     if saves is not None and (not client or "checkpoints" not in options
-                              or entry.resolve() != HERE / "example" / "Play.java"):
+                              or entry.resolve() != PLAY):
         raise ValueError("Only Play can mount an external save directory")
     if not entry.stem.replace("$", "_").isidentifier():
         raise ValueError(f"Expected a Java main class name, got {entry.name}")
@@ -239,11 +248,14 @@ def program(work, mounts, profile, entry, *, sources=(), options=(), client=Fals
         options = [*options, "read-catalog=../image-catalog.in"]
     host = work.parent / "host"
     host.mkdir()
-    for path in (entry, *sources):
-        target = host / path.name
-        if path.suffix != ".java" or target.exists():
-            raise ValueError(f"Expected distinct Java source file names, got {path}")
-        shutil.copyfile(path, target)
+    if PACKAGED and entry == PLAY:
+        shutil.copyfile(entry, host / "host.jar")
+    else:
+        for path in (entry, *sources):
+            target = host / path.name
+            if path.suffix != ".java" or target.exists():
+                raise ValueError(f"Expected distinct Java source file names, got {path}")
+            shutil.copyfile(path, target)
     if "checkpoints" in options:
         check_empty_saves(work, work.parent)
     if client and "campaign" in options and "encounters" in options:
@@ -253,6 +265,11 @@ def program(work, mounts, profile, entry, *, sources=(), options=(), client=Fals
                   b"patch.strategicJumpDestinationIndex=false")
     mods = (work / "order.txt").read_text().splitlines()
     edition = "core" if mods == [PP] else "all"
+    if PACKAGED:
+        if library is None:
+            library = HERE / f"{edition}.jar"
+        if client and edition == "core":
+            shutil.copyfile(HERE / "client.jar", work / "starsector-core/client.jar")
     if library is not None:
         # Check the exact file that will run. Never substitute a different build for an explicit input.
         jar = work / "starsector-core/StarsectorPrepatcherHeadless.jar"
@@ -268,8 +285,18 @@ def program(work, mounts, profile, entry, *, sources=(), options=(), client=Fals
     flags = ["-DworldStreams=true"] if "campaign" in options else []
     if saves is not None:
         flags += ["-Dheadless.savesDir=/lab/saves", "-Dcom.fs.starfarer.settings.paths.saves=/lab/saves"]
-    cmd = sandbox(work, [*mounts, (host, "/lab/host")], profile, output=output, timeout=timeout, saves=saves)
-    return [*cmd, entry.stem, ",".join(options), edition,
+    heap = None
+    if profile == "pack" and client and "checkpoints" in options:
+        mib = os.environ.get("MIKO_HEAP_MIB") or "26624"
+        if not mib.isdecimal() or int(mib) < 2048:
+            raise ValueError("MIKO_HEAP_MIB must be at least 2048")
+        heap = f"{int(mib)}m"
+        flags += ["-XX:+UseShenandoahGC", "-XX:ShenandoahGCMode=generational",
+                  "-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication"]
+    cmd = sandbox(work, [*mounts, (host, "/lab/host")], profile,
+                  output=output, timeout=timeout, saves=saves, heap=heap)
+    main = "Play" if entry == PLAY else entry.stem
+    return [*cmd, main, ",".join(options), edition,
             "client" if client else "none", *flags, *vm_args, "--", *args]
 
 

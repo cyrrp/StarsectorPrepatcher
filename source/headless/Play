@@ -37,7 +37,8 @@ def choose(game, folder):
     selected = {}
     for mid, name in json.loads(choice.read_text()):
         path = game / "mods" / name
-        if not name or Path(name).name != name or name == ".." or path.is_symlink() or mid in selected:
+        if mid in selected or (mid != launch.PP and
+                               (not name or Path(name).name != name or name == ".." or path.is_symlink())):
             raise ValueError(f"Invalid RC10 mod directory for {mid}")
         selected[mid] = launch.PROJECT if mid == launch.PP else path
     return selected

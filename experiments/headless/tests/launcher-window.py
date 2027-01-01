@@ -94,7 +94,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--app", type=Path, default=HEADLESS / "Play")
+    parser.add_argument("--app", type=Path, help="Prebuilt Linux Headless directory to install in the disposable game")
     opt = parser.parse_args()
     source = opt.game.expanduser().resolve(strict=True)
     out = opt.out.expanduser().resolve()
@@ -104,7 +104,15 @@ def main():
     with TemporaryDirectory(prefix="Игра RC10 ", dir=out) as name:
         game = Path(name)
         enabled = installation(source, game)
-        with desktop([opt.app.resolve(strict=True), game], out) as process:
+        if opt.app:
+            app = opt.app.expanduser().resolve(strict=True)
+            if not (app / "host.jar").is_file() or not (app / "Play").is_file():
+                parser.error("--app expects a packaged Linux Headless directory")
+            shutil.copytree(app, game / "Headless")
+            command = [game / "Headless/Play"]
+        else:
+            command = [HEADLESS / "Play", game]
+        with desktop(command, out) as process:
             choose(process, out, game, enabled)
             drive(process, out, game)
         if json.loads(enabled.read_bytes())["enabledMods"]:

@@ -803,8 +803,8 @@ JVM при сохранении большого сектора и при заг
 
 Для локальной проверки в Windows x64 собрать каталог `Headless` на Linux с JDK 28,
 MinGW-w64 с потоками POSIX и статической zlib, заголовками Vulkan 1.3 и glslangValidator.
-Для звука на целевой машине нужна DLL из поставки выбранного Prepatcher.
-Поместить `Headless` рядом с `starsector-core` в установке RC10 с Prepatcher, `Miko_Simple.txt`
+Проверить наличие DLL звука в комплекте Prepatcher внутри пакета. Поместить
+`Headless` рядом с `starsector-core` в тестовой установке RC10 с `Miko_Simple.txt`
 и `jdk-28+29` или `jdk-28+13`. На этой машине нужен драйвер Vulkan 1.3 с dynamic rendering.
 
 ```bash
@@ -822,18 +822,28 @@ junction удалены, а исходные ресурсы и штатные с
 Для установки SectorLab к `--profile installed` добавить `--mod-agent sectorlab`.
 Убедиться, что перед Prepatcher запущен SectorLabAgent и плагин находит `SectorLabBridge`.
 
-Окно запуска игрока проверяется на Linux с Xvfb, xprop, xdotool и Mesa.
+Окно запуска игрока проверяется на Linux с Xvfb, xprop, xdotool и Mesa. Для сборки
+нативного окна нужны C++20, заголовки Vulkan, glslangValidator, XCB, xkbcommon и zlib.
+Для вывода звука в Linux нужна библиотека SDL2 при запуске.
 
 ```bash
-python3 -B experiments/headless/tests/launcher-window.py "$GAME" --out "$OUT/launcher"
+bash source/headless/package.sh "$GAME" "$OUT/linux/Headless"
+python3 -B experiments/headless/tests/launcher-window.py "$GAME" --out "$OUT/launcher" --app "$OUT/linux/Headless"
 ```
+
+С `--app` проверить запуск из собранного каталога без аргументов с чистым окружением,
+без компиляции и зависимостей от checkout. Без `--app` повторить из исходников с явным
+каталогом игры. Для полного профиля сверить предел кучи JVM владельца с `MIKO_HEAP_MIB`
+в Linux и `-Xmx` из `Miko_Simple.txt` в Windows.
 
 Стенд создаёт временную установку с копиями дескрипторов и общего списка модов,
 проверяет полный путь с кириллицей, отмену и запись Disable All в штатном Mods.
 После Play пройти New Game и F5, выйти в меню и закрыть окно. Проверить, что
 `saves` временной установки сохранил слот, а запуск игры не вписал обязательный
 Prepatcher в общий список. Для `Play.cmd` без флагов повторить на Windows
-в отдельной тестовой установке. Закрытие окна запуска до Play не должно запускать
+в отдельной тестовой установке. При включённом SectorLab его агент должен подключиться
+автоматически. Отключить мод в Mods и убедиться, что его агент больше не загружается.
+Закрытие окна запуска до Play не должно запускать
 владельца игры или создавать `saves`. Реальные каталоги игрока в тесте не использовать.
 
 Для проверки штатных приборов на Linux нужны Xvfb, xauth и Mesa.

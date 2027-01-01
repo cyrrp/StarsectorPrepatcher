@@ -8,8 +8,12 @@ if [[ -f /graphicslib/jars/Graphics.jar ]]; then
     cp="$cp:/graphicslib/jars/Graphics.jar"
     agents+=("-Dheadless.graphics=/graphicslib")
 fi
-/jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath '' -cp "$cp" -d classes \
-    /lab/headless/com/starsector/prepatcher/headless/client/MissionProtocol.java \
-    /lab/headless/com/starsector/prepatcher/headless/core/{GameResources,PanelOp}.java \
-    /lab/ui/{Panel,DisplayUI,PanelInput,PanelRenderer,RippleField}.java
+if [[ -f display.jar ]]; then
+    cp="display.jar:core.jar:$cp"
+else
+    /jdk/bin/javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -proc:none -sourcepath '' -cp "$cp" -d classes \
+        /lab/headless/com/starsector/prepatcher/headless/client/MissionProtocol.java \
+        /lab/headless/com/starsector/prepatcher/headless/core/{GameResources,PanelOp}.java \
+        /lab/ui/{Panel,DisplayUI,PanelInput,PanelRenderer,RippleField}.java
+fi
 run_rc10 -Djava.awt.headless=false -cp "$cp" Panel /proc/self/fd/0

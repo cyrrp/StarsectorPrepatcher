@@ -275,6 +275,10 @@ public final class WindowsHost {
   // order relative to Prepatcher. Other launcher arguments never enter the VM.
   private List<String> agents(Map<String, Path> mods) throws IOException {
     var dirs = new HashSet<String>();
+    if (desktop) {
+      for (var mod : mods.entrySet()) if (!mod.getKey().equals(PP))
+        dirs.add(mod.getValue().getFileName().toString());
+    }
     for (String id : bridges) {
       if (id.equals(PP) || !mods.containsKey(id)) throw new IOException("Expected an enabled agent owner: " + id);
       dirs.add(mods.get(id).getFileName().toString());
@@ -298,9 +302,14 @@ public final class WindowsHost {
         dirs.remove(m.group(1));
       }
     }
-    if (!dirs.isEmpty()) throw new IOException("Missing mod agents in Miko_Simple.txt for " + dirs);
+    if (!desktop && !dirs.isEmpty()) throw new IOException("Missing mod agents in Miko_Simple.txt for " + dirs);
     result.add(pp);
     return List.copyOf(result);
+  }
+
+  private String gameHeap() throws IOException {
+    var heap = Pattern.compile("(?im)^\\h*-Xmx([0-9]+[mg])\\h*$").matcher(text(game.resolve("Miko_Simple.txt")));
+    return heap.find() ? heap.group(1) : "26g";
   }
 
   ProcessBuilder prepare(Path work) throws Exception {
@@ -350,7 +359,7 @@ public final class WindowsHost {
     var cmd = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
         "-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationLocal", "-XX:-BytecodeVerificationRemote",
         "-XX:ActiveProcessorCount=4", "-XX:+ExitOnOutOfMemoryError", "-Xss4m", panel ? "-Xmx3g" : "-Xmx" + switch (profile) {
-          case "core" -> coreOnly ? "2g" : "3g"; case "mini" -> "3g"; default -> "26g";
+          case "core" -> coreOnly ? "2g" : "3g"; case "mini" -> "3g"; default -> gameHeap();
         }));
     for (String pkg : List.of("java.nio", "sun.nio.ch", "sun.nio", "jdk.internal.ref", "java.util", "java.lang",
         "java.lang.reflect", "java.util.concurrent", "java.util.concurrent.atomic", "java.util.concurrent.locks",

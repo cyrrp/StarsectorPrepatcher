@@ -4,41 +4,13 @@ set -euo pipefail
 game=$(realpath "${1:?Pass the RC10 game directory}")
 out=${2:?Pass a new Headless directory}
 src=$(realpath "$(dirname "$0")/..")
-jdk="${JAVA_HOME:-"$game/jdk-28+13-linux"}/bin"
+bash "$src/package.sh" "$game" "$out" windows
 vk="${VULKAN_INCLUDE:-/usr/include}"
 glsl="${GLSLANG_VALIDATOR:-glslangValidator}"
 cxx="${CXX:-x86_64-w64-mingw32-g++}"
-mkdir -p "$(dirname "$out")"
-mkdir "$out"
 out=$(realpath "$out")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-
-for kind in core all client; do
-    bash "$src/build.sh" "$game" "$out/$kind.jar" "$kind"
-done
-bash "$src/campaign/build.sh" "$game" "$out/CampaignAgent.jar"
-compile() {
-    local name=$1 cp=$2
-    shift 2
-    "$jdk/javac" --release 28 -encoding UTF-8 -proc:none -J-XX:TieredStopAtLevel=1 -Xlint:all -Werror \
-        -sourcepath "$work" -cp "$cp" -d "$work/$name" "$@"
-    "$jdk/jar" -J-XX:TieredStopAtLevel=1 --create --file "$out/$name.jar" --date=2026-01-01T00:00:00Z \
-        -C "$work/$name" .
-}
-base="$game/starsector-core"
-compile host "$out/all.jar:$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$game/mikohime/lwjgl_util.jar" \
-    "$src/windows/SessionPreferences.java" "$src/example/"{Play,BattlePackets,CampaignPlay,CampaignFlight,CreationJournal}.java
-ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$base/json.jar"
-ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
-compile display "$out/core.jar:$ui" \
-    "$src/windows/SessionPreferences.java" "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
-    "$src/display/"{DisplayUI,PanelInput,PanelRenderer,Panel,RippleField}.java
-mkdir "$work/WindowsHost"
-cp "$src/quiet.properties" "$work/WindowsHost/"
-compile launcher "$ui" "$src/windows/SessionPreferences.java" "$src/launcher/GameLauncher.java"
-compile WindowsHost "$base/json.jar" "$src/windows/WindowsHost.java"
-sed 's/\r$//;s/$/\r/' "$src/windows/Play.cmd" >"$out/Play.cmd"
 
 cd "$src/vulkan"
 "$glsl" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
