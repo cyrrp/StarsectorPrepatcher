@@ -163,6 +163,7 @@ struct Pilot {
             }
             if (pixels>(32u<<20)) throw std::runtime_error("Live replacements exceed atlas budget");
         }
+        Views::Rect region{id,0,0,w,h,pitch,rows};
         std::vector<uint32_t> data(compressed ? size_t(w)*h : in.remaining/4);
         if (compressed) {
             unsigned long bytes=data.size()*4, n=in.remaining;
@@ -173,14 +174,14 @@ struct Pilot {
             pitch=w;
         } else in.read(reinterpret_cast<char*>(data.data()),in.remaining);
         if (replacement && views.material(id)) replacements.push_back({id,w,h,std::move(data)});
-        else scene.append(views,id,w,h,pitch,data.data());
+        else scene.append(views,region,pitch,data.data());
     }
 
     // A TRZ1 can arrive in an earlier socket read than the pose that uses it.
     void applyReplacements() {
         for (const auto& [id,w,h,pixels]:replacements) {
             const auto* r=views.material(id);
-            if (r->w==w && r->h==h) {
+            if (r->w==w && r->h==h && r->storageW==w && r->storageH==h) {
                 scene.patch(*r,pixels.data());
                 if (auto* levels=views.material(id|mip::flag)) {
                     auto reduced=mip::pyramid(w,h,pixels.data(),w);
@@ -188,7 +189,7 @@ struct Pilot {
                 }
             } else {
                 views.removeMaterial(id);
-                scene.append(views,id,w,h,w,pixels.data());
+                scene.append(views,{id,0,0,w,h,w,h},w,pixels.data());
             }
         }
         replacements.clear();
@@ -199,13 +200,14 @@ struct Pilot {
         auto r = views.material(id);
         auto supported = [](uint32_t n) { return n>=2 && n<=1024; };
         if (!r || !supported(r->w) || !supported(r->h)) return;
+        if (r->storageW!=std::bit_ceil(r->w) || r->storageH!=std::bit_ceil(r->h)) return;
         if (!padded && mip::padded(r->w,r->h)) return;
         auto stride=mip::stripWidth(r->w,r->h), pitch=scene.atlasSize.width;
         void* data;
         check(vkMapMemory(scene.device,scene.staged,0,VK_WHOLE_SIZE,0,&data));
         auto pixels = mip::pyramid(r->w,r->h,static_cast<const uint32_t*>(data)+r->y*pitch+r->x,pitch);
         vkUnmapMemory(scene.device,scene.staged);
-        scene.append(views,id | mip::flag,stride,uint32_t(pixels.size()/stride),stride,pixels.data());
+        scene.append(views,{id | mip::flag,0,0,stride,uint32_t(pixels.size()/stride)},stride,pixels.data());
     }
 
     void instruments(Bytes& src) {

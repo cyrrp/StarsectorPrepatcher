@@ -394,7 +394,7 @@ struct Scene {
                 continue;
             }
             auto img = source.load(r);
-            append(views, r.id, r.w, r.h, img.pitch, img.pixels.data());
+            append(views, r, img.pitch, img.pixels.data());
         }
     }
 
@@ -422,7 +422,8 @@ struct Scene {
 
     // Append on shelves. Keep existing UV origins until a repack. Grow the staging area
     // geometrically and only upload individual regions between growth steps.
-    void append(Views& views, uint32_t id, uint32_t w, uint32_t h, uint32_t pitch, const uint32_t* src) {
+    void append(Views& views, Views::Rect region, uint32_t pitch, const uint32_t* src) {
+        auto id=region.id, w=region.w, h=region.h;
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(gpu, &props);
         auto limit = std::min(16384u, props.limits.maxImageDimension2D);
@@ -443,7 +444,7 @@ struct Scene {
         bool compact = wide > limit || high > limit || uint64_t(wide)*high > (32u<<20);
         std::vector<Views::Rect> oldRegions;
         if (compact) {
-            oldRegions = views.repack({{id,0,0,w,h}}, limit, wide, high);
+            oldRegions = views.repack({region}, limit, wide, high);
             auto pos = views.material(id);
             cursorX = pos->x;
             cursorY = pos->y;
@@ -489,7 +490,8 @@ struct Scene {
             patches.clear();
             resized = true;
         } else check(vkMapMemory(device, staged, 0, VK_WHOLE_SIZE, 0, &dst));
-        Views::Rect region{id,cursorX,cursorY,w,h};
+        region.x=cursorX;
+        region.y=cursorY;
         writeRegion(dst,region,pitch,src);
         vkUnmapMemory(device, staged);
         queueRegion(region);

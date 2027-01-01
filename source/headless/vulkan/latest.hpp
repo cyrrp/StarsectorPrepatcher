@@ -175,7 +175,7 @@ public:
 
     struct Image { uint32_t pitch; std::vector<uint32_t> pixels; };
     Image load(Views::Rect rect) {
-        auto [id,x,y,w,h] = rect;
+        auto id=rect.id, w=rect.w, h=rect.h;
         struct stat st{};
         File image{::openat(assets.fd, (std::to_string(id) + ".txr").c_str(), flags)};
         uint32_t header[4];

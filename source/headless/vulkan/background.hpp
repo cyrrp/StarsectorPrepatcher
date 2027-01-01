@@ -88,7 +88,7 @@ struct FlightBackground {
         // RC10 chooses the crop on texture replacement. Keep it through a resize
         // and fit the same image uniformly when the window outgrows the sprite.
         auto& r=*views.material(id);
-        float ix=.001f*std::bit_ceil(r.w), iy=.001f*std::bit_ceil(r.h);
+        float ix=.001f*r.storageW, iy=.001f*r.storageH;
         float fit=std::max({1.f,across/w,screen/h});
         float wide=std::max(across,w*fit), high=std::max(screen,h*fit);
         float left=std::clamp(offsetX+(screenW-across)*.5f,0.f,wide-across);
@@ -126,12 +126,12 @@ struct FlightBackground {
                 continue;
             }
             auto& t=*views.material(s.id);
-            float sx=s.size*t.w/std::bit_ceil(t.w), sy=s.size*t.h/std::bit_ceil(t.h);
+            float sx=s.size*t.w/t.storageW, sy=s.size*t.h/t.storageH;
             // SmoothParticle samples the full padded texture from (0,0) at bottom left.
             float cx=std::remainder(s.x-(x-screenW*.5f)*s.parallax-screenW*.5f+(sx-s.size)*.5f,screenW);
             float cy=std::remainder(s.y-(y-screenH*.5f)*s.parallax-screenH*.5f+(sy-s.size)*.5f,screenH);
             // Shrink geometry and UVs together so no linear tap can read an atlas neighbour.
-            float radius=.25f*std::bit_ceil(t.w)/s.size;
+            float radius=.25f*t.storageW/s.size;
             float edge=radius+.5f;
             float u=t.w-2*edge, v=t.h-2*edge;
             if (u<=0 || v<=0) continue;

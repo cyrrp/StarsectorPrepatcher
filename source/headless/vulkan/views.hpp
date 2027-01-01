@@ -46,7 +46,11 @@ class Views {
     struct Mount { uint32_t ship; float x, y, angle; };
     struct Binding { uint32_t id; float u, v, du, dv; };
 public:
-    struct Rect { uint32_t id, x, y, w, h; };
+    struct Rect {
+        uint32_t id, x, y, w, h;
+        // File captures contain active extents only. Live images carry the actual GL storage.
+        uint32_t storageW=std::bit_ceil(std::max(2u,w)), storageH=std::bit_ceil(std::max(2u,h));
+    };
     using UV = std::array<float, 4>;
     struct Textured { Instance item; UV uv; };
     struct OverlaySprite {
@@ -59,7 +63,7 @@ private:
     struct Beam { uint64_t id; float x, y, toX, toY, width, brightness; };
     static_assert(sizeof(Header) == 40 && sizeof(Ship) == 60 && sizeof(Mount) == 16 &&
                   sizeof(Shot) == 32 && sizeof(Beam) == 32 && sizeof(Binding) == 20 &&
-                  sizeof(Rect) == 20 && sizeof(Textured) == 64);
+                  sizeof(Textured) == 64);
 
     std::vector<char> body;
     std::vector<uint32_t> ids;
@@ -145,9 +149,8 @@ private:
     bool region(Binding b, UV& result) const {
         auto it = material(b.id);
         if (!it) return false;
-        // RC10 computes UVs on power-of-two extents. Only the original rectangle
-        // goes into the atlas. Keep the signs of both deltas for mirrored sprites.
-        double tw = std::bit_ceil(std::max(2u, it->w)), th = std::bit_ceil(std::max(2u, it->h));
+        // Keep the signs of both deltas for mirrored sprites.
+        double tw = it->storageW, th = it->storageH;
         auto axis = [](double value, uint32_t offset, uint32_t extent, uint32_t span) {
             if (value < -.001 || value > extent + .001)
                 throw std::runtime_error("HLV2 surface outside its texture");
@@ -591,7 +594,7 @@ public:
         auto r = material(id);
         if (!r) throw std::runtime_error("Missing mip texture");
         if (auto strip = material(id | mip::flag)) {
-            auto w=std::bit_ceil(r->w), h=std::bit_ceil(r->h);
+            auto w=r->storageW, h=r->storageH;
             auto base=mip::padded(r->w,r->h) ? strip : r;
             uint32_t y=strip->y+(base==strip ? h : 0);
             return {float(base->x),float(base->y),-float((std::countr_zero(w)<<14) | strip->x),
@@ -641,15 +644,18 @@ public:
             throw std::runtime_error("Invalid live atlas index");
         atlasW = width;
         atlasH = height;
-        textures.resize(count);
-        if (count && !source.read(reinterpret_cast<char*>(textures.data()), count * sizeof(Rect)))
-            throw std::runtime_error("Truncated live atlas index");
+        textures.clear();
+        textures.reserve(count);
         uint32_t last = 0;
-        for (auto r : textures) {
-            if (r.id <= last || !r.w || !r.h || r.w > width || r.h > height ||
-                r.x > width - r.w || r.y > height - r.h)
+        for (uint32_t i=0; i<count; i++) {
+            std::array<uint32_t,5> entry;
+            if (!source.read(reinterpret_cast<char*>(entry.data()), sizeof(entry)))
+                throw std::runtime_error("Truncated live atlas index");
+            auto [id,x,y,w,h]=entry;
+            if (id<=last || !w || !h || w>width || h>height || x>width-w || y>height-h)
                 throw std::runtime_error("Invalid live atlas rectangle");
-            last = r.id;
+            textures.push_back({id,x,y,w,h});
+            last=id;
         }
     }
 
