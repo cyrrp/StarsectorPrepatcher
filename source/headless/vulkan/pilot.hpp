@@ -40,7 +40,7 @@ struct Pilot {
     VkExtent2D panelSize{};
     enum class Panel { Waiting, Sampling, Title, Sector, Encounter, NewOwner };
     Panel panel=Panel::Waiting;
-    uint32_t generation{};
+    uint32_t generation{}, campaignSteps{};
     bool encounterDialog{}, shownHud{}, shownMap{}, loadingFrame{};
     struct {
         uint32_t source{};
@@ -53,8 +53,27 @@ struct Pilot {
     std::vector<std::byte> layerBytes;
     std::vector<Line> lines;
     std::vector<Views::OverlaySprite> sprites, terrain, nebula;
+    struct Rates {
+        Clock::time_point start{};
+        uint32_t ticks{}, frames{};
+        uint16_t tps{}, fps{};
+
+        void sample(uint32_t tick, uint32_t presented) {
+            auto now=Clock::now();
+            if (start!=Clock::time_point{}) {
+                double elapsed=std::chrono::duration<double>(now-start).count();
+                if (elapsed<1) return;
+                tps=uint16_t(std::lround((tick-ticks)/elapsed));
+                fps=uint16_t(std::lround((presented-frames)/elapsed));
+            }
+            start=now;
+            ticks=tick;
+            frames=presented;
+        }
+    } rates;
     struct LayerFrame {
-        uint32_t type=0x31434c46, tick{};
+        uint32_t type=0x31434c46;
+        uint16_t tps{}, fps{};
         float elapsed{},x{},y{},span{},mouseX{},mouseY{};
         uint32_t flags{}, count{}, width{}, height{};
         PilotInput::PanelEvent events[56]{};
@@ -62,7 +81,9 @@ struct Pilot {
 
     void submitLayer(float time) {
         auto& f=layerFrame;
-        f.tick=state.tick;
+        rates.sample(panel==Panel::Sector ? campaignSteps : state.tick,scene.window->presented);
+        f.tps=rates.tps;
+        f.fps=rates.fps;
         f.elapsed=time;
         f.x=state.cameraX;
         f.y=state.cameraY;
@@ -78,7 +99,8 @@ struct Pilot {
         f.count=loss ? 0 : input.collect(f.events,flight);
         // Actions are only queued while active. Focus may since have moved on.
         bool inactive=loss || (!input.focused && input.queue.empty());
-        f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0) | (flight ? 512 : 0);
+        f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0)
+            | (flight ? 512 : panel==Panel::Sector ? 256 : 0);
         bool& shown=input.tactical && !video.active ? shownMap : shownHud;
         bool playing=flight && views.tick()>=0;
         bool initial=playing && !shown;
@@ -355,6 +377,7 @@ struct Pilot {
         state={};
         viewOffset=PilotCamera{};
         frames=received=0;
+        rates={};
         following=frozen=true;
         offsetX=offsetY=playerBackX=playerBackY=0;
         state.span=zoom=height;
@@ -370,6 +393,7 @@ struct Pilot {
         applyReplacements();
         if (views.tick()>=0) throw std::runtime_error("Campaign outside the local menu");
         state.tick=in.get<int32_t>();
+        campaignSteps=in.get<uint32_t>();
         state.cameraX=in.number();
         state.cameraY=in.number();
         state.span=in.number();
@@ -771,7 +795,7 @@ struct Pilot {
                             auto span=float(scene.projection.height);
                             scene.snapshot({});
                             scene.overlay({},0,0,span,&views,sprites);
-                            scene.draw(0,0,span);
+                            scene.draw(0,0,span,true);
                             loadingFrame=false;
                         }
                     } else scene.redrawLastFrame();

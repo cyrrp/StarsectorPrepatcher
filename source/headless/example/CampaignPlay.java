@@ -206,6 +206,8 @@ final class CampaignPlay implements AutoCloseable {
     var snapshot = session.snapshot();
     var location = engine.getCurrentLocation();
     var lastStop = snapshot.stop();
+    long lastTime = snapshot.elapsedMs();
+    int steps = 0;
     System.out.printf("Campaign ready seed=%s location=%s%n", engine.getSeedString(), location.getName());
     for (;;) {
       int frame = snapshot.tick();
@@ -223,7 +225,10 @@ final class CampaignPlay implements AutoCloseable {
       }
       capture.advance(engine, camera);
       var scene = capture.snapshot(engine, frame);
-      link.sector(scene, panel.draw(state, engine), ShipMaterials.frame()::sector);
+      // Count updates that actually advance the sector, independent of pause and fast-forward.
+      if (snapshot.elapsedMs() > lastTime) steps++;
+      lastTime = snapshot.elapsedMs();
+      link.sector(scene, steps, panel.draw(state, engine), ShipMaterials.frame()::sector);
       if (frame == 0 || lastStop != snapshot.stop()) {
         System.out.printf("Campaign frame=%d time=%d stop=%s dialog=%s plugin=%s sprites=%d details=%d%n", frame,
             snapshot.elapsedMs(), snapshot.stop(), snapshot.dialog(), snapshot.plugin(), scene.objects().size(),

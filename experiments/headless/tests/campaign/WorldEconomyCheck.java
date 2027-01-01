@@ -49,14 +49,15 @@ public final class WorldEconomyCheck extends WorldLoader {
       return null;
     }
     var out = routed(name);
-    int seeds = 0, guards = 0;
+    int seeds = 0, generation = 0, simulation = 0;
     for (var call : randomCalls(ClassFile.of().parse(out))) {
       if (!(call.method() + call.descriptor()).equals(callback)) throw new AssertionError(call);
       if (call.target().equals("nextSeed")) seeds++;
-      else if (call.target().equals("simulating")) guards++;
+      else if (call.target().equals("generating")) generation++;
+      else if (call.target().equals("simulating")) simulation++;
       else throw new AssertionError(call);
     }
-    if (seeds != count || guards != count) throw new AssertionError(name);
+    if (seeds != count || generation != count || simulation != count) throw new AssertionError(name);
     return out;
   }
 
@@ -76,13 +77,16 @@ public final class WorldEconomyCheck extends WorldLoader {
     }
   }
 
-  private static long run(EconomyTickListener listener, long seed) throws Exception {
+  private record Sample(long generation, long simulation) {}
+
+  private static Sample run(EconomyTickListener listener, long seed) throws Exception {
     var result = listener.getClass().getField("result");
     listener.reportEconomyTick(1);
     CampaignRandom.start(seed);
     try {
       listener.reportEconomyTick(1);
-      if (CampaignRandom.draws() != 0) throw new AssertionError("generation");
+      if (CampaignRandom.draws() != 2) throw new AssertionError("generation");
+      long generated = result.getLong(listener);
       CampaignRandom.enterReload();
       listener.reportEconomyTick(1);
       if (CampaignRandom.draws() != 0) throw new AssertionError("reload");
@@ -103,7 +107,8 @@ public final class WorldEconomyCheck extends WorldLoader {
       listener.reportEconomyTick(2);
       long draws = listener.getClass().getPackageName().isEmpty() ? 2 : 4;
       if (CampaignRandom.draws() != draws) throw new AssertionError("package route");
-      return sampled;
+      if (generated == sampled) throw new AssertionError("phase streams");
+      return new Sample(generated, sampled);
     } finally {
       CampaignRandom.finish(null);
     }
@@ -112,8 +117,11 @@ public final class WorldEconomyCheck extends WorldLoader {
   private void replay(byte[] out) throws Exception {
     if (out == null) throw new AssertionError("Missing listener");
     var listener = (EconomyTickListener) define(out).getConstructor().newInstance();
-    long a = run(listener, 23);
-    if (run(listener, 23) != a || run(listener, 24) == a) throw new AssertionError("simulation seed");
+    var a = run(listener, 23);
+    if (!a.equals(run(listener, 23))) throw new AssertionError("repeat seed");
+    var b = run(listener, 24);
+    if (a.generation() == b.generation() || a.simulation() == b.simulation())
+      throw new AssertionError("campaign seed");
   }
 
   private void mixed() throws Exception {

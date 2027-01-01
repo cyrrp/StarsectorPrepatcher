@@ -50,7 +50,7 @@ public final class PilotLink implements AutoCloseable {
 
   private sealed interface Publication {}
   private record Loading(List<CombatView.OverlaySprite> sprites, SpriteMaterials images) implements Publication {}
-  private record Sector(CampaignScene scene, ByteBuffer panel, CampaignMaterials images) implements Publication {}
+  private record Sector(CampaignScene scene, int steps, ByteBuffer panel, CampaignMaterials images) implements Publication {}
   private static final class SceneChange implements Publication {
     final ByteBuffer packet;
     volatile boolean sent;
@@ -195,10 +195,10 @@ public final class PilotLink implements AutoCloseable {
   }
 
   /** A complete world and its matching UI replace any older unsent view of this location. */
-  public void sector(CampaignScene scene, ByteBuffer commands, CampaignMaterials images) {
+  public void sector(CampaignScene scene, int steps, ByteBuffer commands, CampaignMaterials images) {
     if (Thread.currentThread() != owner)
       throw new IllegalStateException("Campaign display requires a live local material stream");
-    var snapshot = new Sector(scene, buffer(commands.remaining()).put(commands.duplicate()).flip(), images);
+    var snapshot = new Sector(scene, steps, buffer(commands.remaining()).put(commands.duplicate()).flip(), images);
     synchronized (pending) {
       if (pending.peekLast() instanceof Sector) pending.removeLast();
       pending.addLast(snapshot);
@@ -671,8 +671,9 @@ public final class PilotLink implements AutoCloseable {
     sector.images().publish(scene);
     var sky = scene.sky();
     if (sky != null && !available(sky.id())) throw new IOException("Missing campaign background " + sky.id());
-    var world = buffer(64 + (sky == null ? 0 : sky.stars().size() * 24) + scene.warp().size() * 8);
-    world.putInt(0x31434553).putInt(0).putInt(scene.frame()).putFloat(scene.x()).putFloat(scene.y()).putFloat(scene.span());
+    var world = buffer(68 + (sky == null ? 0 : sky.stars().size() * 24) + scene.warp().size() * 8);
+    world.putInt(0x31434553).putInt(0).putInt(scene.frame()).putInt(sector.steps())
+        .putFloat(scene.x()).putFloat(scene.y()).putFloat(scene.span());
     if (sky == null) world.putInt(0);
     else putSky(world, sky);
     world.putInt(scene.warp().size());

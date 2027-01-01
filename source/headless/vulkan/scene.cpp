@@ -907,7 +907,7 @@ struct Scene {
     }
 #endif
 
-    void draw(float x, float y, float span) {
+    void draw(float x, float y, float span, [[maybe_unused]] bool retained=false) {
         auto start = Clock::now();
         beginCommands();
         if (timestamps && !first) {
@@ -1029,7 +1029,7 @@ struct Scene {
         submitCommands(submit);
         imageReady=true;
 #ifdef SCENE_WINDOW
-        if (window) window->present(queue);
+        if (window) window->present(queue,retained);
 #endif
         auto done = Clock::now();
         if (readback) {

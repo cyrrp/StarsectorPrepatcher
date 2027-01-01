@@ -127,7 +127,7 @@ def check_empty_saves(work, root):
 
 def libraries(game):
     # Read the classpath as data. Never execute the installed startup script.
-    script = (game / "Starsector-Linux.sh").read_text()
+    script = (game / "Starsector-Linux.sh").read_text(encoding="utf-8-sig", errors="replace")
     jars = re.findall(r'^CLASSPATH\+?=":?([^"]+\.jar)"', script, re.MULTILINE)
     jars = [jar for jar in jars if Path(jar).name not in {"fr-linux.jar", "fr.jar", "fr-resource-cache-agent.jar"}]
     if not {"starfarer_obf.jar", "starfarer.api.jar"}.issubset(jars):

@@ -257,7 +257,7 @@ struct Window : PlatformWindow {
     VkSemaphore acquired{};
     struct Fit { int x,y,w,h; } fit{};
     std::vector<VkImage> images;
-    uint32_t index{};
+    uint32_t index{}, presented{};
 
     bool usable(VkExtent2D size) const {
         return controls ? size.width>=PilotInput::minWidth && size.height>=PilotInput::minHeight
@@ -439,9 +439,12 @@ struct Window : PlatformWindow {
         VkPresentInfoKHR info{.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .swapchainCount=1, .pSwapchains=&chain, .pImageIndices=&index};
         auto rc = vkQueuePresentKHR(queue, &info);
-        if (first && (rc == VK_SUCCESS || rc == VK_SUBOPTIMAL_KHR)) {
-            controls->scene=PilotInput::Scene::Visible;
-            syncCursor();
+        if (!retained && (rc == VK_SUCCESS || rc == VK_SUBOPTIMAL_KHR)) {
+            ++presented;
+            if (first) {
+                controls->scene=PilotInput::Scene::Visible;
+                syncCursor();
+            }
         }
         if (rc == VK_ERROR_OUT_OF_DATE_KHR || rc == VK_SUBOPTIMAL_KHR) dirty = true;
         else check(rc);

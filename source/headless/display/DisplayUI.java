@@ -22,6 +22,7 @@ public final class DisplayUI implements AutoCloseable {
   private final java.awt.Frame hidden;
   private final PanelRenderer panel;
   private final Coverage coverage;
+  private final Counter counter;
 
   public DisplayUI(int width, int height) throws Exception {
     GameResources.initialWindow(width, height);
@@ -46,6 +47,7 @@ public final class DisplayUI implements AutoCloseable {
       resources.load(true);
       GLListManager.suspend = true;
       panel = new PanelRenderer();
+      counter = com.fs.starfarer.api.Global.getSettings().getBoolean("renderVersionAndIdle") ? new Counter() : null;
       Display.setVSyncEnabled(false);
       glDisable(GL_DITHER);
       coverage = new Coverage();
@@ -132,8 +134,9 @@ public final class DisplayUI implements AutoCloseable {
       int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
       for (int i = 0; i < textures.length; ++i) {
         glBindTexture(GL_TEXTURE_2D, textures[i]);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        // The coverage pass reads the same pixel from both full-size targets.
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, (ByteBuffer) null);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, textures[i], 0);
       }
@@ -201,6 +204,50 @@ public final class DisplayUI implements AutoCloseable {
     }
   }
 
+  /** Use RC10's FPS font, shadow and anchors. Rates are measured by the visible Vulkan window. */
+  private static final class Counter {
+    private final com.fs.graphics.util.oOOO meter = new com.fs.graphics.util.oOOO();
+    private int shown = -1;
+    private float textWidth;
+
+    Counter() {
+      meter.o00000(com.fs.starfarer.api.Global.getSettings().getSettingsJSON().optString("defaultFont"));
+      var label = meter.o00000();
+      label.Object(true);
+      label.o00000(java.awt.Color.BLACK);
+      label.Ò00000(new java.awt.Color(255, 255, 255, 180));
+    }
+
+    void draw(ByteBuffer frame, int width, int height) {
+      var label = meter.o00000();
+      int rates = frame.getInt(4);
+      if (shown != rates) {
+        shown = rates;
+        String text = "TPS: " + (rates & 65535) + "   FPS: " + (rates >>> 16);
+        label.Object(text);
+        textWidth = label.Õ00000(text);
+      }
+      int flags = frame.getInt(32);
+      boolean flight = (flags & 512) != 0, sector = (flags & 256) != 0;
+      glPushAttrib(GL_ALL_ATTRIB_BITS);
+      glActiveTexture(GL_TEXTURE0);
+      glMatrixMode(GL_TEXTURE);
+      glLoadIdentity();
+      glMatrixMode(GL_PROJECTION);
+      glLoadIdentity();
+      glOrtho(0, width, 0, height, -4000, 4000);
+      glMatrixMode(GL_MODELVIEW);
+      glLoadIdentity();
+      glEnable(GL_TEXTURE_2D);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      label.ö00000(flight ? (width - textWidth) / 2 : sector ? width - textWidth - 2 : 5,
+          flight ? 20 : sector ? height - 12 : height);
+      label.Õ00000();
+      glPopAttrib();
+    }
+  }
+
   /** FLC1 in, top-left premultiplied RGBA8 out. Both buffer positions are preserved. */
   public ByteBuffer draw(ByteBuffer packet, ByteBuffer rgba) throws Exception {
     packet = packet.slice().order(ByteOrder.LITTLE_ENDIAN);
@@ -220,6 +267,7 @@ public final class DisplayUI implements AutoCloseable {
     coverage.begin();
     GL14.glBlendEquation(GL14.GL_FUNC_ADD);
     ByteBuffer reply = panel.draw(packet, width, height);
+    if (counter != null) counter.draw(packet, width, height);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pixels.id);

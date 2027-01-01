@@ -243,9 +243,15 @@ final class PanelRenderer {
           glGetInteger(GL_VIEWPORT, viewport);
           if (op == PanelOp.screen) com.fs.graphics.util.B.o00000(b.getFloat(), b.getFloat(), b.getFloat());
           else com.fs.graphics.util.B.o00000(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+          attributeDepth++;
           glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
         }
-        case popView -> com.fs.graphics.util.B.Õ00000();
+        case popView -> {
+          if (attributeDepth > 0) {
+            com.fs.graphics.util.B.Õ00000();
+            attributeDepth--;
+          }
+        }
         case drawArrays -> arrays(b);
         case upload -> upload(b);
         case glBegin -> glBegin(b.getInt());
