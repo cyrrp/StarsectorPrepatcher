@@ -17,6 +17,7 @@ import com.starsector.prepatcher.headless.core.TitleOwner;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -56,8 +57,7 @@ final class CampaignPlay implements AutoCloseable {
       try {
         session = load(name);
       } catch (CampaignCheckpoint.LoadFailure refused) {
-        link.endOwner(text(LOAD_ERROR, refused.getMessage(), 0).flip());
-        return true;
+        return backToTitle(link, refused.getMessage());
       }
       header = "L\t" + name;
       System.out.println("Loaded private sector " + name);
@@ -83,11 +83,17 @@ final class CampaignPlay implements AutoCloseable {
     } finally {
       HeadlessAgent.finishCampaign();
     }
+    return backToTitle(link, null);
+  }
+
+  private static boolean backToTitle(PilotLink link, String error) throws IOException {
     if (!link.connected()) return false;
     var prefs = com.fs.starfarer.launcher.C.Ó00000().ÔO0000();
     String current = prefs.get("continue", null);
     String slot = current == null ? "" : Path.of(current).getFileName().toString();
-    link.endOwner(text(RESTART, slot, 4).putInt(prefs.getBoolean("canSkipTutorial", false) ? 1 : 0).flip());
+    var detail = error == null ? new byte[0] : error.getBytes(StandardCharsets.UTF_8);
+    link.endOwner(text(error == null ? RESTART : LOAD_ERROR, slot, 4 + detail.length)
+        .putInt(prefs.getBoolean("canSkipTutorial", false) ? 1 : 0).put(detail).flip());
     return true;
   }
 

@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.core;
 
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.NewObjectInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
@@ -119,6 +120,35 @@ public class CampaignCreation implements ClassFileTransformer {
     return result;
   }
 
+  // A replayed New Game, or Save As after restoring the old streams, can repeat a
+  // native filename. Retry only RC10's formatter with its original local Random.
+  private static byte[] privateSlots(ClassFile cf, byte[] input) {
+    var observer = ClassDesc.of(CampaignCreation.class.getPackageName(), "CampaignCheckpoint");
+    var label = new Label[1];
+    var sites = new ArrayList<String>();
+    var plan = ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString("o00000")
+        && m.methodType().equalsString("(Ljava/lang/String;)Ljava/lang/String;"), (b, e) -> {
+      if (e instanceof NewObjectInstruction n && n.className().asInternalName().equals("java/lang/StringBuilder")) {
+        sites.add("format");
+        label[0] = b.newBoundLabel();
+      }
+      b.with(e);
+      if (!(e instanceof InvokeInstruction i) || i.opcode() != Opcode.INVOKEVIRTUAL) return;
+      if (i.owner().asInternalName().equals("java/util/Random") && i.name().equalsString("nextLong")
+          && i.type().equalsString("()J")) sites.add("id");
+      if (i.owner().asInternalName().equals("java/lang/StringBuilder") && i.name().equalsString("toString")
+          && i.type().equalsString("()Ljava/lang/String;")) {
+        sites.add("name");
+        b.dup().invokestatic(observer, "occupied", MethodTypeDesc.ofDescriptor("(Ljava/lang/String;)Z"))
+            .ifThen(hit -> hit.pop().goto_(label[0]));
+      }
+    });
+    byte[] result = cf.transformClass(cf.parse(input), plan);
+    if (!sites.equals(List.of("format", "id", "name")))
+      throw new IllegalStateException("Unexpected RC10 slot formatter " + sites);
+    return result;
+  }
+
   public static void require(Class<?> manager) {
     if (failure != null || installed == null || installed != manager.getClassLoader()
         || !manager.getName().replace('.', '/').equals(MANAGER))
@@ -179,6 +209,7 @@ public class CampaignCreation implements ClassFileTransformer {
       if (!found.equals(List.of("prepare", "generate", "generate", "onNewGame", "procgen", "onNewGameAfterProcGen",
           "onNewGameAfterEconomyLoad", "onNewGameAfterTimePass", "onGameLoad", "initialSave")))
         throw new IllegalStateException("Unexpected RC10 generator callbacks " + found);
+      if (checkpoint && HeadlessAgent.hasPilotInput()) result = privateSlots(cf, result);
       result = saveHooks(result);
       checkpoints = checkpoint;
       installed = loader;

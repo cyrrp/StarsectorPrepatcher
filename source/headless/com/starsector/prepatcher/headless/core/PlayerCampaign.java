@@ -10,6 +10,8 @@ import com.fs.starfarer.combat.CombatEngine;
 import com.fs.starfarer.combat.CombatState;
 import com.fs.starfarer.title.TitleScreenState;
 import com.fs.state.AppDriver;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
 
@@ -33,6 +35,10 @@ final class PlayerCampaign extends CampaignState {
 
   PlayerCampaign(Path saves) {
     this.saves = saves;
+  }
+
+  boolean occupied(String candidate) {
+    return Files.exists(saves.resolve(candidate), LinkOption.NOFOLLOW_LINKS);
   }
 
   void saved() {

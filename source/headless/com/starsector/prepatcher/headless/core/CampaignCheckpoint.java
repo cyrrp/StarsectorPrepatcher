@@ -224,6 +224,11 @@ public class CampaignCheckpoint extends BaseModPlugin {
     return engine;
   }
 
+  public static boolean occupied(String candidate) {
+    return AppDriver.getInstance().getSession().get("campaign state in session") instanceof PlayerCampaign player
+        && player.occupied(candidate);
+  }
+
   public static void saved(long time) {
     CampaignGameManager.o00000(time);
     if (AppDriver.getInstance().getCurrentState() instanceof PlayerCampaign player) player.saved();

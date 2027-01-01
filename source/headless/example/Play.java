@@ -401,10 +401,9 @@ public final class Play {
     String error = null;
     if (resume != null) {
       int action = resume.getInt();
-      String value = text(resume);
-      if (action == LOAD_ERROR) error = value;
-      else if (action == RESTART) TitleOwner.restore(value, resume.getInt() != 0);
-      else throw new IOException("Unexpected transition to title");
+      if (action != RESTART && action != LOAD_ERROR) throw new IOException("Unexpected transition to title");
+      TitleOwner.restore(text(resume), resume.getInt() != 0);
+      if (action == LOAD_ERROR) error = StandardCharsets.UTF_8.decode(resume).toString();
     }
     try (var input = new CampaignInput(); var scope = StandaloneBattle.open();
         var signals = new CombatSignals(new CombatSeeds(seed, 1))) {
