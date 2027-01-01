@@ -24,6 +24,7 @@ public abstract sealed class DrawPass permits PanelCommands, WorldGeometry {
   }
 
   public final boolean blocked() { return state.blocked(); }
+  public final boolean copyBlocked() { return state.privateSource() || blocked(); }
   public final boolean offscreen() { return state.offscreen(); }
 
   final void begin(int width, int height) {

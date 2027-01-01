@@ -52,6 +52,11 @@ final class PanelCalls {
     var model = cf.parse(input);
     var required = new HashMap<String, PanelOp>();
     for (var op : PanelOp.values()) if (op.owner.equals(name)) required.put(op.method + op.descriptor, op);
+    // The owner resolves the client stack, just as it resolves the array pointers.
+    if (name.equals(GL + "GL11")) {
+      required.put("glPushClientAttrib(I)V", null);
+      required.put("glPopClientAttrib()V", null);
+    }
     var plan = new HashMap<MethodModel, CodeTransform>();
     for (var m : model.methods()) {
       if (!m.flags().has(AccessFlag.PUBLIC) || !m.flags().has(AccessFlag.STATIC) || m.code().isEmpty()) continue;
@@ -135,8 +140,11 @@ final class PanelCalls {
       if (op == PanelOp.glBegin || op == PanelOp.glEnd || op.method.startsWith("glVertex")
           || op.method.startsWith("glRect") || op.method.startsWith("glEval") || op == PanelOp.glClear
           || op.method.equals("glDrawPixels") || op == PanelOp.glCopyPixels || op == PanelOp.glBitmap)
-        b.aload(pass).invokevirtual(PASS, op == PanelOp.glClear ? "offscreen" : "blocked",
-            MethodTypeDesc.of(CD_boolean)).ifThen(CodeBuilder::return_);
+        b.aload(pass).invokevirtual(PASS, switch (op) {
+          case glClear -> "offscreen";
+          case glCopyPixels -> "copyBlocked";
+          default -> "blocked";
+        }, MethodTypeDesc.of(CD_boolean)).ifThen(CodeBuilder::return_);
       // Both destinations see the same state, queries, client arrays and skipped targets.
       // World vertices stay on the owner and are never written to the panel command buffer.
       Method emit = world.get(op.method + op.descriptor);

@@ -329,8 +329,6 @@ final class CampaignPanel {
         case glLogicOp -> glLogicOp(b.getInt());
         case glEdgeFlag -> glEdgeFlag(b.get() != 0);
         case glClipPlanedv -> glClipPlane(b.getInt(), doubles(b, 4));
-        case glPushClientAttrib -> glPushClientAttrib(b.getInt());
-        case glPopClientAttrib -> glPopClientAttrib();
         case glPixelStorei -> glPixelStorei(b.getInt(), b.getInt());
         case glPixelStoref -> glPixelStoref(b.getInt(), b.getFloat());
         case glPixelTransferi -> glPixelTransferi(b.getInt(), b.getInt());

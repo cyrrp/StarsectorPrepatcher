@@ -81,19 +81,42 @@ public final class PanelArrays {
     pointers[kind] = new Pointer(MemorySegment.ofBuffer(data), size, type, stride == 0 ? size * bytes : stride, bytes);
   }
 
-  private record Saved(int mask, int enabled, Pointer[] pointers, Saved previous) {}
+  // Pixel store and array pointers share one GL11 client stack. The display has
+  // its own stack for isolating frames and never receives a plugin's push or pop.
+  private static final int FIRST = GL11.GL_UNPACK_SWAP_BYTES;
+  private static final int[] DEFAULTS = new int[GL11.GL_PACK_ALIGNMENT - FIRST + 1];
+  static {
+    DEFAULTS[GL11.GL_UNPACK_ALIGNMENT - FIRST] = DEFAULTS[GL11.GL_PACK_ALIGNMENT - FIRST] = 4;
+  }
+  private final int[] store = DEFAULTS.clone();
+
+  int pixelStore(int name) { return store[name - FIRST]; }
+
+  public void glPixelStorei(int name, int value) {
+    if (name >= FIRST && name <= GL11.GL_PACK_ALIGNMENT) store[name - FIRST] = value;
+  }
+
+  public void glPixelStoref(int name, float value) { glPixelStorei(name, Math.round(value)); }
+
+  private record Saved(int enabled, Pointer[] pointers, int[] pixels, Saved previous) {}
   private Saved saved;
+  private int depth;
+
+  int depth() { return depth; }
   private int enabled;
   private Pointer[] pointers = new Pointer[EDGE + 1];
 
   void reset() {
     saved = null;
-    enabled = 0;
+    depth = enabled = 0;
+    System.arraycopy(DEFAULTS, 0, store, 0, store.length);
     Arrays.fill(pointers, null);
   }
 
   public void glPushClientAttrib(int mask) {
-    saved = new Saved(mask, enabled, pointers.clone(), saved);
+    saved = new Saved(enabled, (mask & GL11.GL_CLIENT_VERTEX_ARRAY_BIT) != 0 ? pointers.clone() : null,
+        (mask & GL11.GL_CLIENT_PIXEL_STORE_BIT) != 0 ? store.clone() : null, saved);
+    depth++;
   }
 
   public void glPopClientAttrib() {
@@ -101,11 +124,17 @@ public final class PanelArrays {
       DrawPass.unsupported("glPopClientAttrib underflow");
       return;
     }
-    if ((saved.mask & GL11.GL_CLIENT_VERTEX_ARRAY_BIT) != 0) {
+    if (saved.pointers != null) {
       enabled = saved.enabled;
       pointers = saved.pointers;
     }
+    if (saved.pixels != null) {
+      // Restore only the changed values through the same recording path as the original call.
+      for (int i = 0; i < store.length; i++)
+        if (saved.pixels[i] != store[i]) GL11.glPixelStorei(FIRST + i, saved.pixels[i]);
+    }
     saved = saved.previous;
+    depth--;
   }
 
   private static int flag(int state) {

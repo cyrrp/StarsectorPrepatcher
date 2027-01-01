@@ -42,7 +42,6 @@ public enum PanelOp {
   glShadeModel("I"), glCullFace("I"), glFrontFace("I"), glPolygonMode("II"), glPolygonOffset("FF"),
   glLineWidth("F"), glLineStipple("IS"), glPointSize("F"), glLogicOp("I"), glEdgeFlag("Z"),
   glClipPlanedv("ILjava/nio/DoubleBuffer;", "glClipPlane", 4),
-  glPushClientAttrib("I"), glPopClientAttrib(""),
   glPixelStorei("II"), glPixelStoref("IF"), glPixelTransferi("II"), glPixelTransferf("IF"), glPixelZoom("FF"),
   glRasterPos2i("II"), glRasterPos2f("FF"), glRasterPos2d("DD"),
   glRasterPos3i("III"), glRasterPos3f("FFF"), glRasterPos3d("DDD"),
@@ -71,6 +70,10 @@ public enum PanelOp {
   view("FFFFF", "o00000"), screen("FFF", "o00000"), popView("", "Õ00000"),
   // Synthesized by PanelArrays at a glDrawArrays or glDrawElements call.
   drawArrays("", null, "", 0);
+
+  static {
+    if (values().length > 256) throw new IllegalStateException("Panel opcode no longer fits in a byte");
+  }
 
   final String owner, method, descriptor;
   // A negative count carries a length-prefixed copy of the remaining NIO range.

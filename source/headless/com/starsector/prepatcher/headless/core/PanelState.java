@@ -109,6 +109,7 @@ public final class PanelState {
   private int drawFramebuffer, readFramebuffer, program;
   private static int nextFramebuffer;
 
+  boolean privateSource() { return readFramebuffer != 0; }
   boolean offscreen() { return drawFramebuffer != 0; }
   boolean blocked() { return offscreen() || program != 0 || (state.texturing & state.missing) != 0; }
 
@@ -186,6 +187,11 @@ public final class PanelState {
   public int glGetInteger(int name) {
     return switch (name) {
       case GL_MATRIX_MODE -> state.mode;
+      case GL_CLIENT_ATTRIB_STACK_DEPTH -> DrawPass.current().arrays.depth();
+      case GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_ALIGNMENT,
+           GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
+           GL_PACK_SKIP_PIXELS, GL_PACK_ALIGNMENT, GL_PACK_SWAP_BYTES, GL_PACK_LSB_FIRST ->
+          DrawPass.current().arrays.pixelStore(name);
       case GL_MODELVIEW_STACK_DEPTH -> model.depth + 1;
       case GL_PROJECTION_STACK_DEPTH -> projection.depth + 1;
       case GL_TEXTURE_STACK_DEPTH -> textureMatrix().depth + 1;
