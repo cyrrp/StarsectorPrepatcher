@@ -133,7 +133,8 @@ final class PanelCalls {
     }
     if (op != null) {
       if (op == PanelOp.glBegin || op == PanelOp.glEnd || op.method.startsWith("glVertex")
-          || op.method.startsWith("glRect") || op == PanelOp.glClear)
+          || op.method.startsWith("glRect") || op.method.startsWith("glEval") || op == PanelOp.glClear
+          || op.method.equals("glDrawPixels") || op == PanelOp.glCopyPixels || op == PanelOp.glBitmap)
         b.aload(pass).invokevirtual(PASS, op == PanelOp.glClear ? "offscreen" : "blocked",
             MethodTypeDesc.of(CD_boolean)).ifThen(CodeBuilder::return_);
       // Both destinations see the same state, queries, client arrays and skipped targets.

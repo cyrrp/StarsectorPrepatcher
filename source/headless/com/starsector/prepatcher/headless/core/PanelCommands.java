@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.core;
 
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
+import java.lang.foreign.MemorySegment;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.*;
@@ -32,6 +33,14 @@ public final class PanelCommands extends DrawPass {
 
   // Buffer arguments are live only until the caller reuses them. Preserve the source position.
   public static ByteBuffer copy(ByteBuffer out, Buffer data, int size) {
+    if (size < 0) {
+      var source = MemorySegment.ofBuffer(data);
+      int bytes = Math.toIntExact(source.byteSize());
+      out.putInt(bytes);
+      if (bytes > out.remaining()) throw new BufferOverflowException();
+      MemorySegment.copy(source, 0, MemorySegment.ofBuffer(out), 0, bytes);
+      return out.position(out.position() + bytes);
+    }
     for (int i = data.position(), end = i + size; i < end; i++) {
       if (data instanceof FloatBuffer f) out.putFloat(f.get(i));
       else if (data instanceof DoubleBuffer d) out.putDouble(d.get(i));

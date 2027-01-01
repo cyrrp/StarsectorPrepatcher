@@ -90,6 +90,7 @@ final class CampaignPanel {
     // PanelState starts afresh on each frame. Keep the display in sync even
     // when a plugin leaves a test enabled or changes a secondary texture matrix.
     glPushAttrib(GL_ALL_ATTRIB_BITS);
+    glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
     glMatrixMode(GL_TEXTURE);
     for (int unit = units - 1; unit >= 0; unit--) {
       GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
@@ -108,6 +109,7 @@ final class CampaignPanel {
     try {
       render(commands);
     } finally {
+      glPopClientAttrib();
       glPopAttrib();
     }
     GLListManager.nextFrame();
@@ -133,7 +135,8 @@ final class CampaignPanel {
     return integers.flip();
   }
 
-  private static ByteBuffer components(ByteBuffer b, int bytes) {
+  private static ByteBuffer components(ByteBuffer b) {
+    int bytes = b.getInt();
     var values = b.slice(b.position(), bytes).order(b.order());
     b.position(b.position() + bytes);
     return values;
@@ -146,7 +149,7 @@ final class CampaignPanel {
       return;
     }
     int size = b.getInt();
-    var values = components(b, b.getInt());
+    var values = components(b);
     glEnableClientState(array);
     switch (array) {
       case GL_VERTEX_ARRAY -> glVertexPointer(size, type, 0, values);
@@ -170,7 +173,7 @@ final class CampaignPanel {
       if (indexType == 0) glDrawArrays(mode, 0, count);
       else {
         if (b.getInt() != 1) throw new IllegalArgumentException("Invalid index width");
-        glDrawElements(mode, count, indexType, components(b, b.getInt()));
+        glDrawElements(mode, count, indexType, components(b));
       }
     } finally {
       glPopClientAttrib();
@@ -326,6 +329,56 @@ final class CampaignPanel {
         case glLogicOp -> glLogicOp(b.getInt());
         case glEdgeFlag -> glEdgeFlag(b.get() != 0);
         case glClipPlanedv -> glClipPlane(b.getInt(), doubles(b, 4));
+        case glPushClientAttrib -> glPushClientAttrib(b.getInt());
+        case glPopClientAttrib -> glPopClientAttrib();
+        case glPixelStorei -> glPixelStorei(b.getInt(), b.getInt());
+        case glPixelStoref -> glPixelStoref(b.getInt(), b.getFloat());
+        case glPixelTransferi -> glPixelTransferi(b.getInt(), b.getInt());
+        case glPixelTransferf -> glPixelTransferf(b.getInt(), b.getFloat());
+        case glPixelZoom -> glPixelZoom(b.getFloat(), b.getFloat());
+        case glRasterPos2i -> glRasterPos2i(b.getInt(), b.getInt());
+        case glRasterPos2f -> glRasterPos2f(b.getFloat(), b.getFloat());
+        case glRasterPos2d -> glRasterPos2d(b.getDouble(), b.getDouble());
+        case glRasterPos3i -> glRasterPos3i(b.getInt(), b.getInt(), b.getInt());
+        case glRasterPos3f -> glRasterPos3f(b.getFloat(), b.getFloat(), b.getFloat());
+        case glRasterPos3d -> glRasterPos3d(b.getDouble(), b.getDouble(), b.getDouble());
+        case glRasterPos4i -> glRasterPos4i(b.getInt(), b.getInt(), b.getInt(), b.getInt());
+        case glRasterPos4f -> glRasterPos4f(b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat());
+        case glRasterPos4d -> glRasterPos4d(b.getDouble(), b.getDouble(), b.getDouble(), b.getDouble());
+        case glCopyPixels -> glCopyPixels(b.getInt(), b.getInt(), b.getInt(), b.getInt(), b.getInt());
+        case glPolygonStipple -> glPolygonStipple(components(b));
+        case glBitmap -> glBitmap(b.getInt(), b.getInt(), b.getFloat(), b.getFloat(), b.getFloat(),
+            b.getFloat(), components(b));
+        case glDrawPixelsBytes -> glDrawPixels(b.getInt(), b.getInt(), b.getInt(), b.getInt(), components(b));
+        case glDrawPixelsShorts -> glDrawPixels(b.getInt(), b.getInt(), b.getInt(), b.getInt(),
+            components(b).asShortBuffer());
+        case glDrawPixelsInts -> glDrawPixels(b.getInt(), b.getInt(), b.getInt(), b.getInt(),
+            components(b).asIntBuffer());
+        case glPixelMapfv -> glPixelMap(b.getInt(), components(b).asFloatBuffer());
+        case glPixelMapuiv -> glPixelMapu(b.getInt(), components(b).asIntBuffer());
+        case glPixelMapusv -> glPixelMapu(b.getInt(), components(b).asShortBuffer());
+        case glMap1f -> glMap1f(b.getInt(), b.getFloat(), b.getFloat(), b.getInt(), b.getInt(),
+            components(b).asFloatBuffer());
+        case glMap1d -> glMap1d(b.getInt(), b.getDouble(), b.getDouble(), b.getInt(), b.getInt(),
+            components(b).asDoubleBuffer());
+        case glMap2f -> glMap2f(b.getInt(), b.getFloat(), b.getFloat(), b.getInt(), b.getInt(),
+            b.getFloat(), b.getFloat(), b.getInt(), b.getInt(), components(b).asFloatBuffer());
+        case glMap2d -> glMap2d(b.getInt(), b.getDouble(), b.getDouble(), b.getInt(), b.getInt(),
+            b.getDouble(), b.getDouble(), b.getInt(), b.getInt(), components(b).asDoubleBuffer());
+        case glMapGrid1f -> glMapGrid1f(b.getInt(), b.getFloat(), b.getFloat());
+        case glMapGrid1d -> glMapGrid1d(b.getInt(), b.getDouble(), b.getDouble());
+        case glMapGrid2f -> glMapGrid2f(b.getInt(), b.getFloat(), b.getFloat(), b.getInt(), b.getFloat(),
+            b.getFloat());
+        case glMapGrid2d -> glMapGrid2d(b.getInt(), b.getDouble(), b.getDouble(), b.getInt(),
+            b.getDouble(), b.getDouble());
+        case glEvalPoint1 -> glEvalPoint1(b.getInt());
+        case glEvalPoint2 -> glEvalPoint2(b.getInt(), b.getInt());
+        case glEvalCoord1f -> glEvalCoord1f(b.getFloat());
+        case glEvalCoord1d -> glEvalCoord1d(b.getDouble());
+        case glEvalCoord2f -> glEvalCoord2f(b.getFloat(), b.getFloat());
+        case glEvalCoord2d -> glEvalCoord2d(b.getDouble(), b.getDouble());
+        case glEvalMesh1 -> glEvalMesh1(b.getInt(), b.getInt(), b.getInt());
+        case glEvalMesh2 -> glEvalMesh2(b.getInt(), b.getInt(), b.getInt(), b.getInt(), b.getInt());
         case glActiveTexture -> GL13.glActiveTexture(b.getInt());
         case glMultiTexCoord1f -> GL13.glMultiTexCoord1f(b.getInt(), b.getFloat());
         case glMultiTexCoord1d -> GL13.glMultiTexCoord1d(b.getInt(), b.getDouble());

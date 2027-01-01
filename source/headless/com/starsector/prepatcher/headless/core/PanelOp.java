@@ -42,6 +42,26 @@ public enum PanelOp {
   glShadeModel("I"), glCullFace("I"), glFrontFace("I"), glPolygonMode("II"), glPolygonOffset("FF"),
   glLineWidth("F"), glLineStipple("IS"), glPointSize("F"), glLogicOp("I"), glEdgeFlag("Z"),
   glClipPlanedv("ILjava/nio/DoubleBuffer;", "glClipPlane", 4),
+  glPushClientAttrib("I"), glPopClientAttrib(""),
+  glPixelStorei("II"), glPixelStoref("IF"), glPixelTransferi("II"), glPixelTransferf("IF"), glPixelZoom("FF"),
+  glRasterPos2i("II"), glRasterPos2f("FF"), glRasterPos2d("DD"),
+  glRasterPos3i("III"), glRasterPos3f("FFF"), glRasterPos3d("DDD"),
+  glRasterPos4i("IIII"), glRasterPos4f("FFFF"), glRasterPos4d("DDDD"),
+  glCopyPixels("IIIII"),
+  glPolygonStipple("Ljava/nio/ByteBuffer;", "glPolygonStipple", -1),
+  glBitmap("IIFFFFLjava/nio/ByteBuffer;", "glBitmap", -1),
+  glDrawPixelsBytes("IIIILjava/nio/ByteBuffer;", "glDrawPixels", -1),
+  glDrawPixelsShorts("IIIILjava/nio/ShortBuffer;", "glDrawPixels", -1),
+  glDrawPixelsInts("IIIILjava/nio/IntBuffer;", "glDrawPixels", -1),
+  glPixelMapfv("ILjava/nio/FloatBuffer;", "glPixelMap", -1),
+  glPixelMapuiv("ILjava/nio/IntBuffer;", "glPixelMapu", -1),
+  glPixelMapusv("ILjava/nio/ShortBuffer;", "glPixelMapu", -1),
+  glMap1f("IFFIILjava/nio/FloatBuffer;", "glMap1f", -1), glMap1d("IDDIILjava/nio/DoubleBuffer;", "glMap1d", -1),
+  glMap2f("IFFIIFFIILjava/nio/FloatBuffer;", "glMap2f", -1),
+  glMap2d("IDDIIDDIILjava/nio/DoubleBuffer;", "glMap2d", -1),
+  glMapGrid1f("IFF"), glMapGrid1d("IDD"), glMapGrid2f("IFFIFF"), glMapGrid2d("IDDIDD"),
+  glEvalPoint1("I"), glEvalPoint2("II"), glEvalCoord1f("F"), glEvalCoord1d("D"),
+  glEvalCoord2f("FF"), glEvalCoord2d("DD"), glEvalMesh1("III"), glEvalMesh2("IIIII"),
   glActiveTexture(13, "I"), glMultiTexCoord1f(13, "IF"), glMultiTexCoord1d(13, "ID"),
   glMultiTexCoord2f(13, "IFF"), glMultiTexCoord2d(13, "IDD"), glMultiTexCoord3f(13, "IFFF"),
   glMultiTexCoord3d(13, "IDDD"), glMultiTexCoord4f(13, "IFFFF"), glMultiTexCoord4d(13, "IDDDD"),
@@ -53,6 +73,7 @@ public enum PanelOp {
   drawArrays("", null, "", 0);
 
   final String owner, method, descriptor;
+  // A negative count carries a length-prefixed copy of the remaining NIO range.
   final int elements;
 
   PanelOp(String arguments) { this(11, arguments); }
