@@ -44,7 +44,7 @@ struct PlatformWindow {
             client.x=std::max<LONG>(PilotInput::minWidth,(work.right-work.left)*3/4);
             client.y=std::max<LONG>(PilotInput::minHeight,(work.bottom-work.top)*3/4);
         }
-        id = CreateWindowExW(0, wc.lpszClassName, controls ? L"Prepatcher | Loading" : L"scene-vk",
+        id = CreateWindowExW(0, wc.lpszClassName, controls ? L"Starsector | Prepatcher" : L"scene-vk",
             WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
             nullptr, nullptr, instance, this);
         if (!id) throw std::runtime_error("Cannot create Win32 window");

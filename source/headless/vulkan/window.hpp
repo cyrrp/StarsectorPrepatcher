@@ -80,7 +80,7 @@ struct PlatformWindow : std::streambuf {
     }
 
     void show() {
-        const char* title = controls ? "Prepatcher | Flight" : "scene-vk";
+        const char* title = controls ? "Starsector | Prepatcher" : "scene-vk";
         xcb_change_property(x, XCB_PROP_MODE_REPLACE, id, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, std::strlen(title), title);
         xcb_map_window(x, id);
         xcb_flush(x);

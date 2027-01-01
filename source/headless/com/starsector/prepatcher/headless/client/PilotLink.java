@@ -43,7 +43,13 @@ public final class PilotLink implements AutoCloseable {
     void publish(CampaignScene scene) throws IOException;
   }
 
+  @FunctionalInterface
+  public interface SpriteMaterials {
+    void publish(List<CombatView.OverlaySprite> sprites) throws IOException;
+  }
+
   private sealed interface Publication {}
+  private record Loading(List<CombatView.OverlaySprite> sprites, SpriteMaterials images) implements Publication {}
   private record Sector(CampaignScene scene, ByteBuffer panel, CampaignMaterials images) implements Publication {}
   private static final class SceneChange implements Publication {
     final ByteBuffer packet;
@@ -432,6 +438,15 @@ public final class PilotLink implements AutoCloseable {
     nebulaTexture = 0;
   }
 
+  /** Only the most recent loader progress needs to reach the window. */
+  public void loading(List<CombatView.OverlaySprite> sprites, SpriteMaterials images) {
+    synchronized (pending) {
+      if (pending.peekLast() instanceof Loading) pending.removeLast();
+      pending.addLast(new Loading(List.copyOf(sprites), images));
+    }
+    LockSupport.unpark(sender);
+  }
+
   /** Initial campaign deployment can render before the first physics pose exists. */
   public void deployment(byte[] packet) {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
@@ -695,6 +710,11 @@ public final class PilotLink implements AutoCloseable {
           frames.add((Sample) pending.removeFirst());
         }
         message = frames.isEmpty() ? pending.pollFirst() : null;
+      }
+      if (message instanceof Loading loading) {
+        loading.images().publish(loading.sprites());
+        write(sprites(0x31525053, loading.sprites()));
+        continue;
       }
       if (message instanceof Sector sector) {
         sendSector(sector);

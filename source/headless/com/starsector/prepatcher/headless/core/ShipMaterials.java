@@ -179,7 +179,7 @@ public final class ShipMaterials {
     for (var shot : art.shots()) supply(entries, shot.surface().id());
     for (var sprite : art.terrain()) supply(entries, sprite.surface().id());
     planets(entries, art.planets());
-    for (var sprite : art.overlays()) supply(entries, sprite.surface().id());
+    overlays(art.overlays());
     for (var jet : art.jets()) {
       supply(entries, jet.strip());
       supply(entries, jet.flame());
@@ -190,6 +190,10 @@ public final class ShipMaterials {
       supply(entries, shield.line());
     }
     TextureCapture.publishPending();
+  }
+
+  public void overlays(List<CombatView.OverlaySprite> sprites) throws IOException {
+    for (var sprite : sprites) supply(sources, sprite.surface().id());
   }
 
   private void background(CombatView.Background sky, int nebulaTexture) throws IOException {

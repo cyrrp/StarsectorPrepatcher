@@ -1,7 +1,11 @@
 package com.starsector.prepatcher.headless.core;
 
+import static java.lang.constant.ConstantDescs.*;
+
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -16,8 +20,27 @@ public final class StartupDevice {
   public static final Set<String> TIMERS = Set.of(GRID, GRAPHICS, PROFILER);
 
   private static final String INIT = "init(Ljava/util/Map;)V";
+  private static final ClassDesc HERE = StartupDevice.class.describeConstable().orElseThrow();
+  private static final MethodTypeDesc BG = MethodTypeDesc.of(CD_void, CD_Object);
+  private static final MethodTypeDesc BAR = MethodTypeDesc.of(CD_void, CD_Object, CD_float);
 
   private StartupDevice() {}
+
+  /** Bind only for a live client. The loader class can be resolved before the owner starts. */
+  @FunctionalInterface
+  public interface Screen {
+    void draw(Object loader, float fraction) throws Exception;
+  }
+
+  public static final ScopedValue<Screen> SCREEN = ScopedValue.newInstance();
+
+  public static void progress(Object loader) throws Exception {
+    progress(loader, 0f);
+  }
+
+  public static void progress(Object loader, float fraction) throws Exception {
+    if (SCREEN.isBound()) SCREEN.get().draw(loader, fraction);
+  }
 
   /** Apply before defining an RC10 consumer. Unrelated classes return null. */
   public static byte[] apply(String name, byte[] input) {
@@ -68,8 +91,9 @@ public final class StartupDevice {
     if (TIMERS.contains(name)) checkScale(name, before, sites.getFirst());
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethodBodies(m -> matches(m, method), (b, e) -> {
       if (RESOURCES.equals(name) && e instanceof InvokeInstruction draw && drawing(draw)) {
-        // Preserve the receiver and progress calculation, dropping their results only.
-        if (draw.name().equalsString("renderBg")) b.pop();
+        boolean bg = draw.name().equalsString("renderBg");
+        if (!keepWindow) b.invokestatic(HERE, "progress", bg ? BG : BAR);
+        else if (bg) b.pop();
         else b.pop2();
       } else if (keepWindow || !(e instanceof InvokeInstruction call) || !deviceCall(call)) b.with(e);
       else if (RESOURCES.equals(name)) {
@@ -107,13 +131,20 @@ public final class StartupDevice {
     return omittedLoadingCalls(instructions(model, INIT));
   }
 
+  private static boolean observed(Instruction op, MethodTypeDesc type) {
+    return op instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+        && i.owner().asSymbol().equals(HERE) && i.name().equalsString("progress") && i.typeSymbol().equals(type);
+  }
+
   private static int omittedLoadingCalls(List<Instruction> code) {
     int backgrounds = 0, progress = 0;
     Instruction last = null;
     for (var op : code) {
       if (op instanceof InvokeInstruction call && drawing(call)) return 0;
-      if (op.opcode() == Opcode.POP && last instanceof LoadInstruction load && load.slot() == 0) backgrounds++;
-      if (op.opcode() == Opcode.POP2 && last != null && last.opcode() == Opcode.FDIV) progress++;
+      if (last instanceof LoadInstruction load && load.slot() == 0
+          && (op.opcode() == Opcode.POP || observed(op, BG))) backgrounds++;
+      if (last != null && last.opcode() == Opcode.FDIV
+          && (op.opcode() == Opcode.POP2 || observed(op, BAR))) progress++;
       last = op;
     }
     return backgrounds == 1 ? backgrounds + progress : 0;

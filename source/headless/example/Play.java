@@ -19,10 +19,11 @@ import com.fs.starfarer.combat.CombatEngine;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
 import com.starsector.prepatcher.headless.core.HudCommands;
 import com.starsector.prepatcher.headless.core.Instruments;
+import com.starsector.prepatcher.headless.core.LoadingScreen;
 import com.starsector.prepatcher.headless.core.PanelCommands;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
-import com.starsector.prepatcher.headless.core.TextureCapture;
+import com.starsector.prepatcher.headless.core.StartupDevice;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -257,10 +258,14 @@ public final class Play {
       if (size.getInt(0) != WINDOW) throw new IOException("Expected initial client dimensions");
       GameResources.initialWindow(size.getInt(4), size.getInt(8));
       var order = Files.readAllLines(Path.of("../order.txt"));
-      HeadlessAgent.loadMenu(order, window.stereo());
+      var screen = new LoadingScreen(window::image,
+          sprites -> window.loading(sprites, ShipMaterials.frame()::overlays));
+      ScopedValue.where(StartupDevice.SCREEN, screen).call(() -> {
+        HeadlessAgent.loadMenu(order, window.stereo());
+        return null;
+      });
       Files.deleteIfExists(out.resolve("play.sock"));
       if (!window.connected()) return false;
-      TextureCapture.stream(window::image);
       while (window.connected()) {
         var creation = log == null ? null : new CreationJournal(seed);
         var request = title(window, seed, resume, creation);

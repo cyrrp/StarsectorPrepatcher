@@ -41,7 +41,7 @@ struct Pilot {
     enum class Panel { Waiting, Sampling, Title, Sector, Encounter, NewOwner };
     Panel panel=Panel::Waiting;
     uint32_t generation{};
-    bool encounterDialog{}, shownHud{}, shownMap{};
+    bool encounterDialog{}, shownHud{}, shownMap{}, loadingFrame{};
     struct {
         uint32_t source{};
         float x{}, y{}, dx{}, dy{};
@@ -195,7 +195,10 @@ struct Pilot {
         layer.clear();
         if (!src.startsWith(tag)) return;
         src.get<uint32_t>();
-        auto size=src.get<uint32_t>();
+        readSprites(src,tag,layer,src.get<uint32_t>());
+    }
+
+    void readSprites(Bytes& src, const char (&tag)[5], std::vector<Views::OverlaySprite>& layer, size_t size) {
         if (!size || size%48 || size>src.remaining || size/48>capacity)
             throw std::runtime_error(std::string("Invalid sprite layer length: ")+tag);
         layer.resize(size/48);
@@ -337,7 +340,7 @@ struct Pilot {
         campaignUI.clear();
         panelSize={};
         panel=next;
-        encounterDialog=shownHud=shownMap=false;
+        encounterDialog=shownHud=shownMap=loadingFrame=false;
         video={};
         views=Views{};
         previous=Views{};
@@ -360,7 +363,6 @@ struct Pilot {
         input.tactical=false;
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         scene.window->wheel=0;
-        SetWindowTextW(scene.window->id,L"Prepatcher | Game");
 #endif
     }
 
@@ -446,6 +448,12 @@ struct Pilot {
         switch (prefix.type) {
         case 0x315a4554: image(in); break;  // TEZ1
         case 0x315a5254: image(in,true); break;  // TRZ1
+        case 0x31525053: // Standalone SPR1 from the owner's resource loader.
+            if (panel!=Panel::Waiting || views.tick()>=0) throw std::runtime_error("Late loading screen");
+            applyReplacements();
+            readSprites(in,"SPR1",sprites,in.remaining);
+            loadingFrame=true;
+            break;
         case 0x31474b42: scene.sky.read(in,views); break; // BKG1
         case 0x31434553: sector(in); break; // SEC1
         case 0x31495543: encounter(in); break; // CUI1 before deployment
@@ -757,8 +765,17 @@ struct Pilot {
                 }
                 if (panel==Panel::Sampling && ready) panelInfo();
                 if (panel==Panel::Waiting || !ready) {
-                    // Hold the last presentation through a load or change of owner.
-                    scene.redrawLastFrame();
+                    // The initial loading screen is already available before the GL panel.
+                    // Later scene transitions keep their last full frame.
+                    if (views.tick()<0 && !sprites.empty() && (loadingFrame || scene.window->dirty)) {
+                        if (scene.acquireTarget() && scene.window->chain) {
+                            auto span=float(scene.projection.height);
+                            scene.snapshot({});
+                            scene.overlay({},0,0,span,&views,sprites);
+                            scene.draw(0,0,span);
+                            loadingFrame=false;
+                        }
+                    } else scene.redrawLastFrame();
                     flush();
                     stream.wait(*scene.window,!sending.empty(),2);
                     continue;
@@ -774,9 +791,6 @@ struct Pilot {
                 if (!frames && !title) {
                     input.cancelDrag();
                     input.scroll.clear();
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-                    SetWindowTextW(scene.window->id,L"Prepatcher | Flight");
-#endif
                 }
                 auto t=gap>0 ? Milliseconds(Clock::now()-arrival).count()*.06/gap : 1.;
                 bool interpolate=(title || !(input.paused || frozen)) && t<1 && previous.continuous(views);
