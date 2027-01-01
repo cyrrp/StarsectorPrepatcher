@@ -226,18 +226,7 @@ public final class WindowsHost {
         Files.copy(source, dest.resolve(part));
       }
       if (Files.isDirectory(src.resolve("lib"))) link(src.resolve("lib"), dest.resolve("lib"));
-      var installed = game.resolve("mods/StarsectorPrepatcher/prepatcher.properties");
-      if (!panel && saves != null && Files.isRegularFile(installed) && !Files.isSameFile(installed, src.resolve("prepatcher.properties"))) {
-        // The application may bundle a newer runtime. Shared slots keep the installation's write format.
-        var config = new Properties();
-        try (var in = Files.newInputStream(installed)) {
-          config.load(in);
-        }
-        String key = "patch.zstdSaveCompression";
-        String value = config.getProperty(key, "true").strip();
-        if (value.matches("\\w+"))
-          Files.writeString(dest.resolve("prepatcher.properties"), "\n" + key + "=" + value + "\n", StandardOpenOption.APPEND);
-      }
+      if (!panel && saves != null) GameSetup.saveFormat(game, dest.resolve("prepatcher.properties"));
       for (String key : List.of("followDefaultAudioDevice", "graphicsLibPerSpriteNormalCache"))
         configure(dest.resolve("prepatcher.properties"), "^patch\\." + key + "=(true|false)$", "patch." + key + "=false");
       if (!panel)
@@ -274,37 +263,13 @@ public final class WindowsHost {
   // literal, argument-free agent JARs inside a selected mod. Keep the installation's
   // order relative to Prepatcher. Other launcher arguments never enter the VM.
   private List<String> agents(Map<String, Path> mods) throws IOException {
-    var dirs = new HashSet<String>();
-    if (desktop) {
-      for (var mod : mods.entrySet()) if (!mod.getKey().equals(PP))
-        dirs.add(mod.getValue().getFileName().toString());
-    }
-    for (String id : bridges) {
+    var dirs = new LinkedHashSet<Path>();
+    for (String id : desktop ? mods.keySet() : bridges) {
+      if (desktop && id.equals(PP)) continue;
       if (id.equals(PP) || !mods.containsKey(id)) throw new IOException("Expected an enabled agent owner: " + id);
-      dirs.add(mods.get(id).getFileName().toString());
+      dirs.add(mods.get(id).getFileName());
     }
-    String pp = "-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar";
-    var line = Pattern.compile("-javaagent:\\.\\./mods/([^/:\"]+)/agent/([^/:\"]+\\.jar)");
-    var result = new LinkedHashSet<String>();
-    for (String raw : text(game.resolve("Miko_Simple.txt")).lines().toList()) {
-      String arg = raw.strip().replace('\\', '/');
-      if (arg.startsWith("\"") && arg.endsWith("\"") && arg.length() > 1)
-        arg = arg.substring(1, arg.length() - 1);
-      var m = line.matcher(arg);
-      if (arg.equals(pp)) result.add(pp);
-      else if (m.matches() && dirs.contains(m.group(1))) {
-        var path = game.resolve("mods").resolve(m.group(1)).resolve("agent").resolve(m.group(2));
-        try (var jar = new JarFile(path.toFile())) {
-          if (jar.getManifest() == null || jar.getManifest().getMainAttributes().getValue("Premain-Class") == null)
-            throw new IOException("Missing Premain-Class in " + path);
-        }
-        result.add(arg);
-        dirs.remove(m.group(1));
-      }
-    }
-    if (!desktop && !dirs.isEmpty()) throw new IOException("Missing mod agents in Miko_Simple.txt for " + dirs);
-    result.add(pp);
-    return List.copyOf(result);
+    return GameSetup.agents(game.resolve("Miko_Simple.txt"), dirs, !desktop);
   }
 
   private String gameHeap() throws IOException {

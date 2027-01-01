@@ -104,17 +104,19 @@ def configure_mod(mid, source, root, campaign):
     return source
 
 
-def game_save_settings(game, work):
-    # Keep the installation's write format for shared slots. Prepatcher interprets the value.
-    source = game / "mods/StarsectorPrepatcher/prepatcher.properties"
-    if source.is_file():
-        option = re.compile(rb"\s*patch\.zstdSaveCompression[\s:=]+\w+\s*")
-        for line in reversed(source.read_bytes().splitlines()):
-            if option.fullmatch(line):
-                target = work / "mods/StarsectorPrepatcher/prepatcher.properties"
-                with target.open("ab") as config:
-                    config.write(b"\n" + line + b"\n")
-                break
+def game_env():
+    env = os.environ.copy()
+    for name in ("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"):
+        env.pop(name, None)
+    return env
+
+
+def game_settings(game, work, selected):
+    # The same Properties reader and literal agent selection run inside WindowsHost.
+    main = ["-cp", HERE / "launcher.jar", "GameSetup"] if PACKAGED else [HERE / "launcher/GameSetup.java"]
+    mods = [path for mid, path in selected.items() if mid != PP]
+    subprocess.run([game / "jdk-28+13-linux/bin/java", "-XX:TieredStopAtLevel=1", *main, game, work, *mods],
+                   cwd=work, env=game_env(), check=True)
 
 
 def check_empty_saves(work, root):

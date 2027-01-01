@@ -150,7 +150,14 @@ public final class MountIndex {
   private static final Map<Path, String> roots = new HashMap<>();
   public static String directory(String path) {
     if (path == null || path.isEmpty()) return path;
-    Path abs = Path.of(path).toAbsolutePath().normalize();
+    Path abs;
+    try {
+      abs = Path.of(path).toAbsolutePath().normalize();
+    } catch (InvalidPathException ex) {
+      // RC10 also probes <mod>/<absolute saves>/missions. File.listFiles treats a
+      // second Win32 drive letter as a miss, while Path rejects it on construction.
+      return path;
+    }
     int depth = MODS.getNameCount() + 1;
     if (!abs.startsWith(MODS) || abs.getNameCount() <= depth) return path;
     Path root = MODS.resolve(abs.getName(depth - 1));

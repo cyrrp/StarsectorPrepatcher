@@ -17,7 +17,10 @@ def installation(source, game):
     core.mkdir()
     mods = game / "mods"
     mods.mkdir()
-    for name in ("data", "graphics", "sounds"):
+    shutil.copytree(source / "starsector-core/data", core / "data")
+    # Exercise Prepatcher's own compression setting even when the source installation uses RC10 ZIP.
+    launch.configure(core / "data/config/settings.json", rb'("compressSaveGameData"\s*:\s*)(true|false)', rb'\g<1>false')
+    for name in ("graphics", "sounds"):
         (core / name).symlink_to(source / "starsector-core" / name)
     (game / "jdk-28+13-linux").symlink_to(source / "jdk-28+13-linux")
     shutil.copyfile(source / "Starsector-Linux.sh", game / "Starsector-Linux.sh")
@@ -34,7 +37,8 @@ def installation(source, game):
     shutil.copyfile(source / "mods" / enabled.name, enabled)
     runtime = mods / "StarsectorPrepatcher"
     runtime.mkdir(exist_ok=True)
-    (runtime / "prepatcher.properties").write_text("patch.zstdSaveCompression=false\n")
+    (runtime / "prepatcher.properties").write_text("patch.zstdSaveCompression=true\n"
+                                                  "patch.zstdSaveCompression : \\u0066alse\n")
     if not json.loads(enabled.read_text(encoding="utf-8-sig"))["enabledMods"]:
         # Exercise an actual checkbox change even when no mods are currently enabled.
         shutil.copyfile(launch.PROJECT / "mod_info.json", runtime / "mod_info.json")
@@ -80,11 +84,10 @@ def drive(process, out, game):
     window.confirm_exit()
     window.wait("title", lambda: lettering(window.picture((995, 362, 1135, 389))) > 200, 120)
     window.quit()
-    payload = "campaign.zip" if (slot / "campaign.zip").exists() else "campaign.xml"
-    if payload == "campaign.xml":
-        with (slot / payload).open("rb") as stream:
-            if not stream.read(32).lstrip().startswith(b"<"):
-                raise RuntimeError("The desktop client ignored patch.zstdSaveCompression=false")
+    payload = "campaign.xml"
+    with (slot / payload).open("rb") as stream:
+        if not stream.read(32).lstrip().startswith(b"<"):
+            raise RuntimeError("The desktop client ignored patch.zstdSaveCompression=false")
     for name in (payload, "campaign.rng", "descriptor.xml"):
         if not (slot / name).stat().st_size:
             raise RuntimeError(f"Missing desktop save {name}")
@@ -112,7 +115,7 @@ def main():
             command = [game / "Headless/Play"]
         else:
             command = [HEADLESS / "Play", game]
-        with desktop(command, out) as process:
+        with desktop(command, out, cwd=game if opt.app else None) as process:
             choose(process, out, game, enabled)
             drive(process, out, game)
         if json.loads(enabled.read_bytes())["enabledMods"]:

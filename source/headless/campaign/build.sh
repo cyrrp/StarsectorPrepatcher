@@ -22,7 +22,7 @@ for file in "$src"/StarsectorPrepatcher{Hooks,MarketScheduler}.java; do
 done
 test "$(sha256sum "$agent" | cut -d' ' -f1)" = "$(awk '$2=="agent/StarsectorPrepatcherAgent.jar"{print $1}' "$project/SHA256SUMS.txt")"
 patch --batch --fuzz=0 -p1 -d "$build" < "$here/market.patch"
-j="$game/jdk-28+13-linux/bin"
+j="${JAVA_HOME:-"$game/jdk-28+13-linux"}/bin"
 flags=(-J-Xmx384m -J-XX:ActiveProcessorCount=2 -J-XX:-UsePerfData -J-Djava.io.tmpdir="$build")
 "$j/javac" "${flags[@]}" --release 17 -encoding UTF-8 -proc:none -cp "$agent:$game/starsector-core/*" \
     -d "$build/classes" "$build/$src/"*.java

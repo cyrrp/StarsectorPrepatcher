@@ -84,10 +84,9 @@ class Window:
         if self.process.poll() is not None:
             raise RuntimeError(f"Client closed before confirmation. See {self.out}")
         self.x("key", "Return")
-        # A final motion may still be in flight when the owner sends its last frame.
-        for i in range(48):
-            self.x("mousemove", 900 + i, 525)
-            time.sleep(.01)
+        # Keep one X connection through the final frame. Reopening it for each
+        # motion can race Xvfb's last-client reset when the game closes.
+        self.x(*(arg for i in range(48) for arg in ("mousemove", 900 + i, 525, "sleep", ".01")))
 
     def quit(self):
         w, h = self.bounds[2:]
@@ -125,16 +124,21 @@ def client(opt, width, height, *, saves=None):
 
 
 @contextmanager
-def desktop(cmd, out):
+def desktop(cmd, out, *, cwd=None):
     # XTest must never send input to the user's desktop.
     with (out / "window.log").open("wb") as log, play.process(
-        ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0", "1920x1080x24"],
+        ["Xvfb", "-displayfd", "1", "-noreset", "-nolisten", "tcp", "-screen", "0", "1920x1080x24"],
         stdout=subprocess.PIPE, stderr=log,
     ) as display:
         os.environ["DISPLAY"] = f":{int(display.stdout.readline())}"
         os.environ["SDL_AUDIODRIVER"] = "dummy"
         os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
-        with play.process(cmd, stdout=log, stderr=subprocess.STDOUT) as process:
+        env = None
+        if cwd is not None:
+            # Exercise the desktop launcher's own discovery, outside the build environment.
+            env = dict(PATH=os.defpath, LANG="C.UTF-8", HOME=str(cwd), DISPLAY=os.environ["DISPLAY"],
+                       SDL_AUDIODRIVER="dummy", LIBGL_ALWAYS_SOFTWARE="1")
+        with play.process(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT) as process:
             try:
                 yield process
             finally:

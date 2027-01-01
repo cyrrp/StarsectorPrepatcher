@@ -69,13 +69,13 @@ def host(opt, folder, exe, selected=None):
     endpoint = out / "play.sock"
     log = destination / "host.log"
     print(f"Loading the RC10 menu ({opt.profile})", flush=True)
-    work, mounts, selected = launch.prepare(game, folder, opt.profile, campaign=True, extra=opt.with_mod, selected=selected)
+    work, mounts, mods = launch.prepare(game, folder, opt.profile, campaign=True, extra=opt.with_mod, selected=selected)
     if saves is not None:
-        launch.game_save_settings(game, work)
+        launch.game_settings(game, work, selected or {})
     mounts.append((game / "mikohime/linux", "/lab/set/mikohime/linux"))
     options = list(CAMPAIGN_OPTIONS)
     if opt.ripples:
-        if "shaderLib" not in selected:
+        if "shaderLib" not in mods:
             raise ValueError("--ripples needs GraphicsLib in the selected profile")
         options.append("ripples")
     argv = [str(opt.seed), str(opt.record).lower()]
@@ -84,8 +84,8 @@ def host(opt, folder, exe, selected=None):
                          output=out, client=True, library=opt.library, saves=saves)
     try:
         with ExitStack() as stack:
-            assets = (path for mid, path in selected.items() if mid != launch.PP)
-            mapping, gl = panels(game, folder / "ui", assets, selected["shaderLib"] if opt.ripples else None)
+            assets = (path for mid, path in mods.items() if mid != launch.PP)
+            mapping, gl = panels(game, folder / "ui", assets, mods["shaderLib"] if opt.ripples else None)
             stack.enter_context(mapping)
             panel_log = stack.enter_context((destination / "panel.log").open("wb"))
             panel = stack.enter_context(process(gl, stdin=mapping, stdout=panel_log, stderr=subprocess.STDOUT))

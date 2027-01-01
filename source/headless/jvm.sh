@@ -20,8 +20,14 @@ run_rc10() {
         -Xmx"$HEAP" -Xss4m -Dlog4j.configuration="file:$PWD/quiet.properties" -Djava.library.path="$lib"
         --enable-native-access=ALL-UNNAMED
         --enable-final-field-mutation=ALL-UNNAMED)
-    flags+=("${agents[@]}"
-        -javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar)
+    flags+=("${agents[@]}")
+    if [[ -f /lab/headless/mod-agents ]]; then
+        local plugins
+        mapfile -t plugins </lab/headless/mod-agents
+        flags+=("${plugins[@]}")
+    else
+        flags+=(-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar)
+    fi
     if [[ "$PROFILE" == pack ]]; then flags+=(-Djava.util.Arrays.useLegacyMergeSort=true); fi
     flags+=(-Djdk.xml.maxElementDepth=0)
     local timer=()

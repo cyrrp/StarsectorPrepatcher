@@ -26,27 +26,39 @@ compile() {
     "$jdk/jar" -J-XX:TieredStopAtLevel=1 --create --file "$out/$name.jar" --date=2026-01-01T00:00:00Z \
         -C "$work/$name" .
 }
+prefs=()
+launcher=("$src/launcher/GameLauncher.java")
+if [[ "$target" == windows ]]; then
+    prefs=("$src/windows/SessionPreferences.java")
+else
+    launcher+=("$src/launcher/GameSetup.java")
+fi
 base="$game/starsector-core"
 compile host "$out/all.jar:$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$game/mikohime/lwjgl_util.jar" \
-    "$src/windows/SessionPreferences.java" "$src/example/"{Play,BattlePackets,CampaignPlay,CampaignFlight,CreationJournal}.java
+    "${prefs[@]}" "$src/example/"{Play,BattlePackets,CampaignPlay,CampaignFlight,CreationJournal}.java
 ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$base/json.jar"
 ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
 compile display "$out/core.jar:$ui" \
-    "$src/windows/SessionPreferences.java" "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
+    "${prefs[@]}" "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
     "$src/display/"{DisplayUI,PanelInput,PanelRenderer,Panel,RippleField}.java
 
-compile launcher "$ui" "$src/windows/SessionPreferences.java" "$src/launcher/GameLauncher.java"
+compile launcher "$ui" "${prefs[@]}" "${launcher[@]}"
 
 # Keep the agent, native libraries and their licenses together. The game still owns its mod list.
 runtime="$out/StarsectorPrepatcher"
-mkdir "$runtime"
-cp -R "$project"/{agent,jars,lib,prepatcher.properties,mod_info.json,LICENSE} "$runtime/"
+mkdir -p "$runtime/lib/bc7"
+cp -R "$project"/{agent,jars,prepatcher.properties,mod_info.json,LICENSE} "$runtime/"
+cp "$project"/lib/{ASM-LICENSE.txt,zstd-jni-*.jar} "$runtime/lib/"
+cp "$project/lib/bc7/BC7-LICENSES.txt" "$runtime/lib/bc7/"
 if [[ "$target" == windows ]]; then
+    cp "$project/lib/bc7/bc7.dll" "$runtime/lib/bc7/"
+    cp -R "$project/lib/windows" "$runtime/lib/"
     mkdir "$work/WindowsHost"
     cp "$src/quiet.properties" "$work/WindowsHost/"
-    compile WindowsHost "$base/json.jar" "$src/windows/WindowsHost.java"
+    compile WindowsHost "$base/json.jar" "$src/windows/WindowsHost.java" "$src/launcher/GameSetup.java"
     sed 's/\r$//;s/$/\r/' "$src/windows/Play.cmd" >"$out/Play.cmd"
 else
+    cp "$project/lib/bc7/libbc7.so" "$runtime/lib/bc7/"
     cp "$src"/{Play,play.py,launch.py,jvm.sh,quiet.properties} "$out/"
     mkdir "$out/display" "$out/example"
     cp "$src/example/Advance.java" "$out/example/"

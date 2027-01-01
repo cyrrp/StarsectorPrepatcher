@@ -1,7 +1,6 @@
 #!/usr/bin/env -S python3 -B
 """Desktop entry point. The agent and test CLI lives in play.py."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -28,10 +27,7 @@ def choose(game, folder):
                f"-Djava.io.tmpdir={folder}", f"-Dlog4j.configuration={(play.HERE / 'quiet.properties').as_uri()}",
                "-Dcom.fs.starfarer.settings.paths.mods=../mods", f"-Dcom.fs.starfarer.settings.paths.logs={folder}",
                "-cp", ":".join(jars), main, choice]
-    env = os.environ.copy()
-    for name in ("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"):
-        env.pop(name, None)
-    subprocess.run(command, cwd=core, env=env, check=True)
+    subprocess.run(command, cwd=core, env=launch.game_env(), check=True)
     if not choice.exists():
         return None
     selected = {}
