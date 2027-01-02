@@ -574,7 +574,7 @@ struct Scene {
     }
 
     uint32_t snapshot(Views::Packet packet) {
-        auto [data, tail, strips, mixed] = packet;
+        auto [data, tail, strips, mixed, elapsed] = packet;
         auto upload = Clock::now();
         if (data.size() % stride || data.size() / stride > capacity) throw std::runtime_error("Invalid view batch");
         uint32_t count = data.size() / stride;

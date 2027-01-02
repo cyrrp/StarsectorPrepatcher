@@ -217,7 +217,10 @@ struct PlatformWindow : std::streambuf {
 
     // Wait for either stdin / inotify or a close request, even halfway through a packet.
     int wait(pollfd& data, int ms) {
+        const bool idle = controls && controls->queue.empty();
         events();
+        // XCB can supply a queued event without making the socket readable.
+        if (idle && !controls->queue.empty()) ms = 0;
         pollfd fds[] = {data, {xcb_get_file_descriptor(x), POLLIN, 0}};
         // The presentation driver may read the socket and queue WM_DELETE inside XCB.
         // Recheck the queue even when a producer stalls halfway through a packet.
@@ -439,7 +442,10 @@ struct Window : PlatformWindow {
     // saturating the FIFO alone can stall Present for almost half a second.
     void pace() {
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-        if (!dirty) DwmFlush();
+        // A key or button delivered during draw still needs the next panel.
+        // Continuous pointer motion alone should not disable pacing on Optimus.
+        if (!dirty && (!controls || std::none_of(controls->queue.begin(), controls->queue.end(),
+                [](auto& e) { return e.kind!=PilotInput::motion; }))) DwmFlush();
 #endif
     }
 

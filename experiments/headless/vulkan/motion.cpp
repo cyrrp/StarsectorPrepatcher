@@ -103,7 +103,23 @@ static void burst(float scale,int held) {
         throw std::runtime_error("Skipped the final continuous part of a burst");
 }
 
+// Ticks 0..2 run at double speed. A slower third tick extends the same pair.
+// Its naive clock at tick 1.6 would precede the already shown tick 1.5.
+static void speedChange() {
+    Views previous,current;
+    send(current,pose(0));
+    previous.retain(current);
+    send(current,pose(2,2.f));
+    auto first=previous.instances(false,&current,.75).elapsed;
+    send(current,pose(3,1.5f));
+    auto extended=previous.instances(false,&current,1.6/3).elapsed;
+    auto last=previous.instances(false,&current,1).elapsed;
+    if (std::abs(first-.05f)>1e-6f || extended!=first || std::abs(last-.075f)>1e-6f)
+        throw std::runtime_error("Effect clock diverged across a speed change");
+}
+
 int main() {
+    speedChange();
     burst(1,6);
     burst(2.5f,9);
     for (int tps:{15,20,60}) for (int fps:{60,120}) for (bool jitter:{false,true}) check(tps,fps,jitter);

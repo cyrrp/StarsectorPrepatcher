@@ -775,7 +775,6 @@ public:
     }
 
     int32_t tick() const { return lastTick; }
-    float elapsed() const { return header.elapsed; }
     uint32_t size() const { return header.size; }
     template<typename Visitor>
     void contacts(Visitor visit) const {
@@ -952,7 +951,12 @@ public:
         return shipStride && lostTicks == target.lostTicks && within(header, target.header);
     }
 
-    struct Packet { std::span<const std::byte> data; uint32_t additive, strips; bool mixed; };
+    struct Packet {
+        std::span<const std::byte> data;
+        uint32_t additive, strips;
+        bool mixed;
+        float elapsed;
+    };
     Packet instances(bool index = false, const Views* target = nullptr, double t = 0, float flightPixel = 0) {
         if (index) {
             ships.values.clear();
@@ -1430,6 +1434,6 @@ public:
         });
         fire(true);
         auto data = atlasW ? std::as_bytes(std::span(sampled)) : std::as_bytes(std::span(batch));
-        return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary), pilot && mixed};
+        return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary), pilot && mixed, float(time)};
     }
 };

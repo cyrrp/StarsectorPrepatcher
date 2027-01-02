@@ -942,7 +942,7 @@ struct Pilot {
                 auto foreground=state.tactical ? std::span<Views::OverlaySprite>{} : std::span(sprites);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
                 scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,t,scene.projection);
-                submitLayer(interpolate ? std::lerp(previous.elapsed(),views.elapsed(),float(t)) : views.elapsed());
+                submitLayer(packet.elapsed);
                 present();
                 ++frames;
                 // Wake early for controls or an arriving state. Paused windows only need
