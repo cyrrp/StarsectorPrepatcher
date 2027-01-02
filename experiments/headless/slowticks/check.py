@@ -34,7 +34,8 @@ def run(game, candidate, scenario, variant, root):
         if scenario == "aotd":
             options += ["indexed-assets", "workers=2", "fr-plugin-order"]
         cmd = launch.program(work, mounts, profile, HERE / "SlowTicks.java",
-                             sources=(HERE / "DemandCheck.java", HEADLESS / "example/Sector.java"),
+                             sources=(HERE / "DemandCheck.java", HERE / "ExecutionProbe.java",
+                                      HEADLESS / "example/Sector.java"),
                              options=options, args=[scenario], output=root / variant,
                              vm_args=["-Xmx6g", "-XX:ActiveProcessorCount=2"])
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -43,8 +44,12 @@ def run(game, candidate, scenario, variant, root):
             result.check_returncode()
         active = set(re.findall(r"\bAPPLIED (\w+) to [^:\s]+/(\w+):", result.stdout))
         active = {site for site in active if site[0] in KEYS}
+        executed = set(re.findall(r"^EXECUTED (\S+)$", result.stdout, re.MULTILINE))
+        required = set()
         expected = set()
         if variant == "trial":
+            required.update({"advanceColumn", "advanceStormColumns", "copyStormColumns", "clearDistantCells",
+                             "RepTrackerEvent.group" if scenario == "core" else "NexRepTrackerEvent.group"})
             expected.update({("hyperspaceGridSteps", "HyperspaceTerrainPlugin"),
                              ("hyperspaceGridSteps", "HyperspaceAutomaton"),
                              ("tradeReputationMarkets", "RepTrackerEvent")})
@@ -52,8 +57,14 @@ def run(game, candidate, scenario, variant, root):
                 expected.add(("tradeReputationMarkets", "NexRepTrackerEvent"))
             if scenario == "aotd":
                 expected.add(("aotdTradeDemand", "AoTDTradeDemandEvent"))
+                for event in ("AoTDTradeDemandEvent", "AoTDContrabandDemandEvent"):
+                    required.update(event + "." + path for path in ("available", "accepted", "rejected", "weighted"))
         if active != expected:
             raise RuntimeError(f"Unexpected patch targets for {scenario}/{variant}: {active ^ expected}")
+        if executed != required:
+            raise RuntimeError(f"Unexpected execution paths for {scenario}/{variant}: {executed ^ required}")
+        if executed:
+            print(f"{scenario} executed {' '.join(sorted(executed))}", flush=True)
         return (root / variant / "state.txt").read_bytes()
 
 

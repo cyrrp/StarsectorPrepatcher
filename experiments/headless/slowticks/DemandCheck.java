@@ -25,8 +25,7 @@ final class DemandCheck {
 
         for (var type : new Class<?>[]{trade, contraband}) {
             var constructor = type.getConstructor(scope);
-            for (String level : new String[]{"MARKET", "FACTION"}) {
-                var area = scope.getField(level).get(null);
+            for (var area : scope.getEnumConstants()) {
                 boolean vetoTested = false;
                 for (int i = 1; i <= 12; i++) {
                     var event = constructor.newInstance(area);
@@ -50,7 +49,7 @@ final class DemandCheck {
                     out.println("demand\t" + eventId.invoke(event) + "\t" + seed + "\t" + possible
                             + "\t" + accepted + "\t" + describe(target) + "\t" + rng.nextLong());
                 }
-                if (!vetoTested) throw new AssertionError("No target for " + type.getSimpleName() + " " + level);
+                if (!vetoTested) throw new AssertionError("No target for " + type.getSimpleName() + " " + area);
             }
         }
     }

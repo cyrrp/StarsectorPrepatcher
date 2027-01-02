@@ -1,11 +1,15 @@
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.campaign.events.CampaignEventPlugin;
 import com.fs.starfarer.api.campaign.events.CampaignEventTarget;
 import com.fs.starfarer.api.impl.campaign.events.RepTrackerEvent;
+import com.fs.starfarer.api.impl.campaign.ids.Submarkets;
 import com.fs.starfarer.api.impl.campaign.shared.SharedData;
+import com.fs.starfarer.api.impl.campaign.submarkets.OpenMarketPlugin;
 import com.fs.starfarer.api.impl.campaign.terrain.HyperspaceAutomaton;
 import com.fs.starfarer.api.impl.campaign.terrain.HyperspaceTerrainPlugin;
 import com.fs.starfarer.api.impl.campaign.terrain.HyperspaceTerrainPlugin.CellStateTracker;
 import com.fs.starfarer.api.util.IntervalUtil;
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.starsector.prepatcher.headless.core.CampaignRandom;
 import com.starsector.prepatcher.headless.core.CampaignSession;
 import com.starsector.prepatcher.headless.core.HeadlessAgent;
@@ -23,6 +27,76 @@ public final class SlowTicks {
         return field.get(instance);
     }
 
+    // Move a sale at a later market into this faction's group. It must pay out on this pass
+    // even after a nested call to the same tracker.
+    private static void callbacks(PrintWriter out, Runnable sweep, boolean participation)
+            throws ReflectiveOperationException {
+        var sector = Global.getSector();
+        // The first faction always sees the full list, so test a later one.
+        var factions = sector.getAllFactions().stream()
+                .filter(f -> !f.isPlayerFaction() && !f.isNeutralFaction()).skip(1).toList();
+        var open = sector.getEconomy().getMarketsCopy().stream().map(m -> m.getSubmarket(Submarkets.SUBMARKET_OPEN))
+                .filter(s -> s != null && s.getFaction() == s.getMarket().getFaction()).toList();
+        var source = open.stream().filter(s -> factions.contains(s.getFaction())).findFirst().orElseThrow();
+        var owner = source.getFaction();
+        var target = open.stream().skip(open.indexOf(source) + 1)
+                .filter(s -> s.getMarket().getSubmarketsCopy().stream().noneMatch(t -> t.getFaction() == owner))
+                .findFirst().orElseThrow();
+        var account = SharedData.getData().getPlayerActivityTracker().getPlayerTradeData(target);
+        var trace = new StringBuilder();
+        float sale = Global.getSettings().getFloat("economyPlayerTradeVolumeForRepChangeMax") + .125f;
+        class Trade extends OpenMarketPlugin {
+            int calls;
+            @Override public boolean isBlackMarket() {
+                trace.append('T');
+                if (++calls == 1) {
+                    trace.append('[');
+                    sweep.run();
+                    trace.append(']');
+                    if (calls == 1) throw new AssertionError("Nested trade pass not reached");
+                    target.setFaction(owner);
+                    account.setAccumulatedPlayerTradeValueForPositive(sale);
+                }
+                return false;
+            }
+        }
+        // Inherit participation for the trade-only case. A custom participation check disables grouping.
+        var custom = participation ? new Trade() {
+            @Override public boolean isParticipatesInEconomy() {
+                trace.append('P');
+                return trace.length() > 1; // Opt out only on the first faction.
+            }
+        } : new Trade();
+        custom.init(source);
+        var plugin = source.getClass().getDeclaredField("plugin");
+        plugin.setAccessible(true);
+        var original = source.getPlugin();
+        var seller = target.getFaction();
+        try {
+            plugin.set(source, custom);
+            sweep.run();
+            if (custom.calls == 0 || !(account.getAccumulatedPlayerTradeValueForPositive() < sale))
+                throw new AssertionError("Missing callback or payout: " + trace);
+            out.println("callbacks " + source.getMarket().getId() + " " + target.getMarket().getId() + " " + trace);
+        } finally {
+            plugin.set(source, original);
+            target.setFaction(seller);
+        }
+    }
+
+    private static void streams(PrintWriter out) throws ReflectiveOperationException {
+        var scope = CampaignRandom.class.getDeclaredField("current");
+        var active = CampaignRandom.class.getDeclaredField("active");
+        scope.setAccessible(true);
+        active.setAccessible(true);
+        var streams = (Map<?, ?>) active.get(scope.get(null));
+        if (streams.isEmpty()) throw new AssertionError("Missing campaign streams");
+        for (var entry : streams.entrySet()) {
+            var stream = (SimulationRandomStream) entry.getValue();
+            out.printf("rng %s %d %016x%n", entry.getKey(), stream.calls(), stream.digest());
+        }
+    }
+
     private static void reputation(PrintWriter out, CampaignSession session, boolean nex) throws Exception {
         var sector = Global.getSector();
         var event = sector.getPersistentData().get("nex_repTracker");
@@ -37,10 +111,15 @@ public final class SlowTicks {
             stock.startEvent();
             event = stock;
         }
-        var advance = event.getClass().getMethod("advance", float.class);
+        var tracker = (CampaignEventPlugin) event;
         var timer = (IntervalUtil) get(event, "tracker");
         var accounts = SharedData.getData().getPlayerActivityTracker().getSubmarketTradeData();
-        for (int i = 0; i < 6; i++) {
+        Runnable sweep = () -> {
+            timer.advance(0);
+            timer.forceIntervalElapsed();
+            tracker.advance(0f);
+        };
+        for (int i = 0; i < 8; i++) {
             // Let the trigger create accounts first. Alternate trade, payout and idle sweeps.
             var recipients = new HashSet<String>();
             int n = 0;
@@ -58,11 +137,11 @@ public final class SlowTicks {
                 }
             }
             if ((i == 2 || i == 4) && recipients.isEmpty()) throw new AssertionError("No trade recipients");
-            timer.advance(0);
-            timer.forceIntervalElapsed();
-            advance.invoke(event, 0f);
+            if (i < 6) sweep.run();
+            else callbacks(out, sweep, i == 7);
             var rep = (Map<?, ?>) get(event, "repData");
-            out.println("trade " + i + " " + CampaignRandom.draws());
+            out.println("trade " + i);
+            streams(out);
             for (var f : sector.getAllFactions()) {
                 out.printf("%s %a%n", f.getId(), f.getRelationship("player"));
                 if (rep.get(f.getId()) instanceof RepTrackerEvent.FactionTradeRepData entry)
@@ -84,10 +163,13 @@ public final class SlowTicks {
             var grid = new HyperspaceAutomaton(3, 3, 1f, 1f);
             var cells = grid.getCells();
             for (int i = 0; i < 9; i++) cells[i / 3][i % 3] = (bits >>> i) & 1;
-            grid.advance(.9f);
-            String state = Arrays.deepToString((int[][]) get(grid, "next"));
-            outcomes.add(state);
-            out.println(state);
+            // Cross two generation boundaries so dying cells (2) and the copy loop run too.
+            for (float dt : new float[]{.9f, .2f, .9f, .9f}) {
+                grid.advance(dt);
+                String state = Arrays.deepToString((int[][]) get(grid, "next"));
+                outcomes.add(state);
+                out.println(state);
+            }
         }
         if (outcomes.size() < 2) throw new AssertionError("Storm grid never changed");
         var type = HyperspaceTerrainPlugin.class;
@@ -112,13 +194,16 @@ public final class SlowTicks {
 
     public static void main(String[] args) {
         try {
+            ExecutionProbe.install();
             var session = Sector.start(123456L);
+            ExecutionProbe.reset();
             try (var out = new PrintWriter(Path.of("../output/state.txt").toFile())) {
                 if (args[0].equals("aotd")) DemandCheck.run(out);
                 reputation(out, session, !args[0].equals("core"));
                 storms(out);
-                out.println("draws " + CampaignRandom.draws());
+                streams(out);
                 if (out.checkError()) throw new AssertionError("Missing sector state");
+                ExecutionProbe.report();
                 HeadlessAgent.check();
             } finally {
                 HeadlessAgent.finishCampaign();

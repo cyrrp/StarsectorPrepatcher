@@ -85,8 +85,11 @@ abstract class TradeDemandTemplate {
       boolean checked = false, eligible = false;
       for (var item : market.getAllCommodities()) {
         if (!(item instanceof Commodity c)) continue;
-        var data = spp$sources(c, blocked);
-        if (data == null) return event.getCandidates(percent);
+        var stat = spp$available(c);
+        if (stat == null) return event.getCandidates(percent);
+        var data = stat.getSupplyDemandDataIfInitialized();
+        if (data == null) continue;
+        if (!spp$sources(data, blocked)) return event.getCandidates(percent);
         if (hidden) continue;
         String id = item.getId();
         var candidate = items.get(id);
@@ -136,19 +139,21 @@ abstract class TradeDemandTemplate {
         && !Settings.excludedCommodities.contains(id) && !spec.hasTag(Settings.excludedCommodityTag);
   }
 
-  private static Data spp$sources(Commodity item, Set<String> blocked) {
+  private static Available spp$available(Commodity item) {
     if (item.getClass() != Commodity.class) return null;
     var stat = item.getAoTDAvailableStat();
-    if (stat == null || stat.getClass() != Available.class) return null;
-    Data data = stat.getSupplyDemandDataIfInitialized();
-    if (data == null || data.getClass() != Data.class) return null;
+    return stat != null && stat.getClass() == Available.class ? stat : null;
+  }
+
+  private static boolean spp$sources(Data data, Set<String> blocked) {
+    if (data.getClass() != Data.class) return false;
     Extra demand = data.additionalDemand, supply = data.additionalProduction;
     if (demand == null || supply == null || demand.getClass() != Extra.class || supply.getClass() != Extra.class)
-      return null;
+      return false;
     int n = StarsectorPrepatcherTradeDemand.sources(demand, supply);
-    if (n < 0 || !spp$builtIn(data)) return null;
+    if (n < 0 || !spp$builtIn(data)) return false;
     if (n != 0) blocked.addAll(demand.getSources());
-    return data;
+    return true;
   }
 
   private static boolean spp$builtIn(Data data) {
@@ -170,8 +175,11 @@ abstract class TradeDemandTemplate {
         return -1; // Duplicate IDs need the last entry of the original map.
       for (var item : market.getAllCommodities()) {
         if (!(item instanceof Commodity c)) continue;
-        var data = spp$sources(c, blocked);
-        if (data == null) return -1;
+        var stat = spp$available(c);
+        if (stat == null) return -1;
+        var data = stat.getSupplyDemandDataIfInitialized();
+        if (data == null) continue;
+        if (!spp$sources(data, blocked)) return -1;
         if (found != null || market.isHidden()) continue;
         String id = item.getId();
         if (target != null && (!id.equals(target.commodityId)

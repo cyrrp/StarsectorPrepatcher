@@ -39,26 +39,35 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     }
   }
 
-  // Bind the extra members that the event does not use directly. Loading the optional classes
-  // here would race their own transformers, so read the fork's byte resources only.
+  // Resolve the actual remapped bytecode, including package-private members of Candidate
+  // and class literals. Never load a mod class from the middle of its own transformation.
   private static boolean bindings(ClassLoader loader, ProtectionDomain domain) throws Exception {
-    AoTDForkClassOwnership.ownedClass(loader, domain, TARGET);
-    var other = AoTDForkClassOwnership.ownedClass(loader, domain, EVENTS + "AoTDContrabandDemandEvent");
+    var types = new java.util.HashMap<String, ClassNode>();
+    for (var helper : templates()) {
+      for (var op : helper.instructions) {
+        String name;
+        if (op instanceof MethodInsnNode call) name = call.owner;
+        else if (op instanceof FieldInsnNode field) name = field.owner;
+        else if (op instanceof TypeInsnNode type) name = type.desc;
+        else if (op instanceof LdcInsnNode load && load.cst instanceof org.objectweb.asm.Type type)
+          name = type.getInternalName();
+        else continue;
+        if (!name.startsWith(ROOT)) continue;
+        var owner = types.get(name);
+        if (owner == null) {
+          owner = AoTDForkClassOwnership.ownedClass(loader, domain, name);
+          types.put(name, owner);
+        }
+        if (!binding(owner, op)) return false;
+      }
+    }
+    var other = types.get(EVENTS + "AoTDContrabandDemandEvent");
     if (!TARGET.equals(other.superName) || !methods(other, "getCandidates", CANDIDATES).isEmpty()) return false;
     var eligible = requireMethod(other, "isEligibleCommodity", "(" + STRING + ")Z");
     String manager = "ashlib/data/plugins/events/AshlibBaseEventManager";
     only(calls(eligible, INVOKESTATIC, manager, "getInstance", "()L" + manager + ";"), KEY);
     only(calls(eligible, INVOKEVIRTUAL, manager, "getEvents", "()Ljava/util/LinkedHashMap;"), KEY);
-    var data = AoTDForkClassOwnership.ownedClass(loader, domain, DATA);
-    var spec = AoTDForkClassOwnership.ownedClass(loader, domain, ROOT + "plugins/AoTDCommodityEconSpec");
-    field(data, "additionalProduction", "L" + ITEMS + "AoTDAdditionalProdData;");
-    field(data, "additionalDemand", "L" + ITEMS + "AoTDAdditionalProdData;");
-    field(data, "ecSpec", "L" + spec.name + ";");
-    field(spec, "calculationScript", STRING);
-    var registry = AoTDForkClassOwnership.ownedClass(loader, domain, ROOT + "plugins/AoTDCommodityEconSpecManager");
-    var specs = uniqueField(registry, "specs");
-    if (specs == null || !"Ljava/util/LinkedHashMap;".equals(specs.desc)
-        || (specs.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC)) return false;
+    var data = types.get(DATA);
     var supply = requireMethod(data, "getTotalRawUnitsFromSupply", "()I");
     var demand = requireMethod(data, "getTotalRawUnitsFromDemand", "()I");
     String raw = "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;)I";
@@ -67,10 +76,25 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     return true;
   }
 
-  private static void field(ClassNode node, String name, String desc) {
-    var field = uniqueField(node, name);
-    if (field == null || !desc.equals(field.desc) || (field.access & (ACC_PUBLIC | ACC_STATIC)) != ACC_PUBLIC)
-      throw mismatch(KEY + " expected public " + node.name + "." + name);
+  private static boolean binding(ClassNode owner, AbstractInsnNode op) {
+    boolean local = TARGET.equals(owner.name);
+    boolean samePackage = owner.name.startsWith(EVENTS) && owner.name.lastIndexOf('/') == EVENTS.length() - 1;
+    if (!samePackage && (owner.access & ACC_PUBLIC) == 0) return false;
+    int access;
+    boolean isStatic;
+    if (op instanceof FieldInsnNode field) {
+      access = requireField(owner, field.name, field.desc).access;
+      if (op.getOpcode() == PUTFIELD && (access & ACC_FINAL) != 0) return false;
+      isStatic = op.getOpcode() == GETSTATIC;
+    } else if (op instanceof MethodInsnNode call) {
+      // The helper calls each other and uses the same inherited AshLib getter as the stock draw.
+      if (local && (call.name.startsWith("spp$") || call.name.equals("getUniqueEventTypeID"))) return true;
+      if (call.itf != ((owner.access & ACC_INTERFACE) != 0)) return false;
+      access = requireMethod(owner, call.name, call.desc).access;
+      isStatic = op.getOpcode() == INVOKESTATIC;
+    } else return op.getOpcode() != NEW || (owner.access & (ACC_ABSTRACT | ACC_INTERFACE)) == 0;
+    return ((access & ACC_STATIC) != 0) == isStatic
+        && (local || (access & ACC_PUBLIC) != 0 || (samePackage && (access & ACC_PRIVATE) == 0));
   }
 
   private static java.util.List<MethodNode> templates() {
@@ -145,24 +169,59 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     inspect(node, true);
   }
 
+  private static void accumulation(MethodNode full, String name, String total) {
+    var call = only(calls(full, INVOKEVIRTUAL, DATA, total, "()I"), KEY);
+    var zero = previousMeaningful(previousMeaningful(call));
+    requireField(previousMeaningful(zero), GETFIELD, TARGET + "$Candidate", name, "D", KEY);
+    var max = asMethod(nextMeaningful(call), KEY);
+    requireCall(max, INVOKESTATIC, "java/lang/Math", "max", "(II)I", KEY);
+    var widen = nextMeaningful(max);
+    var add = nextMeaningful(widen);
+    if (zero.getOpcode() != ICONST_0 || widen.getOpcode() != I2D || add.getOpcode() != DADD)
+      throw mismatch(KEY + " " + name + " contribution");
+    requireField(nextMeaningful(add), PUTFIELD, TARGET + "$Candidate", name, "D", KEY);
+  }
+
+  private static void eligibility(MethodNode full) {
+    var hidden = only(calls(full, INVOKEINTERFACE, "com/fs/starfarer/api/campaign/econ/MarketAPI", "isHidden", "()Z"), KEY);
+    var visible = requireJump(nextMeaningful(hidden), IFEQ, KEY);
+    var skip = requireJump(nextMeaningful(visible), GOTO, KEY);
+    var settings = asMethod(nextMeaningful(skip), KEY);
+    requireCall(settings, INVOKESTATIC, "com/fs/starfarer/api/Global", "getSettings",
+        "()Lcom/fs/starfarer/api/SettingsAPI;", KEY);
+    var commodity = only(calls(full, INVOKEVIRTUAL, TARGET, "isEligibleCommodity", "(" + STRING + ")Z"), KEY);
+    var reject = requireJump(nextMeaningful(commodity), IFEQ, KEY);
+    var source = only(calls(full, INVOKEVIRTUAL, ITEMS + "AoTDAdditionalProdData", "getSources", "()Ljava/util/List;"), KEY);
+    var excluded = onlyField(full, GETSTATIC, EVENTS + "TradeVolatilitySettings", "excludedCommodities", "Ljava/util/Set;", KEY);
+    var excludedTag = onlyField(full, GETSTATIC, EVENTS + "TradeVolatilitySettings", "excludedCommodityTag", STRING, KEY);
+    var pass = requireJump(nextMeaningful(nextMeaningful(excludedTag)), IFEQ, KEY);
+    var tagged = requireJump(nextMeaningful(pass), GOTO, KEY);
+    var market = only(calls(full, INVOKESTATIC, TARGET, "isEligibleMarket",
+        "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;" + STRING + ")Z"), KEY);
+    var fail = requireJump(nextMeaningful(market), IFEQ, KEY);
+    var amount = only(calls(full, INVOKEVIRTUAL, TARGET, "getCandidateDemandAmount",
+        "(L" + DATA + ";Lcom/fs/starfarer/api/campaign/econ/MarketAPI;I)I"), KEY);
+    var empty = requireJump(nextMeaningful(amount), IFLE, KEY);
+    if (!full.tryCatchBlocks.isEmpty() || nextMeaningful(visible.label) != settings
+        || skip.label != reject.label || skip.label != tagged.label || nextMeaningful(tagged) != nextMeaningful(pass.label)
+        || fail.label != empty.label || requireJump(nextMeaningful(empty.label), GOTO, KEY).label != skip.label
+        || full.instructions.indexOf(source) >= full.instructions.indexOf(hidden) || nextMeaningful(reject) != excluded)
+      throw mismatch(KEY + " commodity filters or source vetoes");
+  }
+
   private static Plan inspect(ClassNode node, boolean patched) {
     if (!TARGET.equals(node.name)) throw mismatch(KEY + " owner");
     var full = requireMethod(node, "getCandidates", CANDIDATES);
     only(calls(full, INVOKEVIRTUAL, TARGET, "getOrders", "()Ljava/util/LinkedHashMap;"), KEY);
     only(calls(full, INVOKESTATIC, TARGET, "getData", "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";"), KEY);
-    only(calls(full, INVOKEVIRTUAL, ITEMS + "AoTDAdditionalProdData", "getSources", "()Ljava/util/List;"), KEY);
-    only(calls(full, INVOKEVIRTUAL, TARGET, "isEligibleCommodity", "(" + STRING + ")Z"), KEY);
-    only(calls(full, INVOKESTATIC, TARGET, "isEligibleMarket",
-        "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;" + STRING + ")Z"), KEY);
-    only(calls(full, INVOKEVIRTUAL, TARGET, "getCandidateDemandAmount",
-        "(L" + DATA + ";Lcom/fs/starfarer/api/campaign/econ/MarketAPI;I)I"), KEY);
+    eligibility(full);
+    accumulation(full, "demand", "getTotalRawUnitsFromDemand");
+    accumulation(full, "supply", "getTotalRawUnitsFromSupply");
     var get = requireMethod(node, "getData", "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";");
     String commodity = ITEMS + "AoTDCommodityOnMarket", stat = ITEMS + "AoTDAvailableStat";
     only(calls(get, INVOKEVIRTUAL, commodity, "getAoTDAvailableStat", "()L" + stat + ";"), KEY);
     only(calls(get, INVOKEVIRTUAL, stat, "getSupplyDemandDataIfInitialized", "()L" + DATA + ";"), KEY);
     if (countMethodInstructions(get) != 2 || !get.tryCatchBlocks.isEmpty()) throw mismatch(KEY + " commodity source");
-    only(calls(full, INVOKEVIRTUAL, DATA, "getTotalRawUnitsFromDemand", "()I"), KEY);
-    only(calls(full, INVOKEVIRTUAL, DATA, "getTotalRawUnitsFromSupply", "()I"), KEY);
     only(calls(full, INVOKEVIRTUAL, TARGET, "getUniqueEventTypeID", "()" + STRING), KEY);
     only(calls(full, INVOKEINTERFACE, "com/fs/starfarer/api/campaign/econ/MarketAPI",
         "getAllCommodities", "()Ljava/util/List;"), KEY);
@@ -173,6 +232,9 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     var draw = patched ? only(calls(roll, INVOKESTATIC, TARGET, "spp$weighted", "(L" + TARGET + ";I)Ljava/util/List;"), KEY)
         : only(calls(roll, INVOKEVIRTUAL, TARGET, "getCandidates", CANDIDATES), "weighted draw");
     var helpers = templates();
+    for (var helper : helpers) for (var op : helper.instructions)
+      if (op instanceof MethodInsnNode call && TARGET.equals(call.owner) && !binding(node, op))
+        throw mismatch(KEY + " " + call.name + " binding");
     for (var helper : helpers) {
       var methods = node.methods.stream().filter(m -> helper.name.equals(m.name)).toList();
       requireCount("query definitions", methods.size(), patched ? 1 : 0);
