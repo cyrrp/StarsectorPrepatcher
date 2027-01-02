@@ -125,7 +125,7 @@ public final class SlowTicks {
             var account = SharedData.getData().getPlayerActivityTracker().getPlayerTradeData(open);
             float sale = Global.getSettings().getFloat("economyPlayerTradeVolumeForRepChangeMax") + .125f;
             account.setAccumulatedPlayerTradeValueForPositive(sale);
-            ExecutionProbe.watchMarket(event, market);
+            ExecutionProbe.watchMarket(event, market, market.getFaction());
             sweep.run();
             if (!(account.getAccumulatedPlayerTradeValueForPositive() < sale))
                 throw new AssertionError("Scripted sale did not pay out");

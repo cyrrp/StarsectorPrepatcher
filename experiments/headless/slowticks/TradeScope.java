@@ -62,12 +62,12 @@ public final class TradeScope {
             var patched = patch.transform(loader, name, null, null, raw);
             if (patched == null || !"APPLIED".equals(System.getProperty(key))) throw new AssertionError(name);
             for (byte[] bytes : List.of(raw, patched)) {
-                for (String change : List.of("faction", "key", "scope", "predicate")) {
+                for (String change : List.of("faction", "key", "scope", "predicate", "extra-veto")) {
                     var node = new ClassNode();
                     new ClassReader(bytes).accept(node, 0);
                     var method = node.methods.stream().filter(m -> switch (change) {
                         case "predicate" -> m.name.startsWith("lambda$getCandidates");
-                        case "scope" -> m.name.equals("getCandidates");
+                        case "scope", "extra-veto" -> m.name.equals("getCandidates");
                         default -> m.name.equals("canFireAfterConfiguration");
                     }).findFirst().orElseThrow();
                     var code = method.instructions;
@@ -79,6 +79,17 @@ public final class TradeScope {
                         }
                         case "scope" -> ((JumpInsnNode) nextMeaningful(call(code, "isEmpty"))).setOpcode(IFEQ);
                         case "predicate" -> call(code, "contains").name = "remove";
+                        case "extra-veto" -> {
+                            var init = nextMeaningful(nextMeaningful(call(code, "keySet")));
+                            var set = (VarInsnNode) init;
+                            var veto = new InsnList();
+                            veto.add(new VarInsnNode(ALOAD, set.var));
+                            veto.add(new LdcInsnNode("additional order"));
+                            veto.add(new MethodInsnNode(INVOKEINTERFACE, "java/util/Set", "add",
+                                    "(Ljava/lang/Object;)Z", true));
+                            veto.add(new InsnNode(POP));
+                            code.insert(init, veto);
+                        }
                     }
                     var writer = new ClassWriter(0);
                     node.accept(writer);

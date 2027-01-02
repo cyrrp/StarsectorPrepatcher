@@ -24,13 +24,14 @@ final class CampaignMarkets {
 
   // Check the private Prepatcher build before the host pays for asset and sector generation.
   static void requireHooks(Instrumentation inst) throws ReflectiveOperationException {
-    hooks();
     try {
-      Class.forName("com.fs.starfarer.api.StarsectorPrepatcherTradeReputation")
-          .getMethod("watch", Instrumentation.class).invoke(null, inst);
+      Class.forName("com.fs.starfarer.api.StarsectorPrepatcherHooks$Campaign")
+          .getMethod("start", Instrumentation.class).invoke(null, inst);
     } catch (ClassNotFoundException baseline) {
       // The unoptimized oracle only supplies the market scheduler.
     }
+    // Enumerating the hook signatures can itself load stock submarket plugins.
+    hooks();
   }
 
   CampaignMarkets(Object engine) throws ReflectiveOperationException {

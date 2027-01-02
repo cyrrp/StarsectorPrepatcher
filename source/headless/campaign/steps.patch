@@ -1,3 +1,20 @@
+--- a/source/agent/com/fs/starfarer/api/StarsectorPrepatcherHooks.java
++++ b/source/agent/com/fs/starfarer/api/StarsectorPrepatcherHooks.java
+@@ -45,2 +45,14 @@
+   static volatile Path modRoot;
++  /** After all premain agents, before resolving any signatures that mention game plugins. */
++  public static final class Campaign {
++    private Campaign() {}
++    private static boolean started;
++    public static synchronized void start(java.lang.instrument.Instrumentation inst) {
++      if (started) return;
++      if (config.tradeReputationMarkets)
++        inst.addTransformer(StarsectorPrepatcherTradeReputation.METHODS, true);
++      started = true;
++    }
++  }
++
+   private StarsectorPrepatcherHooks() {}
 --- a/source/agent/com/fs/starfarer/api/StarsectorPrepatcherHyperspaceHooks.java
 +++ b/source/agent/com/fs/starfarer/api/StarsectorPrepatcherHyperspaceHooks.java
 @@ -237,6 +237,81 @@
@@ -219,12 +236,13 @@
    }
 --- a/source/agent/com/starsector/prepatcher/agent/RuntimeInstaller.java
 +++ b/source/agent/com/starsector/prepatcher/agent/RuntimeInstaller.java
-@@ -34,7 +34,9 @@
+@@ -34,7 +34,10 @@
    private static final String DISTANT_CONTACTS_CLASS =
        "com.fs.starfarer.api.StarsectorPrepatcherDistantContacts";
    private static final Set<String> REQUIRED_CLASSES =
 -      Set.of("com.fs.starfarer.api.StarsectorPrepatcherDocuments",
 +      Set.of("com.fs.starfarer.api.StarsectorPrepatcherTradeReputation",
++          "com.fs.starfarer.api.StarsectorPrepatcherHooks$Campaign",
 +          "com.fs.starfarer.api.StarsectorPrepatcherTradeDemand",
 +          "com.fs.starfarer.api.StarsectorPrepatcherDocuments",
            "com.fs.starfarer.api.StarsectorPrepatcherFactionTagIndex",

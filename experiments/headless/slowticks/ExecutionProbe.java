@@ -49,18 +49,19 @@ public final class ExecutionProbe implements ClassFileTransformer {
     static void reset() { seen.clear(); }
 
     // The trade and demand scenarios exercise one watched event at a time, synchronously.
-    private static Object watched, market;
+    private static Object watched, market, faction;
     private static String scenario;
 
     static void watch(Object event, String path) {
         watched = event;
         scenario = path;
-        market = null;
+        market = faction = null;
     }
 
-    static void watchMarket(Object event, Object expected) {
+    static void watchMarket(Object event, Object expected, Object owner) {
         watch(event, "scripted");
         market = expected;
+        faction = owner;
     }
 
     static void report(String[] args) {
@@ -106,13 +107,15 @@ public final class ExecutionProbe implements ClassFileTransformer {
 
     public static void column() { seen.add("advanceColumn"); }
 
+    public static void group(Object list, Object event, Object owner) {
+        if (!(list instanceof List<?> values) || values.isEmpty()) return;
+        if (event != watched) seen.add(event.getClass().getSimpleName() + ".group");
+        else if (owner == faction && values.stream().anyMatch(m -> m == market)) seen.add("scripted.group");
+    }
+
     public static void result(Object list, Object event, String phase) {
-        if (phase.equals(".weightedFallback") || list instanceof List<?> values && !values.isEmpty()) {
-            if (event == watched) {
-                if (market == null || list instanceof List<?> group && group.stream().anyMatch(m -> m == market))
-                    seen.add(scenario + phase);
-            } else if (phase.equals(".group")) seen.add(event.getClass().getSimpleName() + phase);
-        }
+        if (event == watched && (phase.equals(".weightedFallback") || list instanceof List<?> values && !values.isEmpty()))
+            seen.add(scenario + phase);
     }
 
     public static void possible(int value, Object event, Object target) {
@@ -175,7 +178,8 @@ public final class ExecutionProbe implements ClassFileTransformer {
             b.with(e);
             if (method.equals("markets") && e instanceof InvokeInstruction i && i.name().equalsString("getOrDefault")
                     && i.owner().asInternalName().equals("java/util/IdentityHashMap"))
-                b.dup().aload(1).ldc(".group").invokestatic(PROBE, "result", list);
+                b.dup().aload(1).aload(2).invokestatic(PROBE, "group",
+                        ofDescriptor("(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V"));
             if (e instanceof Instruction i) last[0] = i;
         });
     }

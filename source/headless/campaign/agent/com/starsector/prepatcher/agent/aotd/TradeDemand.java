@@ -285,7 +285,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     return result;
   }
 
-  private static void filters(ClassNode node, ClassNode reference, MethodNode full, Site configured, int vetoes) {
+  private static void filters(ClassNode node, ClassNode reference, MethodNode full, Site configured, VarInsnNode vetoes) {
     var target = requireMethod(reference, "matchesTarget", "(L" + CHOICE + ";)Z");
     var match = only(calls(target, INVOKEVIRTUAL, TARGET, "getCandidates", CANDIDATES), KEY);
     var items = only(calls(full, INVOKESPECIAL, "java/util/LinkedHashMap", "<init>", "()V"), KEY);
@@ -293,9 +293,16 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     var orders = requireMethod(reference, "filterOrders", "(Ljava/util/LinkedHashMap;Ljava/util/Set;)Ljava/util/List;");
     var start = only(meaningfulInstructions(full).stream().filter(n -> n instanceof TypeInsnNode op
         && op.getOpcode() == NEW && op.desc.equals("java/util/ArrayList")).toList(), KEY);
+    // Before filtering, the only use of this fresh set is the demand addAll checked in eligibility.
+    int reads = 0;
+    for (var n = vetoes.getNext(); n != start; n = n.getNext()) {
+      if (n == null) throw mismatch(KEY + " veto set lifetime");
+      if (n instanceof VarInsnNode v && v.var == vetoes.var && (v.getOpcode() != ALOAD || ++reads != 1))
+        throw mismatch(KEY + " extra veto set use");
+    }
     var end = only(opcodeReturns(full, ARETURN, KEY), KEY);
-    if (hasExternalControlFlowEntry(full, start, end) || countOpcode(full, ATHROW) != 0
-        || !filter(node, start, candidates, vetoes).equals(filter(reference, firstExecutable(orders), 1, 2))
+    if (reads != 1 || hasExternalControlFlowEntry(full, start, end) || countOpcode(full, ATHROW) != 0
+        || !filter(node, start, candidates, vetoes.var).equals(filter(reference, firstExecutable(orders), 1, 2))
         || !filter(node, configured.draw, 1).equals(filter(reference, match, 1)))
       throw mismatch(KEY + " order filter or target selection");
   }
@@ -310,8 +317,8 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     requireCall(set, INVOKESPECIAL, "java/util/LinkedHashSet", "<init>", "(Ljava/util/Collection;)V", KEY);
     var data = only(calls(full, INVOKESTATIC, TARGET, "getData",
         "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";"), KEY);
-    int vetoes = requireVar(nextMeaningful(set), ASTORE, KEY).var;
-    eligibility(full, data, vetoes);
+    var vetoes = requireVar(nextMeaningful(set), ASTORE, KEY);
+    eligibility(full, data, vetoes.var);
     var reference = template();
     var configured = site(node, true, patched);
     filters(node, reference, full, configured, vetoes);
@@ -332,9 +339,12 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     var draw = patched ? only(calls(roll, INVOKESTATIC, TARGET, "spp$weighted", "(L" + TARGET + ";I)Ljava/util/List;"), KEY)
         : only(calls(roll, INVOKEVIRTUAL, TARGET, "getCandidates", CANDIDATES), "weighted draw");
     var helpers = helpers(reference);
-    for (var helper : helpers) for (var op : helper.instructions)
+    for (var helper : helpers) for (var op : helper.instructions) {
       if (op instanceof MethodInsnNode call && TARGET.equals(call.owner) && !binding(node, op))
         throw mismatch(KEY + " " + call.name + " binding");
+      if (op instanceof FieldInsnNode field && TARGET.equals(field.owner) && !binding(node, op))
+        throw mismatch(KEY + " " + field.name + " binding");
+    }
     for (var helper : helpers) {
       var methods = node.methods.stream().filter(m -> helper.name.equals(m.name)).toList();
       requireCount("query definitions", methods.size(), patched ? 1 : 0);

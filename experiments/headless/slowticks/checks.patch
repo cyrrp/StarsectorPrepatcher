@@ -5,7 +5,7 @@
          Field advance=bridge.getDeclaredField("ADVANCE"); advance.setAccessible(true);
          if(!(advance.get(null) instanceof MethodHandle)) throw new AssertionError("selection indicator MethodHandle unresolved");
 -        if(count!=166) throw new AssertionError("payload inventory changed: "+count);
-+        if(count!=172) throw new AssertionError("payload inventory changed: "+count);
++        if(count!=173) throw new AssertionError("payload inventory changed: "+count);
          if (args[1].equals("--missing-sensor")) {
              verifyMissingSensor(loader, hooks, args[2]);
              return;

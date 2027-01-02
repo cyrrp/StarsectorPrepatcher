@@ -7,16 +7,11 @@ import com.fs.starfarer.api.campaign.econ.SubmarketAPI;
 import com.fs.starfarer.api.impl.campaign.shared.PlayerActivityTracker;
 import com.fs.starfarer.api.impl.campaign.shared.PlayerTradeDataForSubmarket;
 import com.fs.starfarer.api.impl.campaign.shared.SharedData;
-import com.fs.starfarer.api.impl.campaign.submarkets.BaseSubmarketPlugin;
-import com.fs.starfarer.api.impl.campaign.submarkets.LocalResourcesSubmarketPlugin;
-import com.fs.starfarer.api.impl.campaign.submarkets.StoragePlugin;
-import com.fs.starfarer.api.impl.campaign.submarkets.BlackMarketPlugin;
 import com.fs.starfarer.campaign.Faction;
 import com.fs.starfarer.campaign.econ.Economy;
 import com.fs.starfarer.campaign.econ.Market;
 import com.fs.starfarer.campaign.econ.Submarket;
 import com.starsector.prepatcher.agent.economy.SubmarketMethods;
-import java.lang.instrument.Instrumentation;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -26,31 +21,17 @@ public final class StarsectorPrepatcherTradeReputation {
   private static final ThreadLocal<StarsectorPrepatcherTradeReputation> ACTIVE = new ThreadLocal<>();
   private enum Participation { NEVER, ORDINARY, CUSTOM_TRADE, CUSTOM_PARTICIPATION }
   private static volatile Plugins plugins = new Plugins();
-  private static final SubmarketMethods METHODS = new SubmarketMethods(() -> plugins = new Plugins());
-  private static boolean watching;
-
-  // Registered by the headless host after all premain transformers and before mod scripts load.
-  public static synchronized void watch(Instrumentation inst) {
-    if (!watching && StarsectorPrepatcherHooks.config.tradeReputationMarkets) {
-      inst.addTransformer(METHODS, true);
-      watching = true;
-    }
-  }
+  static final SubmarketMethods METHODS = new SubmarketMethods(() -> plugins = new Plugins());
 
   private static final class Plugins extends ClassValue<Participation> {
     @Override protected Participation computeValue(Class<?> type) {
       try {
         Class<?> owner = type.getMethod("isParticipatesInEconomy").getDeclaringClass();
-        if (METHODS.changed(owner)) return Participation.CUSTOM_PARTICIPATION;
-        if (owner == StoragePlugin.class || owner == LocalResourcesSubmarketPlugin.class)
-          return Participation.NEVER;
-        Boolean participates = owner == BaseSubmarketPlugin.class ? Boolean.TRUE : METHODS.constant(owner, "isParticipatesInEconomy");
+        Boolean participates = METHODS.participation(owner);
         if (Boolean.FALSE.equals(participates)) return Participation.NEVER;
         if (Boolean.TRUE.equals(participates)) {
           Class<?> trade = type.getMethod("isBlackMarket").getDeclaringClass();
-          if (METHODS.changed(trade)) return Participation.CUSTOM_TRADE;
-          return trade == BaseSubmarketPlugin.class || trade == BlackMarketPlugin.class
-              || METHODS.constant(trade, "isBlackMarket") != null ? Participation.ORDINARY : Participation.CUSTOM_TRADE;
+          return METHODS.ordinaryTrade(trade) ? Participation.ORDINARY : Participation.CUSTOM_TRADE;
         }
       } catch (ReflectiveOperationException | SecurityException | LinkageError unknown) {
         // The entire sweep stays native if a participation check may change a different market.
@@ -133,7 +114,12 @@ public final class StarsectorPrepatcherTradeReputation {
 
   public static List<MarketAPI> markets(EconomyAPI economy, Object event, FactionAPI faction) {
     var sweep = ACTIVE.get();
-    if (sweep == null || !sweep.enabled || sweep.checks != plugins) return economy.getMarketsCopy();
+    if (sweep == null || !sweep.enabled) return economy.getMarketsCopy();
+    if (sweep.checks != plugins) {
+      sweep.enabled = false;
+      sweep.invalidate();
+      return economy.getMarketsCopy();
+    }
     if (sweep.source == null) {
       sweep.enabled = inherited(economy.getClass(), Economy.class, "getMarketsCopy", "getMarkets");
       sweep.source = economy;
