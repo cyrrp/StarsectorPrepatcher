@@ -26,6 +26,8 @@ import org.lwjgl.util.vector.Vector2f;
 public final class CampaignCombat {
   private static final int ESCAPE = 1;
   private final Sprite cursor = pointer("blue"), allyCursor = pointer("red");
+  // The most recent frame drawn by advance() survives idle pause polls.
+  private final PanelCommands overlay = new PanelCommands();
   private final FleetMission mission;
   private final CombatEngine engine;
   private final CombatState ui;
@@ -162,7 +164,7 @@ public final class CampaignCombat {
   }
 
   public void fly(CombatSession session, List<InputEventAPI> events) throws ReflectiveOperationException {
-    session.flight(events);
+    session.flight(events, overlay);
   }
 
   private void controls(InputEventAPI event) throws ReflectiveOperationException {
@@ -192,7 +194,10 @@ public final class CampaignCombat {
   }
 
   public ByteBuffer draw(PanelCommands commands) throws ReflectiveOperationException {
-    return commands.capture(this::render);
+    return commands.capture(() -> {
+      commands.prepend(overlay);
+      render();
+    });
   }
 
   private void render() throws ReflectiveOperationException {

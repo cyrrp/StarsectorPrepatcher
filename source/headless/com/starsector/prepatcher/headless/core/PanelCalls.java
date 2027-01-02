@@ -16,7 +16,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-/** One dispatch at the LWJGL boundary. The original methods remain live outside a drawing pass. */
+/** The local owner has no native GL context, including between render passes. */
 final class PanelCalls {
   private static final String GL = "org/lwjgl/opengl/";
   private static final String PROJECTION = "com/fs/graphics/util/B";
@@ -58,7 +58,7 @@ final class PanelCalls {
       required.put("glPushClientAttrib(I)V", null);
       required.put("glPopClientAttrib()V", null);
     }
-    var plan = new HashMap<MethodModel, CodeTransform>();
+    var plan = new HashMap<MethodModel, MethodTransform>();
     for (var m : model.methods()) {
       if (!m.flags().has(AccessFlag.PUBLIC) || !m.flags().has(AccessFlag.STATIC) || m.code().isEmpty()) continue;
       String method = m.methodName().stringValue(), descriptor = m.methodType().stringValue();
@@ -73,19 +73,25 @@ final class PanelCalls {
       };
       var call = handlers.get(handler + descriptor);
       String label = name.substring(name.lastIndexOf('/') + 1) + "." + method + descriptor;
-      plan.put(m, new CodeTransform() {
-        public void atStart(CodeBuilder b) {
-          b.invokestatic(PASS, "current", MethodTypeDesc.of(PASS)).dup().ifThenElse(Opcode.IFNONNULL,
-              c -> record(c, m.methodTypeSymbol(), op, call, label), CodeBuilder::pop);
-        }
-        public void accept(CodeBuilder b, CodeElement e) { b.with(e); }
+      plan.put(m, (mb, entry) -> {
+        if (entry instanceof CodeModel) mb.withCode(b -> {
+          var type = m.methodTypeSymbol();
+          b.invokestatic(PASS, "current", MethodTypeDesc.of(PASS)).dup().ifThen(Opcode.IFNONNULL,
+              c -> record(c, type, op, call, label));
+          // A plugin can issue GL commands from advance() or its constructor.
+          // Reuse the normal unsupported-call result when no pass owns them.
+          if (op == PanelOp.glBindTexture)
+            b.pop().iload(0).iload(1).invokestatic(PANEL, "bindTexture", type).return_();
+          else record(b, type, null, null, "outside draw pass " + label);
+        });
+        else mb.with(entry);
       });
     }
     if (!required.isEmpty()) throw new IllegalStateException("Missing RC10 " + name + " " + required.keySet());
     if (plan.isEmpty()) return null;
     byte[] result = cf.transformClass(model, (b, e) -> {
       if (e instanceof MethodModel m && plan.containsKey(m))
-        b.transformMethod(m, MethodTransform.transformingCode(plan.get(m)));
+        b.transformMethod(m, plan.get(m));
       else b.with(e);
     });
     if (name.equals(GL + "GL11")) gl11 = true;
@@ -176,9 +182,10 @@ final class PanelCalls {
     b.astore(pass);
     if (call != null) {
       var owner = call.getDeclaringClass().describeConstable().orElseThrow();
-      if (op == PanelOp.glPopMatrix)
+      if (op == PanelOp.glPopMatrix || op == PanelOp.glPopAttrib)
         b.aload(pass).getfield(PASS, "state", owner)
-            .invokevirtual(owner, "emptyMatrixStack", MethodTypeDesc.of(CD_boolean)).ifThen(CodeBuilder::return_);
+            .invokevirtual(owner, op == PanelOp.glPopMatrix ? "emptyMatrixStack" : "emptyAttributes",
+                MethodTypeDesc.of(CD_boolean)).ifThen(CodeBuilder::return_);
       b.aload(pass).getfield(PASS, call.getDeclaringClass() == PanelState.class ? "state" : "arrays", owner);
       invoke(b, owner, call, type);
     }

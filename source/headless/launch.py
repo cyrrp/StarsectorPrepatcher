@@ -111,12 +111,17 @@ def game_env():
     return env
 
 
+def game_setup(game, work, *args):
+    main = ["-cp", HERE / "launcher.jar", "GameSetup"] if PACKAGED else [HERE / "launcher/GameSetup.java"]
+    subprocess.run([game / "jdk-28+13-linux/bin/java", "-XX:TieredStopAtLevel=1",
+                    "-Djava.awt.headless=true", f"-Djava.io.tmpdir={work / 'tmp'}", *main, *args],
+                   cwd=work, env=game_env(), check=True)
+
+
 def game_settings(game, work, selected):
     # The same Properties reader and literal agent selection run inside WindowsHost.
-    main = ["-cp", HERE / "launcher.jar", "GameSetup"] if PACKAGED else [HERE / "launcher/GameSetup.java"]
     mods = [path for mid, path in selected.items() if mid != PP]
-    subprocess.run([game / "jdk-28+13-linux/bin/java", "-XX:TieredStopAtLevel=1", *main, game, work, *mods],
-                   cwd=work, env=game_env(), check=True)
+    game_setup(game, work, game, work, *mods)
 
 
 def check_empty_saves(work, root):

@@ -1,6 +1,6 @@
 package com.starsector.prepatcher.headless.core;
 
-/** RC10 panel commands. Wire order is shared with the isolated LWJGL 2 display process. */
+/** RC10 panel commands. The Vulkan client derives its wire decoder from this enum. */
 public enum PanelOp {
   glBegin("I"), glEnd(""), glColorMask("ZZZZ"), glEnable("I"), glDisable("I"), glPushAttrib("I"),
   glPopAttrib(""),
@@ -69,7 +69,7 @@ public enum PanelOp {
   glStencilOpSeparate(20, "IIII"),
   // Synthesized by PanelArrays at a glDrawArrays or glDrawElements call.
   drawArrays("", null, "", 0),
-  // Rows normalized on the owner, independent of the display's pixel store.
+  // Rows normalized on the owner, independent of the client pixel format.
   upload("", null, "", 0);
 
   static {

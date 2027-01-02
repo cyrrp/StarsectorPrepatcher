@@ -1,14 +1,17 @@
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
+import javax.imageio.ImageIO;
 
 /** Read the installation as data. Never run its startup script or pass arbitrary JVM options. */
 public final class GameSetup {
@@ -66,8 +69,33 @@ public final class GameSetup {
     return ordered.stream().map(p -> "-javaagent:" + p.toString().replace('\\', '/')).toList();
   }
 
+  // One RGBA8 layer per installed smallripple frame. Keep the original bottom-up UV convention.
+  static void writeRipples(Path graphicsDir, Path output) throws IOException {
+    var frames = graphicsDir.resolve("graphics/shaders/distortions/smallripple");
+    var layer = ByteBuffer.allocate(256 * 256 * 4);
+    int[] row = new int[256];
+    try (var out = Files.newOutputStream(output)) {
+      for (int i = 1; i <= 60; i++) {
+        var path = frames.resolve(String.format(Locale.ROOT, "%04d.PNG", i));
+        var image = ImageIO.read(path.toFile());
+        if (image == null || image.getWidth() != 256 || image.getHeight() != 256)
+          throw new IOException("Invalid GraphicsLib ripple " + path);
+        layer.clear();
+        for (int y = 255; y >= 0; y--) {
+          image.getRGB(0, y, 256, 1, row, 0, 256);
+          for (int argb : row) layer.putInt(Integer.rotateLeft(argb, 8));
+        }
+        out.write(layer.array());
+      }
+    }
+  }
+
   /** Linux prepares the disposable installation before entering the mount namespace. */
   public static void main(String[] args) throws IOException {
+    if (args.length == 3 && args[0].equals("--ripples")) {
+      writeRipples(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     Path game = Path.of(args[0]), work = Path.of(args[1]);
     saveFormat(game, work.resolve(CONFIG));
     if (args.length == 2) return;

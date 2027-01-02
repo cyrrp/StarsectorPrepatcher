@@ -60,15 +60,22 @@ static void check(VkResult r) {
 #include "background.hpp"
 #include "jumps.hpp"
 #include "campaign_details.hpp"
-#include "mapped_layer.hpp"
+#include "panel_device.hpp"
+#ifdef SCENE_WINDOW
+#include "panels.hpp"
+#endif
 
 struct Scene {
     struct Camera { float x, y, scaleX, scaleY, pixel; };
     VkFormat outputFormat = rgbaFormat;
 #ifdef SCENE_WINDOW
     std::optional<Window> window;
+    ui::Panels panels;
+    std::filesystem::path rippleFrames;
+    ui::Bytes ripples;
+    float effectTime{};
 #endif
-    glbridge::MappedLayer panels;
+    bool logicOp{};
     VkInstance api{};
     VkPhysicalDevice gpu{};
     VkDevice device{};
@@ -119,8 +126,8 @@ struct Scene {
     ~Scene() {
         if (device) {
             vkDeviceWaitIdle(device);
-            panels.close();
 #ifdef SCENE_WINDOW
+            panels.close();
             if (window) {
                 vkDestroySemaphore(device, window->acquired, nullptr);
                 vkDestroySwapchainKHR(device, window->chain, nullptr);
@@ -149,7 +156,7 @@ struct Scene {
             vkDestroyBuffer(device, staging, nullptr);
             vkDestroyShaderModule(device, vert, nullptr);
             vkDestroyShaderModule(device, frag, nullptr);
-            glbridge::releaseImage(device,image,texture,view);
+            ui::releaseImage(device,image,texture,view);
             vkDestroyBuffer(device, instances, nullptr);
             vkDestroyBuffer(device, pixels, nullptr);
             for (auto mem : {upload, download, staged, atlasMemory}) vkFreeMemory(device, mem, nullptr);
@@ -199,19 +206,14 @@ struct Scene {
                 float priority = 1;
                 VkDeviceQueueCreateInfo q{.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                     .queueFamilyIndex=i, .queueCount=1, .pQueuePriorities=&priority};
+                VkPhysicalDeviceFeatures enabled{.logicOp=features.features.logicOp};
+                logicOp=enabled.logicOp;
                 VkDeviceCreateInfo create{.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-                    .pNext=&dyn, .queueCreateInfoCount=1, .pQueueCreateInfos=&q};
+                    .pNext=&dyn,.queueCreateInfoCount=1,.pQueueCreateInfos=&q,.pEnabledFeatures=&enabled};
 #ifdef SCENE_WINDOW
-                const char* extensions[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-                    VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME
-#endif
-                };
+                const char* extensions[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME};
                 if (window) {
                     create.enabledExtensionCount = 1;
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-                    if (panels.offerSharing(gpu,i)) create.enabledExtensionCount=3;
-#endif
                     create.ppEnabledExtensionNames = extensions;
                 }
 #endif
@@ -228,7 +230,6 @@ struct Scene {
                     if (window->controls) projection=renderExtent=window->initialSize();
                 }
 #endif
-                if (panels.active()) panels.open(*this,renderExtent);
                 VkCommandPoolCreateInfo commands{.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex=i};
                 check(vkCreateCommandPool(device, &commands, nullptr, &pool));
                 const auto bits = families[i].timestampValidBits;
@@ -247,7 +248,7 @@ struct Scene {
     }
 
     void allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& memory,
-                  VkMemoryPropertyFlags prefer = 0, const void* chain=nullptr) {
+                  VkMemoryPropertyFlags prefer = 0) {
         VkPhysicalDeviceMemoryProperties props;
         vkGetPhysicalDeviceMemoryProperties(gpu, &props);
         uint32_t index = props.memoryTypeCount;
@@ -258,7 +259,7 @@ struct Scene {
         }
         if (index == props.memoryTypeCount) throw std::runtime_error("No suitable memory type");
         VkMemoryAllocateInfo info{.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-            .pNext=chain, .allocationSize=req.size, .memoryTypeIndex=index};
+            .allocationSize=req.size, .memoryTypeIndex=index};
         check(vkAllocateMemory(device, &info, nullptr, &memory));
     }
 
@@ -273,25 +274,22 @@ struct Scene {
         check(vkBindBufferMemory(device, buf, mem, 0));
     }
 
-    VkDeviceSize makeImage(VkExtent3D size, VkImageUsageFlags usage, VkImage& img, VkDeviceMemory& memory,
-                           VkImageView& iview, VkFormat imageFormat = rgbaFormat, VkExternalMemoryHandleTypeFlags share = 0) {
-        VkExternalMemoryImageCreateInfo external{.sType=VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
-            .handleTypes=share};
-        VkImageCreateInfo target{.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-            .pNext=share ? &external : nullptr, .imageType=VK_IMAGE_TYPE_2D,
-            .format=imageFormat, .extent=size, .mipLevels=1, .arrayLayers=1, .samples=VK_SAMPLE_COUNT_1_BIT, .usage=usage};
+    void makeImage(VkExtent3D size, VkImageUsageFlags usage, VkImage& img, VkDeviceMemory& memory,
+                   VkImageView& iview, VkFormat imageFormat=rgbaFormat, uint32_t layers=1, uint32_t levels=1) {
+        VkImageCreateInfo target{.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,
+            .format=imageFormat,.extent=size,.mipLevels=levels,.arrayLayers=layers,.samples=VK_SAMPLE_COUNT_1_BIT,.usage=usage};
         check(vkCreateImage(device, &target, nullptr, &img));
         VkMemoryRequirements req;
         vkGetImageMemoryRequirements(device, img, &req);
-        VkMemoryDedicatedAllocateInfo dedicated{.sType=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image=img};
-        VkExportMemoryAllocateInfo transfer{.sType=VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
-            .pNext=&dedicated, .handleTypes=share};
-        allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, memory, 0, share ? &transfer : nullptr);
-        check(vkBindImageMemory(device, img, memory, 0));
-        VkImageViewCreateInfo iv{.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image=img,
-            .viewType=VK_IMAGE_VIEW_TYPE_2D, .format=imageFormat, .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
-        check(vkCreateImageView(device, &iv, nullptr, &iview));
-        return req.size;
+        allocate(req,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,memory);
+        check(vkBindImageMemory(device,img,memory,0));
+        auto range=usage&VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT?ui::depthStencil:ui::baseColor;
+        range.layerCount=layers;
+        range.levelCount=levels;
+        VkImageViewCreateInfo iv{.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=img,
+            .viewType=layers>1?VK_IMAGE_VIEW_TYPE_2D_ARRAY:VK_IMAGE_VIEW_TYPE_2D,
+            .format=imageFormat,.subresourceRange=range};
+        check(vkCreateImageView(device,&iv,nullptr,&iview));
     }
 
     void flightAtlas(Views& views) {
@@ -813,12 +811,9 @@ struct Scene {
                 check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,nullptr,&destination));
                 blend=saved;
             }
-            if (panels.active()) {
-                shader(dir / "gl_layer.vert.spv", panels.vert);
-                shader(dir / "panel.frag.spv", panels.frag);
-                panels.graphics(info);
-                panels.effects(*this,dir,info);
-            }
+#ifdef SCENE_WINDOW
+            if (window && window->controls) panels.open(*this,dir,info,rippleFrames);
+#endif
             if (overlayLimit) {
                 shader(dir/"planet.vert.spv",planetVert);
                 shader(dir/"planet.frag.spv",planetFrag);
@@ -876,15 +871,15 @@ struct Scene {
     bool acquireTarget(VkExtent2D expected={}) {
         auto matched=window->acquire(gpu,device,expected);
         auto size=window->inputSize();
-        // The GL panel and input continue at the last valid size when minimized.
+        // Input and panel commands continue at the last valid size when minimized.
         if (!window->usable(size) || (expected.width && (expected.width!=size.width || expected.height!=size.height)))
             return matched;
         if (renderExtent.width==size.width && renderExtent.height==size.height) return matched;
-        glbridge::releaseImage(device,image,texture,view);
+        ui::releaseImage(device,image,texture,view);
         renderExtent=size;
         if (window->controls) projection=size;
         makeTarget();
-        panels.resize(*this);
+        if (window->controls) panels.resize(*this);
         return matched;
     }
 #endif
@@ -922,8 +917,7 @@ struct Scene {
     }
 #endif
 
-    void draw(float x, float y, float span, [[maybe_unused]] bool retained=false,
-              const std::function<void()>& panelReady={}) {
+    void draw(float x, float y, float span, [[maybe_unused]] bool retained=false) {
         auto start = Clock::now();
         beginCommands();
         if (timestamps && !first) {
@@ -992,11 +986,11 @@ struct Scene {
         sprites(runs.size()-indicatorRuns);
         spheres(planets.above);
         sprites(runs.size());
-        // One panel reply can supply a distortion field below the reticle and the HUD above it.
-        bool composite = panels.pending() && panels.running() && panels.receive(*this);
-        if (panelReady) panelReady();
-        if (composite && panels.distort(cmd,image,rendering) && overlayCount && atlas)
+#ifdef SCENE_WINDOW
+        // The distortion field belongs below the reticle and the HUD.
+        if (panels.prepared && panels.warp.draw(cmd,image,rendering,effectTime,x,y,span,ripples) && overlayCount && atlas)
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
+#endif
         if (overlayCount) {
             Camera screen{projection.width*.5f,projection.height*.5f,2.f/projection.width,2.f/projection.height,1};
             vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(screen), &screen);
@@ -1004,7 +998,9 @@ struct Scene {
             vkCmdDraw(cmd, 6, overlayCount, 0, capacity);
         }
         vkCmdEndRendering(cmd);
-        if (composite) panels.draw(cmd, image, rendering);
+#ifdef SCENE_WINDOW
+        if (panels.prepared) panels.draw(*this,cmd,image,rendering);
+#endif
         // RC10's screen-projected mod sprites can cover the stock HUD. Load its finished colors.
         if (!foreground.empty()) {
             auto load=barrier;
@@ -1040,9 +1036,6 @@ struct Scene {
         VkSubmitInfo submit{.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount=1, .pCommandBuffers=&cmd};
 #ifdef SCENE_WINDOW
         if (window) window->blit(cmd, image, renderExtent, submit);
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-        panels.synchronize(submit);
-#endif
 #endif
         check(vkEndCommandBuffer(cmd));
         auto submitting = Clock::now();
@@ -1107,9 +1100,10 @@ int main(int argc, char** argv) try {
     std::cin.tie(nullptr);
 #ifdef SCENE_WINDOW
     if (argc >= 3 && std::string_view(argv[1]) == "--play") {
-        if (argc!=4) throw std::runtime_error("Expected --play ENDPOINT PANEL");
+        if (argc!=3 && !(argc==5 && std::string_view(argv[3])=="--ripples"))
+            throw std::runtime_error("Expected --play ENDPOINT [--ripples PATH]");
         Pilot pilot;
-        pilot.scene.panels.connect(argv[3]);
+        if (argc==5) pilot.scene.rippleFrames=argv[4];
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         // Resolve shaders next to the executable even on a non-ASCII installation path.
         std::wstring name(32768,L'\0');

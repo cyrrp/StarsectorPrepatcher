@@ -13,7 +13,7 @@ Keep `main`'s release-patch rules for `main`; this file governs `experimental/he
   - Render the game world (combat and campaign, including planets/stars) natively in Vulkan at
     dynamic window resolution.
   - Route legacy UI through one generalized fixed-function `GL11` (2D + 3D) recorder and thin
-    client GL player; safely skip and log unsupported exotic mod UI shaders instead of crashing.
+    Vulkan player inside `scene-vk`. Safely skip and log unsupported exotic mod UI shaders.
   - Prefer original RC10 classes over subclasses so reflective mods keep working.
   - Avoid artificial prototype caps (e.g., arbitrary texture/clip/buffer ceilings), duplicate legacy
     modes, or workaround CLI flags where standard player UX (`enabled_mods.json`, normal save

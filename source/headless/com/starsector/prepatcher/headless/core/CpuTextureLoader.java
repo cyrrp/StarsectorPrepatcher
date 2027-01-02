@@ -1,6 +1,9 @@
 package com.starsector.prepatcher.headless.core;
 
 import java.lang.classfile.*;
+import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.security.MessageDigest;
@@ -15,6 +18,7 @@ public final class CpuTextureLoader {
   // Instruction offsets below are for this exact input only.
   private static final String SHA = "5ab39bddb75d327c352f9803bdc678f8fc544a28aba86c428402371030e213e2";
   private static final ClassDesc TEXTURE = ClassDesc.of("com.fs.graphics.Texture");
+  private static final String READ = "(Lcom/fs/graphics/Texture;Ljava/lang/String;IIIIZ)Lcom/fs/graphics/Texture;";
   private static final ClassDesc STORE = CpuTextureStore.class.describeConstable().orElseThrow();
   private final ClassDesc statistics;
   private final boolean prepare;
@@ -94,17 +98,36 @@ public final class CpuTextureLoader {
     }
 
     ClassFile cf = ClassFile.of();
-    byte[] out = cf.transformClass(cf.parse(input), edit("<init>", "()V", CpuTextureLoader::constructor)
+    var model = cf.parse(input);
+    int mipmaps = files == null ? -1 : mipmapsSlot(model);
+    byte[] out = cf.transformClass(model, edit("<init>", "()V", CpuTextureLoader::constructor)
         .andThen(edit("Ò00000", "()I", CpuTextureLoader::allocate))
         .andThen(edit("o00000", "(Ljava/awt/image/BufferedImage;Lcom/fs/graphics/Texture;)Ljava/nio/ByteBuffer;",
             new Statistics()))
         .andThen(
             edit("o00000", "(Ljava/awt/image/BufferedImage;IIII)Lcom/fs/graphics/Texture;", CpuTextureLoader::image))
-        .andThen(edit("o00000", "(Lcom/fs/graphics/Texture;Ljava/lang/String;IIIIZ)Lcom/fs/graphics/Texture;",
-            new FileRead())));
+        .andThen(edit("o00000", READ, new FileRead(mipmaps))));
     var issues = cf.verify(out);
     if (!issues.isEmpty()) throw new IllegalStateException(issues.getFirst());
     return out;
+  }
+
+  // Read the decision used by RC10's GL_TEXTURE_MIN_FILTER branch, including its force-mipmap list.
+  private static int mipmapsSlot(ClassModel model) {
+    var method = model.methods().stream().filter(m -> m.methodName().equalsString("o00000")
+        && m.methodType().equalsString(READ)).findFirst().orElseThrow();
+    var ops = method.code().orElseThrow().elementStream().filter(Instruction.class::isInstance)
+        .map(Instruction.class::cast).toList();
+    for (int i = 7; i < ops.size(); ++i)
+      if (ops.get(i) instanceof InvokeInstruction call && call.opcode() == Opcode.INVOKESTATIC
+          && call.owner().asInternalName().equals("org/lwjgl/opengl/GL11") && call.name().equalsString("glTexParameteri")
+          && call.type().equalsString("(III)V") && ops.get(i - 1) instanceof ConstantInstruction filter
+          && filter.constantValue().equals(9987) && ops.get(i - 2) instanceof ConstantInstruction param
+          && param.constantValue().equals(10241) && ops.get(i - 3).opcode() == Opcode.ILOAD_3
+          && ops.get(i - 4).opcode() == Opcode.ISTORE && ops.get(i - 5).opcode() == Opcode.ICONST_0
+          && ops.get(i - 6).opcode() == Opcode.IFEQ && ops.get(i - 7) instanceof LoadInstruction load
+          && load.typeKind() == TypeKind.INT) return load.slot();
+    throw new IllegalStateException("Missing RC10 mipmap decision");
   }
 
   private interface Edit {
@@ -172,13 +195,16 @@ public final class CpuTextureLoader {
   }
 
   private final class FileRead implements Edit {
+    private final int mipmaps;
     private Label start;
-    private int source, request;
+    private int source, image, request;
     private Label decoded, ready;
     private final ClassDesc catalog = TextureCatalog.class.describeConstable().orElseThrow();
     private final ClassDesc meta = catalog.nested("Request");
     private final ClassDesc loader = ClassDesc.ofInternalName(TARGET);
     private final ClassDesc color = ClassDesc.of("java.awt.Color");
+
+    FileRead(int mipmaps) { this.mipmaps = mipmaps; }
 
     private void metadata(CodeBuilder c, int pc) {
       if (pc == 0) {
@@ -230,14 +256,17 @@ public final class CpuTextureLoader {
       if (files != null) {
         if (pc == 0) {
           source = c.allocateLocal(TypeKind.REFERENCE);
-          c.aconst_null().astore(source);
+          image = c.allocateLocal(TypeKind.REFERENCE);
+          c.aconst_null().astore(source).aconst_null().astore(image);
         }
         if (pc == 50) c.invokestatic(files, "begin", sig("()V"));
         if (pc == 57)
           c.aload(10).invokestatic(files, "end", sig("(Ljava/awt/image/BufferedImage;)Ljava/io/File;")).astore(source);
         if (pc == 82) c.aconst_null().astore(source); // A filter can change pixels or trigger nested reads.
+        if (pc == 137) c.aload(10).astore(image);
         if (pc == 420)
-          c.aload(1).aload(source).invokestatic(files, "complete", sig("(Lcom/fs/graphics/Texture;Ljava/io/File;)V"));
+          c.aload(1).aload(source).aload(image).iload(mipmaps).invokestatic(files, "complete",
+              sig("(Lcom/fs/graphics/Texture;Ljava/io/File;Ljava/awt/image/BufferedImage;Z)V"));
       }
       if (prepare) {
         if (pc == 50) {

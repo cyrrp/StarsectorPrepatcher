@@ -22,6 +22,7 @@ import com.starsector.prepatcher.headless.core.Instruments;
 import com.starsector.prepatcher.headless.core.LiveTerrain;
 import com.starsector.prepatcher.headless.core.LoadingScreen;
 import com.starsector.prepatcher.headless.core.PanelCommands;
+import com.starsector.prepatcher.headless.core.PanelFiles;
 import com.starsector.prepatcher.headless.core.ShipMaterials;
 import com.starsector.prepatcher.headless.core.StandaloneBattle;
 import com.starsector.prepatcher.headless.core.StartupDevice;
@@ -86,7 +87,7 @@ public final class Play {
 
   private void refresh() throws ReflectiveOperationException {
     instruments();
-    var panels = campaign.draw(view.elapsed(), List.of());
+    var panels = campaign.draw(view.elapsed(), HudCommands.Frame.EMPTY);
     if (link == null) return;
     link.instruments(camera(), panels);
   }
@@ -104,14 +105,13 @@ public final class Play {
     ship = null;
     for (var s : view.ships()) if (s.id() == player) ship = s;
     // A campaign panel may advance internal UI state even during a replay without a window.
-    var panels = campaign.draw(view.elapsed(), commands.ripples());
+    var panels = campaign.draw(view.elapsed(), commands);
     if (link == null) return;
     battle.events().forEach(signals::add);
     var frame = signals.commit(view, CombatRandom.fingerprint());
     var camera = camera();
     var art = terrain.capture(() -> battle.appearance(commands.sprites()));
-    link.publish(frame, camera, art, terrain.keys(),
-        BattlePackets.overlay(commands.lines(), panels));
+    link.publish(frame, camera, art, terrain.keys(), panels);
   }
 
   String pilotState(CampaignCombat ui) {
@@ -176,7 +176,7 @@ public final class Play {
         continue;
       }
       if (display.getInt(0) == CAMPAIGN_INPUT || display.getInt(0) == CAMPAIGN_FLIGHT) continue;
-      if (display.remaining() != 24 || display.getInt(0) != PANEL_INFO || display.getInt(20) <= 0)
+      if (display.remaining() != 24 || display.getInt(0) != PANEL_INFO || display.getInt(20) < 0)
         throw new IOException("Expected panel window state");
       PanelCommands.attributeLimit(display.getInt(20));
       display.limit(20); // The window record carries the limit. Keep the battle input and resize pairs unchanged.
@@ -247,6 +247,14 @@ public final class Play {
     return ShipMaterials.frame()::combat;
   }
 
+  private static java.util.function.Function<ByteBuffer, PilotLink.PanelMaterials> panelFiles() {
+    var files = new PanelFiles();
+    return commands -> {
+      var frame = files.capture(commands);
+      return sender -> frame.publish(sender::panelImage);
+    };
+  }
+
   private static boolean launch(String[] args) throws Exception {
     long seed = Long.parseLong(args[0]);
     var out = Path.of("../output");
@@ -254,7 +262,7 @@ public final class Play {
     boolean restart = false;
     try (var log = Boolean.parseBoolean(args[1]) ? Files.newBufferedWriter(out.resolve("pilot.tsv"),
             java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) : null;
-        var window = PilotLink.accept(out.resolve("play.sock"), Play::materials)) {
+        var window = PilotLink.accept(out.resolve("play.sock"), Play::materials, panelFiles())) {
       boolean continued = log != null && Files.size(out.resolve("pilot.tsv")) != 0;
       ByteBuffer resume = null;
       var size = window.awaitAction();
@@ -274,6 +282,7 @@ public final class Play {
       });
       // Capture the modded setting before TitleOwner suppresses the engine's own meter.
       boolean showRates = Global.getSettings().getBoolean("renderVersionAndIdle");
+      if (showRates) window.rates(new PanelCommands().rates());
       Files.deleteIfExists(out.resolve("play.sock"));
       if (!window.connected()) return false;
       while (window.connected()) {

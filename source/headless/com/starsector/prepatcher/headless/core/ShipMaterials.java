@@ -17,7 +17,7 @@ import javax.imageio.ImageIO;
 /** On-demand materials on read-only indexed assets. Only the sampler reopens a file. */
 public final class ShipMaterials {
   private static final Path MODS = Path.of("../mods").toAbsolutePath().normalize();
-  private record Source(String key, File file, CpuTextureStore.Image storage, String panelKey) {}
+  record Source(int id, String key, File file, CpuTextureStore.Image storage, boolean mipmaps, PanelFiles.Pixels pixels) {}
   private static volatile ConcurrentHashMap<Integer, Source> sources;
   private record Replacement(Source base, CpuTextureStore.Image storage, ByteBuffer rgba) {}
   private record Sent(Source base, Replacement content) {}
@@ -67,10 +67,9 @@ public final class ShipMaterials {
     current = new ShipMaterials(Map.copyOf(next));
   }
 
-  static String resource(int id) {
+  static Source resource(int id) {
     var entries = sources;
-    var s = entries == null ? null : entries.get(id);
-    return s == null ? null : s.panelKey;
+    return entries == null ? null : entries.get(id);
   }
 
   /** Call after agent installation and before loadCombat, instead of selecting names. */
@@ -137,21 +136,19 @@ public final class ShipMaterials {
     return file == WAITING ? null : file;
   }
 
-  public static void complete(Texture texture, File file) {
+  public static void complete(Texture texture, File file, BufferedImage image, boolean mipmaps) {
     var entries = sources;
     if (entries == null || texture.getClass() != Texture.class) return;
     int id = texture.getTextureID();
     var storage = CpuTextureStore.image(id);
     String key = texture.getResourceName();
     if (id <= 0 || key == null || id != CpuTextureStore.bound() || storage == null || storage.compressed()) return;
-    String panelKey = key;
-    if (file != null) {
-      // The display doesn't run campaign mods. Identify the owner's exact winning image.
-      var path = file.toPath().toAbsolutePath().normalize();
-      if (path.startsWith(MODS)) panelKey = "mods/" + MODS.relativize(path).toString().replace(File.separatorChar, '/');
-    }
+    boolean mod = file != null && file.toPath().toAbsolutePath().normalize().startsWith(MODS);
     PanelImage.forget(id);
-    var previous = entries.put(id, new Source(key, file, storage, panelKey));
+    // A loader filter can produce a mutable subimage. Only sources without a reusable file need a copy.
+    var pixels = current != null && file == null && image != null ? PanelFiles.pixels(image, storage) : null;
+    // The panel loads mod images through the BufferedImage overload, without mipmaps.
+    var previous = entries.put(id, new Source(id, key, file, storage, mipmaps && !mod, pixels));
     if (previous != null && current != null) forget(id, previous);
   }
 
@@ -271,18 +268,18 @@ public final class ShipMaterials {
     if (update != null) {
       int width = update.storage.width(), height = update.storage.height();
       TextureCapture.stream().send(id, width, height, width, height, update.rgba.duplicate(), true);
-    } else fromFile(id, source);
+    } else TextureCapture.supply(id, source.key, decode(source), source.storage);
     verify(id, source);
     published.put(id, new Sent(source, update));
   }
 
-  private static void fromFile(int id, Source source) throws IOException {
+  static BufferedImage decode(Source source) throws IOException {
     try (var in = source.file != null ? new BufferedInputStream(new FileInputStream(source.file))
         : Texture.class.getClassLoader().getResourceAsStream(source.key)) {
-      if (in == null) throw new IOException("Missing particle texture " + id);
+      if (in == null) throw new IOException("Missing texture " + source.key);
       var image = ImageIO.read(in);
-      if (image == null) throw new IOException("Undecodable live texture " + id);
-      TextureCapture.supply(id, source.key, image, source.storage);
+      if (image == null) throw new IOException("Undecodable live texture " + source.key);
+      return image;
     }
   }
 }

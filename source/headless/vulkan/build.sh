@@ -14,8 +14,10 @@ mkdir -p "$out"
 out=$(realpath "$out")
 cd "$(dirname "$0")"
 if (( ${#extra[@]} )); then
-    "${GLSLANG_VALIDATOR:-glslangValidator}" -V gl_layer.vert -o "$out/gl_layer.vert.spv"
-    "${GLSLANG_VALIDATOR:-glslangValidator}" -V gl_layer.frag -o "$out/panel.frag.spv"
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    python3 panel_ops.py > "$work/panel_ops.hpp"
+    extra+=("-I$work")
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V warp.frag -o "$out/warp.frag.spv"
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 fi
@@ -23,7 +25,9 @@ for stage in vert frag; do
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V "scene.$stage" -o "$out/scene.$stage.spv"
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 "scene.$stage" -o "$out/atlas.$stage.spv"
     if (( ${#extra[@]} )); then
-        "${GLSLANG_VALIDATOR:-glslangValidator}" -V "planet.$stage" -o "$out/planet.$stage.spv"
+        for shader in planet panel composite ripple; do
+            "${GLSLANG_VALIDATOR:-glslangValidator}" -V "$shader.$stage" -o "$out/$shader.$stage.spv"
+        done
     fi
 done
 "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers \

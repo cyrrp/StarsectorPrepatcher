@@ -9,11 +9,12 @@ import java.lang.foreign.MemorySegment;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.*;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
+import java.util.List;
 
-/** Capture the UI pass on the campaign thread. All device work belongs to the display process. */
+/** Capture one RC10 UI pass for the native client. */
 public final class PanelCommands extends DrawPass {
   private static int textureUnits = 2, attributeLimit;
 
@@ -30,6 +31,12 @@ public final class PanelCommands extends DrawPass {
   public static void textureUnits(int units) {
     if (units < 1) throw new IllegalArgumentException("Invalid display texture units");
     textureUnits = units;
+  }
+
+  // Texture.bind() can run outside rendering, e.g. immediately before a CPU upload.
+  public static void bindTexture(int target, int id) {
+    if (target == GL_TEXTURE_2D && (id == 0 || CpuTextureStore.exists(id))) CpuTextureStore.bind(id);
+    else unsupported("outside draw pass GL11.glBindTexture(II)V");
   }
 
   public int texture(int id) {
@@ -173,30 +180,94 @@ public final class PanelCommands extends DrawPass {
     });
   }
 
+  /** RC10's counter font and shadow. The local window measures the rates and positions the labels. */
+  public List<ByteBuffer> rates() throws ReflectiveOperationException {
+    var meter = new com.fs.graphics.util.oOOO();
+    meter.o00000(com.fs.starfarer.api.Global.getSettings().getSettingsJSON().optString("defaultFont"));
+    var label = meter.o00000();
+    label.Object(true);
+    label.o00000(java.awt.Color.BLACK);
+    label.Ò00000(new java.awt.Color(255, 255, 255, 180));
+    var blocks = new ArrayList<ByteBuffer>();
+    for (String text : List.of("TPS: ", "   FPS: ", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")) {
+      label.Object(text);
+      float advance = label.Õ00000(text);
+      var data = capture(256, 64, () -> {
+        label.ö00000(0, 32);
+        label.Õ00000();
+      });
+      blocks.add(ByteBuffer.allocate(8 + data.remaining()).order(ByteOrder.LITTLE_ENDIAN)
+          .putFloat(advance).putInt(data.remaining()).put(data).flip());
+    }
+    return blocks;
+  }
+
   ByteBuffer capture(Render<ReflectiveOperationException> render) throws ReflectiveOperationException {
+    var settings = com.fs.starfarer.api.Global.getSettings();
+    return capture((int) settings.getScreenWidth(), (int) settings.getScreenHeight(), render);
+  }
+
+  // Some frame plugins emit screen-space GL calls in CombatEngine.advance().
+  // They compose their own orthographic projection with the initial identity.
+  void advance(Render<ReflectiveOperationException> step) throws ReflectiveOperationException {
+    var settings = com.fs.starfarer.api.Global.getSettings();
+    encode((int) settings.getScreenWidth(), (int) settings.getScreenHeight(), () -> {
+      state.glMatrixMode(GL_PROJECTION);
+      state.glLoadIdentity();
+      state.glMatrixMode(GL_MODELVIEW);
+      state.glLoadIdentity();
+      step.draw();
+      while (!state.emptyAttributes()) glPopAttrib();
+    });
+  }
+
+  // The HUD and the frame plugins share one table of initial image bindings.
+  // Never reuse pixel coordinates from an old window size.
+  void prepend(PanelCommands overlay) {
+    var src = overlay.commands;
+    if (src.position() <= 12 || src.getInt(4) != commands.getInt(4) || src.getInt(8) != commands.getInt(8)) return;
+    glPushAttrib(GL_ALL_ATTRIB_BITS);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    reserve(src.position() - 12).put(src.duplicate().flip().position(12));
+    textures.or(overlay.textures);
+    initial.putAll(overlay.initial);
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glPopAttrib();
+  }
+
+  private void encode(int width, int height, Render<ReflectiveOperationException> render)
+      throws ReflectiveOperationException {
     textures.clear();
     initial.clear();
-    var settings = com.fs.starfarer.api.Global.getSettings();
-    int width = (int) settings.getScreenWidth(), height = (int) settings.getScreenHeight();
     commands.clear().putInt(0).putInt(width).putInt(height);
     record(width, height, render);
     state.closeMatrices(this);
-    // Include each initial binding, even if an earlier frame never reached the display.
+  }
+
+  private ByteBuffer capture(int width, int height, Render<ReflectiveOperationException> render)
+      throws ReflectiveOperationException {
+    encode(width, height, render);
+    // Include each initial binding, even if an earlier frame never reached the client.
     commands.putInt(0, commands.position());
     for (int id = textures.nextSetBit(1); id >= 0; id = textures.nextSetBit(id + 1)) {
       var image = initial.get(id);
-      var file = ShipMaterials.resource(id);
-      byte[] name = file == null ? null : file.getBytes(StandardCharsets.UTF_8);
-      int n = name == null ? 0 : name.length;
+      int file = ShipMaterials.resource(id) == null ? 0 : 1;
       int count = image == null ? 0 : image.parameters().size();
-      reserve(8 + n + (count > 0 ? 4 + 21 * count : 0) + (name == null ? image.size() : 0))
-          .putInt(id).putInt(count > 0 ? ~n : n);
-      if (name != null) commands.put(name);
+      reserve(8 + (count > 0 ? 4 + 21 * count : 0) + (file == 0 ? image.size() : 0))
+          .putInt(id).putInt(count > 0 ? ~file : file);
       if (count > 0) {
         commands.putInt(count);
         image.parameters().forEach((key, value) -> value.write(commands, key));
       }
-      if (name == null) image.write(commands);
+      if (file == 0) image.write(commands);
     }
     return commands.flip();
   }

@@ -79,7 +79,7 @@ public final class ModDevices {
     var cf = ClassFile.of();
     var model = cf.parse(input);
     if (model.flags().has(java.lang.reflect.AccessFlag.INTERFACE)) return null; // GLWrapper also declares callback interfaces.
-    int[] reads = {0};
+    int[] reads = {0, 0};
     byte[] out =
         cf.transformClass(model,
             ClassTransform.transformingMethodBodies(
@@ -91,7 +91,14 @@ public final class ModDevices {
 
                   public void accept(CodeBuilder b, CodeElement e) {
                     if (!(e instanceof Instruction)) b.with(e);
-                    else if (pending) {
+                    else if (database && e instanceof FieldInstruction f && f.opcode() == Opcode.GETFIELD
+                        && f.owner().asInternalName().equals(DATABASE)
+                        && f.name().equalsString("MAX_SHADER_STORAGE_BLOCK_SIZE") && f.type().equalsString("J")) {
+                      // BoxUtil shares its instance limit with CPU trail nodes. Their Java
+                      // byte count still applies when the absent shader buffer has size 0.
+                      reads[1]++;
+                      b.pop().loadConstant((long) Integer.MAX_VALUE);
+                    } else if (pending) {
                       if (!(e instanceof FieldInstruction f) || f.opcode() != Opcode.GETFIELD
                           || !f.owner().asInternalName().equals("org/lwjgl/opengl/ContextCapabilities")
                           || !f.type().equalsString("Z"))
@@ -105,7 +112,7 @@ public final class ModDevices {
                     else b.with(e);
                   }
                 }));
-    if (reads[0] == 0 || database && reads[0] != 66)
+    if (reads[0] == 0 || database && (reads[0] != 66 || reads[1] != 1))
       throw new IllegalStateException("Unexpected feature reads in " + model.thisClass() + ": " + reads[0]);
     return out;
   }

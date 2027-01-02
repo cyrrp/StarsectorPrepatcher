@@ -21,6 +21,7 @@ public final class WindowsHost {
   private static final String OPTIONS = "indexed-assets,workers=3,queries,fr-plugin-order,events,defer-trails,defer-arcs";
   private static final int RESTART = 42;
   private static final String LIBRARY = "StarsectorPrepatcherHeadless.jar";
+  private static final String RIPPLES = "ripples.rgba";
 
   private final Path game, bin;
   private final boolean desktop;
@@ -211,23 +212,20 @@ public final class WindowsHost {
     }
   }
 
-  private void stageMod(String id, Path src, Path dest, boolean panel) throws Exception {
+  private void stageMod(String id, Path src, Path dest) throws Exception {
     if (id.equals(PP)) {
       Files.createDirectory(dest);
       Files.createDirectory(dest.resolve("logs"));
       for (String part : List.of("agent/StarsectorPrepatcherAgent.jar", "jars/StarsectorPrepatcherBootstrap.jar",
           "mod_info.json", "prepatcher.properties")) {
         Files.createDirectories(dest.resolve(part).getParent());
-        var source = !panel && part.startsWith("agent/") ? bin.resolve("CampaignAgent.jar") : src.resolve(part);
+        var source = part.startsWith("agent/") ? bin.resolve("CampaignAgent.jar") : src.resolve(part);
         Files.copy(source, dest.resolve(part));
       }
       if (Files.isDirectory(src.resolve("lib"))) link(src.resolve("lib"), dest.resolve("lib"));
-      if (!panel && saves != null) GameSetup.saveFormat(game, dest.resolve("prepatcher.properties"));
-      for (String key : List.of("followDefaultAudioDevice", "graphicsLibPerSpriteNormalCache"))
+      if (saves != null) GameSetup.saveFormat(game, dest.resolve("prepatcher.properties"));
+      for (String key : List.of("followDefaultAudioDevice", "graphicsLibPerSpriteNormalCache", "strategicJumpDestinationIndex"))
         configure(dest.resolve("prepatcher.properties"), "^patch\\." + key + "=(true|false)$", "patch." + key + "=false");
-      if (!panel)
-        configure(dest.resolve("prepatcher.properties"), "^patch\\.strategicJumpDestinationIndex=(true|false)$",
-            "patch.strategicJumpDestinationIndex=false");
     } else if (id.equals("shaderLib")) {
       settings(src, dest, true);
       configure(dest.resolve("GRAPHICS_OPTIONS.ini"), "(\"enableShaders\"\\s*:\\s*)(true|false)", "$1false");
@@ -274,13 +272,15 @@ public final class WindowsHost {
   }
 
   ProcessBuilder prepare(Path work) throws Exception {
-    return prepare(work, mods(), false);
+    return prepare(work, mods());
   }
 
-  private ProcessBuilder prepare(Path work, Map<String, Path> mods, boolean panel) throws Exception {
-    var graphics = ripples ? mods.get("shaderLib") : null;
-    if (ripples && graphics == null) throw new IllegalArgumentException("--ripples needs GraphicsLib in the battle profile");
-    if (panel) mods = Map.of(PP, mods.get(PP));
+  private ProcessBuilder prepare(Path work, Map<String, Path> mods) throws Exception {
+    if (ripples) {
+      var graphics = mods.get("shaderLib");
+      if (graphics == null) throw new IllegalArgumentException("--ripples needs GraphicsLib in the selected profile");
+      GameSetup.writeRipples(graphics, work.resolve(RIPPLES));
+    }
     boolean coreOnly = mods.size() == 1 && mods.containsKey(PP);
     var core = work.resolve("starsector-core");
     for (String name : List.of("starsector-core", "tmp", "home", "mods", "logs", "screenshots", "saves", "output"))
@@ -291,15 +291,9 @@ public final class WindowsHost {
       if (!agent.equals(jar.getManifest().getMainAttributes().getValue("Premain-Class")))
         throw new IOException("Wrong agent for " + profile);
     }
-    if (panel) Files.copy(bin.resolve("panel-gl.dll"), core.resolve("panel-gl.dll"));
-    var cp = new ArrayList<>(List.of(panel ? "display.jar" : "host.jar", LIBRARY));
-    if (coreOnly && !panel) cp.add("client.jar");
+    var cp = new ArrayList<>(List.of("host.jar", LIBRARY));
+    if (coreOnly) cp.add("client.jar");
     for (String jar : cp) if (!jar.equals(LIBRARY)) Files.copy(bin.resolve(jar), core.resolve(jar));
-    if (panel && ripples) {
-      var file = graphics.resolve("jars/Graphics.jar");
-      if (!Files.isRegularFile(file)) throw new NoSuchFileException(file.toString());
-      cp.add(file.toString());
-    }
     try (var quiet = WindowsHost.class.getResourceAsStream("/quiet.properties")) {
       Files.copy(Objects.requireNonNull(quiet), core.resolve("quiet.properties"));
     }
@@ -311,7 +305,7 @@ public final class WindowsHost {
     }
     for (String name : List.of("data", "graphics", "sounds")) link(original.resolve(name), core.resolve(name));
     for (var mod : mods.entrySet())
-      stageMod(mod.getKey(), mod.getValue(), work.resolve("mods").resolve(mod.getValue().getFileName()), panel);
+      stageMod(mod.getKey(), mod.getValue(), work.resolve("mods").resolve(mod.getValue().getFileName()));
     // DDSCache is not an enabled mod. Both GraphicsLib cache generation and VOpt DDS upload are off.
     Files.writeString(work.resolve("mods/enabled_mods.json"), "{\"enabledMods\":" + new JSONArray(mods.keySet()) + "}\n");
     Files.write(work.resolve("order.txt"), desktop ? mods.keySet() : loadOrder(mods));
@@ -320,42 +314,33 @@ public final class WindowsHost {
     var tmp = work.resolve("tmp").toString();
     var cmd = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java.exe").toString(),
         "-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationLocal", "-XX:-BytecodeVerificationRemote",
-        "-XX:ActiveProcessorCount=4", "-XX:+ExitOnOutOfMemoryError", "-Xss4m", panel ? "-Xmx3g" : "-Xmx" + switch (profile) {
+        "-XX:ActiveProcessorCount=4", "-XX:+ExitOnOutOfMemoryError", "-Xss4m", "-Xmx" + switch (profile) {
           case "core" -> coreOnly ? "2g" : "3g"; case "mini" -> "3g"; default -> gameHeap();
         }));
     for (String pkg : List.of("java.nio", "sun.nio.ch", "sun.nio", "jdk.internal.ref", "java.util", "java.lang",
         "java.lang.reflect", "java.util.concurrent", "java.util.concurrent.atomic", "java.util.concurrent.locks",
         "java.lang.ref", "java.text")) cmd.add("--add-opens=java.base/" + pkg + "=ALL-UNNAMED");
     cmd.addAll(List.of("--add-opens=java.desktop/java.awt.font=ALL-UNNAMED", "--add-opens=java.desktop/java.awt=ALL-UNNAMED",
-        "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED", "-Djava.awt.headless=" + !panel,
+        "--enable-native-access=ALL-UNNAMED", "--enable-final-field-mutation=ALL-UNNAMED", "-Djava.awt.headless=true",
         "-Duser.home=" + home, "-Djava.util.prefs.userRoot=" + home, "-Djava.io.tmpdir=" + tmp,
         "-Dlog4j.configuration=" + core.resolve("quiet.properties").toUri(),
         "-Djava.library.path=" + game.resolve("mikohime/windows")));
     cmd.add("-Djava.util.prefs.PreferencesFactory=SessionPreferences");
     for (String name : List.of("mods", "logs", "saves", "screenshots")) {
-      boolean external = !panel && saves != null && name.equals("saves");
+      boolean external = saves != null && name.equals("saves");
       if (external) cmd.add("-Dheadless.savesDir=" + saves);
       cmd.add("-Dcom.fs.starfarer.settings.paths." + name + "=" + (external ? saves : "../" + name));
     }
     if (fullSet()) cmd.add("-Djava.util.Arrays.useLegacyMergeSort=true");
-    if (panel) {
-      if (ripples) cmd.add("-Dheadless.graphics=" + graphics);
-      cmd.add("-javaagent:../mods/StarsectorPrepatcher/agent/StarsectorPrepatcherAgent.jar");
-    } else {
-      cmd.add("-Djdk.xml.maxElementDepth=0");
-      if (fullSet()) cmd.addAll(List.of("-XX:+UseShenandoahGC", "-XX:ShenandoahGCMode=generational",
-          "-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication"));
-      cmd.add("-DworldStreams=true");
-      cmd.add("-Dheadless.openal=" + mods.get(PP).resolve("lib/windows/StarsectorPrepatcherOpenAL.dll").toAbsolutePath());
-      cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + ",campaign,encounters,checkpoints"
-          + (ripples ? ",ripples" : ""));
-      cmd.addAll(agents(mods));
-    }
-    if (panel) {
-      cmd.set(0, bin.resolve("panel-gl.exe").toString());
-      cmd.add(1, Path.of(System.getProperty("java.home"), "bin").toString());
-      cmd.add("-Djava.class.path=" + String.join(";", cp));
-    } else cmd.addAll(List.of("-cp", String.join(";", cp)));
+    cmd.add("-Djdk.xml.maxElementDepth=0");
+    if (fullSet()) cmd.addAll(List.of("-XX:+UseShenandoahGC", "-XX:ShenandoahGCMode=generational",
+        "-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication"));
+    cmd.add("-DworldStreams=true");
+    cmd.add("-Dheadless.openal=" + mods.get(PP).resolve("lib/windows/StarsectorPrepatcherOpenAL.dll").toAbsolutePath());
+    cmd.add("-javaagent:" + LIBRARY + "=" + OPTIONS + ",campaign,encounters,checkpoints"
+        + (ripples ? ",ripples" : ""));
+    cmd.addAll(agents(mods));
+    cmd.addAll(List.of("-cp", String.join(";", cp)));
     var child = new ProcessBuilder(cmd).directory(core.toFile()).inheritIO();
     var env = child.environment();
     for (String key : List.of("_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH")) env.remove(key);
@@ -366,8 +351,9 @@ public final class WindowsHost {
 
   private Process startWindow(Path exe, ProcessBuilder owner) throws IOException {
     // Match Play's cwd and use a short UTF-8 address even with a deeply nested user TEMP.
-    var window = new ProcessBuilder(exe.toString(), "--play", Path.of("..", "output", "play.sock").toString(), "../output/panel.bin")
+    var window = new ProcessBuilder(exe.toString(), "--play", Path.of("..", "output", "play.sock").toString())
         .directory(owner.directory()).inheritIO();
+    if (ripples) window.command().addAll(List.of("--ripples", Path.of("..", RIPPLES).toString()));
     window.environment().clear();
     window.environment().putAll(owner.environment());
     if (out != null) window.redirectErrorStream(true).redirectOutput(owner.redirectOutput());
@@ -375,7 +361,7 @@ public final class WindowsHost {
   }
 
   private int play(Path work, Path exe, Map<String, Path> mods) throws Exception {
-    var child = prepare(work, mods, false);
+    var child = prepare(work, mods);
     child.command().addAll(List.of("Play", Long.toString(seed), Boolean.toString(record)));
     if (out != null) {
       System.out.println("Host log: " + out.resolve("host.log"));
@@ -383,18 +369,9 @@ public final class WindowsHost {
     }
 
     Process window = null;
-    var file = work.resolve("output/panel.bin");
-    try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-      data.write(java.nio.ByteBuffer.allocate(1), 128 + (4 << 20) - 1);
-      if (ripples) data.write(java.nio.ByteBuffer.wrap(new byte[]{1}), 60);
-    }
-    var panel = prepare(Files.createDirectory(work.resolve("ui")), mods, true);
-    panel.command().addAll(List.of("Panel", file.toString()));
-    if (out != null) panel.redirectErrorStream(true).redirectOutput(out.resolve("panel.log").toFile());
-    Process display = panel.start();
     var endpoint = work.resolve("output/play.sock");
     try {
-      // Stage the game, mapping and saves once. Only the owner JVM changes between sectors.
+      // Reuse the window, staged game and saves across owner JVMs.
       for (int sector = 1; ; sector++) {
         var process = child.start();
         try {
@@ -404,24 +381,9 @@ public final class WindowsHost {
                 throw new IOException("Play ended before the client connected");
             window = startWindow(exe, child);
           }
-          while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
-            if (!window.isAlive()) {
-              // Check again while a replacement JVM is starting. It may still
-              // bind the socket, or an active owner may be finishing a save.
-              if (Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS)) return window.exitValue();
-              continue;
-            }
-            // Also notify Vulkan of failures before Panel.main (for example a missing native library).
-            if (display != null && !display.isAlive()) {
-              if (display.exitValue() != 0) {
-                System.err.println("WGL adapter exited " + display.exitValue());
-                try (var data = java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE)) {
-                  data.write(java.nio.ByteBuffer.allocate(4).putInt(-1).flip(), 8);
-                }
-              }
-              display = null;
-            }
-          }
+          // Only stop a waiting owner. A connected owner may still be finishing a save.
+          while (!process.waitFor(100, TimeUnit.MILLISECONDS))
+            if (!window.isAlive() && Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS)) return window.exitValue();
           int result = process.exitValue();
           if (result != RESTART) {
             if (result != 0) return result;
@@ -440,8 +402,6 @@ public final class WindowsHost {
       }
     } finally {
       if (window != null && window.isAlive()) window.destroyForcibly().waitFor();
-      if (display != null && !display.waitFor(2, TimeUnit.SECONDS))
-        display.destroyForcibly().waitFor();
     }
   }
 

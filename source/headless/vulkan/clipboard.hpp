@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cwchar>
 
-namespace glbridge {
+namespace ui {
 inline int32_t clipboardText(HWND window,std::span<std::byte> bytes) {
     auto focused=[&] { return GetForegroundWindow()==window && GetFocus()==window; };
     if (!focused() || !OpenClipboard(window)) return 0;
@@ -42,7 +42,7 @@ inline int32_t clipboardText(HWND window,std::span<std::byte> bytes) {
 #include <cstring>
 #include <cstdlib>
 
-namespace glbridge {
+namespace ui {
 // Keep selection replies on a separate connection. Keys queued on the real window,
 // including Escape and modifier releases, stay in order during the transfer.
 inline int32_t clipboardText(xcb_window_t window,std::span<std::byte> bytes) {

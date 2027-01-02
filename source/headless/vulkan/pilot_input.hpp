@@ -14,7 +14,7 @@
 
 struct PilotInput {
     static constexpr int minWidth=1024, minHeight=768;
-    // Retain X11 evdev codes and event numbers in FLC1 on both platforms.
+    // Use X11 evdev codes and event numbers on both platforms.
     enum Kind { keyDown=2, keyUp, buttonDown, buttonUp, motion, captureLoss, focusLoss };
     struct View {
         float x{}, y{}, span{};
@@ -39,7 +39,7 @@ struct PilotInput {
     float mouseX{}, mouseY{}, dragX{}, dragY{};
     std::vector<int8_t> scroll;
 
-    // FLC1 keeps the original X11 state in the low word and the RC10 character in the high word.
+    // Panel input keeps the original X11 state in the low word and the RC10 character in the high word.
     struct PanelEvent { int32_t type, code, x, y, modifiers; };
     enum class Scene { Waiting, Sampled, Visible };
     Scene scene{};

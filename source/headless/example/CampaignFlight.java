@@ -21,7 +21,6 @@ import java.io.BufferedWriter;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Base64;
-import java.util.List;
 
 /** One mission or sector engagement. All input sources drive the same RC10 widgets and simulation. */
 final class CampaignFlight implements CampaignSession.Flight {
@@ -60,10 +59,10 @@ final class CampaignFlight implements CampaignSession.Flight {
         | (ui.opening() ? 8 : 0) | (ui.finished() ? 16 : 0) | (ui.quitToTitle() ? 32 : 0);
   }
 
-  byte[] draw(float elapsed, List<HudCommands.Ripple> arrivals) throws ReflectiveOperationException {
+  PilotLink.CombatPanel draw(float elapsed, HudCommands.Frame effects) throws ReflectiveOperationException {
     var commands = ui.draw(panel);
     if (link == null) return null;
-    ripples.advance(elapsed, arrivals);
+    ripples.advance(elapsed, effects.ripples());
     var video = ui.video();
     var tutorial = ui.tutorial();
     boolean distort = !ui.dialog() && (!ui.map() || video != null && video.active());
@@ -75,9 +74,9 @@ final class CampaignFlight implements CampaignSession.Flight {
     if (video != null) packet.putInt(video.source()).putFloat(video.x()).putFloat(video.y());
     // Keep the cursor and the widget's hover decision on the same input frame.
     if (tutorial != null) packet.putFloat(PilotControls.x()).putFloat(PilotControls.y());
-    packet.putInt(commands.remaining()).put(commands);
+    packet.putInt(commands.remaining()).put(commands.duplicate());
     if (distort) ripples.write(packet);
-    return packet.array();
+    return link.combatPanel(BattlePackets.overlay(effects.lines(), packet.array()), commands);
   }
 
   private String deployment(CombatEngine engine, Play flight) {
@@ -168,7 +167,7 @@ final class CampaignFlight implements CampaignSession.Flight {
         ui.advance(events, 1f / CombatSession.TICKS_PER_SECOND);
         if (!ui.finished()) {
           if (ui.opening()) {
-            var data = draw(0, List.of());
+            var data = draw(0, HudCommands.Frame.EMPTY);
             if (link != null) link.deployment(data);
           } else if (flight == null) {
             session = mission.start(true);

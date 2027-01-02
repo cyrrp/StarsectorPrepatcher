@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <system_error>
 #include <chrono>
+#include <thread>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <afunix.h>
@@ -90,8 +91,8 @@ public:
         }
 #endif
     }
-#ifdef _WIN32
     void connect(const char* path) {
+#ifdef _WIN32
         WSADATA data{};
         if (int error=WSAStartup(MAKEWORD(2,2),&data))
             throw std::system_error(error,std::system_category(),"Pilot Winsock");
@@ -101,8 +102,14 @@ public:
             WSACleanup();
             throw std::system_error(error,std::system_category(),"Pilot socket event");
         }
-        attach(path,false);
+#endif
+        // bind(2) publishes the Unix socket before listen(2) can accept a
+        // client. Retry just as on owner changes, with a bound at startup.
+        using namespace std::chrono;
+        const auto limit=steady_clock::now()+seconds(1);
+        while (!attach(path,steady_clock::now()<limit)) std::this_thread::sleep_for(milliseconds(2));
     }
+#ifdef _WIN32
     int read(char* target,size_t size) {
         int n=::recv(fd,target,int(size),0);
         if (n<0 && WSAGetLastError()!=WSAEWOULDBLOCK)
@@ -122,7 +129,6 @@ public:
             throw std::system_error(WSAGetLastError(),std::system_category(),"Pilot socket events");
     }
 #else
-    void connect(const char* path) { attach(path,false); }
     int read(char* target,size_t size) {
         auto n=::recv(fd,target,size,MSG_DONTWAIT);
         if (n<0 && errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR)

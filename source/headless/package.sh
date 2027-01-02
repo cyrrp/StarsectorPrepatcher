@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the two RC10 runtimes and the desktop launcher without copying assets from the game.
+# Build the RC10 host and desktop launcher without copying assets from the game.
 set -euo pipefail
 game=$(realpath "${1:?Pass the RC10 game directory}")
 out=${2:?Pass a new Headless directory}
@@ -38,11 +38,6 @@ compile host "$out/all.jar:$base/starfarer.api.jar:$base/starfarer_obf.jar:$base
     "${prefs[@]}" "$src/example/"{Play,BattlePackets,CampaignPlay,CampaignFlight,CreationJournal}.java
 ui="$base/starfarer.api.jar:$base/starfarer_obf.jar:$base/fs.common_obf.jar:$base/json.jar"
 ui="$ui:$game/mikohime/lwjgl.jar:$game/mikohime/lwjgl_util.jar"
-compile display "$out/core.jar:$ui" \
-    "${prefs[@]}" "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
-    "$src/display/"{DisplayUI,PanelInput,SharedPanel,PanelRenderer,Panel,RippleField}.java
-
-bash "$src/display/build.sh" "$game" "$out" "$target"
 compile launcher "$ui" "${prefs[@]}" "${launcher[@]}"
 
 # Keep the agent, native libraries and their licenses together. The game still owns its mod list.
@@ -62,8 +57,7 @@ if [[ "$target" == windows ]]; then
 else
     cp "$project/lib/bc7/libbc7.so" "$runtime/lib/bc7/"
     cp "$src"/{Play,play.py,launch.py,jvm.sh,quiet.properties} "$out/"
-    mkdir "$out/display" "$out/example"
+    mkdir "$out/example"
     cp "$src/example/Advance.java" "$out/example/"
-    cp "$src/display"/{host.py,panel.sh} "$out/display/"
     bash "$src/vulkan/build.sh" "$out" --window
 fi

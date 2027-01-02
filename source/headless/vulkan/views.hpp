@@ -69,6 +69,12 @@ private:
     std::vector<uint32_t> ids;
     std::vector<Instance> batch;
     std::vector<Textured> sampled;
+    // A live endpoint may never be shown. Count slots for the same validation
+    // and clipping decisions, but leave actual geometry to the displayed pose.
+    std::optional<size_t> counted;
+    size_t texturedSlots() const { return counted.value_or(sampled.size()); }
+    size_t slots() const { return batch.size() + texturedSlots(); }
+
     std::vector<Rect> textures;
 
     uint32_t atlasW{}, atlasH{};
@@ -165,8 +171,9 @@ private:
 
     void sprite(float x, float y, float w, float h, double angle, RGB color, float alpha,
                 float glyph = 0, float arc = 0, UV uv = {}) {
-        if (batch.size() + sampled.size() == capacity) throw std::runtime_error("Live instance limit exceeded");
+        if (slots() == capacity) throw std::runtime_error("Live instance limit exceeded");
         validate({x, y, w, h, arc, alpha});
+        if (counted) { ++*counted; return; }
         Instance item{{x,y,w,h}, {float(std::cos(angle)),float(std::sin(angle)),glyph,arc},
                       {color.r,color.g,color.b,alpha}};
         if (!atlasW) batch.push_back(item);
@@ -237,7 +244,7 @@ private:
         if (!image || image->w < 2 || image->h < 2 ||
             !std::has_single_bit(image->w) || !std::has_single_bit(image->h)) return;
         if (!(target ? target : this)->region({s.id,0,0,1,1}, uv)) return;
-        if (batch.size() + sampled.size() == capacity) { clipped = true; return; }
+        if (slots() == capacity) { clipped = true; return; }
         sprite(s.x, s.y, p.width, p.height, p.degrees*radians, rgb(s.argb), p.alpha, 5, -1, uv);
     }
     // MagicFakeBeam samples before decrementing its timer. Fade follows the full phase.
@@ -252,7 +259,7 @@ private:
         float x = b.x + std::cos(angle) * b.length / 2, y = b.y + std::sin(angle) * b.length / 2;
         auto layer = [&](uint32_t argb, double level, double width) {
             if (level <= 0) return;
-            if (batch.size() + sampled.size() == capacity) { clipped = true; return; }
+            if (slots() == capacity) { clipped = true; return; }
             sprite(x, y, b.length, b.width * width * alpha, angle, rgb(argb), (argb >> 24) / 255. * level, 0, -1);
         };
         layer(b.core, 2 * alpha - 1, .52);
@@ -590,7 +597,7 @@ private:
                 b = {h.x,h.y,h.vx,h.vy,0,int(std::clamp(count,0.,50.)),h.angle,float(30+30*random()),5,50,720,-1};
             } else b = std::bit_cast<Burst>(e.data);
             RGB tint = b.rgb == -1 ? RGB{1,.58f,.2f} : rgb(b.rgb);
-            int n = std::min({b.count,4096,int(capacity - batch.size() - sampled.size())});
+            int n = std::min({b.count,4096,int(capacity - slots())});
             if (n < b.count) clipped = true;
             for (int i = 0; i < n; ++i) {
                 double speed = b.speed + b.spread * random();
@@ -610,7 +617,7 @@ private:
         dist = std::min(dist, 8192.);
         int n = std::clamp(int(std::ceil(dist / std::max(4., 28. * a.length))), 2, 32);
         auto layers = int(a.fringe >> 24 != 0) + int(a.core >> 24 != 0);
-        if (batch.size() + sampled.size() + n * layers > capacity) { clipped = true; return; }
+        if (slots() + n * layers > capacity) { clipped = true; return; }
         double spread = std::min(100., dist * .12) * std::clamp(a.zigzag, 0.f, 3.f) *
                         std::max(0.f, 1 - std::abs(a.reduction));
         uint32_t phase = uint32_t(age * 24 * std::clamp(a.flicker, 0.f, 8.f));
@@ -999,7 +1006,16 @@ public:
     Packet instances(bool index = false, const Views* target = nullptr, double t = 0, float flightPixel = 0) {
         return instances(pose(target, t), flightPixel, index);
     }
+    void indexPose() {
+        counted = 0;
+        prepare(pose(), 0, true);
+    }
     Packet instances(Pose frame, float flightPixel, bool index = false) {
+        counted.reset();
+        return prepare(frame, flightPixel, index);
+    }
+private:
+    Packet prepare(Pose frame, float flightPixel, bool index) {
         auto [target, t, time, incoming] = frame;
         if (index) {
             ships.values.clear();
@@ -1022,8 +1038,10 @@ public:
         batch.clear();
         sampled.clear();
         ids.clear();
-        if (!atlasW) batch.reserve(capacity);
-        else sampled.reserve(capacity);
+        if (!counted) {
+            if (!atlasW) batch.reserve(capacity);
+            else sampled.reserve(capacity);
+        }
         const size_t mounts = header.ships * shipStride;
         const size_t shots = mounts + header.mounts * sizeof(Mount);
         const size_t beams = shots + header.shots * sizeof(Shot);
@@ -1115,7 +1133,7 @@ public:
                     lights.push_back(g);
                 } while (round < ordnance.size() && ordnance[round].id == s.id && ordnance[round].kind == 12);
             }
-            const size_t hull = sampled.size();
+            const size_t hull = texturedSlots();
             if (s.w && s.h) {
                 double a = (s.facing - 90.) * radians, dx = s.w * .5 - s.cx, dy = s.h * .5 - s.cy;
                 float x = s.x + (dx*std::cos(a) - dy*std::sin(a));
@@ -1147,7 +1165,7 @@ public:
                     validate({m.x,m.y,m.angle});
                     bool base = false;
                     uint32_t lastTube = 0, lastEffect = 0;
-                    size_t mask = sampled.size();
+                    size_t mask = texturedSlots();
                     while (part < weapons.size() && weapons[part].ship == s.id && weapons[part].mount == mount) {
                         auto v = weapons[part++];
                         if (v.layer()) {
@@ -1203,7 +1221,7 @@ public:
                         sprite(v.x + dx*std::cos(a) - dy*std::sin(a), v.y + dx*std::sin(a) + dy*std::cos(a),
                                v.w,v.h,a,rgb(v.argb),alpha,clipped ? 18 + (v.flags&1) : 5,
                                clipped ? float(mask) : (v.flags & 1) ? -1 : 0,regionUV);
-                        if (v.flags & 8) mask = sampled.size();
+                        if (v.flags & 8) mask = texturedSlots();
                     }
                     ++mount;
                     continue;
@@ -1223,12 +1241,14 @@ public:
                 const auto& atlas = target ? *target : *this;
                 const auto& sample = shields.samples[shield];
                 auto inner = atlas.mipRegion(sample.inner), line = atlas.mipRegion(sample.line);
-                if (sampled.size()+3*(sample.points-1) > capacity)
-                    throw std::runtime_error("Live shield instance limit exceeded");
-                shields.draw(shield++,goal ? &target->shields : nullptr,goal ? goal->firstShield : 0,t,
+                const auto n = 3*(sample.points-1);
+                if (texturedSlots()+n > capacity) throw std::runtime_error("Live shield instance limit exceeded");
+                if (counted) *counted += n;
+                else shields.draw(shield,goal ? &target->shields : nullptr,goal ? goal->firstShield : 0,t,
                     [&](uint32_t id, const Instance& item) {
                         sampled.push_back({item,id == sample.inner ? inner : line});
                     });
+                ++shield;
             }
         }
         if (pilot && shield != shields.samples.size()) throw std::runtime_error("Unmatched or unordered SHD1 ship");
@@ -1356,7 +1376,7 @@ public:
         std::span<const Effect> current(first, active.end());
         drawEffects(current);
         drawEffects(incoming);
-        size_t normal = batch.size() + sampled.size();
+        size_t normal = slots();
         if (sprites) for (auto events : {current, incoming}) for (const auto& e : events)
             if (e.kind == magic) drawSprite(std::bit_cast<GrowingSprite>(e.data), time, target);
         if (singles) for (auto events : {current, incoming}) for (const auto& e : events)
@@ -1364,14 +1384,14 @@ public:
         if (fakeBeams) for (auto events : {current, incoming}) for (const auto& e : events)
             if (e.kind == fakeBeam) drawBeam(std::bit_cast<FakeBeam>(e.data), time - e.time);
         for (const auto& r : lights) {
-            if (batch.size() + sampled.size() == capacity) { clipped = true; break; }
+            if (slots() == capacity) { clipped = true; break; }
             render(r);
         }
         if (pilot) for (; round < ordnance.size(); ++round) {
             const auto& r = ordnance[round];
             if (r.kind == 8 || r.kind == 9) break;
             if (r.kind != 5 && r.kind != 10) throw std::runtime_error("Unmatched or unordered SHOT sprite");
-            if (batch.size() + sampled.size() == capacity) clipped = true;
+            if (slots() == capacity) clipped = true;
             else render(r);
         }
         // G.Object(float) and the shorter fighter pass G.Ø00000(float), on the client only.
@@ -1380,7 +1400,7 @@ public:
                 if (bool(j.flags & 1) != below) continue;
                 bool fighter = j.flags & 2, omega = j.flags & 4;
                 int n = fighter ? 3 : omega ? 1 : 6;
-                if (batch.size() + sampled.size() + (omega || fighter ? 5 : 9) > capacity) { clipped = true; break; }
+                if (slots() + (omega || fighter ? 5 : 9) > capacity) { clipped = true; break; }
                 auto texture = [&](uint32_t id, float u, float v) {
                     UV uv;
                     if (!(target ? target : this)->region({id,u,v,1-2*u,1-2*v},uv))
@@ -1422,11 +1442,11 @@ public:
         };
         fire(false);
         // Fill only unused slots. The renderer submits this suffix below the hulls.
-        auto ordinary = batch.size() + sampled.size();
+        auto ordinary = slots();
         if (pilot) for (; round < ordnance.size(); ++round) {
             const auto& r = ordnance[round];
             if (r.kind != 8 && r.kind != 9) throw std::runtime_error("Unordered SHOT contrail");
-            if (batch.size() + sampled.size() == capacity) clipped = true;
+            if (slots() == capacity) clipped = true;
             else render(r);
         }
         // Indexing a burst must not consume delayed heads before a pose is selected.
@@ -1434,14 +1454,16 @@ public:
             ? nullptr : (target ? *target : *this).trailsAt(time);
         if (trails) trails->draw(time, [&](float x, float y, float tx, float ty, float w, float tw,
                                            float r, float g, float b, float alpha, float blend) {
-            if (batch.size() + sampled.size() == capacity) { clipped = true; return; }
+            if (slots() == capacity) { clipped = true; return; }
             validate({x,y,tx,ty,w,tw});
+            if (counted) { ++*counted; return; }
             Instance item{{x,y,tx,ty}, {w,tw,6,blend}, {r,g,b,alpha}};
             if (atlasW) sampled.push_back({item,{}});
             else batch.push_back(item);
         });
         fire(true);
+        if (counted) return {};
         auto data = atlasW ? std::as_bytes(std::span(sampled)) : std::as_bytes(std::span(batch));
-        return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary), pilot && mixed};
+        return {data, uint32_t(ordinary - normal), uint32_t(slots() - ordinary), pilot && mixed};
     }
 };

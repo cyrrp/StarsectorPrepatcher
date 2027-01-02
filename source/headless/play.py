@@ -49,8 +49,6 @@ def process(cmd, **kwargs):
 
 
 def host(opt, folder, exe, selected=None):
-    from display.host import panels
-
     game = opt.game.expanduser().resolve(strict=True)
     destination = (opt.out or folder / "session").expanduser().resolve()
     if destination.exists() or destination.is_relative_to(game) or folder.is_relative_to(game):
@@ -74,9 +72,13 @@ def host(opt, folder, exe, selected=None):
         launch.game_settings(game, work, selected or {})
     mounts.append((game / "mikohime/linux", "/lab/set/mikohime/linux"))
     options = list(CAMPAIGN_OPTIONS)
+    window_cmd = [exe, "--play", endpoint.name]
     if opt.ripples:
         if "shaderLib" not in mods:
             raise ValueError("--ripples needs GraphicsLib in the selected profile")
+        frames = folder / "ripples.rgba"
+        launch.game_setup(game, work, "--ripples", mods["shaderLib"], frames)
+        window_cmd.extend(["--ripples", frames])
         options.append("ripples")
     argv = [str(opt.seed), str(opt.record).lower()]
     cmd = launch.program(work, mounts, opt.profile, PLAY_SOURCES[0], options=options,
@@ -84,11 +86,6 @@ def host(opt, folder, exe, selected=None):
                          output=out, client=True, library=opt.library, saves=saves)
     try:
         with ExitStack() as stack:
-            assets = (path for mid, path in mods.items() if mid != launch.PP)
-            mapping, gl = panels(game, folder / "ui", assets, mods["shaderLib"] if opt.ripples else None)
-            stack.enter_context(mapping)
-            panel_log = stack.enter_context((destination / "panel.log").open("wb"))
-            panel = stack.enter_context(process(gl, stdin=mapping, stdout=panel_log, stderr=subprocess.STDOUT))
             stream = stack.enter_context(log.open("wb"))
             # Reuse the staged command, assets and private saves. Only Play gets a fresh JVM.
             def owner():
@@ -101,8 +98,7 @@ def host(opt, folder, exe, selected=None):
                 time.sleep(.05)
             print("Private saves are removed when the client closes." if saves is None
                   else f"Using writable RC10 saves in {saves}", flush=True)
-            window = stack.enter_context(process([exe, "--play", endpoint.name, "/proc/self/fd/0"],
-                                                 cwd=endpoint.parent, stdin=mapping))
+            window = stack.enter_context(process(window_cmd, cwd=endpoint.parent))
             sector = 1
             while True:
                 result = sim.poll()
@@ -121,18 +117,10 @@ def host(opt, folder, exe, selected=None):
                     continue
                 if result is not None:
                     break
-                if window.poll() is not None:
-                    # A replacement JVM may not have bound its socket yet.
-                    # Keep polling: a bound socket means it still has no input,
-                    # otherwise an accepted save must be allowed to finish.
-                    if endpoint.is_socket():
-                        result = 0
-                        break
-                if panel and panel.poll() is not None and panel.returncode:
-                    print(f"Display adapter stopped. See {destination / 'panel.log'}", file=sys.stderr)
-                    # Notify the client even when compilation failed before Panel.main.
-                    os.pwrite(mapping.fileno(), b"\xff" * 4, 8)
-                    panel = None
+                # Only stop a waiting owner. A connected owner may still be finishing a save.
+                if window.poll() is not None and endpoint.is_socket():
+                    result = 0
+                    break
                 time.sleep(.05)
             if not result and window.wait(timeout=8):
                 raise RuntimeError(f"Window exited with status {window.returncode}")

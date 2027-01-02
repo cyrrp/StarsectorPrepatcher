@@ -25,7 +25,14 @@ public final class NoGpuBoxUtil {
                       && i.name().equalsString(method) && i.type().equalsString("()V")))
                 throw new IllegalStateException("Expected BoxUtil 1.6.3");
             }
-            mb.withCode(cb -> cb.return_());
+            // Retain the normal capability check so render plugins see that
+            // this backend did not initialise shaders, OpenCL or GPU trails.
+            var check = code.elementStream().filter(e1 -> e1 instanceof InvokeInstruction i
+                && i.opcode() == Opcode.INVOKESTATIC
+                && i.owner().asInternalName().equals("org/boxutil/config/BoxConfigs")
+                && i.name().equalsString("sysCheck") && i.type().equalsString("()V"))
+                .findFirst().orElseThrow(() -> new IllegalStateException("Expected BoxUtil capability check"));
+            mb.withCode(cb -> cb.with(check).return_());
             changed[0]++;
           } else mb.with(e);
         }));

@@ -10,6 +10,7 @@ import com.starsector.prepatcher.headless.CombatView.ShotSprite;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
+import java.net.StandardSocketOptions;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -22,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
 import java.util.zip.Deflater;
@@ -31,6 +33,7 @@ public final class PilotLink implements AutoCloseable {
   private static final int FRAME = 0x33534f50; // POS3
   private static final int COMPRESSED = 0x315a4554; // TEZ1
   private static final int REPLACEMENT = 0x315a5254; // TRZ1
+  private static final int PANEL_IMAGE = 0x31524955; // UIR1
   private static final int MISSION = 0x314e534d, DIALOG = 0x3149554d; // MSN1, MUI1
   private static final int READOUT = 0x31534e49; // INS1
 
@@ -49,22 +52,31 @@ public final class PilotLink implements AutoCloseable {
     void publish(List<CombatView.OverlaySprite> sprites) throws IOException;
   }
 
+  @FunctionalInterface
+  public interface PanelMaterials {
+    void publish(PilotLink sender) throws IOException;
+  }
+
+  public record CombatPanel(byte[] data, PanelMaterials files) {}
+
   private sealed interface Publication {}
   private record Loading(List<CombatView.OverlaySprite> sprites, SpriteMaterials images) implements Publication {}
   private record Sector(CampaignScene scene, int steps, boolean paused, ByteBuffer panel,
-      CampaignMaterials images) implements Publication {}
+      CampaignMaterials images, PanelMaterials files) implements Publication {}
   private static final class SceneChange implements Publication {
     final ByteBuffer packet;
     volatile boolean sent;
     SceneChange(ByteBuffer packet) { this.packet = packet; }
   }
-  private record Dialog(ByteBuffer packet) implements Publication {}
+  private record Dialog(ByteBuffer packet, PanelMaterials files) implements Publication {}
   private record Sample(CombatFrame frame, long before, float previous, byte[] camera, CombatView.Appearance art,
-      IntUnaryOperator terrainKeys, byte[] panels, CombatView.Background stars, Materials images) implements Publication {}
+      IntUnaryOperator terrainKeys, byte[] panels, CombatView.Background stars, Materials images,
+      PanelMaterials files) implements Publication {}
 
   private final SocketChannel socket, stereo;
   private final Thread owner = Thread.currentThread(), reader, sender;
   private final Supplier<Materials> materials;
+  private final Function<ByteBuffer, PanelMaterials> panelFiles;
   private final ArrayDeque<ByteBuffer> actions = new ArrayDeque<>();
   private int scene; // protected by actions, echoed in MSN1
   private final AtomicReference<Throwable> fault = new AtomicReference<>();
@@ -105,7 +117,8 @@ public final class PilotLink implements AutoCloseable {
     background = sky;
   }
 
-  public static PilotLink accept(Path endpoint, Supplier<Materials> materials) throws IOException {
+  public static PilotLink accept(Path endpoint, Supplier<Materials> materials,
+      Function<ByteBuffer, PanelMaterials> panelFiles) throws IOException {
     try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
       // The controller observes the path until Play is ready to consume input.
       listener.bind(UnixDomainSocketAddress.of(endpoint));
@@ -113,7 +126,16 @@ public final class PilotLink implements AutoCloseable {
       // must never hold up the speaker clock.
       var socket = listener.accept();
       try {
-        return new PilotLink(socket, listener.accept(), materials);
+        // A 512x512 UI texture should not wait for the next presentation on each write.
+        // The OS may clamp this hint. The protocol works with any buffer size.
+        if (socket.supportedOptions().contains(StandardSocketOptions.SO_SNDBUF)) {
+          try {
+            socket.setOption(StandardSocketOptions.SO_SNDBUF, 1 << 20);
+          } catch (java.net.SocketException unavailable) {
+            System.err.println("Using default game socket buffer: " + unavailable.getMessage());
+          }
+        }
+        return new PilotLink(socket, listener.accept(), materials, panelFiles);
       } catch (IOException failure) {
         socket.close();
         throw failure;
@@ -123,10 +145,12 @@ public final class PilotLink implements AutoCloseable {
 
   public SocketChannel stereo() { return stereo; }
 
-  private PilotLink(SocketChannel socket, SocketChannel stereo, Supplier<Materials> materials) {
+  private PilotLink(SocketChannel socket, SocketChannel stereo, Supplier<Materials> materials,
+      Function<ByteBuffer, PanelMaterials> panelFiles) {
     this.stereo = stereo;
     this.socket = socket;
     this.materials = materials;
+    this.panelFiles = panelFiles;
     reader = Thread.ofPlatform().name("Pilot commands").inheritInheritableThreadLocals(false).start(() -> {
       try {
         receive();
@@ -169,9 +193,14 @@ public final class PilotLink implements AutoCloseable {
     }
   }
 
+  /** Attach the exact UI bindings before another pass can overwrite the owner's command buffer. */
+  public CombatPanel combatPanel(byte[] data, ByteBuffer commands) {
+    return new CombatPanel(data, panelFiles.apply(commands));
+  }
+
   public void publish(CombatFrame frame, byte[] camera, CombatView.Appearance art, IntUnaryOperator keys,
-      byte[] panels) {
-    publish(frame, camera.clone(), art, keys, panels.clone(), null);
+      CombatPanel panels) {
+    publish(frame, camera.clone(), art, keys, panels.data().clone(), null, panels.files());
   }
 
   /** TTL1 replaces the flight instrumentation. The title sky, fleet and panels share a single pose. */
@@ -179,16 +208,17 @@ public final class PilotLink implements AutoCloseable {
       CombatView.Background stars, float x, float y, float width, float height, ByteBuffer panel) {
     var camera = buffer(24).putInt(0x314c5454).putFloat(x).putFloat(y).putFloat(width).putFloat(height)
         .putInt(panel.remaining());
+    var files = panelFiles.apply(panel);
     var bytes = new byte[panel.remaining()];
     panel.get(bytes);
-    publish(frame, camera.array(), art, keys, bytes, stars);
+    publish(frame, camera.array(), art, keys, bytes, stars, files);
   }
 
   private void publish(CombatFrame frame, byte[] camera, CombatView.Appearance art, IntUnaryOperator keys,
-      byte[] panels, CombatView.Background stars) {
+      byte[] panels, CombatView.Background stars, PanelMaterials files) {
     if (Thread.currentThread() != owner || frame.view().tick() != nextTick)
       throw new IllegalStateException("Pilot frames must be committed in order");
-    var sample = new Sample(frame, signals, elapsed, camera, art, keys, panels, stars, materials.get());
+    var sample = new Sample(frame, signals, elapsed, camera, art, keys, panels, stars, materials.get(), files);
     signals += frame.events().size();
     elapsed = frame.view().elapsed();
     nextTick++;
@@ -210,7 +240,8 @@ public final class PilotLink implements AutoCloseable {
   public void sector(CampaignScene scene, int steps, boolean paused, ByteBuffer commands, CampaignMaterials images) {
     if (Thread.currentThread() != owner)
       throw new IllegalStateException("Campaign display requires a live local material stream");
-    var snapshot = new Sector(scene, steps, paused, buffer(commands.remaining()).put(commands.duplicate()).flip(), images);
+    var snapshot = new Sector(scene, steps, paused, buffer(commands.remaining()).put(commands.duplicate()).flip(),
+        images, panelFiles.apply(commands));
     synchronized (pending) {
       if (pending.peekLast() instanceof Sector) pending.removeLast();
       pending.addLast(snapshot);
@@ -231,8 +262,8 @@ public final class PilotLink implements AutoCloseable {
     resetFlight();
   }
 
-  // The window can still be waiting for a valid menu or sector reply in MappedLayer.exchange.
-  private static final long PANEL_TIMEOUT_MS = 3000;
+  // Allow the window to finish presenting the last frame and return its final input.
+  private static final long FINAL_CONTROL_TIMEOUT_MS = 3000;
 
   /** Drain the old owner's publications before the controller starts the next JVM. */
   public void endOwner(ByteBuffer message) throws IOException {
@@ -240,14 +271,14 @@ public final class PilotLink implements AutoCloseable {
       throw new IllegalArgumentException("Expected private title transition");
     barrier(dialogFrame(message));
     // The window closes this connection as soon as it consumes the restart message.
-    awaitLastControl(PANEL_TIMEOUT_MS);
+    awaitLastControl(FINAL_CONTROL_TIMEOUT_MS);
   }
 
   /** After the final scene barrier, signal EOF and keep reading through the window's QUIT. */
   public void finishMenu() throws IOException {
     if (connected()) {
       socket.shutdownOutput();
-      awaitLastControl(PANEL_TIMEOUT_MS);
+      awaitLastControl(FINAL_CONTROL_TIMEOUT_MS);
     }
   }
 
@@ -461,13 +492,28 @@ public final class PilotLink implements AutoCloseable {
   }
 
   /** Initial campaign deployment can render before the first physics pose exists. */
-  public void deployment(byte[] packet) {
+  public void deployment(CombatPanel panel) {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
-    sendUpdate(ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN), true);
+    sendUpdate(ByteBuffer.wrap(panel.data()).order(ByteOrder.LITTLE_ENDIAN), panel.files());
   }
 
   public void dialog(ByteBuffer payload) {
-    sendUpdate(dialogFrame(payload), false);
+    sendUpdate(dialogFrame(payload), null);
+  }
+
+  /** RAT1 supplies two labels and ten digits once per owner, independent of the current scene. */
+  public void rates(List<ByteBuffer> blocks) {
+    if (Thread.currentThread() != owner || blocks.size() != 12) throw new IllegalArgumentException("Invalid counter");
+    int bytes = blocks.stream().mapToInt(ByteBuffer::remaining).sum();
+    var packet = buffer(8 + bytes).putInt(0x31544152).putInt(bytes);
+    var files = new ArrayList<PanelMaterials>();
+    for (var block : blocks) {
+      files.add(panelFiles.apply(block.slice(8, block.getInt(4))));
+      packet.put(block);
+    }
+    sendUpdate(packet.flip(), sender -> {
+      for (var label : files) label.publish(sender);
+    });
   }
 
   private ByteBuffer dialogFrame(ByteBuffer payload) {
@@ -477,20 +523,20 @@ public final class PilotLink implements AutoCloseable {
   }
 
   /** A paused control or camera change updates the stock panel at the current physics tick. */
-  public void instruments(byte[] camera, byte[] panel) {
+  public void instruments(byte[] camera, CombatPanel panel) {
     if (Thread.currentThread() != owner) throw new IllegalStateException("Pilot thread required");
-    int bytes = camera.length + panel.length;
-    var packet = buffer(8 + bytes).putInt(READOUT).putInt(bytes).put(camera).put(panel);
-    sendUpdate(packet.flip(), true);
+    int bytes = camera.length + panel.data().length;
+    var packet = buffer(8 + bytes).putInt(READOUT).putInt(bytes).put(camera).put(panel.data());
+    sendUpdate(packet.flip(), panel.files());
   }
 
-  private void sendUpdate(ByteBuffer packet, boolean replacePanel) {
+  private void sendUpdate(ByteBuffer packet, PanelMaterials files) {
     synchronized (pending) {
       // Only a complete recording of the owner's widgets supersedes the preceding one.
-      if (replacePanel && pending.peekLast() instanceof Dialog last && last.packet().getInt(0) == packet.getInt(0))
+      if (files != null && pending.peekLast() instanceof Dialog last && last.packet().getInt(0) == packet.getInt(0))
         pending.removeLast();
       if (pending.size() >= 64) throw new IllegalStateException("Mission display backlog");
-      pending.addLast(new Dialog(packet));
+      pending.addLast(new Dialog(packet, files));
     }
     LockSupport.unpark(sender);
   }
@@ -551,6 +597,22 @@ public final class PilotLink implements AutoCloseable {
     var packet = buffer(32 + n + n / 16 + 64);
     packet.putInt(replacement ? REPLACEMENT : COMPRESSED).putInt(0).putInt(width).putInt(height).putInt(0x31525854).putInt(id)
         .putInt(pitch).putInt(rows);
+    compressed(packet, id, rgba);
+  }
+
+  /** UIR1 carries the entire padded level zero, in GL row order, including its initial sampler. */
+  public void panelImage(int id, int width, int height, int pitch, int rows, int min, int mag, int wrapS, int wrapT,
+      ByteBuffer rgba) throws IOException {
+    int n = rgba.remaining();
+    if (Thread.currentThread() != sender || id <= 0 || width <= 0 || height <= 0 || width > pitch || height > rows
+        || pitch > 16384 || rows > 16384 || 4L * pitch * rows != n)
+      throw new IOException("Invalid panel texture " + id);
+    var packet = buffer(44).putInt(PANEL_IMAGE).putInt(n + 36).putInt(id).putInt(width).putInt(height)
+        .putInt(pitch).putInt(rows).putInt(min).putInt(mag).putInt(wrapS).putInt(wrapT);
+    write(packet.flip(), rgba);
+  }
+
+  private void compressed(ByteBuffer packet, int id, ByteBuffer rgba) throws IOException {
     try (var zip = new Deflater(Deflater.BEST_SPEED)) {
       zip.setInput(rgba);
       zip.finish();
@@ -693,6 +755,7 @@ public final class PilotLink implements AutoCloseable {
   private void sendSector(Sector sector) throws IOException {
     var scene = sector.scene();
     sector.images().publish(scene);
+    sector.files().publish(this);
     var sky = scene.sky();
     if (sky != null && !available(sky.id())) throw new IOException("Missing campaign background " + sky.id());
     var world = buffer(68 + (sky == null ? 0 : sky.stars().size() * 24) + scene.warp().size() * 8);
@@ -717,6 +780,7 @@ public final class PilotLink implements AutoCloseable {
   private void textures(Sample sample) throws IOException {
     var view = sample.frame.view();
     sample.images.publish(view, sample.art, sample.stars == null ? background : sample.stars, nebulaTexture);
+    sample.files.publish(this);
   }
 
   private void send() throws IOException {
@@ -756,6 +820,7 @@ public final class PilotLink implements AutoCloseable {
         continue;
       }
       if (message instanceof Dialog dialog) {
+        if (dialog.files() != null) dialog.files().publish(this);
         write(dialog.packet());
         continue;
       }

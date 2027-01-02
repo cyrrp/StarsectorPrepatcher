@@ -425,6 +425,8 @@ public final class PanelState {
     attributes.get(attribDepth++).copy(state, mask);
   }
 
+  public boolean emptyAttributes() { return attribDepth == 0; }
+
   public void glPopAttrib() {
     if (attribDepth == 0) return;
     var saved = attributes.get(--attribDepth);

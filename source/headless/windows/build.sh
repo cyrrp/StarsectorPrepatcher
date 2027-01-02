@@ -13,21 +13,14 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
 cd "$src/vulkan"
-# The Linux jni_md.h must take its long long branch on Win64 (LLP64).
-# Embed the process code page before HotSpot reads the VM options.
-printf '1 24 "../windows/panel-gl.manifest"\n' | \
-    "${WINDRES:-x86_64-w64-mingw32-windres}" --preprocessor=cat -l 0 -J rc -O coff -o "$work/panel.o"
-jdk="${JAVA_HOME:-"$game/jdk-28+13-linux"}"
-"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -static -s -municode -Wl,--stack,8388608 \
-    -U_LP64 -I"$jdk/include" -I"$jdk/include/linux" "$src/windows/panel-gl.cpp" "$work/panel.o" -o "$out/panel-gl.exe"
-
+python3 panel_ops.py > "$work/panel_ops.hpp"
 "$glsl" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 for stage in vert frag; do
     "$glsl" -V -DSAMPLED=1 "scene.$stage" -o "$out/atlas.$stage.spv"
-    "$glsl" -V "planet.$stage" -o "$out/planet.$stage.spv"
+    for shader in planet panel composite ripple; do
+        "$glsl" -V "$shader.$stage" -o "$out/$shader.$stage.spv"
+    done
 done
-"$glsl" -V gl_layer.vert -o "$out/gl_layer.vert.spv"
-"$glsl" -V gl_layer.frag -o "$out/panel.frag.spv"
 "$glsl" -V warp.frag -o "$out/warp.frag.spv"
 # Use only the platform-independent Vulkan headers from the host. MinGW supplies Win32.
 cp -r "$vk/vulkan" "$vk/vk_video" "$work/"

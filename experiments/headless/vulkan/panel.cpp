@@ -1,0 +1,199 @@
+// Feed the same calls to real compatibility GL and the native byte-stream player.
+// Reuse Scene's offscreen target, render pass and readback without adding a product mode.
+#define main scene_main
+#include "scene.cpp"
+#undef main
+#define GL_GLEXT_PROTOTYPES
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GL/gl.h>
+#include <type_traits>
+
+struct Packet : std::vector<std::byte> {
+    void put(auto... args) {
+        auto append=[&](auto v) {
+            auto bytes=std::as_bytes(std::span(&v,1));
+            insert(end(),bytes.begin(),bytes.end());
+        };
+        (append(args),...);
+    }
+    void seal() {
+        auto n=uint32_t(size());
+        std::memcpy(data(),&n,sizeof(n));
+    }
+    template<class... T>
+    void call(ui::Op op,void (*gl)(T...),std::type_identity_t<T>... args) {
+        gl(args...);
+        put(op,args...); // Use the GL prototype for each scalar's wire width.
+    }
+};
+
+static EGLDisplay reference() {
+    auto display=eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,EGL_DEFAULT_DISPLAY,nullptr);
+    EGLConfig cfg;
+    EGLint count;
+    const EGLint request[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_BIT,
+        EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,24,
+        EGL_STENCIL_SIZE,8,EGL_NONE};
+    if (!eglInitialize(display,nullptr,nullptr) || !eglBindAPI(EGL_OPENGL_API) ||
+        !eglChooseConfig(display,request,&cfg,1,&count) || !count)
+        throw std::runtime_error("Need surfaceless EGL with desktop OpenGL and depth/stencil");
+    const EGLint size[]={EGL_WIDTH,width,EGL_HEIGHT,height,EGL_NONE};
+    auto surface=eglCreatePbufferSurface(display,cfg,size);
+    auto context=eglCreateContext(display,cfg,EGL_NO_CONTEXT,nullptr);
+    if (!surface || !context || !eglMakeCurrent(display,surface,surface,context))
+        throw std::runtime_error("Cannot create reference context");
+    std::cout<<"GL "<<glGetString(GL_RENDERER)<<'\n';
+    glDisable(GL_DITHER);
+    GLint target;
+    glGetIntegerv(GL_DRAW_BUFFER,&target);
+    glReadBuffer(target);
+    return display;
+}
+
+#define UI(name,...) frame.call(ui::Op::name,name __VA_OPT__(,) __VA_ARGS__)
+
+static Packet commands(ui::Panels& panels) {
+    // Two logical names for one file, plus level-zero-only transient images.
+    std::array<unsigned char,8*8*4> pixels{};
+    // The level-two average differs from a bilinear sample at each block center.
+    for (unsigned i=0;i<64;i++) {
+        pixels[4*i]=(i%4==0 || i/8%4==0) ? 255 : 0;
+        pixels[4*i+1]=i*4;
+        pixels[4*i+2]=pixels[4*i+3]=255;
+    }
+    Packet table;
+    GLuint ids[4];
+    glGenTextures(4,ids);
+    for (int i=0;i<4;i++) {
+        int n=i==3?1:8;
+        glBindTexture(GL_TEXTURE_2D,ids[i]);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,n,n,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        if (i<2) {
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+            glGenerateMipmap(GL_TEXTURE_2D);
+            Packet image;
+            image.put(ids[i],n,n,n,n,GL_LINEAR_MIPMAP_LINEAR,GL_LINEAR,GL_REPEAT,GL_REPEAT);
+            for (auto v:pixels) image.put(v);
+            panels.image(image);
+            table.put(ids[i],1);
+        } else {
+            table.put(ids[i],0,n,n);
+            for (int j=0;j<4*n*n;j++) table.put(pixels[j]);
+        }
+    }
+    Packet frame;
+    frame.put(0,width,height);
+    UI(glMatrixMode,GL_PROJECTION); UI(glLoadIdentity);
+    UI(glOrtho,0,width,0,height,-1,1);
+    UI(glMatrixMode,GL_MODELVIEW); UI(glLoadIdentity);
+    UI(glDisable,GL_BLEND);
+    UI(glEnable,GL_TEXTURE_2D);
+    auto tile=[&](int i,float x,float repeat=1.f) {
+        UI(glBindTexture,GL_TEXTURE_2D,ids[i]);
+        UI(glBegin,GL_QUADS);
+        for (int k:{0,1,3,2}) {
+            UI(glTexCoord2f,(k&1)*repeat,(k>>1)*repeat);
+            UI(glVertex2f,x+(k&1)*64,32+(k>>1)*64);
+        }
+        UI(glEnd);
+    };
+    // Only the object already bound at push recovers its original linear filter.
+    UI(glBindTexture,GL_TEXTURE_2D,ids[1]);
+    UI(glPushAttrib,GL_TEXTURE_BIT);
+    UI(glTexParameteri,GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    UI(glBindTexture,GL_TEXTURE_2D,ids[0]);
+    UI(glTexParameteri,GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    UI(glPopAttrib);
+    tile(0,16); tile(1,96); tile(0,176,32); // actual mip level 2
+    tile(2,256); tile(3,336); // incomplete 8x8, complete 1x1
+    UI(glTexParameteri,GL_TEXTURE_2D,GL_TEXTURE_BASE_LEVEL,1);
+    tile(3,416);
+    UI(glBindTexture,GL_TEXTURE_2D,ids[2]);
+    UI(glTexParameteri,GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,0);
+    tile(2,496);
+
+    // The alpha test and scissor jointly restrict stencil writes before two blended layers.
+    UI(glDisable,GL_TEXTURE_2D);
+    UI(glEnable,GL_STENCIL_TEST);
+    UI(glEnable,GL_SCISSOR_TEST); UI(glScissor,55,120,125,110);
+    UI(glStencilFunc,GL_ALWAYS,1,255); UI(glStencilOp,GL_KEEP,GL_KEEP,GL_REPLACE);
+    UI(glColorMask,0,0,0,0);
+    UI(glEnable,GL_ALPHA_TEST); UI(glAlphaFunc,GL_NOTEQUAL,0);
+    UI(glColor4f,1,1,1,0); UI(glRectf,0,100,250,250);
+    UI(glColor4f,1,1,1,1); UI(glRectf,40,130,142,250);
+    UI(glDisable,GL_ALPHA_TEST); UI(glColorMask,1,1,1,1);
+    UI(glDisable,GL_SCISSOR_TEST);
+    UI(glStencilFunc,GL_EQUAL,1,255); UI(glStencilOp,GL_KEEP,GL_KEEP,GL_KEEP);
+    UI(glEnable,GL_BLEND); UI(glBlendFunc,GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    UI(glColor4ub,240,30,70,128); UI(glRectf,10,110,220,260);
+    UI(glColor4ub,10,150,180,90); UI(glRectf,50,154,220,260);
+    UI(glDisable,GL_STENCIL_TEST); UI(glDisable,GL_BLEND);
+
+    // Near and far overlap, one primitive extends beyond the frustum, one is behind the near plane.
+    UI(glEnable,GL_DEPTH_TEST); UI(glEnable,GL_CULL_FACE);
+    UI(glViewport,260,120,240,152);
+    UI(glMatrixMode,GL_PROJECTION); UI(glLoadIdentity);
+    UI(glFrustum,-1,1,-1,1,1,10);
+    UI(glMatrixMode,GL_MODELVIEW); UI(glScalef,1.5f,1.5f,1.5f);
+    UI(glEnable,GL_LIGHTING); UI(glEnable,GL_LIGHT0);
+    UI(glEnable,GL_COLOR_MATERIAL); UI(glEnable,GL_RESCALE_NORMAL);
+    UI(glNormal3f,.8f,0,.6f);
+    auto face=[&](float r,float z) {
+        UI(glBegin,GL_QUADS);
+        for (int k:{0,1,3,2}) UI(glVertex3f,(k&1)?r:-r,(k&2)?r:-r,z);
+        UI(glEnd);
+    };
+    UI(glColor3f,1,0,0); face(1,-2);
+    UI(glColor3f,0,1,0); face(6,-4);
+    UI(glColor3f,0,0,1); face(1,-.5f);
+    UI(glFrontFace,GL_CW); face(1,-1.5f);
+
+    frame.seal();
+    frame.insert(frame.end(),table.begin(),table.end());
+    return frame;
+}
+
+int main(int argc,char** argv) try {
+    if (argc!=2) throw std::runtime_error("Expected shader directory");
+    Scene scene;
+    scene.open();
+    scene.resources();
+    scene.pipelineInfo([&](auto info,auto&...) {scene.panels.open(scene,argv[1],info,{});});
+    scene.draw(0,0,height);
+    auto display=reference();
+    auto bg=static_cast<unsigned char*>(scene.rgba);
+    glClearColor(bg[0]/255.f,bg[1]/255.f,bg[2]/255.f,1);
+    glClear(GL_COLOR_BUFFER_BIT|GL_STENCIL_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    auto frame=commands(scene.panels);
+    std::vector<unsigned char> expected(width*height*3);
+    glReadPixels(0,0,width,height,GL_RGB,GL_UNSIGNED_BYTE,expected.data());
+    if (auto error=glGetError()) throw std::runtime_error("GL reference error "+std::to_string(error));
+    eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+    eglTerminate(display);
+
+    Packet truncated;
+    truncated.put(0,width,height,ui::Op::glVertex2f,1.f);
+    truncated.seal();
+    bool rejected=false;
+    try {scene.panels.frame(truncated,width,height);}
+    catch (const std::runtime_error&) {rejected=true;}
+    if (!rejected) throw std::runtime_error("Accepted partial glVertex2f");
+    scene.panels.frame(frame,width,height);
+    scene.panels.prepared=true;
+    scene.draw(0,0,height);
+    // GL reads from the lower left. Each of the two UNORM blend passes can round by one.
+    int peak=0;
+    for (unsigned y=0;y<height;y++) for (unsigned x=0;x<width*3;x++) {
+        int gl=expected[(height-1-y)*width*3+x];
+        int vk=static_cast<unsigned char>(scene.rgb[y*width*3+x]);
+        peak=std::max(peak,std::abs(gl-vk));
+        if (peak>2)
+            throw std::runtime_error("Panel mismatch at "+std::to_string(x/3)+","+std::to_string(y)+
+                                     " GL "+std::to_string(gl)+" Vulkan "+std::to_string(vk));
+    }
+    std::cout<<"PASS PanelOp vs GL, largest channel difference "<<peak<<"/255\n";
+} catch (const std::exception& e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}

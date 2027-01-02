@@ -51,7 +51,8 @@ public final class RippleCapture {
       float maxPower, float frame, float rate, float start, float end, float attenuation, float life,
       float fadeSize, float fadePower, float autoStart, float autoRate, boolean flipped) {
     if (p == null || v == null || life >= 0 || fadeSize != 0 || fadePower != 0 || autoStart != 0 || autoRate != 0
-        || size <= 0 || growth < 0 || limit < size || power <= 0 || slope >= 0 || frame < 0 || frame >= 60
+        || size < 0 || growth < 0 || limit < size || (size == 0 && (growth == 0 || limit == 0))
+        || power <= 0 || slope >= 0 || frame < 0 || frame >= 60
         || rate <= 0 || !Float.isFinite((60 - frame) / rate)
         || start < 0 || start > 360 || end < 0 || end > 360 || attenuation < 0) return;
     if (!Float.isFinite(p.x) || !Float.isFinite(p.y) || !Float.isFinite(v.x) || !Float.isFinite(v.y)

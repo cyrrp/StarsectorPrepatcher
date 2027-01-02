@@ -1,5 +1,6 @@
 #pragma once
 #include "clipboard.hpp"
+#include "panel_input.hpp"
 #include "pilot_audio.hpp"
 #include "pilot_camera.hpp"
 #include "pilot_stream.hpp"
@@ -46,7 +47,7 @@ struct Pilot {
     enum class Panel { Waiting, Sampling, Title, Sector, Encounter, NewOwner };
     Panel panel=Panel::Waiting;
     uint32_t generation{};
-    bool encounterDialog{}, shownHud{}, shownMap{}, loadingFrame{}, showRates{};
+    bool encounterDialog{}, loadingFrame{}, showRates{};
     struct {
         uint32_t source{};
         float x{}, y{}, dx{}, dy{};
@@ -55,7 +56,7 @@ struct Pilot {
     struct Prefix { uint32_t type, bytes; } prefix{};
     size_t have{};
     std::vector<char> payload;
-    std::vector<std::byte> layerBytes;
+    PanelInput panelInput;
     std::vector<Line> lines;
     std::vector<Views::OverlaySprite> sprites, terrain, nebula;
     struct Center { float x, y; } priorTitle{}, currentTitle{};
@@ -80,29 +81,19 @@ struct Pilot {
             frames=presented;
         }
     } rates;
-    struct LayerFrame {
-        uint32_t type=0x31434c46;
-        uint16_t tps{}, fps{};
-        float elapsed{},x{},y{},span{},mouseX{},mouseY{};
-        uint32_t flags{}, count{}, width{}, height{};
+    struct InputFrame {
+        float mouseX{},mouseY{};
+        uint32_t flags{},count{},width{},height{};
         PilotInput::View pointer;
-        PilotInput::PanelEvent events[56]{};
-    } layerFrame;
-    static_assert(offsetof(LayerFrame,events)==glbridge::MappedLayer::frameHeader);
+        PilotInput::PanelEvent events[56];
+    };
 
     bool worldFlight() const {
         return panel==Panel::Encounter && views.tick()>=0 && !encounterDialog && (!input.tactical || video.active);
     }
 
-    void submitLayer(float time,bool present=true) {
-        auto& f=layerFrame;
-        if (present) rates.sample(panel==Panel::Sector ? currentSector.steps : state.tick,scene.window->presented);
-        f.tps=rates.tps;
-        f.fps=rates.fps;
-        f.elapsed=time;
-        f.x=state.cameraX;
-        f.y=state.cameraY;
-        f.span=state.span;
+    uint32_t routeInput() {
+        InputFrame f;
         f.mouseX=input.mouseX;
         f.mouseY=height-1-input.mouseY;
         auto reset=input.takeReset();
@@ -116,20 +107,34 @@ struct Pilot {
         // or the last presentation while the pointer is stationary.
         auto view=f.count ? input.queue.front().view : input.presented;
         f.pointer=panel==Panel::Sector || (worldFlight() && view.span>0)
-            ? view : PilotInput::View{f.x,f.y,f.span};
+            ? view : PilotInput::View{state.cameraX,state.cameraY,state.span};
         // Actions are only queued while active. Focus may since have moved on.
         bool inactive=loss || (!input.focused && input.queue.empty());
         f.flags=(reset!=PilotInput::Reset::None ? 16 : 0) | (inactive ? 128 : 0)
             | (flight ? 512 : panel==Panel::Sector ? 256 : 0) | (showRates ? 1024 : 0);
-        bool& shown=input.tactical && !video.active ? shownMap : shownHud;
-        bool playing=flight && views.tick()>=0;
-        bool initial=present && playing && !shown;
-        if (initial) shown=true;
-        auto used=offsetof(LayerFrame,events)+sizeof(*f.events)*f.count;
-        layerBytes.resize(used+(present ? campaignUI.size() : 0));
-        std::memcpy(layerBytes.data(),&f,used);
-        if (present) std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
-        scene.panels.frame(layerBytes,!playing || initial,present);
+        forward(panelInput.read(f));
+        bool gameplay=flight && views.tick()>=0 && !encounterDialog;
+        input.ownerEvents(gameplay && !input.tactical,gameplay && video.active);
+        sound.mute(input.muted);
+        flush();
+        return f.flags;
+    }
+
+    void submitLayer(float time) {
+        auto flags=routeInput();
+        rates.sample(panel==Panel::Sector ? currentSector.steps : state.tick,scene.window->presented);
+        ui::Bytes commands=campaignUI;
+        scene.effectTime=time;
+        scene.ripples={};
+        if (panel==Panel::Encounter) {
+            ui::Reader data{commands};
+            auto size=data.get<uint32_t>();
+            if (size>data.data.size()) throw std::runtime_error("Truncated combat panel");
+            commands=data.data.first(size);
+            scene.ripples=data.data.subspan(size);
+        }
+        scene.panels.frame(commands,width,height,flags,uint32_t(rates.tps)|(uint32_t(rates.fps)<<16));
+        scene.panels.prepared=true;
     }
 
     struct Bytes {
@@ -388,7 +393,7 @@ struct Pilot {
         scene.planets.materials([this](uint32_t id) { mipImage(id); });
         for (auto& s : terrain) if (s.full()) mipImage(s.id);
         for (auto& s : sprites) if (s.full()) mipImage(s.id);
-        views.instances(true);
+        views.indexPose();
         state.tick=views.tick();
         ++received;
         if (menuBytes) return;
@@ -433,7 +438,7 @@ struct Pilot {
         campaignUI.clear();
         panelSize={};
         panel=next;
-        encounterDialog=shownHud=shownMap=loadingFrame=false;
+        encounterDialog=loadingFrame=false;
         priorVideo=video={};
         views=Views{};
         previous=Views{};
@@ -555,6 +560,8 @@ struct Pilot {
     void message() {
         Bytes in{payload.data(),payload.size()};
         switch (prefix.type) {
+        case 0x31524955: scene.panels.image(std::as_bytes(std::span(payload))); return; // UIR1
+        case 0x31544152: scene.panels.counter(std::as_bytes(std::span(payload))); return; // RAT1
         case 0x315a4554: image(in); break;  // TEZ1
         case 0x315a5254: image(in,true); break;  // TRZ1
         case 0x31525053: // Standalone SPR1 from the owner's resource loader.
@@ -601,7 +608,7 @@ struct Pilot {
                 constexpr uint32_t tag=13;
                 std::array<std::byte,65536> answer;
                 std::memcpy(answer.data(),&tag,4);
-                auto n=glbridge::clipboardText(scene.window->id,std::span(answer).subspan(4));
+                auto n=ui::clipboardText(scene.window->id,std::span(answer).subspan(4));
                 forward(std::span(answer).first(4+n));
                 flush();
                 break;
@@ -644,10 +651,9 @@ struct Pilot {
             }
             have+=got;
             if (have==sizeof(prefix)) {
-                // The texture budget applies to one TXR1. An owner frame can
-                // include multiple panel images and a full world snapshot.
-                bool frame=prefix.type==0x33534f50 || prefix.type==0x31434553 ||  // POS3, SEC1
-                    prefix.type==0x31495543 || prefix.type==0x31534e49;           // CUI1, INS1
+                // TXR1 atlas sprites are bounded individually. Panels carry arbitrary
+                // sized texture tables and may span an entire display.
+                bool frame=prefix.type!=0x315a4554 && prefix.type!=0x315a5254;
                 if (!prefix.bytes || prefix.bytes>(frame ? uint32_t(INT32_MAX) : 64u*1024*1024+24))
                     throw std::runtime_error("Invalid pilot packet");
                 payload.resize(prefix.bytes);
@@ -747,8 +753,6 @@ struct Pilot {
         sending.insert(sending.end(),p,p+body.size());
     }
 
-    void forward() { forward(scene.panels.response()); }
-
     void windowSize(int w,int h) {
         display={};
         input.presented={};
@@ -769,8 +773,8 @@ struct Pilot {
         // Record subsequent focus loss, but still ignore gestures on the retained image.
         input.scene=PilotInput::Scene::Sampled;
         if (input.width!=width || input.height!=height) windowSize(input.width,input.height);
-        std::array<int32_t,6> info{15,scene.panels.textureUnits(),int(input.focused),
-            int(input.mouseX),height-1-int(input.mouseY),scene.panels.attributeLimit()};
+        std::array<int32_t,6> info{15,ui::units,int(input.focused),
+            int(input.mouseX),height-1-int(input.mouseY),0};
         forward(std::as_bytes(std::span{info}));
         flush();
         panel=Panel::Waiting;
@@ -783,35 +787,12 @@ struct Pilot {
         if (received && panel!=Panel::Title) logFlight();
     }
 
-    void checkMissionDisplay() {
-        // running() can detach between frames, and draw() can lose its reply.
-        // Mission controls require the panel. Send QUIT so the host closes the journal.
-        if (!scene.panels.active()) {
-            finish();
-            throw std::runtime_error("Mission display unavailable");
-        }
-    }
-
-    void routeInput() {
-        bool flight=panel==Panel::Encounter && views.tick()>=0 && !encounterDialog;
-        input.ownerEvents(flight && !input.tactical,flight && video.active);
-        forward();
-        flush();
-    }
-
     VkExtent2D inputSize() {
         auto extent=scene.window->inputSize();
         if (extent.width && (width!=int(extent.width) || height!=int(extent.height)))
             windowSize(int(extent.width),int(extent.height));
         input.project(width,height);
         return extent;
-    }
-
-    void inputOnly() {
-        submitLayer(state.tick/60.f,false);
-        scene.panels.receive(scene,false);
-        checkMissionDisplay();
-        routeInput();
     }
 
     bool acquire() {
@@ -821,7 +802,7 @@ struct Pilot {
         // An older click can arrive in the same OS poll as a resize. Let the old
         // panel consume that batch, without presenting it into a different surface.
         if (!input.queue.empty() && panelSize.width==extent.width && panelSize.height==extent.height) {
-            inputOnly();
+            routeInput();
         } else {
             flush();
             stream.wait(*scene.window,!sending.empty(),2);
@@ -830,18 +811,14 @@ struct Pilot {
     }
 
     bool present() {
-        bool dispatched=false;
+        bool dispatched=input.center || input.dragX || input.dragY || !input.scroll.empty();
         auto count=scene.window->presented;
-        // Deliver the reply even if the window closes during the GPU wait.
-        scene.draw(state.cameraX,state.cameraY,state.span,false,[this] {
-            checkMissionDisplay();
-            routeInput();
-        });
+        scene.draw(state.cameraX,state.cameraY,state.span);
         if (count!=scene.window->presented) {
             input.presented=panel==Panel::Sector || worldFlight()
                 ? PilotInput::View{state.cameraX,state.cameraY,state.span} : PilotInput::View{};
             scene.window->pace([&] {
-                inputOnly();
+                routeInput();
                 dispatched=true;
             });
         }
@@ -895,11 +872,8 @@ struct Pilot {
         try {
             for (;;) {
                 auto start=Clock::now();
-                bool ready=scene.panels.running();
-                checkMissionDisplay();
                 // Events collected by wait() or still pending belong to the last displayed panel.
                 scene.window->events();
-                sound.mute(input.muted);
                 if (!receive()) break;
                 if (panel==Panel::NewOwner) {
                     generation=0;
@@ -907,6 +881,8 @@ struct Pilot {
                     sending.clear();
                     sent=0;
                     if (!stream.reconnect(path,*scene.window)) return 0;
+                    scene.panels.reset();
+                    panelInput={};
                     sound.connect(path);
                     forward(resume);
                     resume.clear();
@@ -914,9 +890,9 @@ struct Pilot {
                     discardInput();
                     panel=Panel::Waiting;
                 }
-                if (panel==Panel::Sampling && ready) panelInfo();
-                if (panel==Panel::Waiting || !ready) {
-                    // The initial loading screen is already available before the GL panel.
+                if (panel==Panel::Sampling) panelInfo();
+                if (panel==Panel::Waiting) {
+                    // The loading image precedes the first interactive panel.
                     // Later scene transitions keep their last full frame.
                     if (views.tick()<0 && !sprites.empty() && (loadingFrame || scene.window->dirty)) {
                         if (scene.acquireTarget() && scene.window->chain) {
@@ -973,9 +949,9 @@ struct Pilot {
         } catch (const Window::Closed&) {
             // The same poll can deliver keys, a resize and Close. The display
             // still owns the input state, but no surface needs to be acquired.
-            while (!input.waiting() && !input.queue.empty() && scene.panels.running()) {
+            while (!input.waiting() && !input.queue.empty()) {
                 inputSize();
-                inputOnly();
+                routeInput();
             }
         }
         finish();

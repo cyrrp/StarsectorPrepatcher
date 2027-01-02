@@ -266,8 +266,10 @@ public final class CombatSession {
     }
   }
 
+  private record WindowInput(List<InputEventAPI> events, PanelCommands overlay) {}
+
   /** The campaign combat panel and the ship share the active RC10 device and event objects. */
-  void flight(List<InputEventAPI> events) throws ReflectiveOperationException {
+  void flight(List<InputEventAPI> events, PanelCommands overlay) throws ReflectiveOperationException {
     checkBoundary();
     followFlagship();
     if (pilot == null) pilot = new PilotControls(engine, inputs.getDeclaringClass());
@@ -275,16 +277,16 @@ public final class CombatSession {
     float x = view.convertScreenXToWorldX(PilotControls.x());
     float y = view.convertScreenYToWorldY(PilotControls.y());
     if (!engine.isPaused()) {
-      step(List.of(), null, 0, null, x, y, events);
+      step(List.of(), null, 0, null, x, y, new WindowInput(events, overlay));
     } else if (!events.isEmpty() || engine.getCombatUI().getTutorialOverlay() != null) {
       stepping = true;
-      frame(0f, 0, null, x, y, events);
+      frame(0f, 0, null, x, y, new WindowInput(events, overlay));
       stepping = false;
     }
   }
 
   private void step(List<Order> orders, Aim aim, int held, byte[] edges, float x, float y,
-      List<InputEventAPI> panel)
+      WindowInput panel)
       throws ReflectiveOperationException {
     checkBoundary();
     var commands = List.copyOf(orders);
@@ -346,14 +348,14 @@ public final class CombatSession {
     stepping = false;
   }
 
-  private void frame(float dt, int held, byte[] edges, float x, float y, List<InputEventAPI> panel)
+  private void frame(float dt, int held, byte[] edges, float x, float y, WindowInput panel)
       throws ReflectiveOperationException {
     // RC10's tutorials count paused time in their script. The engine still freezes physics.
     boolean stopped = dt == 0;
     if (stopped && panel != null && engine.getCombatUI().getTutorialOverlay() != null) dt = DT;
     Object input = inputs.newInstance();
     boolean flying = edges != null || panel != null;
-    if (flying) pilot.prepare(engine, input, held, edges, x, y, panel);
+    if (flying) pilot.prepare(engine, input, held, edges, x, y, panel == null ? null : panel.events());
     before.invoke(engine.getCombatMap(), dt, input);
     // Some animation clocks are read by gameplay callbacks. No view or frame is needed.
     if (panel == null) AnimationManager.getInstance("CENonPauseanim").advanceAll(dt);
@@ -361,7 +363,11 @@ public final class CombatSession {
         .advanceAll(engine.isPaused() ? 0f : dt * engine.getTimeMult().getModifiedValue());
     if (flying) pilot.control(engine, input, x, y, dt, panel != null);
     float start = engine.getTotalElapsedTime(false);
-    advance.invoke(engine, dt, input);
+    if (panel == null) advance.invoke(engine, dt, input);
+    else {
+      float amount = dt;
+      panel.overlay().advance(() -> advance.invoke(engine, amount, input));
+    }
     float elapsed = engine.getTotalElapsedTime(false);
     if (stopped ? elapsed != start : !(elapsed > start && Float.isFinite(elapsed)))
       throw new IllegalStateException("Invalid simulation time after combat tick " + tick);
