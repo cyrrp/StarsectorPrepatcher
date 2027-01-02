@@ -4,11 +4,16 @@ import java.io.PrintWriter;
 import java.lang.reflect.Method;
 import java.util.Random;
 import java.util.StringJoiner;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import com.fs.starfarer.campaign.econ.Economy;
+import com.fs.starfarer.campaign.econ.Market;
 
 /** Compare the same AoTD choices in isolated processes with and without demand acceleration. */
 final class DemandCheck {
     private static final String EVENTS = "data.kaysaar.aotd.tot.events.";
 
+    @SuppressWarnings("unchecked")
     static void run(PrintWriter out) throws Exception {
         // A search reads the RC10 registry once. Prove it describes the same
         // commodity instances in the same order on every market in this sector.
@@ -27,6 +32,11 @@ final class DemandCheck {
         var scope = loader.loadClass(trade.getName() + "$Scope");
         var random = trade.getDeclaredMethod("getRandom");
         random.setAccessible(true);
+        var excluded = (Set<String>) loader.loadClass(EVENTS + "TradeVolatilitySettings")
+                .getField("excludedCommodities").get(null);
+        var original = new LinkedHashSet<>(excluded);
+        var base = new Market("demand_probe", "Moving base", 3, (Economy) economy) {};
+        base.setFactionId("independent");
         var available = trade.getMethod("canEvenFireEvent");
         var configure = trade.getMethod("configureEventBeforeFiringUp");
         var selected = trade.getMethod("createEventData");
@@ -45,6 +55,16 @@ final class DemandCheck {
                     var rng = (Random) random.invoke(event);
                     long seed = i * 74939173L;
                     rng.setSeed(seed);
+                    if (i == 1) {
+                        economy.addMarket(base, false);
+                        try {
+                            excluded.addAll(ids);
+                            if ((boolean) available.invoke(event)) throw new AssertionError("Excluded order accepted");
+                        } finally {
+                            excluded.retainAll(original);
+                            economy.removeMarket(base);
+                        }
+                    }
                     boolean possible = (boolean) available.invoke(event);
                     if (possible) configure.invoke(event);
                     var target = selected.invoke(event);

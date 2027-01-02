@@ -5,6 +5,7 @@ import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 import com.starsector.prepatcher.agent.uieconomy.ReadOnlyUiEconomyStepTransformer;
 import java.security.ProtectionDomain;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
@@ -44,7 +45,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
   // and class literals. Never load a mod class from the middle of its own transformation.
   private static boolean bindings(ClassLoader loader, ProtectionDomain domain) throws Exception {
     var types = new java.util.HashMap<String, ClassNode>();
-    for (var helper : templates()) {
+    for (var helper : helpers(template())) {
       for (var op : helper.instructions) {
         String name;
         if (op instanceof MethodInsnNode call) name = call.owner;
@@ -101,7 +102,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
         && (local || (access & ACC_PUBLIC) != 0 || (samePackage && (access & ACC_PRIVATE) == 0));
   }
 
-  private static java.util.List<MethodNode> templates() {
+  private static ClassNode template() {
     var original = loadOwnedTemplate(TEMPLATE, "/" + TEMPLATE + ".class", KEY);
     var rebound = new ClassNode();
     original.accept(new ClassRemapper(rebound, new Remapper(ASM9) {
@@ -127,6 +128,10 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
         };
       }
     }));
+    return rebound;
+  }
+
+  private static java.util.List<MethodNode> helpers(ClassNode rebound) {
     var helpers = rebound.methods.stream().filter(m -> m.name.startsWith("spp$")).toList();
     for (var m : helpers) m.access = ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC;
     return helpers;
@@ -245,18 +250,42 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
       throw mismatch(KEY + " market filters or source vetoes");
   }
 
-  private static void candidateExit(MethodNode full) {
-    var result = only(opcodeReturns(full, ARETURN, KEY), KEY);
-    var list = requireVar(previousMeaningful(result), ALOAD, KEY);
-    var repeat = requireJump(previousMeaningful(list), GOTO, KEY);
-    // The returned list is reachable only when the last iterator is exhausted.
-    var done = only(meaningfulInstructions(full).stream()
-        .filter(op -> op instanceof JumpInsnNode jump && nextMeaningful(jump.label) == list).toList(), KEY);
-    var test = asMethod(previousMeaningful(requireJump(done, IFEQ, KEY)), KEY);
-    requireCall(test, INVOKEINTERFACE, "java/util/Iterator", "hasNext", "()Z", KEY);
-    if (nextMeaningful(repeat.label) != previousMeaningful(test) || nextMeaningful(result) != null
-        || countOpcode(full, ATHROW) != 0 || hasExternalControlFlowEntry(full, list, result))
-      throw mismatch(KEY + " early candidate exit");
+  // Compare just the result filters, without compiler line numbers, frames
+  // or synthetic lambda names. Include the predicates and all branch targets.
+  private static java.util.List<Object> filter(ClassNode owner, AbstractInsnNode first) {
+    var copy = new MethodNode(0, "filter", "()V", null, null);
+    var labels = new java.util.IdentityHashMap<LabelNode, LabelNode>();
+    for (var n = first; n != null; n = n.getNext())
+      if (n instanceof LabelNode l) labels.put(l, new LabelNode());
+    var result = new java.util.ArrayList<Object>();
+    for (var n = first; n != null; n = n.getNext()) {
+      if (n instanceof FrameNode || n instanceof LineNumberNode) continue;
+      if (n instanceof JumpInsnNode jump && !labels.containsKey(jump.label))
+        throw mismatch(KEY + " branch leaves order filter");
+      if (n instanceof InvokeDynamicInsnNode call) {
+        if (call.bsmArgs.length != 3 || !(call.bsmArgs[1] instanceof Handle h) || !TARGET.equals(h.getOwner()))
+          throw mismatch(KEY + " order predicate");
+        var predicate = requireMethod(owner, h.getName(), h.getDesc());
+        result.add(java.util.List.of(call.name, call.desc, call.bsm, call.bsmArgs[0], h.getTag(), h.getDesc(),
+            templateBody(predicate), call.bsmArgs[2]));
+        copy.instructions.add(new InsnNode(NOP));
+      } else copy.instructions.add(n.clone(labels));
+    }
+    result.addAll(templateBody(copy));
+    return result;
+  }
+
+  private static void filters(ClassNode node, ClassNode reference, MethodNode full, Site configured) {
+    var target = requireMethod(reference, "matchesTarget", "(L" + CHOICE + ";)Z");
+    var match = only(calls(target, INVOKEVIRTUAL, TARGET, "getCandidates", CANDIDATES), KEY);
+    var orders = requireMethod(reference, "filterOrders", "(ILjava/util/LinkedHashMap;Ljava/util/Set;)Ljava/util/List;");
+    var start = only(meaningfulInstructions(full).stream().filter(n -> n instanceof TypeInsnNode op
+        && op.getOpcode() == NEW && op.desc.equals("java/util/ArrayList")).toList(), KEY);
+    var end = only(opcodeReturns(full, ARETURN, KEY), KEY);
+    if (hasExternalControlFlowEntry(full, start, end) || countOpcode(full, ATHROW) != 0
+        || !filter(node, start).equals(filter(reference, firstExecutable(orders)))
+        || !filter(node, configured.draw).equals(filter(reference, match)))
+      throw mismatch(KEY + " order filter or target selection");
   }
 
   private static Plan inspect(ClassNode node, boolean patched) {
@@ -270,7 +299,9 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     var data = only(calls(full, INVOKESTATIC, TARGET, "getData",
         "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";"), KEY);
     eligibility(full, data, requireVar(nextMeaningful(set), ASTORE, KEY).var);
-    candidateExit(full);
+    var reference = template();
+    var configured = site(node, true, patched);
+    filters(node, reference, full, configured);
     accumulation(full, "demand", "getTotalRawUnitsFromDemand");
     accumulation(full, "supply", "getTotalRawUnitsFromSupply");
     var get = requireMethod(node, "getData", "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";");
@@ -287,7 +318,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     var roll = requireMethod(node, "configureEventBeforeFiringUp", "()V");
     var draw = patched ? only(calls(roll, INVOKESTATIC, TARGET, "spp$weighted", "(L" + TARGET + ";I)Ljava/util/List;"), KEY)
         : only(calls(roll, INVOKEVIRTUAL, TARGET, "getCandidates", CANDIDATES), "weighted draw");
-    var helpers = templates();
+    var helpers = helpers(reference);
     for (var helper : helpers) for (var op : helper.instructions)
       if (op instanceof MethodInsnNode call && TARGET.equals(call.owner) && !binding(node, op))
         throw mismatch(KEY + " " + call.name + " binding");
@@ -301,7 +332,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
       }
     }
     requireCount("query consumers", countCalls(node, -1, TARGET, HELPER, null), patched ? 2 : 0);
-    return new Plan(node, site(node, false, patched), site(node, true, patched), draw, helpers);
+    return new Plan(node, site(node, false, patched), configured, draw, helpers);
   }
 
   private static Site site(ClassNode node, boolean configured, boolean patched) {
@@ -328,15 +359,6 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     if (configured) {
       if (input != onlyField(m, GETFIELD, CHOICE, "percent", "I", KEY)) throw mismatch(KEY + " configured percent");
       input = previousMeaningful(input);
-      onlyField(m, GETFIELD, TARGET, "singleMarket", "Z", KEY);
-      onlyField(m, GETFIELD, TARGET, "sectorWide", "Z", KEY);
-      onlyField(m, GETFIELD, TARGET + "$Candidate", "markets", "Ljava/util/LinkedHashMap;", KEY);
-      onlyField(m, GETFIELD, TARGET + "$Candidate", "factions", "Ljava/util/Set;", KEY);
-      onlyField(m, GETFIELD, CHOICE, "commodityId", STRING, KEY);
-      only(calls(m, INVOKEVIRTUAL, "java/util/LinkedHashMap", "get", "(Ljava/lang/Object;)Ljava/lang/Object;"), KEY);
-      requireCount("matching faction", countCalls(m, INVOKEVIRTUAL, "java/lang/String", "equals", "(Ljava/lang/Object;)Z"), 2);
-      onlyField(m, GETFIELD, CHOICE, "marketId", STRING, KEY);
-      only(calls(m, INVOKEINTERFACE, "java/util/Set", "contains", "(Ljava/lang/Object;)Z"), KEY);
     }
     if (requireVar(input, configured ? ALOAD : ILOAD, name).var != 1
         || requireVar(previousMeaningful(input), ALOAD, name).var != 0)

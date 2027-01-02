@@ -16,7 +16,7 @@ import java.util.Set;
 abstract class TradeDemandTemplate {
   static class ForkEconomy {}
   static class Scope { static Scope SECTOR, FACTION, MARKET; }
-  static class Target { String commodityId, factionId, marketId; }
+  static class Target { String commodityId, factionId, marketId; int percent; }
   static class Settings { static Set<String> excludedCommodities; static String excludedCommodityTag; }
   static abstract class Contraband extends TradeDemandTemplate {}
   static abstract class Available { abstract Data getSupplyDemandDataIfInitialized(); }
@@ -60,6 +60,40 @@ abstract class TradeDemandTemplate {
 
   abstract List<Candidate> getCandidates(int percent);
 
+  // Match these two consumers against the original fork. Neither method nor
+  // its predicates is installed in the event.
+  boolean singleMarket, sectorWide;
+
+  private boolean matchesTarget(Target target) {
+    for (Candidate candidate : getCandidates(target.percent)) {
+      if (!candidate.commodityId.equals(target.commodityId)) continue;
+      if (singleMarket) {
+        MarketAPI market = candidate.markets.get(target.marketId);
+        return market != null && market.getFactionId().equals(target.factionId);
+      }
+      return sectorWide || candidate.factions.contains(target.factionId);
+    }
+    return false;
+  }
+
+  private List<Candidate> filterOrders(int percent, LinkedHashMap<String, Candidate> items, Set<String> blocked) {
+    List<Candidate> result = new java.util.ArrayList<>();
+    for (Candidate candidate : items.values()) {
+      if (singleMarket) {
+        candidate.markets.keySet().removeIf(id -> blocked.contains(getSourceIdForEvent(candidate.commodityId, null, id)));
+        if (!candidate.markets.isEmpty()) result.add(candidate);
+        continue;
+      }
+      if (sectorWide) {
+        if (blocked.contains(getSourceIdForEvent(candidate.commodityId, null, null))) continue;
+      } else {
+        candidate.factions.removeIf(id -> blocked.contains(getSourceIdForEvent(candidate.commodityId, id, null)));
+      }
+      if (!candidate.factions.isEmpty()) result.add(candidate);
+    }
+    return result;
+  }
+
   private static boolean spp$standard(TradeDemandTemplate event) {
     boolean ordinary = event.getClass() == TradeDemandTemplate.class;
     if (!ordinary && event.getClass() != Contraband.class) return false;
@@ -83,26 +117,31 @@ abstract class TradeDemandTemplate {
     return economy.getAllCommodityIds().toArray(new String[0]);
   }
 
-  private static CommodityOnMarketAPI[] spp$goods(Market market, String[] ids, CommodityOnMarketAPI[] goods) {
+  private static void spp$goods(Market market, String[] ids, CommodityOnMarketAPI[] goods) {
     for (int i = 0; i < ids.length; ++i) goods[i] = market.getCommodityData(ids[i]);
-    return goods;
   }
 
   // Local to the original weighted draw. The candidate order and floating point additions
   // follow the stock nested iteration, including contributions from ineligible markets.
   private static List<Candidate> spp$weighted(TradeDemandTemplate event, int percent) {
     if (!spp$standard(event)) return event.getCandidates(percent);
-    var items = new LinkedHashMap<String, Candidate>();
     var blocked = new HashSet<>(event.getOrders().keySet());
     var economy = Global.getSector().getEconomy();
     var ids = spp$ids(economy);
     if (ids == null) return event.getCandidates(percent);
+    // Preserve first-seen order even if the first market has no data for an earlier ID.
+    // The slot belongs to a registry key. Fall back if a market returns an alias.
+    var items = new java.util.ArrayList<Candidate>(ids.length);
+    var indexed = new Candidate[ids.length];
+    var excluded = new boolean[ids.length];
     var goods = new CommodityOnMarketAPI[ids.length];
     for (MarketAPI market : economy.getMarketsCopy()) {
-      if (market.getClass() != Market.class) return event.getCandidates(percent);
+      if (!StarsectorPrepatcherTradeDemand.stockMarket(market.getClass())) return event.getCandidates(percent);
       boolean hidden = market.isHidden();
       boolean checked = false, eligible = false;
-      for (var item : spp$goods((Market) market, ids, goods)) {
+      spp$goods((Market) market, ids, goods);
+      for (int i = 0; i < goods.length; ++i) {
+        var item = goods[i];
         if (!(item instanceof Commodity c)) continue;
         var stat = spp$available(c);
         if (stat == null) return event.getCandidates(percent);
@@ -111,15 +150,17 @@ abstract class TradeDemandTemplate {
         if (!spp$sources(data, blocked)) return event.getCandidates(percent);
         if (hidden) continue;
         String id = item.getId();
-        var candidate = items.get(id);
+        if (!ids[i].equals(id)) return event.getCandidates(percent);
+        if (excluded[i]) continue;
+        var candidate = indexed[i];
         if (candidate == null) {
-          if (items.containsKey(id)) continue;
           if (!spp$eligible(event, id)) {
-            items.put(id, null);
+            excluded[i] = true;
             continue;
           }
           candidate = new Candidate(id);
-          items.put(id, candidate);
+          indexed[i] = candidate;
+          items.add(candidate);
         }
         candidate.demand += Math.max(0, data.getTotalRawUnitsFromDemand());
         candidate.supply += Math.max(0, data.getTotalRawUnitsFromSupply());
@@ -135,8 +176,7 @@ abstract class TradeDemandTemplate {
     }
     var out = new java.util.ArrayList<Candidate>(items.size());
     var scope = event.getScope();
-    for (Candidate candidate : items.values()) {
-      if (candidate == null) continue;
+    for (Candidate candidate : items) {
       if (!blocked.isEmpty()) {
         String id = candidate.commodityId;
         if (scope == Scope.MARKET) {
@@ -191,25 +231,36 @@ abstract class TradeDemandTemplate {
     var economy = Global.getSector().getEconomy();
     var ids = spp$ids(economy);
     if (ids == null) return -1;
+    var allowed = new byte[ids.length]; // Local to this search. The next order may change eligibility.
     var goods = new CommodityOnMarketAPI[ids.length];
     for (MarketAPI market : economy.getMarketsCopy()) {
-      if (market.getClass() != Market.class) return -1;
+      if (!StarsectorPrepatcherTradeDemand.stockMarket(market.getClass())) return -1;
+      boolean hidden = market.isHidden();
+      boolean checked = false, eligible = false;
       if (found != null && target != null && scope == Scope.MARKET && java.util.Objects.equals(target.marketId, market.getId()))
         return -1; // Duplicate IDs need the last entry of the original map.
-      for (var item : spp$goods((Market) market, ids, goods)) {
+      spp$goods((Market) market, ids, goods);
+      for (int i = 0; i < goods.length; ++i) {
+        var item = goods[i];
         if (!(item instanceof Commodity c)) continue;
         var stat = spp$available(c);
         if (stat == null) return -1;
         var data = stat.getSupplyDemandDataIfInitialized();
         if (data == null) continue;
         if (!spp$sources(data, blocked)) return -1;
-        if (found != null || market.isHidden()) continue;
+        if (found != null || hidden) continue;
         String id = item.getId();
         if (target != null && (!id.equals(target.commodityId)
             || scope != Scope.SECTOR && !market.getFactionId().equals(target.factionId)
             || scope == Scope.MARKET && !java.util.Objects.equals(target.marketId, market.getId()))) continue;
-        if (!spp$eligible(event, id) || !isEligibleMarket(market, event.getUniqueEventTypeID())
-            || event.getCandidateDemandAmount(data, market, percent) <= 0) continue;
+        if (!ids[i].equals(id)) return -1;
+        if (allowed[i] == 0) allowed[i] = (byte) (spp$eligible(event, id) ? 1 : -1);
+        if (allowed[i] < 0) continue;
+        if (!checked) {
+          eligible = isEligibleMarket(market, event.getUniqueEventTypeID());
+          checked = true;
+        }
+        if (!eligible || event.getCandidateDemandAmount(data, market, percent) <= 0) continue;
         String source = event.getSourceIdForEvent(id, scope == Scope.FACTION ? market.getFactionId() : null,
             scope == Scope.MARKET ? market.getId() : null);
         if (!blocked.contains(source)) found = source;

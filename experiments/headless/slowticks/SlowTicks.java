@@ -9,6 +9,8 @@ import com.fs.starfarer.api.impl.campaign.terrain.HyperspaceAutomaton;
 import com.fs.starfarer.api.impl.campaign.terrain.HyperspaceTerrainPlugin;
 import com.fs.starfarer.api.impl.campaign.terrain.HyperspaceTerrainPlugin.CellStateTracker;
 import com.fs.starfarer.api.util.IntervalUtil;
+import com.fs.starfarer.campaign.econ.Economy;
+import com.fs.starfarer.campaign.econ.Market;
 import com.starsector.prepatcher.headless.SimulationRandomStream;
 import com.starsector.prepatcher.headless.core.CampaignRandom;
 import com.starsector.prepatcher.headless.core.CampaignSession;
@@ -97,6 +99,35 @@ public final class SlowTicks {
         }
     }
 
+    // RC10 can compile plugin source directly. Neither a jar nor a class resource is required.
+    private static void scriptedMarket(CampaignEventPlugin event, Runnable sweep) throws Exception {
+        var economy = (Economy) Global.getSector().getEconomy();
+        var market = new Market("trade_probe", "Trade probe", 3, economy) {};
+        market.setFactionId("independent");
+        market.addSubmarket(Submarkets.SUBMARKET_OPEN);
+        market.addSubmarket(Submarkets.SUBMARKET_STORAGE);
+        for (var sub : market.getSubmarketsCopy()) {
+            var plugin = sub.getSpecId().equals(Submarkets.SUBMARKET_OPEN) ? new OpenMarketPlugin() {
+                @Override public boolean isParticipatesInEconomy() { return true; }
+                @Override public boolean isBlackMarket() { return false; }
+            } : new OpenMarketPlugin() {
+                @Override public boolean isParticipatesInEconomy() { return false; }
+            };
+            plugin.init(sub);
+            var field = sub.getClass().getDeclaredField("plugin");
+            field.setAccessible(true);
+            field.set(sub, plugin);
+        }
+        economy.addMarket(market, false);
+        try {
+            ExecutionProbe.watch(event, "scripted");
+            sweep.run();
+        } finally {
+            ExecutionProbe.watch(null, null);
+            economy.removeMarket(market);
+        }
+    }
+
     private static void reputation(PrintWriter out, CampaignSession session, boolean nex) throws Exception {
         var sector = Global.getSector();
         var event = sector.getPersistentData().get("nex_repTracker");
@@ -137,7 +168,8 @@ public final class SlowTicks {
                 }
             }
             if ((i == 2 || i == 4) && recipients.isEmpty()) throw new AssertionError("No trade recipients");
-            if (i < 6) sweep.run();
+            if (i == 5) scriptedMarket(tracker, sweep);
+            else if (i < 6) sweep.run();
             else callbacks(out, sweep, i == 7);
             var rep = (Map<?, ?>) get(event, "repData");
             out.println("trade " + i);

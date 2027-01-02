@@ -5,6 +5,8 @@ import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 import com.starsector.prepatcher.agent.uieconomy.ReadOnlyUiEconomyStepTransformer;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.ClassReader;
+import com.fs.starfarer.api.StarsectorPrepatcherTradeReputation;
 import org.objectweb.asm.tree.*;
 
 import static com.starsector.prepatcher.agent.bytecode.Contract.*;
@@ -26,6 +28,32 @@ public final class TradeReputation implements StructuredPatch<TradeReputation.Pl
   private static final String MARKETS = "(L" + ECONOMY + ";Ljava/lang/Object;L" + FACTION + ";)" + LIST;
   private static final String SUBS = "(L" + MARKET + ";)" + LIST;
   private static final String BEGIN = "(Ljava/lang/Object;Ljava/lang/Class;)V";
+
+  // Avoid allocating an ASM tree for unrelated classes. The two constant-pool
+  // UTF8 prefixes are only a prefilter. Inspect the complete method below.
+  public static void observe(ClassLoader loader, byte[] bytes) {
+    for (int i = 13; i + 3 < bytes.length; i++) {
+      if (bytes[i] != 'i' || bytes[i + 1] != 's' || bytes[i - 3] != 1 || bytes[i - 2] != 0) continue;
+      if (!(bytes[i - 1] == "isParticipatesInEconomy".length() && bytes[i + 2] == 'P')
+          && !(bytes[i - 1] == "isBlackMarket".length() && bytes[i + 2] == 'B')) continue;
+      var node = new ClassNode();
+      try {
+        new ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+      } catch (RuntimeException unsupported) {
+        return; // A definition outside the agent's targets must still reach the VM unchanged.
+      }
+      for (var m : node.methods) {
+        if (!m.desc.equals("()Z") || !(m.name.equals("isParticipatesInEconomy") || m.name.equals("isBlackMarket"))
+            || (m.access & (ACC_SYNCHRONIZED | ACC_STATIC | ACC_ABSTRACT | ACC_NATIVE)) != 0 || !m.tryCatchBlocks.isEmpty()) continue;
+        var body = m.instructions;
+        if (body.size() != 2 || body.getLast().getOpcode() != IRETURN) continue;
+        int value = body.getFirst().getOpcode();
+        if (value == ICONST_0 || value == ICONST_1)
+          StarsectorPrepatcherTradeReputation.observed(loader, node.name, m.name, value == ICONST_1);
+      }
+      break;
+    }
+  }
 
   public static boolean visible(ClassLoader loader, ClassLoader runtime) {
     if (!ReadOnlyUiEconomyStepTransformer.isSameOrChildLoader(loader, runtime)) return false;
@@ -124,7 +152,25 @@ public final class TradeReputation implements StructuredPatch<TradeReputation.Pl
     requireCount("trade runtime references", countCalls(node, -1, RUNTIME, null, null), patched ? 7 : 0);
     requireCount("trade sweep handlers", advance.tryCatchBlocks.size(), patched ? 1 : 0);
     if (patched) verifyScope(p);
+    else validateSweep(advance, factions, xp);
     return p;
+  }
+
+  // Only exceptions may leave the sweep without falling through end(). The two
+  // compilers use different loop back-edges, but neither crosses a scope boundary.
+  private static void validateSweep(MethodNode method, AbstractInsnNode begin, AbstractInsnNode end) {
+    check(!hasExternalControlFlowEntry(method, begin, end), "external faction sweep entry");
+    var code = method.instructions;
+    int from = code.indexOf(begin), to = code.indexOf(end);
+    for (var n = begin.getNext(); n != end; n = n.getNext()) {
+      int op = n.getOpcode();
+      check(!isReturnOpcode(op) && op != JSR && op != RET && op != TABLESWITCH && op != LOOKUPSWITCH,
+          "unexpected faction sweep exit");
+      if (n instanceof JumpInsnNode jump) {
+        int target = code.indexOf(jump.label);
+        check(from < target && target < to, "branch leaves faction sweep");
+      }
+    }
   }
 
   private static void validateAggregation(MethodInsnNode subs, MethodInsnNode tally) {
@@ -198,6 +244,7 @@ public final class TradeReputation implements StructuredPatch<TradeReputation.Pl
     check(previousMeaningful(checking).getOpcode() == DUP, "faction input");
     var normal = previousMeaningful(p.xp);
     requireCall(asMethod(normal, KEY), INVOKESTATIC, RUNTIME, "end", "()V", KEY);
+    validateSweep(p.advance, start, normal);
     var block = p.advance.tryCatchBlocks.get(0);
     var handler = nextMeaningful(block.handler);
     check(block.type == null && nextMeaningful(block.start) == nextMeaningful(start)

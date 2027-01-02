@@ -41,13 +41,13 @@ public final class ExecutionProbe implements ClassFileTransformer {
 
     static void reset() { seen.clear(); }
 
-    // DemandCheck exercises one event at a time, synchronously, including the late-veto pair.
+    // The trade and demand scenarios exercise one watched event at a time, synchronously.
     private static Object watched;
-    private static String demand;
+    private static String scenario;
 
     static void watch(Object event, String path) {
         watched = event;
-        demand = path;
+        scenario = path;
     }
 
     static void report(String[] args) {
@@ -64,13 +64,14 @@ public final class ExecutionProbe implements ClassFileTransformer {
             boolean core = args[0].equals("core");
             sites.add("RepTrackerEvent.tradeReputationMarkets");
             if (!core) sites.add("NexRepTrackerEvent.tradeReputationMarkets");
+            paths.add("scripted.group");
             paths.add((core ? "RepTrackerEvent" : "NexRepTrackerEvent") + ".group");
         }
         if (enabled.contains("aotdTradeDemand") && args[0].equals("aotd")) {
             sites.add("AoTDTradeDemandEvent.aotdTradeDemand");
             for (var event : List.of("AoTDTradeDemandEvent", "AoTDContrabandDemandEvent"))
                 for (var scope : List.of("MARKET", "FACTION", "SECTOR"))
-                    for (var branch : List.of("available", "accepted", "rejected", "weighted", "late.rejected", "late.accepted"))
+                    for (var branch : List.of("available", "unavailable", "accepted", "rejected", "weighted", "late.rejected", "late.accepted"))
                         paths.add(event + "." + scope + "." + branch);
         }
         var actual = new java.util.TreeSet<String>();
@@ -94,13 +95,13 @@ public final class ExecutionProbe implements ClassFileTransformer {
 
     public static void result(Object list, Object event, String phase) {
         if (phase.equals(".weightedFallback") || list instanceof List<?> values && !values.isEmpty()) {
-            if (event == watched) seen.add(demand + phase);
+            if (event == watched) seen.add(scenario + phase);
             else if (phase.equals(".group")) seen.add(event.getClass().getSimpleName() + phase);
         }
     }
 
     public static void possible(int value, Object event, Object target) {
-        if (event == watched) seen.add(demand + (value < 0 ? ".fallback" : target == null ? ".available"
+        if (event == watched) seen.add(scenario + (value < 0 ? ".fallback" : target == null ? (value == 0 ? ".unavailable" : ".available")
                 : value == 0 ? ".rejected" : ".accepted"));
     }
 

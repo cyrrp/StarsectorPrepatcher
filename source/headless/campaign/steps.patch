@@ -8,31 +8,31 @@
 +  // Each helper consumes a prefix of one proven loop. RC10 receives the first unprocessed column.
 +  public static int clearDistantCells(int first, int[][] tiles, Object[][] active,
 +      int left, int right, int bottom, int top, int padding) {
-+    if (tiles.length == 0 || tiles[0] == null) return first;
-+    int w = tiles.length, h = tiles[0].length;
-+    if (first > 0 || bottom > padding || right + padding < w - 1 || top + padding < h - 1
-+        || left < 0 || bottom < 0 || left > right || bottom > top || padding < 0
-+        || active == null || active.length < w) return first;
-+    for (int x = 0; x < w; x++)
-+      if (active[x] == null || active[x].length < h) return first;
-+
-+    // One zero row. An exact array type also lets arraycopy avoid per-element type checks.
-+    var empty = (Object[]) Array.newInstance(active.getClass().componentType().componentType(), h);
-+    for (int x = 0; x < w; x++) {
++    if (tiles.length == 0 || tiles[0] == null || active == null) return first;
++    // Keep RC10's int arithmetic, then clip each inclusive upper bound before adding one.
++    int x0 = Math.max(0, first), x1 = Math.min(tiles.length - 1, right + padding) + 1;
++    int y0 = Math.max(0, bottom - padding), y1 = Math.min(tiles[0].length - 1, top + padding) + 1;
++    if (x0 >= x1 || y0 >= y1) return tiles.length;
++    int lo = Math.max(y0, Math.min(bottom, y1));
++    int hi = Math.max(lo, Math.min(top, y1 - 1) + 1);
++    var empty = (Object[]) Array.newInstance(active.getClass().componentType().componentType(), y1 - y0);
++    for (int x = x0; x < x1; x++) {
++      if (x >= active.length || active[x] == null || active[x].length < y1) return x;
 +      var row = active[x];
 +      if (x < left || x > right) {
-+        System.arraycopy(empty, 0, row, 0, h);
++        System.arraycopy(empty, 0, row, y0, y1 - y0);
 +      } else {
-+        System.arraycopy(empty, 0, row, 0, Math.min(h, bottom));
-+        if (top < h - 1) System.arraycopy(empty, 0, row, top + 1, h - top - 1);
++        System.arraycopy(empty, 0, row, y0, lo - y0);
++        System.arraycopy(empty, 0, row, hi, y1 - hi);
 +      }
 +    }
-+    return w;
++    return tiles.length;
 +  }
 +
 +  public static int copyStormColumns(int first, int[][] cells, int[][] next) {
 +    if (first >= next.length || next[0] == null) return first;
 +    int h = next[0].length;
++    if (h == 0) return next.length;
 +    for (int x = first; x < next.length; x++) {
 +      if (cells[x] == null || cells[x].length < h || next[x] == null || next[x].length < h) return x;
 +      System.arraycopy(cells[x], 0, next[x], 0, h);
@@ -132,9 +132,11 @@
 
    private final PrepatcherConfig config;
    final String starfieldTarget;
-@@ -255,6 +259,18 @@
+@@ -255,6 +259,20 @@
    public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
        ProtectionDomain protectionDomain, byte[] classfileBuffer) {
++    if (config.tradeReputationMarkets && loader != null && classfileBuffer != null)
++      TradeReputation.observe(loader, classfileBuffer);
      if (!isTargetEnabled(className)) return null;
 +    if (runtimeLoader != null && TradeDemand.TARGET.equals(className)
 +        && !TradeDemand.visible(loader, runtimeLoader, protectionDomain)) {

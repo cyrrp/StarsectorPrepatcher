@@ -32,8 +32,12 @@ done
 probe=$(mktemp -d)
 trap 'rm -rf -- "$probe"' EXIT
 cp="agent/StarsectorPrepatcherAgent.jar:$game/starsector-core/starfarer.api.jar"
-"$JAVA_HOME/bin/javac" -proc:none -cp "$cp" -d "$probe" "$here/GridComposition.java"
+"$JAVA_HOME/bin/javac" -proc:none -cp "$cp" -d "$probe" "$here"/{GridComposition,StormGridCheck,TradeScope}.java
 "$JAVA_HOME/bin/java" -cp "$probe:$cp" com.starsector.prepatcher.agent.GridComposition prepatcher.properties
+"$JAVA_HOME/bin/java" -cp "$probe:$cp" com.starsector.prepatcher.agent.StormGridCheck
+nex=${NEX_JAR:-"$game/mods/Nexerelin/jars/ExerelinCore.jar"}
+aotd=${AOTD_TOOLBOX_JAR:-"$game/mods/AoTD-Theory-Of-Toolbox-Scheduler-Fork/jars/AoTDToolboxTheory.jar"}
+"$JAVA_HOME/bin/java" -cp "$probe:$cp:$nex:$aotd" com.starsector.prepatcher.agent.TradeScope prepatcher.properties
 # The private tree has new sources, a different agent and changed profiles.
 # Keep the full checksum gate in tools/Verify.java for this tree as well.
 { printf '%s\n' "${inputs[@]}"; find source/agent -type f; } |

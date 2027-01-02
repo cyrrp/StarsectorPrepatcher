@@ -1,6 +1,7 @@
 package com.fs.starfarer.api;
 
 import com.fs.starfarer.api.combat.MutableStat;
+import com.fs.starfarer.campaign.econ.Market;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.LinkedHashMap;
@@ -8,6 +9,23 @@ import java.util.LinkedHashMap;
 /** The public map getter exposes a mutable view to mods. A read here must never expose or create one. */
 public final class StarsectorPrepatcherTradeDemand {
   private StarsectorPrepatcherTradeDemand() {}
+
+  // Mobile bases may customize travel. Demand only depends on the RC10
+  // commodity enumeration, identity and targeting rules.
+  public static boolean stockMarket(Class<?> type) {
+    if (type == Market.class) return true;
+    if (!Market.class.isAssignableFrom(type)) return false;
+    try {
+      return type.getMethod("getAllCommodities").getDeclaringClass() == Market.class
+          && type.getMethod("getCommodityData", String.class).getDeclaringClass() == Market.class
+          && type.getMethod("getId").getDeclaringClass() == Market.class
+          && type.getMethod("getFactionId").getDeclaringClass() == Market.class
+          && type.getMethod("isHidden").getDeclaringClass() == Market.class
+          && type.getMethod("isPlayerOwned").getDeclaringClass() == Market.class;
+    } catch (ReflectiveOperationException | SecurityException | LinkageError unknown) {
+      return false;
+    }
+  }
 
   private static final VarHandle FLAT = modifiers();
 
