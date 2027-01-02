@@ -1,5 +1,7 @@
 #pragma once
 #include "panel_data.hpp"
+#include <list>
+#include <tuple>
 #include <utility>
 #include <vulkan/vulkan.h>
 
@@ -46,6 +48,91 @@ constexpr VkFormat colorFormat=VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkImageSubresourceRange baseColor{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
 constexpr VkImageSubresourceRange depthStencil{VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,0,1,0,1};
 
+// Only optimal-tiled UI images share pages. Scene waits for the previous
+// submission before it destroys an image or reuses its range.
+class ImageHeap {
+    using Size=VkDeviceSize;
+    static constexpr Size pageSize=8u<<20;
+    struct Page {
+        uint32_t type;
+        VkDeviceMemory memory{};
+        std::map<Size,Size> holes{{0,pageSize}}; // half-open byte ranges
+    };
+    struct Slice { Page* page; Size begin,end; };
+    std::list<Page> pages;
+    std::unordered_map<VkImage,Slice> live;
+
+    bool take(VkDevice dev,VkImage image,Page& p,VkMemoryRequirements r) {
+        for(auto it=p.holes.begin();it!=p.holes.end();++it) {
+            auto [a,b]=*it;
+            auto at=(a+r.alignment-1)&~(r.alignment-1);
+            if (at>b || b-at<r.size) continue;
+            checkVk(vkBindImageMemory(dev,image,p.memory,at));
+            live.emplace(image,Slice{&p,at,at+r.size});
+            p.holes.erase(it);
+            if (a<at) p.holes.emplace(a,at);
+            if (at+r.size<b) p.holes.emplace(at+r.size,b);
+            return true;
+        }
+        return false;
+    }
+
+public:
+    template<class Scene>
+    void bind(Scene& scene,VkImage image,VkDeviceMemory& dedicated) {
+        VkMemoryDedicatedRequirements need{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+        VkMemoryRequirements2 req{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,&need};
+        VkImageMemoryRequirementsInfo2 query{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,nullptr,image};
+        vkGetImageMemoryRequirements2(scene.device,&query,&req);
+        auto r=req.memoryRequirements;
+        auto type=scene.memoryType(r,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        VkMemoryAllocateInfo info{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,nullptr,pageSize,type};
+        if (!need.requiresDedicatedAllocation && r.size<=pageSize/2) {
+            for(auto& p:pages)
+                if (p.type==type && take(scene.device,image,p,r)) return;
+            auto& p=pages.emplace_back(type);
+            auto result=vkAllocateMemory(scene.device,&info,nullptr,&p.memory);
+            if (result==VK_SUCCESS) {
+                if (!take(scene.device,image,p,r)) throw std::logic_error("Empty panel page too small");
+                return;
+            }
+            pages.pop_back();
+            if (result!=VK_ERROR_OUT_OF_DEVICE_MEMORY) checkVk(result);
+        }
+        VkMemoryDedicatedAllocateInfo owner{.sType=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,.image=image};
+        info.pNext=&owner;
+        info.allocationSize=r.size;
+        checkVk(vkAllocateMemory(scene.device,&info,nullptr,&dedicated));
+        checkVk(vkBindImageMemory(scene.device,image,dedicated,0));
+    }
+
+    void release(VkImage image) {
+        auto it=live.find(image);
+        if (it==live.end()) return; // A failed allocation may leave an unbound VkImage.
+        auto [p,a,b]=it->second;
+        live.erase(it);
+        auto& gaps=p->holes;
+        auto right=gaps.lower_bound(b);
+        if (right!=gaps.begin() && std::prev(right)->second==a) {
+            a=std::prev(right)->first;
+            gaps.erase(std::prev(right));
+        }
+        if (right!=gaps.end() && right->first==b) {
+            b=right->second;
+            gaps.erase(right);
+        }
+        gaps.emplace(a,b);
+    }
+
+    void collect(VkDevice dev) {
+        pages.remove_if([dev](auto& p) {
+            if (p.holes.size()!=1 || p.holes.begin()->second-p.holes.begin()->first!=pageSize) return false;
+            vkFreeMemory(dev,p.memory,nullptr);
+            return true;
+        });
+    }
+};
+
 struct Texture {
     struct View {
         VkDescriptorSet set{};
@@ -54,6 +141,7 @@ struct Texture {
     };
     VkImage image{};
     VkDeviceMemory memory{};
+    ImageHeap* heap{};
     VkImageView view{};
     int width{},height{};
     unsigned levels{};
@@ -65,12 +153,14 @@ struct Texture {
             vkDestroyImageView(dev,v.custom,nullptr);
         }
         bindings.clear();
+        if (image && heap && !memory) heap->release(image);
         releaseImage(dev,image,memory,view);
     }
     template<class Scene>
-    void create(Scene& scene,int w,int h,VkImageUsageFlags use,unsigned count=1,VkFormat format=colorFormat) {
-        width=w;height=h;levels=count;
-        scene.makeImage({unsigned(w),unsigned(h),1},use,image,memory,view,format,1,count);
+    void create(Scene& scene,int w,int h,VkImageUsageFlags use,unsigned count=1,
+                VkFormat format=colorFormat,ImageHeap* pages=nullptr) {
+        width=w;height=h;levels=count;heap=pages;
+        scene.makeImage({unsigned(w),unsigned(h),1},use,image,memory,view,format,1,count,pages);
     }
 };
 
@@ -79,7 +169,10 @@ protected:
     VkDevice dev{};
     VkDescriptorSetLayout desc{};
     std::vector<VkDescriptorPool> pools;
-    std::map<Sampler,VkSampler> samplers;
+    using Filter=std::tuple<VkFilter,VkFilter,VkSamplerMipmapMode,VkSamplerAddressMode,VkSamplerAddressMode,
+                            float,float,float>;
+    std::map<Filter,VkSampler> samplers;
+    ImageHeap heap;
     std::unordered_map<uint64_t,Texture> images;
     MappedBuffer staging;
     static constexpr auto combined=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -93,12 +186,14 @@ protected:
     void resetImages() {
         for (auto& [id,image]:images) image.release(dev);
         images.clear();
+        heap.collect(dev);
+        for (auto& [key,s]:samplers) vkDestroySampler(dev,s,nullptr);
+        samplers.clear();
     }
     void closeTextures() {
         resetImages();
         staging.release(dev);
         for (auto pool:pools) vkDestroyDescriptorPool(dev,pool,nullptr);
-        for (auto& [key,s]:samplers) vkDestroySampler(dev,s,nullptr);
         vkDestroyDescriptorSetLayout(dev,desc,nullptr);
     }
 
@@ -144,16 +239,15 @@ protected:
         auto [it,created]=t.bindings.try_emplace(key);
         auto& v=it->second;
         if (!created) return v.set;
-        auto& sampler=samplers[key];
-        if (!sampler) {
-            VkSamplerCreateInfo sci{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                .magFilter=key.mag==0x2601?VK_FILTER_LINEAR:VK_FILTER_NEAREST,
-                .minFilter=(key.min&1)?VK_FILTER_LINEAR:VK_FILTER_NEAREST,
-                .mipmapMode=key.min>=0x2702?VK_SAMPLER_MIPMAP_MODE_LINEAR:VK_SAMPLER_MIPMAP_MODE_NEAREST,
-                .addressModeU=wrap(key.s),.addressModeV=wrap(key.t),.mipLodBias=std::clamp(key.bias,-2.f,2.f),
-                .minLod=key.min<0x2700?0.f:key.minLod,.maxLod=key.min<0x2700?.25f:std::max(key.minLod,key.maxLod)};
-            checkVk(vkCreateSampler(dev,&sci,nullptr,&sampler));
-        }
+        VkSamplerCreateInfo sci{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter=key.mag==0x2601?VK_FILTER_LINEAR:VK_FILTER_NEAREST,
+            .minFilter=(key.min&1)?VK_FILTER_LINEAR:VK_FILTER_NEAREST,
+            .mipmapMode=key.min>=0x2702?VK_SAMPLER_MIPMAP_MODE_LINEAR:VK_SAMPLER_MIPMAP_MODE_NEAREST,
+            .addressModeU=wrap(key.s),.addressModeV=wrap(key.t),.mipLodBias=std::clamp(key.bias,-2.f,2.f),
+            .minLod=key.min<0x2700?0.f:key.minLod,.maxLod=key.min<0x2700?.25f:std::max(key.minLod,key.maxLod)};
+        auto& sampler=samplers[{sci.magFilter,sci.minFilter,sci.mipmapMode,sci.addressModeU,sci.addressModeV,
+                                sci.mipLodBias,sci.minLod,sci.maxLod}];
+        if (!sampler) checkVk(vkCreateSampler(dev,&sci,nullptr,&sampler));
         auto first=std::min(t.levels-1,unsigned(key.base));
         auto last=std::clamp(unsigned(key.last),first,t.levels-1);
         auto c=key.channels;
@@ -206,14 +300,17 @@ protected:
     void prepareImages(Scene& scene,VkCommandBuffer cmd,Canvas& canvas) {
         if (!images.contains(0))
             canvas.images[0]={1,1,{},std::vector<std::byte>(4,std::byte{255}),true};
-        std::erase_if(images,[&](auto& entry) {
+        auto removed=std::erase_if(images,[&](auto& entry) {
             if (!(entry.first>>32) || canvas.images.contains(entry.first)) return false;
             entry.second.release(dev);
             return true;
         });
         size_t bytes{};
         for (auto& [id,data]:canvas.images) if (data.update) bytes+=data.rgba.size();
-        if (!bytes) return;
+        if (!bytes) {
+            if (removed) heap.collect(dev);
+            return;
+        }
         staging.ensure(scene,bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         size_t offset{};
         for (auto& [id,data]:canvas.images) if (data.update) {
@@ -222,7 +319,7 @@ protected:
             if (data.w!=target.width || data.h!=target.height || levels!=target.levels) {
                 target.release(dev);
                 target.create(scene,data.w,data.h,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
-                              (levels>1?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),levels);
+                              (levels>1?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),levels,colorFormat,&heap);
             }
             std::memcpy(static_cast<std::byte*>(staging.data)+offset,data.rgba.data(),data.rgba.size());
             upload(cmd,staging.handle,offset,target);
@@ -230,6 +327,7 @@ protected:
             if (!(id>>32)) std::vector<std::byte>().swap(data.rgba);
             data.update=false;
         }
+        heap.collect(dev);
     }
 };
 } // namespace ui

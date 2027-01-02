@@ -29,6 +29,7 @@ struct Panels : PanelPipelines, PanelFrames {
         resize(scene);
     }
     void reset() {
+        copy.release(dev);
         resetImages();
         canvas={};
         rates={};

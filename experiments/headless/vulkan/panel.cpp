@@ -89,6 +89,24 @@ static Packet commands(ui::Panels& panels) {
     UI(glMatrixMode,GL_MODELVIEW); UI(glLoadIdentity);
     UI(glDisable,GL_BLEND);
     UI(glEnable,GL_TEXTURE_2D);
+    // A modded codex can outlive thousands of icons. Each view has a different
+    // maximum level but requires the same hardware sampling parameters.
+    std::array<GLuint,4097> icons;
+    glGenTextures(icons.size(),icons.data());
+    for (unsigned i=0;i<icons.size();i++) {
+        GLuint id=icons[i];
+        uint32_t pixel=0xff000000u|(0xffffffu&(0x129ba7u*i));
+        UI(glBindTexture,GL_TEXTURE_2D,id);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,&pixel);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        UI(glTexParameteri,GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,i);
+        Packet image;
+        image.put(id,1,1,1,1,GL_LINEAR,GL_LINEAR,GL_REPEAT,GL_REPEAT,pixel);
+        panels.image(image);
+        table.put(id,1);
+        int x=580+i%200,y=10+i/200;
+        UI(glRectf,x,y,x+1,y+1);
+    }
     auto tile=[&](int i,float x,float repeat=1.f) {
         UI(glBindTexture,GL_TEXTURE_2D,ids[i]);
         UI(glBegin,GL_QUADS);

@@ -247,8 +247,7 @@ struct Scene {
         throw std::runtime_error("Need Vulkan 1.3 graphics with dynamic rendering");
     }
 
-    void allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& memory,
-                  VkMemoryPropertyFlags prefer = 0) {
+    uint32_t memoryType(VkMemoryRequirements req,VkMemoryPropertyFlags flags,VkMemoryPropertyFlags prefer=0) {
         VkPhysicalDeviceMemoryProperties props;
         vkGetPhysicalDeviceMemoryProperties(gpu, &props);
         uint32_t index = props.memoryTypeCount;
@@ -258,8 +257,13 @@ struct Scene {
             if ((props.memoryTypes[i].propertyFlags & prefer) == prefer) break;
         }
         if (index == props.memoryTypeCount) throw std::runtime_error("No suitable memory type");
+        return index;
+    }
+
+    void allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& memory,
+                  VkMemoryPropertyFlags prefer = 0) {
         VkMemoryAllocateInfo info{.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-            .allocationSize=req.size, .memoryTypeIndex=index};
+            .allocationSize=req.size, .memoryTypeIndex=memoryType(req,flags,prefer)};
         check(vkAllocateMemory(device, &info, nullptr, &memory));
     }
 
@@ -275,14 +279,18 @@ struct Scene {
     }
 
     void makeImage(VkExtent3D size, VkImageUsageFlags usage, VkImage& img, VkDeviceMemory& memory,
-                   VkImageView& iview, VkFormat imageFormat=rgbaFormat, uint32_t layers=1, uint32_t levels=1) {
+                   VkImageView& iview, VkFormat imageFormat=rgbaFormat, uint32_t layers=1, uint32_t levels=1,
+                   ui::ImageHeap* heap=nullptr) {
         VkImageCreateInfo target{.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,
             .format=imageFormat,.extent=size,.mipLevels=levels,.arrayLayers=layers,.samples=VK_SAMPLE_COUNT_1_BIT,.usage=usage};
         check(vkCreateImage(device, &target, nullptr, &img));
-        VkMemoryRequirements req;
-        vkGetImageMemoryRequirements(device, img, &req);
-        allocate(req,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,memory);
-        check(vkBindImageMemory(device,img,memory,0));
+        if (heap) heap->bind(*this,img,memory);
+        else {
+            VkMemoryRequirements req;
+            vkGetImageMemoryRequirements(device, img, &req);
+            allocate(req,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,memory);
+            check(vkBindImageMemory(device,img,memory,0));
+        }
         auto range=usage&VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT?ui::depthStencil:ui::baseColor;
         range.layerCount=layers;
         range.levelCount=levels;
