@@ -68,7 +68,8 @@ public final class ShipMaterials {
   }
 
   static String resource(int id) {
-    var s = sources.get(id);
+    var entries = sources;
+    var s = entries == null ? null : entries.get(id);
     return s == null ? null : s.panelKey;
   }
 

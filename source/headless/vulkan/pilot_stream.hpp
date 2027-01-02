@@ -144,24 +144,27 @@ public:
     // QUIT or a handoff can follow a partial nonblocking MSN1 write. Finish
     // those packets before sending EOF, then let an in-flight frame drain.
     void finish(std::span<const char> pending) {
-        auto deadline=Clock::now()+std::chrono::seconds(1);
-        auto ready=[&](short events) {
-            int left=int(std::chrono::duration_cast<std::chrono::milliseconds>(deadline-Clock::now()).count());
-            if (left<=0) return false;
-            int ms=events==POLLOUT ? left : std::min(left,100);
+        auto ready=[&](short events,int timeout) {
 #ifdef _WIN32
             WSAPOLLFD active{fd,events,0};
-            int n=WSAPoll(&active,1,ms);
+            int n=WSAPoll(&active,1,timeout);
 #else
             pollfd active{fd,events,0};
-            int n=::poll(&active,1,ms);
+            int n;
+            do n=::poll(&active,1,timeout); while (n<0 && errno==EINTR);
 #endif
             return n>0 && (active.revents&events);
         };
-        while (!pending.empty() && Clock::now()<deadline) {
-            size_t n=write(pending.data(),pending.size(),true);
-            if (!n && !ready(POLLOUT)) break;
-            pending=pending.subspan(n);
+        // The control reader drains independently of the simulation. A busy
+        // socket is not a reason to cut an accepted save or the final QUIT.
+        try {
+            while (!pending.empty()) {
+                auto n=write(pending.data(),pending.size(),false);
+                if (!n && !ready(POLLOUT,-1)) return;
+                pending=pending.subspan(n);
+            }
+        } catch (const std::system_error&) {
+            return; // Peer already disconnected during shutdown.
         }
 #ifdef _WIN32
         ::shutdown(fd,SD_SEND);
@@ -169,6 +172,8 @@ public:
         ::shutdown(fd,SHUT_WR);
 #endif
         char drain[16384];
-        while (ready(POLLIN)) if (::recv(fd,drain,sizeof drain,0)<=0) break;
+        auto deadline=Clock::now()+std::chrono::seconds(1);
+        while (Clock::now()<deadline && ready(POLLIN,100))
+            if (::recv(fd,drain,sizeof drain,0)<=0) break;
     }
 };

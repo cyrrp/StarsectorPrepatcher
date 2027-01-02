@@ -1,6 +1,8 @@
 package com.starsector.prepatcher.headless.core;
 
 import static org.lwjgl.opengl.GL11.*;
+import static org.lwjgl.opengl.GL33.GL_TEXTURE_SWIZZLE_R;
+import static org.lwjgl.opengl.GL33.GL_TEXTURE_SWIZZLE_RGBA;
 
 import java.nio.ByteBuffer;
 import java.util.HashMap;
@@ -35,6 +37,14 @@ record PanelImage(int width, int height, ByteBuffer rgba, Map<Integer, Parameter
 
   static void parameter(int id, int name, Parameter value) {
     if (id <= 0) return;
+    // The vector and component names modify the same four parameters.
+    if (name == GL_TEXTURE_SWIZZLE_RGBA && value.op.elements == 4) {
+      var scalar = value.op == PanelOp.glTexParameteriv ? PanelOp.glTexParameteri : PanelOp.glTexParameterf;
+      int key = GL_TEXTURE_SWIZZLE_R;
+      for (int component : new int[]{value.x, value.y, value.z, value.w})
+        parameter(id, key++, new Parameter(scalar, component, 0, 0, 0));
+      return;
+    }
     var image = images.getOrDefault(id, EMPTY);
     if (value.equals(image.parameters.get(name))) return;
     var pass = DrawPass.current();

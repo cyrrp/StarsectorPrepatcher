@@ -406,11 +406,10 @@ public final class WindowsHost {
           }
           while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
             if (!window.isAlive()) {
-              // A menu owner keeps the endpoint while loading, before it can consume inputs.
+              // Check again while a replacement JVM is starting. It may still
+              // bind the socket, or an active owner may be finishing a save.
               if (Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS)) return window.exitValue();
-              // An accepted save can take longer than any window shutdown timeout.
-              process.waitFor();
-              break;
+              continue;
             }
             // Also notify Vulkan of failures before Panel.main (for example a missing native library).
             if (display != null && !display.isAlive()) {

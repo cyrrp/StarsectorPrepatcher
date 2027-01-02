@@ -335,7 +335,7 @@ public final class PanelState {
   }
 
   public void glDeleteTextures(int id) {
-    if (PanelImage.get(id) == null) return;
+    if (PanelImage.get(id) == null || ShipMaterials.resource(id) != null) return;
     PanelImage.forget(id);
     for (int i = 0; i < state.bindings.length; ++i)
       if (state.bindings[i] == id) {

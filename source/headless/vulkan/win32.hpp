@@ -72,8 +72,12 @@ struct PlatformWindow {
                 nextFrame=Clock::now();
                 return false;
             }
-            if (std::any_of(controls->queue.begin(),controls->queue.end(),
-                    [](auto& e) { return e.kind!=PilotInput::motion; })) input();
+            const auto& queue=controls->queue;
+            while (std::any_of(queue.begin(),queue.end(),[](auto& e) { return e.kind!=PilotInput::motion; })) {
+                auto count=queue.size();
+                input(); // A press, release and focus edge can require separate replies.
+                if (queue.size()==count) break; // Await the matching window size.
+            }
             return true;
         };
         if (!pump()) return;

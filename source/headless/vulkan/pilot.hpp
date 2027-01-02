@@ -829,7 +829,8 @@ struct Pilot {
         return false;
     }
 
-    void present() {
+    bool present() {
+        bool dispatched=false;
         auto count=scene.window->presented;
         // Deliver the reply even if the window closes during the GPU wait.
         scene.draw(state.cameraX,state.cameraY,state.span,false,[this] {
@@ -839,8 +840,12 @@ struct Pilot {
         if (count!=scene.window->presented) {
             input.presented=panel==Panel::Sector || worldFlight()
                 ? PilotInput::View{state.cameraX,state.cameraY,state.span} : PilotInput::View{};
-            scene.window->pace([this] { inputOnly(); });
+            scene.window->pace([&] {
+                inputOnly();
+                dispatched=true;
+            });
         }
+        return dispatched;
     }
 
     float sectorPose() {
@@ -954,14 +959,14 @@ struct Pilot {
                 auto foreground=state.tactical ? std::span<Views::OverlaySprite>{} : std::span(sprites);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
                 scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,t,scene.projection);
-                present();
+                bool dispatched=present();
                 ++frames;
                 // Wake early for controls or an arriving state. Paused windows only need
                 // to repaint on demand and keep the host informed that the pilot is here.
                 bool scrolling=input.tactical && input.focused;
                 int idle=!title && state.paused && !scrolling && (!viewOffset.active() || input.tactical) ? 80 : 8;
                 int spent=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
-                if (spent<idle && input.queue.empty()) {
+                if (spent<idle && !dispatched && input.queue.empty()) {
                     stream.wait(*scene.window,!sending.empty(),idle-spent);
                 }
             }

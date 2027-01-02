@@ -122,14 +122,12 @@ def host(opt, folder, exe, selected=None):
                 if result is not None:
                     break
                 if window.poll() is not None:
-                    # Before a menu owner finishes loading there are no inputs to drain.
+                    # A replacement JVM may not have bound its socket yet.
+                    # Keep polling: a bound socket means it still has no input,
+                    # otherwise an accepted save must be allowed to finish.
                     if endpoint.is_socket():
                         result = 0
                         break
-                    # Accepted controls may still be saving the sector. The owner
-                    # exits after draining them and closing the journal.
-                    sim.wait()
-                    continue
                 if panel and panel.poll() is not None and panel.returncode:
                     print(f"Display adapter stopped. See {destination / 'panel.log'}", file=sys.stderr)
                     # Notify the client even when compilation failed before Panel.main.

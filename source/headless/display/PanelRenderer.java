@@ -21,6 +21,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL33;
 
 /** Play the stock panel's drawing commands with this display's textures and GL state. */
 final class PanelRenderer {
@@ -35,6 +36,7 @@ final class PanelRenderer {
 
   // Texture objects are cached across frames, independently of the GL attribute stack.
   private final HashMap<Long, FloatBuffer> restore = new HashMap<>();
+  private final ArrayList<FloatBuffer> samplerValues = new ArrayList<>();
 
   private final int units = glGetInteger(GL13.GL_MAX_TEXTURE_UNITS);
   private final PanelInput input = new PanelInput();
@@ -281,10 +283,13 @@ final class PanelRenderer {
     if (target == GL_TEXTURE_2D) {
       int id = glGetInteger(GL_TEXTURE_BINDING_2D);
       if (id > 0 && !transientTextures.contains(id)) {
-        long key = ((long) id << 32) | Integer.toUnsignedLong(name);
+        int parameter = name >= GL33.GL_TEXTURE_SWIZZLE_R && name <= GL33.GL_TEXTURE_SWIZZLE_A
+            ? GL33.GL_TEXTURE_SWIZZLE_RGBA : name;
+        long key = ((long) id << 32) | Integer.toUnsignedLong(parameter);
         restore.computeIfAbsent(key, k -> {
-          var saved = BufferUtils.createFloatBuffer(4);
-          glGetTexParameter(target, name, saved);
+          if (samplerValues.size() == restore.size()) samplerValues.add(BufferUtils.createFloatBuffer(4));
+          var saved = samplerValues.get(restore.size());
+          glGetTexParameter(target, parameter, saved);
           return saved;
         });
       }
