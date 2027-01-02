@@ -42,6 +42,7 @@ compile display "$out/core.jar:$ui" \
     "${prefs[@]}" "$src/com/starsector/prepatcher/headless/client/MissionProtocol.java" \
     "$src/display/"{DisplayUI,PanelInput,SharedPanel,PanelRenderer,Panel,RippleField}.java
 
+bash "$src/display/build.sh" "$game" "$out" "$target"
 compile launcher "$ui" "${prefs[@]}" "${launcher[@]}"
 
 # Keep the agent, native libraries and their licenses together. The game still owns its mod list.

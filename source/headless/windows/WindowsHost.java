@@ -291,6 +291,7 @@ public final class WindowsHost {
       if (!agent.equals(jar.getManifest().getMainAttributes().getValue("Premain-Class")))
         throw new IOException("Wrong agent for " + profile);
     }
+    if (panel) Files.copy(bin.resolve("panel-gl.dll"), core.resolve("panel-gl.dll"));
     var cp = new ArrayList<>(List.of(panel ? "display.jar" : "host.jar", LIBRARY));
     if (coreOnly && !panel) cp.add("client.jar");
     for (String jar : cp) if (!jar.equals(LIBRARY)) Files.copy(bin.resolve(jar), core.resolve(jar));

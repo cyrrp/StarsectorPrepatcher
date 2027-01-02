@@ -1,5 +1,6 @@
 """Launch a display-only LWJGL 2 JVM on a private GPU channel."""
 import os
+import subprocess
 from pathlib import Path
 import launch
 
@@ -8,7 +9,10 @@ def panels(game, root, assets, graphics=None):
     """Replay the owner's panel commands on LWJGL 2, isolated from the user's X server."""
     work, mounts, _ = launch.prepare(game, root, "core")
     if launch.PACKAGED:
-        mounts += [(launch.HERE / jar, "/lab/set/starsector-core/" + jar) for jar in ("display.jar", "core.jar")]
+        for name in ("display.jar", "core.jar", "libpanel-gl.so"):
+            mounts.append((launch.HERE / name, "/lab/set/starsector-core/" + name))
+    else:
+        subprocess.run(["bash", launch.HERE / "display/build.sh", game, work / "starsector-core"], check=True)
     # Keep owner-selected images outside RC10's display-side mod discovery.
     mounts += [(mod, "/lab/mods/" + mod.name) for mod in assets]
     mounts += [(game / "mikohime/linux", "/lab/set/mikohime/linux"),
