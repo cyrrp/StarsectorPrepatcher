@@ -2,12 +2,14 @@ package com.starsector.prepatcher.agent.templates;
 
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.StarsectorPrepatcherTradeDemand;
+import com.fs.starfarer.api.StarsectorPrepatcherTradeDemand.Pass;
 import com.fs.starfarer.api.campaign.econ.CommodityOnMarketAPI;
 import com.fs.starfarer.api.campaign.econ.EconomyAPI;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
 import com.fs.starfarer.api.combat.MutableStat;
 import com.fs.starfarer.campaign.econ.Market;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
@@ -51,9 +53,26 @@ abstract class TradeDemandTemplate {
     LinkedHashMap<String, MarketAPI> markets;
     Candidate(String id) {}
   }
+  private LinkedHashMap<String, ?> orders;
+  static abstract class Event { abstract boolean canEvenFireEvent(); }
   static abstract class Manager {
+    LinkedHashMap<String, ?> events;
+    java.util.LinkedHashSet<String> requestedImmediateEvents;
     static native Manager getInstance();
     abstract LinkedHashMap<String, ?> getEvents();
+  }
+
+  // Remapped into AshLib's manager, without changing its public methods.
+  private static boolean collectQuery(Event event, Iterator<?> entries, Manager manager) {
+    if (manager.getClass() != Manager.class || manager.events == null
+        || manager.events.getClass() != LinkedHashMap.class
+        || manager.requestedImmediateEvents == null
+        || manager.requestedImmediateEvents.getClass() != java.util.LinkedHashSet.class)
+      return event.canEvenFireEvent();
+    Pass pass = (Pass) entries;
+    pass.open(manager);
+    try { return event.canEvenFireEvent(); }
+    finally { pass.close(); }
   }
 
   abstract List<Candidate> getCandidates(int percent);
@@ -92,7 +111,7 @@ abstract class TradeDemandTemplate {
     return result;
   }
 
-  private static boolean spp$standard(TradeDemandTemplate event) {
+  private static boolean spp$standard(TradeDemandTemplate event, Pass pass) {
     boolean ordinary = event.getClass() == TradeDemandTemplate.class;
     if (!ordinary && event.getClass() != Contraband.class) return false;
     // The base calculator takes the demand multiplier from the registry, not data.ecSpec.
@@ -100,8 +119,16 @@ abstract class TradeDemandTemplate {
     if (specs == null || specs.getClass() != LinkedHashMap.class) return false;
     for (var spec : specs.values()) if (spec == null || spec.getClass() != Spec.class) return false;
     if (ordinary) return true;
-    for (var entry : Manager.getInstance().getEvents().values()) {
-      if (entry instanceof Contraband && entry.getClass() != Contraband.class) return false;
+    var manager = Manager.getInstance();
+    if (manager.getClass() != Manager.class || pass != null && !pass.owns(manager)) return false;
+    var events = manager.getEvents();
+    if (events == null || events.getClass() != LinkedHashMap.class) return false;
+    for (var entry : events.values()) {
+      if (!(entry instanceof Contraband)) continue;
+      if (entry.getClass() != Contraband.class) return false;
+      // Do not initialize absent orders while checking another event.
+      var existing = ((TradeDemandTemplate) entry).orders;
+      if (existing != null && existing.getClass() != LinkedHashMap.class) return false;
     }
     return true;
   }
@@ -122,7 +149,7 @@ abstract class TradeDemandTemplate {
   // Local to the original weighted draw. The candidate order and floating point additions
   // follow the stock nested iteration, including contributions from ineligible markets.
   private static List<Candidate> spp$weighted(TradeDemandTemplate event, int percent) {
-    if (!spp$standard(event)) return event.getCandidates(percent);
+    if (!spp$standard(event, null)) return event.getCandidates(percent);
     var blocked = new HashSet<>(event.getOrders().keySet());
     var economy = Global.getSector().getEconomy();
     var ids = spp$ids(economy);
@@ -221,9 +248,12 @@ abstract class TradeDemandTemplate {
   // During the two boolean queries we need a witness
   // and all source vetoes, even those on hidden markets encountered *after* that witness.
   private static int spp$possible(TradeDemandTemplate event, int percent, Target target) {
-    if (!spp$standard(event)) return -1;
+    var pass = target == null ? Pass.take(event) : null;
+    if (!spp$standard(event, pass)) return -1;
     boolean byFaction = !event.singleMarket && !event.sectorWide;
-    var blocked = new HashSet<>(event.getOrders().keySet());
+    var orders = event.getOrders();
+    var blocked = new HashSet<>(orders.keySet());
+    if (orders.getClass() != LinkedHashMap.class) pass = null;
     String found = null;
     var economy = Global.getSector().getEconomy();
     var ids = spp$ids(economy);
@@ -260,12 +290,15 @@ abstract class TradeDemandTemplate {
         if (!eligible || event.getCandidateDemandAmount(data, market, percent) <= 0) continue;
         String source = event.getSourceIdForEvent(id, byFaction ? market.getFactionId() : null,
             event.singleMarket ? market.getId() : null);
-        if (!blocked.contains(source)) found = source;
+        if (!blocked.contains(source)) {
+          if (pass != null && pass.clear(source)) return 1;
+          found = source;
+        }
       }
     }
-    if (found == null) return 0;
-    if (!blocked.contains(found)) return 1;
     // A configured target has exactly one source. Otherwise there could be another valid choice.
-    return target == null ? -1 : 0;
+    if (found != null && blocked.contains(found)) return target == null ? -1 : 0;
+    if (pass != null) pass.complete(blocked);
+    return found == null ? 0 : 1;
   }
 }

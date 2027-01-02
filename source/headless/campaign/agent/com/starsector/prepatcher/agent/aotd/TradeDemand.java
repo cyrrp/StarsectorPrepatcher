@@ -23,6 +23,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
   private static final String ROOT = "data/kaysaar/aotd/tot/";
   private static final String EVENTS = ROOT + "events/", ITEMS = ROOT + "scripts/commoditydata/";
   public static final String TARGET = EVENTS + "AoTDTradeDemandEvent";
+  static final String OTHER = EVENTS + "AoTDContrabandDemandEvent";
   private static final String CHOICE = TARGET + "$Target", DATA = ITEMS + "AoTDSupplyDemandData";
   private static final String TEMPLATE = "com/starsector/prepatcher/agent/templates/TradeDemandTemplate";
   private static final String HELPER = "spp$possible", QUERY = "(L" + TARGET + ";IL" + CHOICE + ";)I";
@@ -66,7 +67,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     var economy = types.get(ROOT + "scripts/economy/AoTDEconomy");
     if (!"com/fs/starfarer/campaign/econ/Economy".equals(economy.superName)
         || !methods(economy, "getAllCommodityIds", "()Ljava/util/List;").isEmpty()) return false;
-    var other = types.get(EVENTS + "AoTDContrabandDemandEvent");
+    var other = types.get(OTHER);
     if (!TARGET.equals(other.superName) || !methods(other, "getCandidates", CANDIDATES).isEmpty()) return false;
     var eligible = requireMethod(other, "isEligibleCommodity", "(" + STRING + ")Z");
     String manager = "ashlib/data/plugins/events/AshlibBaseEventManager";
@@ -102,7 +103,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
         && (local || (access & ACC_PUBLIC) != 0 || (samePackage && (access & ACC_PRIVATE) == 0));
   }
 
-  private static ClassNode template() {
+  static ClassNode template() {
     var original = loadOwnedTemplate(TEMPLATE, "/" + TEMPLATE + ".class", KEY);
     var rebound = new ClassNode();
     original.accept(new ClassRemapper(rebound, new Remapper(ASM9) {
@@ -111,9 +112,10 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
           case TEMPLATE -> TARGET;
           case TEMPLATE + "$Target" -> CHOICE;
           case TEMPLATE + "$Candidate" -> TARGET + "$Candidate";
-          case TEMPLATE + "$Manager" -> "ashlib/data/plugins/events/AshlibBaseEventManager";
+          case TEMPLATE + "$Manager" -> TradeCollector.TARGET;
+          case TEMPLATE + "$Event" -> TradeCollector.EVENT;
           case TEMPLATE + "$ForkEconomy" -> ROOT + "scripts/economy/AoTDEconomy";
-          case TEMPLATE + "$Contraband" -> EVENTS + "AoTDContrabandDemandEvent";
+          case TEMPLATE + "$Contraband" -> OTHER;
           case TEMPLATE + "$Settings" -> EVENTS + "TradeVolatilitySettings";
           case TEMPLATE + "$Commodity" -> ITEMS + "AoTDCommodityOnMarket";
           case TEMPLATE + "$Available" -> ITEMS + "AoTDAvailableStat";
@@ -309,6 +311,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
 
   private static Plan inspect(ClassNode node, boolean patched) {
     if (!TARGET.equals(node.name)) throw mismatch(KEY + " owner");
+    TradeCollector.checkChoice(node, patched);
     var full = requireMethod(node, "getCandidates", CANDIDATES);
     var orders = only(calls(full, INVOKEVIRTUAL, TARGET, "getOrders", "()Ljava/util/LinkedHashMap;"), KEY);
     var keys = asMethod(nextMeaningful(orders), KEY);

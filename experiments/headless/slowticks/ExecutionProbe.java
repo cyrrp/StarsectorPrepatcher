@@ -90,6 +90,9 @@ public final class ExecutionProbe implements ClassFileTransformer {
         }
         if (enabled.contains("aotdTradeDemand") && args[0].equals("aotd")) {
             sites.add("AoTDTradeDemandEvent.aotdTradeDemand");
+            sites.add("AshlibBaseEventManager.aotdTradeDemand");
+            paths.add("collect.available");
+            paths.add("collect.adjacent");
             for (var event : List.of("AoTDTradeDemandEvent", "AoTDContrabandDemandEvent"))
                 for (var scope : List.of("MARKET", "FACTION", "SECTOR"))
                     for (var branch : List.of("available", "unavailable", "accepted", "rejected", "weighted", "late.rejected", "late.accepted"))
@@ -99,7 +102,7 @@ public final class ExecutionProbe implements ClassFileTransformer {
         for (String name : System.getProperties().stringPropertyNames()) {
             if (!name.startsWith("starsector.prepatcher.patchStatus.")) continue;
             int separator = name.lastIndexOf('.');
-            if (!Set.of("hyperspaceGridSteps", "tradeReputationMarkets", "aotdTradeDemand", "slipstreamGeometry")
+            if (!Set.of("hyperspaceGridSteps", "slipstreamGeometry", "tradeReputationMarkets", "aotdTradeDemand")
                     .contains(name.substring(separator + 1))) continue;
             if ("APPLIED".equals(System.getProperty(name))) actual.add(name.substring(name.lastIndexOf('.', separator - 1) + 1));
         }
@@ -129,6 +132,10 @@ public final class ExecutionProbe implements ClassFileTransformer {
     public static void result(Object list, Object event, String phase) {
         if (event == watched && (phase.equals(".weightedFallback") || list instanceof List<?> values && !values.isEmpty()))
             seen.add(scenario + phase);
+    }
+
+    public static void adjacent(boolean hit, Object event) {
+        if (hit && event == watched) seen.add(scenario + ".adjacent");
     }
 
     public static void possible(int value, Object event, Object target) {
@@ -196,6 +203,9 @@ public final class ExecutionProbe implements ClassFileTransformer {
                 }
             }
             b.with(e);
+            if (method.equals("spp$possible") && e instanceof InvokeInstruction i && i.name().equalsString("clear")
+                    && i.owner().asInternalName().equals("com/fs/starfarer/api/StarsectorPrepatcherTradeDemand$Pass"))
+                b.dup().aload(0).invokestatic(PROBE, "adjacent", ofDescriptor("(ZLjava/lang/Object;)V"));
             if (method.equals("markets") && e instanceof InvokeInstruction i && i.name().equalsString("getOrDefault")
                     && i.owner().asInternalName().equals("java/util/IdentityHashMap"))
                 b.dup().aload(1).aload(2).invokestatic(PROBE, "group",

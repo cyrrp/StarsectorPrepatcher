@@ -125,18 +125,19 @@
      fastForwardEnabled = bool("patch.fastForwardPresentation", true);
 --- a/source/agent/com/starsector/prepatcher/agent/PrepatcherTransformer.java
 +++ b/source/agent/com/starsector/prepatcher/agent/PrepatcherTransformer.java
-@@ -64,6 +64,10 @@
+@@ -64,6 +64,11 @@
  import com.starsector.prepatcher.agent.campaign.TooltipDistanceCull;
  import com.starsector.prepatcher.agent.mapintel.GridLineCap;
  import com.starsector.prepatcher.agent.hyperspace.HyperspacePatches;
 +import com.starsector.prepatcher.agent.hyperspace.StormGrid;
 +import com.starsector.prepatcher.agent.hyperspace.SlipstreamGeometry;
 +import com.starsector.prepatcher.agent.aotd.TradeDemand;
++import com.starsector.prepatcher.agent.aotd.TradeCollector;
 +import com.starsector.prepatcher.agent.economy.TradeReputation;
  import com.starsector.prepatcher.agent.hyperspace.HyperspaceViewportBounds;
  import com.starsector.prepatcher.agent.mapintel.IntelArrowRendering;
  import com.starsector.prepatcher.agent.mapintel.IntelIconEntityIndex;
-@@ -214,12 +218,13 @@
+@@ -214,12 +219,13 @@
        LOADING_UTILS, BlueprintPackageFiltering.TARGET, RULES, SPEC_STORE, TEXTURE_LOADER, SOUND, PROGRESS_INPUT,
        PROGRESS_OUTPUT, CAMPAIGN_GAME_MANAGER, PLANET_SURVEY_PANEL, LUDDIC_PATH_BASE_INTEL, PIRATE_BASE_INTEL,
        DECIV_TRACKER, PK_CMD, HyperspacePatches.BASE_TILED, HyperspacePatches.HYPER_TERRAIN,
@@ -148,14 +149,19 @@
        Set.of(CSV_LINUX, CSV_CORE, NEX_PUNITIVE_EXPEDITION_MANAGER, FollowDefaultAudioDevice.TARGET, GraphicsLibPerSpriteNormalCache.TARGET,
 -          IssuedNormalMaps.TARGET, AoTDProductionVariants.TARGET, AshLibShipVariants.TARGET);
 +          IssuedNormalMaps.TARGET, AoTDProductionVariants.TARGET, AshLibShipVariants.TARGET, TradeReputation.NEX,
-+          TradeDemand.TARGET);
++          TradeDemand.TARGET, TradeCollector.TARGET);
 
    private final PrepatcherConfig config;
    final String starfieldTarget;
-@@ -255,6 +260,18 @@
+@@ -255,6 +261,23 @@
    public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
        ProtectionDomain protectionDomain, byte[] classfileBuffer) {
      if (!isTargetEnabled(className)) return null;
++    if (runtimeLoader != null && TradeCollector.TARGET.equals(className)
++        && !TradeCollector.visible(loader, runtimeLoader, protectionDomain, classfileBuffer)) {
++      StructuralPatchEnvelope.recordStatus(className, TradeCollector.KEY, "SKIPPED_LOADER");
++      return null;
++    }
 +    if (runtimeLoader != null && TradeDemand.TARGET.equals(className)
 +        && !TradeDemand.visible(loader, runtimeLoader, protectionDomain)) {
 +      StructuralPatchEnvelope.recordStatus(className, TradeDemand.KEY, "SKIPPED_LOADER");
@@ -171,10 +177,12 @@
      if (runtimeLoader != null && AshLibShipVariants.TARGET.equals(className)
          && !AshLibShipVariants.visible(loader, runtimeLoader)) {
        StructuralPatchEnvelope.recordStatus(className, AshLibShipVariants.ID, "SKIPPED_LOADER");
-@@ -446,6 +463,10 @@
+@@ -446,6 +466,12 @@
        }
        case PUNITIVE_EXPEDITION_MANAGER -> envelope.apply(state, PUNITIVE_PLAYER_SHARE_PATCH_ID,
            config.punitivePlayerShareLocalCache, new PunitivePlayerShareLocalCache());
++      case TradeCollector.TARGET ->
++        envelope.apply(state, TradeCollector.KEY, config.aotdTradeDemand, new TradeCollector());
 +      case TradeDemand.TARGET ->
 +        envelope.apply(state, TradeDemand.KEY, config.aotdTradeDemand, new TradeDemand());
 +      case TradeReputation.STOCK, TradeReputation.NEX ->
@@ -182,7 +190,7 @@
        case NEX_PUNITIVE_EXPEDITION_MANAGER -> envelope.apply(state, PUNITIVE_PLAYER_SHARE_PATCH_ID,
            config.nexPunitivePlayerShareLocalCache, new PunitivePlayerShareLocalCache());
        case BASE_INDUSTRY -> {
-@@ -537,9 +558,14 @@
+@@ -537,9 +563,14 @@
          envelope.apply(state, "terrainRandomReuse", config.terrainRandomReuse, new TerrainRandomReuse(1));
          envelope.apply(state, "automatonInternalReads", config.automatonBufferReuse, new AutomatonInternalReads());
          envelope.apply(state, "abyssLayerDepth", config.abyssLayerDepth, new AbyssLayerDepth());
@@ -198,16 +206,16 @@
      }
      if (className.equals(starfieldTarget)) {
        envelope.apply(state, "starfieldCleanupBuffers", config.starfieldCleanupBuffers, new StarfieldCleanupBuffers());
-@@ -611,6 +637,8 @@
+@@ -611,6 +642,8 @@
        case REACH_ECONOMY -> config.economyGroupIndex;
        case COMMODITY_MARKET_DATA -> config.marketShareLinearAggregation || config.marketShareDataPutElision;
        case PUNITIVE_EXPEDITION_MANAGER -> config.punitivePlayerShareLocalCache;
-+      case TradeDemand.TARGET -> config.aotdTradeDemand;
++      case TradeDemand.TARGET, TradeCollector.TARGET -> config.aotdTradeDemand;
 +      case TradeReputation.STOCK, TradeReputation.NEX -> config.tradeReputationMarkets;
        case NEX_PUNITIVE_EXPEDITION_MANAGER -> config.nexPunitivePlayerShareLocalCache;
        case BASE_INDUSTRY -> (config.marketNoOpCallbacks && config.marketNoOpIndustryAuditFrames > 0) || config.marketScheduler;
        case MILITARY_BASE, LIONS_GUARD_HQ, RECENT_UNREST, CONSTRUCTION_QUEUE -> config.marketScheduler;
-@@ -637,8 +665,10 @@
+@@ -637,8 +670,10 @@
          config.marketScheduler;
        case HyperspacePatches.BASE_TILED -> config.hyperspaceViewportBounds || config.terrainRandomReuse;
        case HyperspacePatches.HYPER_TERRAIN ->
@@ -222,7 +230,7 @@
    }
 --- a/source/agent/com/starsector/prepatcher/agent/RuntimeInstaller.java
 +++ b/source/agent/com/starsector/prepatcher/agent/RuntimeInstaller.java
-@@ -34,7 +34,11 @@
+@@ -34,7 +34,12 @@
    private static final String DISTANT_CONTACTS_CLASS =
        "com.fs.starfarer.api.StarsectorPrepatcherDistantContacts";
    private static final Set<String> REQUIRED_CLASSES =
@@ -231,13 +239,25 @@
 +          "com.fs.starfarer.api.StarsectorPrepatcherHooks$Campaign",
 +          "com.fs.starfarer.api.StarsectorPrepatcherTradeDemand",
 +          "com.fs.starfarer.api.StarsectorPrepatcherSlipstream",
++          "com.fs.starfarer.api.StarsectorPrepatcherTradeDemand$Pass",
 +          "com.fs.starfarer.api.StarsectorPrepatcherDocuments",
            "com.fs.starfarer.api.StarsectorPrepatcherFactionTagIndex",
            "com.fs.starfarer.api.StarsectorPrepatcherRuleIdIndex", "com.fs.starfarer.api.StarsectorPrepatcherPreload",
            "com.fs.starfarer.api.StarsectorPrepatcherNormalCache$Issued",
 --- a/source/agent/com/starsector/prepatcher/agent/aotd/AoTDForkClassOwnership.java
 +++ b/source/agent/com/starsector/prepatcher/agent/aotd/AoTDForkClassOwnership.java
-@@ -56,6 +56,14 @@
+@@ -44,6 +44,9 @@
+   static boolean matchesContract(ClassLoader loader, ProtectionDomain domain) throws Exception {
+     if (loader == null || domain == null || domain.getCodeSource() == null) return false;
+-    URL origin = domain.getCodeSource().getLocation();
++    return matchesOrigin(loader, domain.getCodeSource().getLocation());
++  }
++
++  static boolean matchesOrigin(ClassLoader loader, URL origin) throws Exception {
+     if (origin == null) return false;
+     URL resource = ownedResource(loader, origin, CONTRACT);
+     if (resource == null) return false;
+@@ -56,6 +59,14 @@
          && constant(contract, "DECLARED_CAPABILITIES", "J", AOTD_CURRENT_DECLARED_CAPABILITIES);
    }
 
