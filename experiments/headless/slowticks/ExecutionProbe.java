@@ -29,10 +29,17 @@ public final class ExecutionProbe implements ClassFileTransformer {
     private static final Set<String> seen = ConcurrentHashMap.newKeySet();
     private static volatile Throwable failure;
 
+    private static Instrumentation instrumentation;
+    private static Class<?> late;
+    static void refresh(Class<?> type) throws Exception {
+        late = type;
+        instrumentation.retransformClasses(type);
+    }
     static void install() throws Exception {
         var field = HeadlessAgent.class.getDeclaredField("instrumentation");
         field.setAccessible(true);
         var inst = (Instrumentation) field.get(null);
+        instrumentation = inst;
         inst.addTransformer(new ExecutionProbe(), true);
         // Prepatcher's runtime was defined in premain. AoTD will be transformed when the mod loads.
         for (var type : inst.getAllLoadedClasses())
@@ -42,12 +49,18 @@ public final class ExecutionProbe implements ClassFileTransformer {
     static void reset() { seen.clear(); }
 
     // The trade and demand scenarios exercise one watched event at a time, synchronously.
-    private static Object watched;
+    private static Object watched, market;
     private static String scenario;
 
     static void watch(Object event, String path) {
         watched = event;
         scenario = path;
+        market = null;
+    }
+
+    static void watchMarket(Object event, Object expected) {
+        watch(event, "scripted");
+        market = expected;
     }
 
     static void report(String[] args) {
@@ -95,8 +108,10 @@ public final class ExecutionProbe implements ClassFileTransformer {
 
     public static void result(Object list, Object event, String phase) {
         if (phase.equals(".weightedFallback") || list instanceof List<?> values && !values.isEmpty()) {
-            if (event == watched) seen.add(scenario + phase);
-            else if (phase.equals(".group")) seen.add(event.getClass().getSimpleName() + phase);
+            if (event == watched) {
+                if (market == null || list instanceof List<?> group && group.stream().anyMatch(m -> m == market))
+                    seen.add(scenario + phase);
+            } else if (phase.equals(".group")) seen.add(event.getClass().getSimpleName() + phase);
         }
     }
 
@@ -107,6 +122,15 @@ public final class ExecutionProbe implements ClassFileTransformer {
 
     @Override public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain,
                                       byte[] bytes) {
+        if (previous != null && previous == late) {
+            var cf = ScriptHierarchy.reader(loader);
+            return cf.transformClass(cf.parse(bytes), ClassTransform.transformingMethodBodies(
+                    m -> m.methodName().equalsString("isParticipatesInEconomy"),
+                    (b, e) -> {
+                        if (e instanceof Instruction i && i.opcode() == java.lang.classfile.Opcode.ICONST_0) b.iconst_1();
+                        else b.with(e);
+                    }));
+        }
         if (name == null || !TARGETS.contains(name)) return null;
         try {
             var cf = ScriptHierarchy.reader(loader);

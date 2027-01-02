@@ -5,8 +5,6 @@ import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 import com.starsector.prepatcher.agent.uieconomy.ReadOnlyUiEconomyStepTransformer;
 import org.objectweb.asm.Type;
-import org.objectweb.asm.ClassReader;
-import com.fs.starfarer.api.StarsectorPrepatcherTradeReputation;
 import org.objectweb.asm.tree.*;
 
 import static com.starsector.prepatcher.agent.bytecode.Contract.*;
@@ -28,32 +26,6 @@ public final class TradeReputation implements StructuredPatch<TradeReputation.Pl
   private static final String MARKETS = "(L" + ECONOMY + ";Ljava/lang/Object;L" + FACTION + ";)" + LIST;
   private static final String SUBS = "(L" + MARKET + ";)" + LIST;
   private static final String BEGIN = "(Ljava/lang/Object;Ljava/lang/Class;)V";
-
-  // Avoid allocating an ASM tree for unrelated classes. The two constant-pool
-  // UTF8 prefixes are only a prefilter. Inspect the complete method below.
-  public static void observe(ClassLoader loader, byte[] bytes) {
-    for (int i = 13; i + 3 < bytes.length; i++) {
-      if (bytes[i] != 'i' || bytes[i + 1] != 's' || bytes[i - 3] != 1 || bytes[i - 2] != 0) continue;
-      if (!(bytes[i - 1] == "isParticipatesInEconomy".length() && bytes[i + 2] == 'P')
-          && !(bytes[i - 1] == "isBlackMarket".length() && bytes[i + 2] == 'B')) continue;
-      var node = new ClassNode();
-      try {
-        new ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-      } catch (RuntimeException unsupported) {
-        return; // A definition outside the agent's targets must still reach the VM unchanged.
-      }
-      for (var m : node.methods) {
-        if (!m.desc.equals("()Z") || !(m.name.equals("isParticipatesInEconomy") || m.name.equals("isBlackMarket"))
-            || (m.access & (ACC_SYNCHRONIZED | ACC_STATIC | ACC_ABSTRACT | ACC_NATIVE)) != 0 || !m.tryCatchBlocks.isEmpty()) continue;
-        var body = m.instructions;
-        if (body.size() != 2 || body.getLast().getOpcode() != IRETURN) continue;
-        int value = body.getFirst().getOpcode();
-        if (value == ICONST_0 || value == ICONST_1)
-          StarsectorPrepatcherTradeReputation.observed(loader, node.name, m.name, value == ICONST_1);
-      }
-      break;
-    }
-  }
 
   public static boolean visible(ClassLoader loader, ClassLoader runtime) {
     if (!ReadOnlyUiEconomyStepTransformer.isSameOrChildLoader(loader, runtime)) return false;

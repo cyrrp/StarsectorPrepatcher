@@ -1,5 +1,6 @@
 package com.starsector.prepatcher.headless.core;
 
+import java.lang.instrument.Instrumentation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
@@ -22,8 +23,14 @@ final class CampaignMarkets {
   }
 
   // Check the private Prepatcher build before the host pays for asset and sector generation.
-  static void requireHooks() throws ReflectiveOperationException {
+  static void requireHooks(Instrumentation inst) throws ReflectiveOperationException {
     hooks();
+    try {
+      Class.forName("com.fs.starfarer.api.StarsectorPrepatcherTradeReputation")
+          .getMethod("watch", Instrumentation.class).invoke(null, inst);
+    } catch (ClassNotFoundException baseline) {
+      // The unoptimized oracle only supplies the market scheduler.
+    }
   }
 
   CampaignMarkets(Object engine) throws ReflectiveOperationException {

@@ -357,7 +357,7 @@ public final class HeadlessAgent implements ClassFileTransformer {
 
   private static void loadResources(List<String> expectedOrder, java.nio.channels.SocketChannel stereo) throws Exception {
     try {
-      if (campaignMode) CampaignMarkets.requireHooks();
+      if (campaignMode) CampaignMarkets.requireHooks(instrumentation);
       var resources = GameResources.configure(expectedOrder, (mods, jars) -> runtime.resources(jars));
       check();
       if (indexedAssets) InitPaths.requireInstalled();

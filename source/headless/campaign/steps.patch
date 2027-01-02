@@ -132,11 +132,9 @@
 
    private final PrepatcherConfig config;
    final String starfieldTarget;
-@@ -255,6 +259,20 @@
+@@ -255,6 +259,18 @@
    public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
        ProtectionDomain protectionDomain, byte[] classfileBuffer) {
-+    if (config.tradeReputationMarkets && loader != null && classfileBuffer != null)
-+      TradeReputation.observe(loader, classfileBuffer);
      if (!isTargetEnabled(className)) return null;
 +    if (runtimeLoader != null && TradeDemand.TARGET.equals(className)
 +        && !TradeDemand.visible(loader, runtimeLoader, protectionDomain)) {

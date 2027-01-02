@@ -14,18 +14,24 @@ public final class StarsectorPrepatcherTradeDemand {
   // commodity enumeration, identity and targeting rules.
   public static boolean stockMarket(Class<?> type) {
     if (type == Market.class) return true;
-    if (!Market.class.isAssignableFrom(type)) return false;
-    try {
-      return type.getMethod("getAllCommodities").getDeclaringClass() == Market.class
-          && type.getMethod("getCommodityData", String.class).getDeclaringClass() == Market.class
-          && type.getMethod("getId").getDeclaringClass() == Market.class
-          && type.getMethod("getFactionId").getDeclaringClass() == Market.class
-          && type.getMethod("isHidden").getDeclaringClass() == Market.class
-          && type.getMethod("isPlayerOwned").getDeclaringClass() == Market.class;
-    } catch (ReflectiveOperationException | SecurityException | LinkageError unknown) {
-      return false;
-    }
+    return MARKETS.get(type);
   }
+
+  private static final ClassValue<Boolean> MARKETS = new ClassValue<>() {
+    @Override protected Boolean computeValue(Class<?> type) {
+      if (!Market.class.isAssignableFrom(type)) return false;
+      try {
+        return type.getMethod("getAllCommodities").getDeclaringClass() == Market.class
+            && type.getMethod("getCommodityData", String.class).getDeclaringClass() == Market.class
+            && type.getMethod("getId").getDeclaringClass() == Market.class
+            && type.getMethod("getFactionId").getDeclaringClass() == Market.class
+            && type.getMethod("isHidden").getDeclaringClass() == Market.class
+            && type.getMethod("isPlayerOwned").getDeclaringClass() == Market.class;
+      } catch (ReflectiveOperationException | SecurityException | LinkageError unknown) {
+        return false;
+      }
+    }
+  };
 
   private static final VarHandle FLAT = modifiers();
 

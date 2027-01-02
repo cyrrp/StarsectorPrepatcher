@@ -113,7 +113,6 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
           case TEMPLATE + "$Candidate" -> TARGET + "$Candidate";
           case TEMPLATE + "$Manager" -> "ashlib/data/plugins/events/AshlibBaseEventManager";
           case TEMPLATE + "$ForkEconomy" -> ROOT + "scripts/economy/AoTDEconomy";
-          case TEMPLATE + "$Scope" -> TARGET + "$Scope";
           case TEMPLATE + "$Contraband" -> EVENTS + "AoTDContrabandDemandEvent";
           case TEMPLATE + "$Settings" -> EVENTS + "TradeVolatilitySettings";
           case TEMPLATE + "$Commodity" -> ITEMS + "AoTDCommodityOnMarket";
@@ -252,7 +251,13 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
 
   // Compare just the result filters, without compiler line numbers, frames
   // or synthetic lambda names. Include the predicates and all branch targets.
-  private static java.util.List<Object> filter(ClassNode owner, AbstractInsnNode first) {
+  // Keep the receiver and incoming operands distinct, then name temporaries by
+  // their first store. A local allocated before this region can move every slot.
+  private static java.util.List<Object> filter(ClassNode owner, AbstractInsnNode first, int... inputs) {
+    var locals = new java.util.HashMap<Integer, Integer>();
+    locals.put(0, 0);
+    for (int slot : inputs)
+      if (locals.put(slot, locals.size()) != null) throw mismatch(KEY + " aliased filter operands");
     var copy = new MethodNode(0, "filter", "()V", null, null);
     var labels = new java.util.IdentityHashMap<LabelNode, LabelNode>();
     for (var n = first; n != null; n = n.getNext())
@@ -269,22 +274,29 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
         result.add(java.util.List.of(call.name, call.desc, call.bsm, call.bsmArgs[0], h.getTag(), h.getDesc(),
             templateBody(predicate), call.bsmArgs[2]));
         copy.instructions.add(new InsnNode(NOP));
+      } else if (n instanceof VarInsnNode var) {
+        if (var.getOpcode() == ASTORE) locals.putIfAbsent(var.var, locals.size());
+        var slot = locals.get(var.var);
+        if (slot == null) throw mismatch(KEY + " unexpected filter input");
+        copy.instructions.add(new VarInsnNode(var.getOpcode(), slot));
       } else copy.instructions.add(n.clone(labels));
     }
     result.addAll(templateBody(copy));
     return result;
   }
 
-  private static void filters(ClassNode node, ClassNode reference, MethodNode full, Site configured) {
+  private static void filters(ClassNode node, ClassNode reference, MethodNode full, Site configured, int vetoes) {
     var target = requireMethod(reference, "matchesTarget", "(L" + CHOICE + ";)Z");
     var match = only(calls(target, INVOKEVIRTUAL, TARGET, "getCandidates", CANDIDATES), KEY);
-    var orders = requireMethod(reference, "filterOrders", "(ILjava/util/LinkedHashMap;Ljava/util/Set;)Ljava/util/List;");
+    var items = only(calls(full, INVOKESPECIAL, "java/util/LinkedHashMap", "<init>", "()V"), KEY);
+    int candidates = requireVar(nextMeaningful(items), ASTORE, KEY).var;
+    var orders = requireMethod(reference, "filterOrders", "(Ljava/util/LinkedHashMap;Ljava/util/Set;)Ljava/util/List;");
     var start = only(meaningfulInstructions(full).stream().filter(n -> n instanceof TypeInsnNode op
         && op.getOpcode() == NEW && op.desc.equals("java/util/ArrayList")).toList(), KEY);
     var end = only(opcodeReturns(full, ARETURN, KEY), KEY);
     if (hasExternalControlFlowEntry(full, start, end) || countOpcode(full, ATHROW) != 0
-        || !filter(node, start).equals(filter(reference, firstExecutable(orders)))
-        || !filter(node, configured.draw).equals(filter(reference, match)))
+        || !filter(node, start, candidates, vetoes).equals(filter(reference, firstExecutable(orders), 1, 2))
+        || !filter(node, configured.draw, 1).equals(filter(reference, match, 1)))
       throw mismatch(KEY + " order filter or target selection");
   }
 
@@ -298,10 +310,11 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     requireCall(set, INVOKESPECIAL, "java/util/LinkedHashSet", "<init>", "(Ljava/util/Collection;)V", KEY);
     var data = only(calls(full, INVOKESTATIC, TARGET, "getData",
         "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";"), KEY);
-    eligibility(full, data, requireVar(nextMeaningful(set), ASTORE, KEY).var);
+    int vetoes = requireVar(nextMeaningful(set), ASTORE, KEY).var;
+    eligibility(full, data, vetoes);
     var reference = template();
     var configured = site(node, true, patched);
-    filters(node, reference, full, configured);
+    filters(node, reference, full, configured, vetoes);
     accumulation(full, "demand", "getTotalRawUnitsFromDemand");
     accumulation(full, "supply", "getTotalRawUnitsFromSupply");
     var get = requireMethod(node, "getData", "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";");

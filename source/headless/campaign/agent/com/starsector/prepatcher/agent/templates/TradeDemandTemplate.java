@@ -15,7 +15,6 @@ import java.util.Set;
 /** Only private helpers enter the mod. Compile-time names are rebound to the fork's own members. */
 abstract class TradeDemandTemplate {
   static class ForkEconomy {}
-  static class Scope { static Scope SECTOR, FACTION, MARKET; }
   static class Target { String commodityId, factionId, marketId; int percent; }
   static class Settings { static Set<String> excludedCommodities; static String excludedCommodityTag; }
   static abstract class Contraband extends TradeDemandTemplate {}
@@ -38,7 +37,6 @@ abstract class TradeDemandTemplate {
     abstract int getTotalRawUnitsFromSupply();
   }
 
-  abstract Scope getScope();
   abstract LinkedHashMap<String, ?> getOrders();
   abstract String getUniqueEventTypeID();
   abstract boolean isEligibleCommodity(String id);
@@ -76,7 +74,7 @@ abstract class TradeDemandTemplate {
     return false;
   }
 
-  private List<Candidate> filterOrders(int percent, LinkedHashMap<String, Candidate> items, Set<String> blocked) {
+  private List<Candidate> filterOrders(LinkedHashMap<String, Candidate> items, Set<String> blocked) {
     List<Candidate> result = new java.util.ArrayList<>();
     for (Candidate candidate : items.values()) {
       if (singleMarket) {
@@ -175,19 +173,18 @@ abstract class TradeDemandTemplate {
       }
     }
     var out = new java.util.ArrayList<Candidate>(items.size());
-    var scope = event.getScope();
     for (Candidate candidate : items) {
       if (!blocked.isEmpty()) {
         String id = candidate.commodityId;
-        if (scope == Scope.MARKET) {
+        if (event.singleMarket) {
           for (var it = candidate.markets.keySet().iterator(); it.hasNext();)
             if (blocked.contains(event.getSourceIdForEvent(id, null, it.next()))) it.remove();
-        } else if (scope == Scope.FACTION) {
+        } else if (!event.sectorWide) {
           for (var it = candidate.factions.iterator(); it.hasNext();)
             if (blocked.contains(event.getSourceIdForEvent(id, it.next(), null))) it.remove();
         } else if (blocked.contains(event.getSourceIdForEvent(id, null, null))) continue;
       }
-      if (scope == Scope.MARKET ? !candidate.markets.isEmpty() : !candidate.factions.isEmpty()) out.add(candidate);
+      if (event.singleMarket ? !candidate.markets.isEmpty() : !candidate.factions.isEmpty()) out.add(candidate);
     }
     return out;
   }
@@ -225,7 +222,7 @@ abstract class TradeDemandTemplate {
   // and all source vetoes, even those on hidden markets encountered *after* that witness.
   private static int spp$possible(TradeDemandTemplate event, int percent, Target target) {
     if (!spp$standard(event)) return -1;
-    Scope scope = event.getScope();
+    boolean byFaction = !event.singleMarket && !event.sectorWide;
     var blocked = new HashSet<>(event.getOrders().keySet());
     String found = null;
     var economy = Global.getSector().getEconomy();
@@ -237,7 +234,7 @@ abstract class TradeDemandTemplate {
       if (!StarsectorPrepatcherTradeDemand.stockMarket(market.getClass())) return -1;
       boolean hidden = market.isHidden();
       boolean checked = false, eligible = false;
-      if (found != null && target != null && scope == Scope.MARKET && java.util.Objects.equals(target.marketId, market.getId()))
+      if (found != null && target != null && event.singleMarket && java.util.Objects.equals(target.marketId, market.getId()))
         return -1; // Duplicate IDs need the last entry of the original map.
       spp$goods((Market) market, ids, goods);
       for (int i = 0; i < goods.length; ++i) {
@@ -251,8 +248,8 @@ abstract class TradeDemandTemplate {
         if (found != null || hidden) continue;
         String id = item.getId();
         if (target != null && (!id.equals(target.commodityId)
-            || scope != Scope.SECTOR && !market.getFactionId().equals(target.factionId)
-            || scope == Scope.MARKET && !java.util.Objects.equals(target.marketId, market.getId()))) continue;
+            || (event.singleMarket || !event.sectorWide) && !market.getFactionId().equals(target.factionId)
+            || event.singleMarket && !java.util.Objects.equals(target.marketId, market.getId()))) continue;
         if (!ids[i].equals(id)) return -1;
         if (allowed[i] == 0) allowed[i] = (byte) (spp$eligible(event, id) ? 1 : -1);
         if (allowed[i] < 0) continue;
@@ -261,8 +258,8 @@ abstract class TradeDemandTemplate {
           checked = true;
         }
         if (!eligible || event.getCandidateDemandAmount(data, market, percent) <= 0) continue;
-        String source = event.getSourceIdForEvent(id, scope == Scope.FACTION ? market.getFactionId() : null,
-            scope == Scope.MARKET ? market.getId() : null);
+        String source = event.getSourceIdForEvent(id, byFaction ? market.getFactionId() : null,
+            event.singleMarket ? market.getId() : null);
         if (!blocked.contains(source)) found = source;
       }
     }

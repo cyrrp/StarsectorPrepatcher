@@ -114,14 +114,34 @@ public final class SlowTicks {
                 @Override public boolean isParticipatesInEconomy() { return false; }
             };
             plugin.init(sub);
+            sub.setFaction(market.getFaction());
             var field = sub.getClass().getDeclaredField("plugin");
             field.setAccessible(true);
             field.set(sub, plugin);
         }
         economy.addMarket(market, false);
         try {
-            ExecutionProbe.watch(event, "scripted");
+            var open = market.getSubmarket(Submarkets.SUBMARKET_OPEN);
+            var account = SharedData.getData().getPlayerActivityTracker().getPlayerTradeData(open);
+            float sale = Global.getSettings().getFloat("economyPlayerTradeVolumeForRepChangeMax") + .125f;
+            account.setAccumulatedPlayerTradeValueForPositive(sale);
+            ExecutionProbe.watchMarket(event, market);
             sweep.run();
+            if (!(account.getAccumulatedPlayerTradeValueForPositive() < sale))
+                throw new AssertionError("Scripted sale did not pay out");
+
+            // A later agent can change a plugin already classified by the first sweep.
+            ExecutionProbe.watch(null, null);
+            market.removeSubmarket(Submarkets.SUBMARKET_OPEN);
+            var storage = market.getSubmarket(Submarkets.SUBMARKET_STORAGE);
+            if (storage.getPlugin().isParticipatesInEconomy()) throw new AssertionError("Unexpected participant");
+            ExecutionProbe.refresh(storage.getPlugin().getClass());
+            if (!storage.getPlugin().isParticipatesInEconomy()) throw new AssertionError("Plugin did not change");
+            var next = SharedData.getData().getPlayerActivityTracker().getPlayerTradeData(storage);
+            next.setAccumulatedPlayerTradeValueForPositive(sale);
+            sweep.run();
+            if (!(next.getAccumulatedPlayerTradeValueForPositive() < sale))
+                throw new AssertionError("Retransformed submarket did not pay out");
         } finally {
             ExecutionProbe.watch(null, null);
             economy.removeMarket(market);
