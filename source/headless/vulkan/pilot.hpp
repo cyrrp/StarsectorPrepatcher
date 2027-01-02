@@ -673,20 +673,12 @@ struct Pilot {
     }
 
     void camera(float back) {
-        if (input.center) {
-            following=true;
-            input.center=false;
-            offsetX=offsetY=0;
-        }
         state.tactical=input.tactical && !video.active;
-        if (input.dragX || input.dragY) {
-            offsetX=state.cameraX-input.dragX*viewOffset.factor();
-            offsetY=state.cameraY+input.dragY*viewOffset.factor();
-            input.dragX=input.dragY=0;
-            following=false;
-        }
+        bool drag=input.dragX || input.dragY;
+        bool center=std::exchange(input.center,false);
         float sx=0,sy=0;
-        if (following) {
+        if (center || (following && !drag)) {
+            following=true;
             // The RC10 command shuttle can be outside the world's registered entities.
             offsetX=pilotX; offsetY=pilotY;
             for (auto& s : state.ships) if (s.id==state.player) {
@@ -710,6 +702,14 @@ struct Pilot {
             }
             offsetX+=viewOffset.x;
             offsetY+=viewOffset.y;
+        }
+        if (drag) {
+            // A later drag starts at the clamped Home view even in the same frame.
+            if (center) project();
+            offsetX=state.cameraX-input.dragX*viewOffset.factor();
+            offsetY=state.cameraY+input.dragY*viewOffset.factor();
+            input.dragX=input.dragY=0;
+            following=false;
         }
         project();
         state.paused=input.paused || frozen;

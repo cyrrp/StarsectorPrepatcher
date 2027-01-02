@@ -50,6 +50,11 @@ struct PilotInput {
     bool gameCursor() const { return scene==Scene::Visible && focused; }
     std::deque<Event> queue;
     size_t routed{};
+    bool currentSize(const Event& e) const { return e.width==width && e.height==height; }
+    bool readyAction() const {
+        return !queue.empty() && currentSize(queue.front()) &&
+            std::any_of(queue.begin(),queue.end(),[](const Event& e) { return e.kind!=motion; });
+    }
     size_t collect(PanelEvent* dst, bool encounter=false) {
         routed=std::min<size_t>(56,queue.size());
         for (size_t i=0;i<routed;i++) {
@@ -57,7 +62,7 @@ struct PilotInput {
             // Handle adjacent keys in one RC10 frame. The next mouse action
             // belongs to the panel selected by that group of keys.
             // takeReset() can leave an event for the next window size at the front.
-            if (k.kind>=captureLoss || k.width!=width || k.height!=height ||
+            if (k.kind>=captureLoss || !currentSize(k) ||
                     k.view!=queue.front().view ||
                     (encounter && i && queue[i-1].kind<=keyUp && k.kind>keyUp)) {
                 routed=i;
@@ -142,7 +147,7 @@ struct PilotInput {
     Reset takeReset() {
         auto edge=reset;
         reset=Reset::None;
-        if (!queue.empty() && queue.front().kind>=captureLoss) {
+        if (!queue.empty() && currentSize(queue.front()) && queue.front().kind>=captureLoss) {
             edge=queue.front().kind==focusLoss ? Reset::Inactive : Reset::Clear;
             queue.pop_front();
             cancelDrag();

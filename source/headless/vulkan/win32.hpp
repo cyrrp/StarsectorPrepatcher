@@ -72,13 +72,8 @@ struct PlatformWindow {
                 nextFrame=Clock::now();
                 return false;
             }
-            const auto& queue=controls->queue;
-            while (!queue.empty() && queue.front().width==controls->width &&
-                    queue.front().height==controls->height &&
-                    std::any_of(queue.begin(),queue.end(),[](auto& e) { return e.kind!=PilotInput::motion; })) {
-                // A gesture can require several replies, each after its corresponding WINDOW.
-                input();
-            }
+            // A gesture can require several replies, each after its corresponding WINDOW.
+            while (controls->readyAction()) input();
             return true;
         };
         if (!pump()) return;
