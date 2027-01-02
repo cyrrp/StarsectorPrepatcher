@@ -83,7 +83,7 @@ struct Pilot {
     } rates;
     struct InputFrame {
         float mouseX{},mouseY{};
-        uint32_t flags{},count{},width{},height{};
+        uint32_t flags{},count{},width{},height{},area{};
         PilotInput::View pointer;
         PilotInput::PanelEvent events[56];
     };
@@ -105,6 +105,7 @@ struct Pilot {
         f.count=loss ? 0 : input.collect(f.events,flight);
         // Distortion uses the new image. Aiming uses the image under the event,
         // or the last presentation while the pointer is stationary.
+        f.area=f.count ? input.queue.front().area : input.area;
         auto view=f.count ? input.queue.front().view : input.presented;
         f.pointer=panel==Panel::Sector || (worldFlight() && view.span>0)
             ? view : PilotInput::View{state.cameraX,state.cameraY,state.span};

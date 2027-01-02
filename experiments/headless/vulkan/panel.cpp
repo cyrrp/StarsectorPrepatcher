@@ -209,7 +209,7 @@ static Packet commands(ui::Panels& panels) {
 }
 
 // A cached image and an image redefined every frame cycle through thousands
-// of distinct LOD biases. They share filters when sampled together.
+// of distinct LOD biases. Each frame fits into 4096 samplers, two do not.
 static void animated(Scene& scene) {
     constexpr int file=1000000,local=file+1;
     Packet image;
@@ -223,7 +223,7 @@ static void animated(Scene& scene) {
             frame.put(ui::Op::glBindTexture,GL_TEXTURE_2D,id,
                       ui::Op::glTexParameteri,GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
             for (int i=0;i<1024;i++) {
-                float bias=float(step*1024+i)/2048.f-1;
+                float bias=float((step*2+(id==local))*1024+i)/4096.f-1;
                 float x=i*width/1024.f,y=id==file?0.f:height*.5f;
                 frame.put(ui::Op::glTexParameterf,GL_TEXTURE_2D,GL_TEXTURE_LOD_BIAS,bias,
                           ui::Op::glRectf,x,y,x+width/1024.f,y+height*.5f);

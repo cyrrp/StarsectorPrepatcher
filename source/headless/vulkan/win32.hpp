@@ -310,7 +310,7 @@ private:
     }
 
     void releaseButtons(HWND hwnd) {
-        snapshot=Snapshot::Reset;
+        if (snapshot==Snapshot::Down || GetKeyState(VK_SNAPSHOT)<0) snapshot=Snapshot::Reset;
         captured=false;
         controls->blur();
         wheel=0;
@@ -323,7 +323,9 @@ private:
             releaseButtons(hwnd);
             return;
         }
-        snapshot=Snapshot::Reset;
+        // An isolated release can follow WM_SETFOCUS in this same dispatch
+        // loop. Sample the queue's state before handling the next message.
+        if (GetKeyState(VK_SNAPSHOT)<0) snapshot=Snapshot::Down;
         for (unsigned scan=1; scan<=88; ++scan) {
             UINT vk=MapVirtualKeyW(scan,MAPVK_VSC_TO_VK_EX);
             if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan,vk));

@@ -24,13 +24,13 @@ class PanelInput {
         int32_t x, y, value, dx, dy;
     };
     static_assert(sizeof(Header)==28 && offsetof(Header,cx)==16 && sizeof(Event)==24);
-    uint32_t width{}, height{};
+    uint32_t width{}, height{}, area{};
     int32_t x{}, y{};
     bool positioned{};
 
     // OS timestamps are unsigned milliseconds. Subtraction also spans a wrap.
     // Left and right keep independent timers through intervening buttons.
-    struct Press { int32_t x, y; uint32_t time, area; bool valid; };
+    struct Press { int32_t x, y; uint32_t time; bool valid; };
     std::array<Press,2> presses{};
 
     static int32_t key(int code) {
@@ -74,11 +74,12 @@ class PanelInput {
 public:
     template<class Frame> std::vector<std::byte> read(const Frame& f) {
         constexpr unsigned reset=16, inactive=128, sector=256, flight=512;
-        bool restart=(f.flags&reset) || width!=f.width || height!=f.height;
+        bool restart=(f.flags&reset) || width!=f.width || height!=f.height || area!=f.area;
         if (restart) positioned=false;
         if (restart || (f.flags&inactive)) presses={};
         width=f.width;
         height=f.height;
+        area=f.area;
 
         bool active=!(f.flags&inactive);
         bool battle=f.flags&flight;
@@ -115,8 +116,8 @@ public:
                     if (down && e.value<2) {
                         auto& p=presses[e.value];
                         float dx=float(e.x)-p.x, dy=float(e.y)-p.y;
-                        if (p.valid && p.area==src.area && src.time-p.time<=500 && dx*dx+dy*dy<25) e.mods|=8;
-                        p={e.x,e.y,src.time,src.area,true};
+                        if (p.valid && src.time-p.time<=500 && dx*dx+dy*dy<25) e.mods|=8;
+                        p={e.x,e.y,src.time,true};
                     }
                 } else continue;
                 x=src.x;

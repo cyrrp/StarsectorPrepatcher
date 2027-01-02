@@ -42,7 +42,7 @@ struct PilotInput {
     std::vector<int8_t> scroll;
 
     // Panel input keeps the original X11 state in the low word and the RC10 character in the high word.
-    struct PanelEvent { int32_t type, code, x, y, modifiers; uint32_t time, area; };
+    struct PanelEvent { int32_t type, code, x, y, modifiers; uint32_t time; };
     enum class Scene { Waiting, Sampled, Visible };
     Scene scene{};
     enum class Reset { None, Clear, Inactive };
@@ -59,6 +59,15 @@ struct PilotInput {
     }
     size_t collect(PanelEvent* dst, bool encounter=false) {
         routed=std::min<size_t>(56,queue.size());
+        // A synthesized key tap (Print Screen on Win32) must not span two
+        // simulation ticks just because its press fills the wire packet.
+        if (routed<queue.size()) {
+            auto& press=queue[routed-1];
+            auto& release=queue[routed];
+            if (press.kind==keyDown && release.kind==keyUp && press.detail==release.detail &&
+                    press.time==release.time && press.area==release.area && press.view==release.view)
+                --routed;
+        }
         for (size_t i=0;i<routed;i++) {
             auto& k=queue[i];
             // Handle adjacent keys in one RC10 frame. The next mouse action
@@ -70,7 +79,7 @@ struct PilotInput {
                 routed=i;
                 break;
             }
-            dst[i]={k.kind,k.detail,k.x,k.height-1-k.y,int32_t(k.state | uint32_t(k.character)<<16),k.time,k.area};
+            dst[i]={k.kind,k.detail,k.x,k.height-1-k.y,int32_t(k.state | uint32_t(k.character)<<16),k.time};
             bool button=(k.kind==buttonDown || k.kind==buttonUp) && k.detail<=3;
             if ((k.kind==buttonDown && k.detail==1) || (encounter && button))
                 routed=i+1;

@@ -253,7 +253,6 @@ protected:
     VkDescriptorSet bind(Texture& t,const Sampler& key) {
         auto [it,created]=t.bindings.try_emplace(key);
         auto& v=it->second;
-        v.used=true;
         if (!created) return v.set;
         VkSamplerCreateInfo sci{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
             .magFilter=key.mag==0x2601?VK_FILTER_LINEAR:VK_FILTER_NEAREST,
@@ -318,6 +317,20 @@ protected:
     void prepareImages(Scene& scene,VkCommandBuffer cmd,Canvas& canvas) {
         if (!images.contains(0))
             canvas.images[0]={1,1,{},std::vector<std::byte>(4,std::byte{255}),true};
+        // Mark bindings from the incoming draw list. Release unused samplers
+        // before the first new one is allocated, even on an unchanged image.
+        auto keep=[&](uint64_t id,const Sampler& key) {
+            auto t=images.find(id);
+            if (t==images.end()) return;
+            auto& views=t->second.bindings;
+            if (auto v=views.find(key); v!=views.end()) v->second.used=true;
+        };
+        keep(0,{});
+        for (const auto& d:canvas.draws) {
+            for (auto& b:d.style.textures)
+                if (b.image) keep(b.image,b.sampler);
+            if (d.style.stipple) keep(d.style.stipple,{});
+        }
         auto removed=std::erase_if(images,[&](auto& entry) {
             if ((entry.first>>32) && !canvas.images.contains(entry.first)) {
                 entry.second.release(dev);
@@ -326,17 +339,19 @@ protected:
             entry.second.trim(dev);
             return false;
         });
+        size_t bytes{};
+        for (auto& [id,data]:canvas.images) if (data.update) bytes+=data.rgba.size();
+        if (bytes) uploadImages(scene,cmd,canvas,bytes);
         std::erase_if(samplers,[&](auto& entry) {
             if (entry.second.references) return false;
             vkDestroySampler(dev,entry.second.handle,nullptr);
             return true;
         });
-        size_t bytes{};
-        for (auto& [id,data]:canvas.images) if (data.update) bytes+=data.rgba.size();
-        if (!bytes) {
-            if (removed) heap.collect(dev);
-            return;
-        }
+        if (removed || bytes) heap.collect(dev);
+    }
+
+    template<class Scene>
+    void uploadImages(Scene& scene,VkCommandBuffer cmd,Canvas& canvas,size_t bytes) {
         staging.ensure(scene,bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
         size_t offset{};
         for (auto& [id,data]:canvas.images) if (data.update) {
@@ -353,7 +368,6 @@ protected:
             if (!(id>>32)) std::vector<std::byte>().swap(data.rgba);
             data.update=false;
         }
-        heap.collect(dev);
     }
 };
 } // namespace ui
