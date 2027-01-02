@@ -242,7 +242,8 @@ struct Canvas {
         return key;
     }
     void batch(const Style& style) {
-        if (draws.empty() || draws.back().style!=style)
+        // Each glCopyPixels reads the results of every preceding copy.
+        if (draws.empty() || draws.back().style!=style || style.shader.effect==5)
             draws.push_back({style,uint32_t(indices.size())});
     }
     void tri(uint32_t a,uint32_t b,uint32_t c) {

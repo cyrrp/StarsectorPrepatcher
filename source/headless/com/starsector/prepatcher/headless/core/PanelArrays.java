@@ -128,13 +128,17 @@ public final class PanelArrays {
       enabled = saved.enabled;
       pointers = saved.pointers;
     }
-    if (saved.pixels != null) {
-      // Restore only the changed values through the same recording path as the original call.
-      for (int i = 0; i < store.length; i++)
-        if (saved.pixels[i] != store[i]) GL11.glPixelStorei(FIRST + i, saved.pixels[i]);
-    }
+    if (saved.pixels != null) restorePixels(saved.pixels);
     saved = saved.previous;
     depth--;
+  }
+
+  // Client attributes are not part of GL_ALL_ATTRIB_BITS. Record only the changes.
+  void resetPixels() { restorePixels(DEFAULTS); }
+
+  private void restorePixels(int[] target) {
+    for (int i = 0; i < store.length; i++)
+      if (target[i] != store[i]) GL11.glPixelStorei(FIRST + i, target[i]);
   }
 
   private static int flag(int state) {

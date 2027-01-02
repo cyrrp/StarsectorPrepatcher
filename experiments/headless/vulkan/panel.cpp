@@ -130,6 +130,20 @@ static Packet commands(ui::Panels& panels) {
     UI(glColor4ub,10,150,180,90); UI(glRectf,50,154,220,260);
     UI(glDisable,GL_STENCIL_TEST); UI(glDisable,GL_BLEND);
 
+    // Keep green and blue from the actual world. Destination-dependent blending
+    // must read it even when the previous command only changed one channel.
+    UI(glColorMask,1,0,0,0);
+    UI(glColor4f,0,0,0,1); UI(glRectf,16,273,180,295);
+    UI(glColorMask,1,1,1,1);
+    UI(glEnable,GL_BLEND); UI(glBlendFunc,GL_ONE_MINUS_DST_COLOR,GL_ZERO);
+    UI(glColor4f,1,1,1,1); UI(glRectf,190,273,248,295);
+    UI(glBlendFunc,GL_DST_ALPHA,GL_ONE_MINUS_DST_ALPHA);
+    UI(glRectf,252,273,408,295); UI(glDisable,GL_BLEND);
+
+    // The second copy reads the result of the first, without a style change.
+    UI(glRasterPos2i,435,273); UI(glCopyPixels,190,273,58,22,GL_COLOR);
+    UI(glRasterPos2i,502,273); UI(glCopyPixels,435,273,58,22,GL_COLOR);
+
     // Near and far overlap, one primitive extends beyond the frustum, one is behind the near plane.
     UI(glEnable,GL_DEPTH_TEST); UI(glEnable,GL_CULL_FACE);
     UI(glViewport,260,120,240,152);
@@ -163,7 +177,7 @@ int main(int argc,char** argv) try {
     scene.draw(0,0,height);
     auto display=reference();
     auto bg=static_cast<unsigned char*>(scene.rgba);
-    glClearColor(bg[0]/255.f,bg[1]/255.f,bg[2]/255.f,1);
+    glClearColor(bg[0]/255.f,bg[1]/255.f,bg[2]/255.f,0);
     glClear(GL_COLOR_BUFFER_BIT|GL_STENCIL_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     auto frame=commands(scene.panels);
     std::vector<unsigned char> expected(width*height*3);
@@ -182,7 +196,7 @@ int main(int argc,char** argv) try {
     scene.panels.frame(frame,width,height);
     scene.panels.prepared=true;
     scene.draw(0,0,height);
-    // GL reads from the lower left. Each of the two UNORM blend passes can round by one.
+    // GL reads from the lower left. Two consecutive UNORM blends can each round by one.
     int peak=0;
     for (unsigned y=0;y<height;y++) for (unsigned x=0;x<width*3;x++) {
         int gl=expected[(height-1-y)*width*3+x];

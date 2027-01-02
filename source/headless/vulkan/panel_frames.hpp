@@ -57,6 +57,12 @@ struct PanelFrames {
 
     void frame(Bytes bytes,int w,int h,uint32_t flags=0,uint32_t value=0) {
         canvas.start(w,h);
+        if (!bytes.empty() || (flags&1024)) {
+            // Keep the world's RGB. RC10 uses destination alpha as a private UI mask.
+            Geometry mask(canvas);
+            mask.a.style.pipeline.colorMask=8;
+            mask.clear(0x4000);
+        }
         if (!bytes.empty()) {
             Player main(canvas);
             main.record(bytes);

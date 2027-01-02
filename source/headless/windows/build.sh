@@ -17,11 +17,10 @@ python3 panel_ops.py > "$work/panel_ops.hpp"
 "$glsl" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 for stage in vert frag; do
     "$glsl" -V -DSAMPLED=1 "scene.$stage" -o "$out/atlas.$stage.spv"
-    for shader in planet panel composite ripple; do
+    for shader in planet panel warp ripple; do
         "$glsl" -V "$shader.$stage" -o "$out/$shader.$stage.spv"
     done
 done
-"$glsl" -V warp.frag -o "$out/warp.frag.spv"
 # Use only the platform-independent Vulkan headers from the host. MinGW supplies Win32.
 cp -r "$vk/vulkan" "$vk/vk_video" "$work/"
 {

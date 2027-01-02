@@ -4,32 +4,27 @@
 #include "warp.hpp"
 
 namespace ui {
-// Render against both ends of the destination-color range. The difference
-// between these attachments is the amount of the world showing through.
 struct Panels : PanelPipelines, PanelFrames {
     WarpPass warp;
-    Texture targets[2], copies[2], z;
+    Texture copy,z;
     MappedBuffer mesh;
     bool prepared{};
 
     void releaseTargets() {
-        for(auto& t:targets) t.release(dev);
-        for(auto& t:copies) t.release(dev);
+        copy.release(dev);
         z.release(dev);
     }
     template<class Scene>
     void resize(Scene& scene) {
         releaseTargets();
         auto [w,h]=scene.renderExtent;
-        for(auto& t:targets) t.create(scene,w,h,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|
-                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
         z.create(scene,w,h,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,1,depth);
         warp.resize(scene);
     }
     template<class Scene>
     void open(Scene& scene,const std::filesystem::path& dir,VkGraphicsPipelineCreateInfo info,
               const std::filesystem::path& frames) {
-        openPipelines(scene,dir,info);
+        openPipelines(scene,dir);
         warp.open(scene,dir,info,frames);
         resize(scene);
     }
@@ -66,32 +61,31 @@ struct Panels : PanelPipelines, PanelFrames {
     // Only glCopyPixels needs a snapshot. All following primitives keep the
     // original colors, depth and stencil, including those outside the copy.
     template<class Scene>
-    void snapshot(Scene& scene,VkCommandBuffer cmd,VkRenderingInfo& pass) {
+    void snapshot(Scene& scene,VkCommandBuffer cmd,VkImage source,VkRenderingInfo& pass) {
         vkCmdEndRendering(cmd);
         auto [w,h]=pass.renderArea.extent;
-        VkImageMemoryBarrier before[4], after[5];
-        for(int i=0;i<2;i++) {
-            if (!copies[i].image) copies[i].create(scene,w,h,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
-            auto src=targets[i].image, dst=copies[i].image;
-            before[i]=barrier(src,color,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readWrite,VK_ACCESS_TRANSFER_READ_BIT,baseColor);
-            before[i+2]=barrier(dst,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,0,
-                                VK_ACCESS_TRANSFER_WRITE_BIT,baseColor);
-            after[i]=barrier(src,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,color,VK_ACCESS_TRANSFER_READ_BIT,readWrite,baseColor);
-            after[i+2]=barrier(dst,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,sampled,VK_ACCESS_TRANSFER_WRITE_BIT,
-                               VK_ACCESS_SHADER_READ_BIT,baseColor);
-        }
+        if (!copy.image) copy.create(scene,w,h,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+                                     1,scene.outputFormat);
+        const VkImageMemoryBarrier before[]{
+            barrier(source,color,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readWrite,VK_ACCESS_TRANSFER_READ_BIT,baseColor),
+            barrier(copy.image,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,0,
+                    VK_ACCESS_TRANSFER_WRITE_BIT,baseColor)};
         change(cmd,output|fragment,transfer,before);
         constexpr VkImageSubresourceLayers layer{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
         VkImageCopy area{layer,{},layer,{},{w,h,1}};
-        for(int i=0;i<2;i++) vkCmdCopyImage(cmd,targets[i].image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                           copies[i].image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&area);
-        after[4]=barrier(z.image,tests,tests,testAccess,testAccess,depthStencil);
+        vkCmdCopyImage(cmd,source,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       copy.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&area);
+        const VkImageMemoryBarrier after[]{
+            barrier(source,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,color,VK_ACCESS_TRANSFER_READ_BIT,readWrite,baseColor),
+            barrier(copy.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,sampled,VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_ACCESS_SHADER_READ_BIT,baseColor),
+            barrier(z.image,tests,tests,testAccess,testAccess,depthStencil)};
         change(cmd,transfer|testStages,output|fragment|testStages,after);
         vkCmdBeginRendering(cmd,&pass);
     }
 
     template<class Scene>
-    void primitives(Scene& scene,VkCommandBuffer cmd,VkRenderingInfo& pass) {
+    void primitives(Scene& scene,VkCommandBuffer cmd,VkImage source,VkRenderingInfo& pass) {
         const Style* lastDraw=nullptr;
         auto full=pass.renderArea.extent;
         VkViewport last{};
@@ -103,7 +97,7 @@ struct Panels : PanelPipelines, PanelFrames {
             auto& style=d.style;
             auto [x,y,w,h]=style.scissor;
             if (!d.count || w<=0 || h<=0) continue;
-            if (style.shader.effect==5) snapshot(scene,cmd,pass);
+            if (style.shader.effect==5) snapshot(scene,cmd,source,pass);
             if (!lastDraw || lastDraw->pipeline!=style.pipeline)
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline(style.pipeline));
             auto [vx,vy,vw,vh]=style.viewport;
@@ -140,7 +134,7 @@ struct Panels : PanelPipelines, PanelFrames {
             for(int i=0;i<units;i++) {
                 auto& b=style.textures[i];
                 if (lastDraw && b==lastDraw->textures[i]) continue;
-                auto& t=style.shader.effect==5?copies[i]:images.at(b.image);
+                auto& t=b.image==UINT64_MAX?copy:images.at(b.image);
                 sets[i]=bind(t,b.sampler);
             }
             if (!lastDraw || lastDraw->stipple!=style.stipple)
@@ -168,43 +162,19 @@ struct Panels : PanelPipelines, PanelFrames {
         std::memcpy(static_cast<std::byte*>(mesh.data)+vb,canvas.indices.data(),ib);
 
         const VkImageMemoryBarrier init[]{
-            barrier(targets[0].image,VK_IMAGE_LAYOUT_UNDEFINED,color,0,readWrite,baseColor),
-            barrier(targets[1].image,VK_IMAGE_LAYOUT_UNDEFINED,color,0,readWrite,baseColor),
+            barrier(source,color,color,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,readWrite,baseColor),
             barrier(z.image,VK_IMAGE_LAYOUT_UNDEFINED,tests,0,testAccess,depthStencil)};
-        change(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,output|testStages,init);
-        VkRenderingAttachmentInfo colors[2];
-        for(int i=0;i<2;i++) {
-            float v=float(i);
-            colors[i]={.sType=VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,.imageView=targets[i].view,
-                .imageLayout=color,.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR,.storeOp=VK_ATTACHMENT_STORE_OP_STORE,
-                .clearValue={.color={{v,v,v,0}}}};
-        }
-        VkRenderingAttachmentInfo mask{.sType=VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,.imageView=z.view,
-            .imageLayout=tests,.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR,.storeOp=VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue={.depthStencil={1,0}}};
-        VkRenderingInfo pass{.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,.renderArea=rendering.renderArea,.layerCount=1,
-            .colorAttachmentCount=2,.pColorAttachments=colors,.pDepthAttachment=&mask,.pStencilAttachment=&mask};
-        VkViewport viewport{0,0,float(w),float(h),0,1};
-        vkCmdBeginRendering(cmd,&pass);
-        colors[0].loadOp=colors[1].loadOp=mask.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
-        primitives(scene,cmd,pass);
-        vkCmdEndRendering(cmd);
-
-        const VkImageMemoryBarrier finish[]{
-            barrier(targets[0].image,color,sampled,readWrite,VK_ACCESS_SHADER_READ_BIT,baseColor),
-            barrier(targets[1].image,color,sampled,readWrite,VK_ACCESS_SHADER_READ_BIT,baseColor),
-            barrier(source,color,color,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,readWrite,baseColor)};
-        change(cmd,output,fragment|output,finish);
+        change(cmd,output|testStages,output|testStages,init);
         VkRenderingAttachmentInfo dst=*rendering.pColorAttachments;
         dst.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
         rendering.pColorAttachments=&dst;
+        VkRenderingAttachmentInfo mask{.sType=VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,.imageView=z.view,
+            .imageLayout=tests,.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR,.storeOp=VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue={.depthStencil={1,0}}};
+        rendering.pDepthAttachment=rendering.pStencilAttachment=&mask;
         vkCmdBeginRendering(cmd,&rendering);
-        vkCmdSetViewport(cmd,0,1,&viewport);
-        vkCmdSetScissor(cmd,0,1,&rendering.renderArea);
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,composite);
-        VkDescriptorSet sets[]{bind(targets[0],{}),bind(targets[1],{})};
-        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,2,sets,0,nullptr);
-        vkCmdDraw(cmd,3,1,0,0);
+        mask.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        primitives(scene,cmd,source,rendering);
         vkCmdEndRendering(cmd);
     }
 };

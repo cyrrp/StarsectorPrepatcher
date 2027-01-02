@@ -2,6 +2,7 @@ package com.starsector.prepatcher.headless.core;
 
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL12.*;
+import static org.lwjgl.opengl.GL13.*;
 
 import com.fs.starfarer.campaign.CampaignEngine;
 import com.fs.starfarer.campaign.CampaignState;
@@ -29,7 +30,7 @@ public final class PanelCommands extends DrawPass {
   public static int textureUnits() { return textureUnits; }
 
   public static void textureUnits(int units) {
-    if (units < 1) throw new IllegalArgumentException("Invalid display texture units");
+    if (units < 1 || units > GL_TEXTURE31 - GL_TEXTURE0 + 1) throw new IllegalArgumentException("Invalid display texture units");
     textureUnits = units;
   }
 
@@ -218,6 +219,7 @@ public final class PanelCommands extends DrawPass {
       state.glLoadIdentity();
       step.draw();
       while (!state.emptyAttributes()) glPopAttrib();
+      arrays.resetPixels();
     });
   }
 
@@ -236,6 +238,12 @@ public final class PanelCommands extends DrawPass {
     reserve(src.position() - 12).put(src.duplicate().flip().position(12));
     textures.or(overlay.textures);
     initial.putAll(overlay.initial);
+    // The overlay closes its stacks, but glPopAttrib leaves the texture matrices untouched.
+    glMatrixMode(GL_TEXTURE);
+    for (int i = 0; i < textureUnits; i++) {
+      glActiveTexture(GL_TEXTURE0 + i);
+      glLoadIdentity();
+    }
     glMatrixMode(GL_MODELVIEW);
     glPopMatrix();
     glMatrixMode(GL_PROJECTION);

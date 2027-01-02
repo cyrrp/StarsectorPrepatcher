@@ -133,7 +133,7 @@ public:
         checkVk(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
         resize(scene);
         pipeline(scene,info,rgba,dir/"ripple.vert.spv",dir/"ripple.frag.spv",waves);
-        pipeline(scene,info,scene.outputFormat,dir/"composite.vert.spv",dir/"warp.frag.spv",warp);
+        pipeline(scene,info,scene.outputFormat,dir/"warp.vert.spv",dir/"warp.frag.spv",warp);
     }
 
     template<class Scene>

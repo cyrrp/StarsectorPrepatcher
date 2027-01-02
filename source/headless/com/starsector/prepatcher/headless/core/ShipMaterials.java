@@ -6,7 +6,6 @@ import com.starsector.prepatcher.headless.CampaignScene;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.ByteBuffer;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +15,6 @@ import javax.imageio.ImageIO;
 
 /** On-demand materials on read-only indexed assets. Only the sampler reopens a file. */
 public final class ShipMaterials {
-  private static final Path MODS = Path.of("../mods").toAbsolutePath().normalize();
   record Source(int id, String key, File file, CpuTextureStore.Image storage, boolean mipmaps, PanelFiles.Pixels pixels) {}
   private static volatile ConcurrentHashMap<Integer, Source> sources;
   private record Replacement(Source base, CpuTextureStore.Image storage, ByteBuffer rgba) {}
@@ -143,12 +141,11 @@ public final class ShipMaterials {
     var storage = CpuTextureStore.image(id);
     String key = texture.getResourceName();
     if (id <= 0 || key == null || id != CpuTextureStore.bound() || storage == null || storage.compressed()) return;
-    boolean mod = file != null && file.toPath().toAbsolutePath().normalize().startsWith(MODS);
     PanelImage.forget(id);
     // A loader filter can produce a mutable subimage. Only sources without a reusable file need a copy.
     var pixels = current != null && file == null && image != null ? PanelFiles.pixels(image, storage) : null;
-    // The panel loads mod images through the BufferedImage overload, without mipmaps.
-    var previous = entries.put(id, new Source(id, key, file, storage, mipmaps && !mod, pixels));
+    // RC10's file loader chooses the same filter for a given resource in core or a mod.
+    var previous = entries.put(id, new Source(id, key, file, storage, mipmaps, pixels));
     if (previous != null && current != null) forget(id, previous);
   }
 

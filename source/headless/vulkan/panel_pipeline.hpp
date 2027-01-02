@@ -5,10 +5,9 @@
 namespace ui {
 class PanelPipelines: public Textures {
 protected:
-    VkFormat depth{};
+    VkFormat attachment{},depth{};
     VkPipelineLayout layout{};
     VkShaderModule vert{},frag{};
-    VkPipeline composite{};
     VkPipelineCache cache{};
     std::map<Pipeline,VkPipeline> pipelines;
     bool logic{};
@@ -94,18 +93,16 @@ protected:
         auto b=key.blend;
         VkPipelineColorBlendAttachmentState mode{key.blendOn,factor(b.src),factor(b.dst),equation(b.eq),
             factor(b.srcA),factor(b.dstA),equation(b.eqA),unsigned(key.colorMask)};
-        VkPipelineColorBlendAttachmentState outputs[]{mode,mode};
         VkPipelineColorBlendStateCreateInfo blend{.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
             .logicOpEnable=logic && key.logicOp!=0,.logicOp=VkLogicOp(key.logicOp&15),
-            .attachmentCount=2,.pAttachments=outputs};
+            .attachmentCount=1,.pAttachments=&mode};
         constexpr VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,
             VK_DYNAMIC_STATE_BLEND_CONSTANTS,VK_DYNAMIC_STATE_DEPTH_BIAS,VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
             VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,VK_DYNAMIC_STATE_STENCIL_REFERENCE};
         VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,nullptr,0,
             std::size(states),states};
-        VkFormat colors[]{colorFormat,colorFormat};
-        VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,nullptr,0,2,
-            colors,depth,depth};
+        VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,nullptr,0,1,
+            &attachment,depth,depth};
         VkGraphicsPipelineCreateInfo info{.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,.pNext=&rendering,
             .stageCount=2,.pStages=stages,.pVertexInputState=&vertices,.pInputAssemblyState=&assembly,
             .pViewportState=&viewport,.pRasterizationState=&raster,.pMultisampleState=&ms,
@@ -115,9 +112,10 @@ protected:
     }
 
     template<class Scene>
-    void openPipelines(Scene& scene,const std::filesystem::path& dir,VkGraphicsPipelineCreateInfo info) {
+    void openPipelines(Scene& scene,const std::filesystem::path& dir) {
         openTextures(scene.device);
         logic=scene.logicOp;
+        attachment=scene.outputFormat;
         for (auto format:{VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D32_SFLOAT_S8_UINT}) {
             VkFormatProperties props;
             vkGetPhysicalDeviceFormatProperties(scene.gpu,format,&props);
@@ -135,24 +133,6 @@ protected:
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,nullptr,0,3,sets,1,&range};
         checkVk(vkCreatePipelineLayout(dev,&lc,nullptr,&layout));
 
-        scene.shader(dir/"composite.vert.spv",vert);
-        scene.shader(dir/"composite.frag.spv",frag);
-        VkPipelineShaderStageCreateInfo ss[]={
-            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vert,"main"},
-            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,frag,"main"}};
-        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        VkPipelineColorBlendAttachmentState blend{VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,15};
-        VkPipelineColorBlendStateCreateInfo bs{.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-            .attachmentCount=1,.pAttachments=&blend};
-        info.stageCount=2;
-        info.pStages=ss;
-        info.pVertexInputState=&vi;
-        info.pColorBlendState=&bs;
-        info.layout=layout;
-        checkVk(vkCreateGraphicsPipelines(dev,cache,1,&info,nullptr,&composite));
-        vkDestroyShaderModule(dev,std::exchange(vert,{}),nullptr);
-        vkDestroyShaderModule(dev,std::exchange(frag,{}),nullptr);
         scene.shader(dir/"panel.vert.spv",vert);
         scene.shader(dir/"panel.frag.spv",frag);
 
@@ -179,7 +159,6 @@ protected:
     }
     void closePipelines() {
         for (const auto& [key,handle]:pipelines) vkDestroyPipeline(dev,handle,nullptr);
-        vkDestroyPipeline(dev,composite,nullptr);
         vkDestroyPipelineCache(dev,cache,nullptr);
         vkDestroyPipelineLayout(dev,layout,nullptr);
         vkDestroyShaderModule(dev,vert,nullptr);

@@ -7,8 +7,7 @@ layout(location=1) in vec3 uv0;
 layout(location=2) in vec3 uv1;
 layout(location=3) noperspective in vec3 distancePx;
 layout(location=4) in float fog;
-layout(location=0) out vec4 onBlack;
-layout(location=1) out vec4 onWhite;
+layout(location=0) out vec4 result;
 layout(push_constant) uniform Settings {
     vec4 constantColor[2];
     ivec2 env;
@@ -48,9 +47,8 @@ bool pass(float value) {
 
 void main() {
     if (s.effect==5) {
-        onBlack=texture(first,uv0.xy);
-        onWhite=texture(second,uv0.xy);
-        if (!pass(onBlack.a)) discard;
+        result=texture(first,uv0.xy);
+        if (!pass(result.a)) discard;
         return;
     }
     vec4 p=color;
@@ -85,6 +83,5 @@ void main() {
             : exp(s.fogMode==0x801 ? -d*d : -d);
         p.rgb=mix(s.fogColor.rgb,p.rgb,clamp(visibility,0.,1.));
     }
-    onBlack=p;
-    onWhite=p;
+    result=p;
 }

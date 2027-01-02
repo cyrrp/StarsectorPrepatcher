@@ -21,8 +21,9 @@ struct PilotInput {
         bool operator==(const View&) const = default;
     } presented;
     struct Event {
-        int kind, detail, x, y, state;
+        int kind{}, detail{}, x{}, y{}, state{};
         uint16_t character{};
+        uint32_t time{};
         int width{}, height{};
         bool resized{}, pressed{};
         View view{};
@@ -40,7 +41,7 @@ struct PilotInput {
     std::vector<int8_t> scroll;
 
     // Panel input keeps the original X11 state in the low word and the RC10 character in the high word.
-    struct PanelEvent { int32_t type, code, x, y, modifiers; };
+    struct PanelEvent { int32_t type, code, x, y, modifiers; uint32_t time; };
     enum class Scene { Waiting, Sampled, Visible };
     Scene scene{};
     enum class Reset { None, Clear, Inactive };
@@ -68,7 +69,7 @@ struct PilotInput {
                 routed=i;
                 break;
             }
-            dst[i]={k.kind,k.detail,k.x,k.height-1-k.y,int32_t(k.state | uint32_t(k.character)<<16)};
+            dst[i]={k.kind,k.detail,k.x,k.height-1-k.y,int32_t(k.state | uint32_t(k.character)<<16),k.time};
             bool button=(k.kind==buttonDown || k.kind==buttonUp) && k.detail<=3;
             if ((k.kind==buttonDown && k.detail==1) || (encounter && button))
                 routed=i+1;
@@ -120,7 +121,7 @@ struct PilotInput {
             // Key, button and motion events share this part of the X11 wire layout.
             xcb_key_press_event_t k{};
             std::memcpy(&k, &e, sizeof k);
-            if (k.event == id) event(Event{kind, k.detail, k.event_x, k.event_y, k.state, character});
+            if (k.event == id) event(Event{kind, k.detail, k.event_x, k.event_y, k.state, character, k.time});
             return;
         }
         if (kind == XCB_FOCUS_IN) {
@@ -166,7 +167,7 @@ struct PilotInput {
         } else if (queue.empty() || queue.back().kind<captureLoss ||
                    queue.back().width!=eventWidth || queue.back().height!=eventHeight) {
             // A reset has its own client area even when no earlier action is queued.
-            queue.push_back({focused ? captureLoss : focusLoss,0,0,0,0,0,eventWidth,eventHeight});
+            queue.push_back({.kind=focused ? captureLoss : focusLoss, .width=eventWidth, .height=eventHeight});
         } else if (!focused) {
             queue.back().kind=focusLoss;
         }

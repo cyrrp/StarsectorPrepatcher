@@ -275,15 +275,31 @@ private:
 
     // Set 1 make codes for ordinary physical keys coincide with evdev. Extended keys
     // need separate codes, or e.g. right Alt can masquerade as a normal key.
-    static int key(unsigned scan) {
+    static constexpr int key(unsigned scan, WPARAM vk) {
+        // Pause can share the Num Lock make code. Alt+Print Screen uses SysRq.
+        switch (vk) {
+            case VK_PAUSE: return 127;
+            case VK_SNAPSHOT: return 107;
+            case VK_CONVERT: return 100;
+            case VK_KANA: return 101;
+            case VK_NONCONVERT: return 102;
+            case VK_KANJI: return 131;
+            case VK_SEPARATOR: return 129;
+        }
         if (scan > 0 && scan <= 88) return int(scan)+8;
+        if (scan>=0x64 && scan<=0x6a) return 191+int(scan-0x64); // F13..F19
         switch (scan) {
+            case 0x059: return 125; // numpad equals
+            case 0x07d: return 132; case 0x07e: return 129;
             case 0x11c: return 104; case 0x11d: return 105; case 0x135: return 106;
             case 0x137: return 107; case 0x138: return 108;
+            case 0x145: return 77; case 0x146: return 127; // Num Lock, Break
             case 0x147: return 110; case 0x148: return 111; case 0x149: return 112;
             case 0x14b: return 113; case 0x14d: return 114;
             case 0x14f: return 115; case 0x150: return 116; case 0x151: return 117;
             case 0x152: return 118; case 0x153: return 119;
+            case 0x15b: return 133; case 0x15c: return 134; case 0x15d: return 135;
+            case 0x15e: return 124; case 0x15f: return 150;
             default: return 0;
         }
     }
@@ -303,7 +319,7 @@ private:
         }
         for (unsigned scan=1; scan<=88; ++scan) {
             UINT vk=MapVirtualKeyW(scan,MAPVK_VSC_TO_VK_EX);
-            if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan));
+            if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan,vk));
         }
     }
 
@@ -318,7 +334,7 @@ private:
             releaseButtons(hwnd);
         } else if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP) {
             bool press = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-            int k = key(HIWORD(l)&511);
+            int k = key(HIWORD(l)&511,w);
             if (!k || (press && (l & (1L<<30)))) return; // Windows marks repeats explicitly.
             POINT p{};
             GetCursorPos(&p);
@@ -337,7 +353,8 @@ private:
             // Use the state attached to this message, including during drags and wheel events.
             int state = bool(w & MK_SHIFT) | (bool(w & MK_CONTROL)<<2) | ((GetKeyState(VK_MENU)<0)<<3)
                 | (bool(w & MK_LBUTTON)<<8) | (bool(w & MK_MBUTTON)<<9) | (bool(w & MK_RBUTTON)<<10);
-            auto send = [&](int type, int code) { controls->event({type,code,p.x,p.y,state}); };
+            auto time = uint32_t(GetMessageTime());
+            auto send = [&](int type, int code) { controls->event({type,code,p.x,p.y,state,0,time}); };
             if (msg == WM_MOUSEMOVE) send(P::motion, 0);
             else if (msg == WM_MOUSEWHEEL) {
                 ScreenToClient(hwnd, &p);

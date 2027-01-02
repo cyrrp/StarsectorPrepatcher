@@ -221,7 +221,7 @@ struct Pixels {
         if (op==Op::glCopyPixels) {
             if (arg[4]!=0x1800 || arg[2]<=0 || arg[3]<=0) return;
             s.shader.effect=5;
-            s.textures[0].image=UINT64_MAX;s.textures[1].image=UINT64_MAX-1;
+            s.textures[0].image=UINT64_MAX;
             float w=float(g.out.width),h=float(g.out.height);
             quad(g,s,pos,float(arg[2])*transfer.xZoom,float(arg[3])*transfer.yZoom,white,
                  {float(arg[0])/w,1-float(arg[1])/h,float(arg[0]+arg[2])/w,1-float(arg[1]+arg[3])/h});

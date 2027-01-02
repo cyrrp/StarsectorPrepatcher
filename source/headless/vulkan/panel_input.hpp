@@ -1,6 +1,6 @@
 #pragma once
 #include "pilot_input.hpp"
-#include <chrono>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,23 +28,24 @@ class PanelInput {
     int32_t x{}, y{};
     bool positioned{};
 
-    // RC10 samples a millisecond clock on each poll. Left and right presses
-    // have independent timers, even when another button intervenes.
-    struct Press { int32_t x{}, y{}; float age=1; } presses[2];
-    std::chrono::milliseconds sampled{};
-    void poll() {
-        using namespace std::chrono;
-        auto now=duration_cast<milliseconds>(steady_clock::now().time_since_epoch());
-        float seconds=float((now-sampled).count())/1000.f;
-        sampled=now;
-        for (auto& p:presses) p.age+=seconds;
-    }
+    // OS timestamps are unsigned milliseconds. Subtraction also spans a wrap.
+    // Left and right keep independent timers through intervening buttons.
+    struct Press { int32_t x, y; uint32_t time; bool valid; };
+    std::array<Press,2> presses{};
 
     static int32_t key(int code) {
-        // XKB Set 1 and the extended LWJGL 2 keys used by RC10.
+        // X11 evdev codes to LWJGL 2. Most Set 1 scan codes differ by eight.
+        if (code>=191 && code<=196) return 100+(code-191); // F13..F18
         switch (code) {
+        case 92: return 184; // ISO Level 3 (AltGr)
+        case 100: return 121; // Convert
+        case 101: case 130: return 112; // Kana / Hangul
+        case 102: return 123; // No Convert
+        case 103: case 129: return 179; // numpad comma
         case 104: return 156; // numpad Enter
         case 105: return 157; // right Ctrl
+        case 106: return 181; // numpad divide
+        case 107: return 183; // Print Screen / SysRq
         case 108: return 184; // right Alt
         case 110: return 199; // Home
         case 111: return 200; // Up
@@ -56,6 +57,16 @@ class PanelInput {
         case 117: return 209; // Page Down
         case 118: return 210; // Insert
         case 119: return 211; // Delete
+        case 124: return 222; // Power
+        case 125: return 141; // numpad equals
+        case 127: return 197; // Pause
+        case 131: return 148; // Kanji
+        case 132: return 125; // Yen
+        case 133: return 219; // left Meta
+        case 134: return 220; // right Meta
+        case 135: case 147: return 221; // application menu
+        case 150: return 223; // Sleep
+        case 197: return 113; // F19
         default: return code>=9 && code<=96 ? code-8 : 0;
         }
     }
@@ -63,10 +74,11 @@ class PanelInput {
 public:
     template<class Frame> std::vector<std::byte> read(const Frame& f) {
         constexpr unsigned reset=16, inactive=128, sector=256, flight=512;
-        if ((f.flags&reset) || width!=f.width || height!=f.height) positioned=false;
+        bool restart=(f.flags&reset) || width!=f.width || height!=f.height;
+        if (restart) positioned=false;
+        if (restart || (f.flags&inactive)) presses={};
         width=f.width;
         height=f.height;
-        poll();
 
         bool active=!(f.flags&inactive);
         bool battle=f.flags&flight;
@@ -98,14 +110,13 @@ public:
                     e.type=scroll;
                     e.value=src.code==4 ? 120 : -120;
                 } else if ((down || src.type==PilotInput::buttonUp) && src.code>=1 && src.code<=3) {
-                    poll();
                     e.type=down ? mouseDown : mouseUp;
                     e.value=src.code==1 ? 0 : src.code==2 ? 2 : 1;
                     if (down && e.value<2) {
                         auto& p=presses[e.value];
                         float dx=float(e.x)-p.x, dy=float(e.y)-p.y;
-                        if (p.age<=.5f && dx*dx+dy*dy<25) e.mods|=8;
-                        p={e.x,e.y,0};
+                        if (p.valid && src.time-p.time<=500 && dx*dx+dy*dy<25) e.mods|=8;
+                        p={e.x,e.y,src.time,true};
                     }
                 } else continue;
                 x=src.x;

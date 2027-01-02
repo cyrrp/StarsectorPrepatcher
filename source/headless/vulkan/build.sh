@@ -18,14 +18,13 @@ if (( ${#extra[@]} )); then
     trap 'rm -rf -- "$work"' EXIT
     python3 panel_ops.py > "$work/panel_ops.hpp"
     extra+=("-I$work")
-    "${GLSLANG_VALIDATOR:-glslangValidator}" -V warp.frag -o "$out/warp.frag.spv"
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 fi
 for stage in vert frag; do
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V "scene.$stage" -o "$out/scene.$stage.spv"
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 "scene.$stage" -o "$out/atlas.$stage.spv"
     if (( ${#extra[@]} )); then
-        for shader in planet panel composite ripple; do
+        for shader in planet panel warp ripple; do
             "${GLSLANG_VALIDATOR:-glslangValidator}" -V "$shader.$stage" -o "$out/$shader.$stage.spv"
         done
     fi
