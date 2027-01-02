@@ -41,24 +41,36 @@ public final class ExecutionProbe implements ClassFileTransformer {
 
     static void reset() { seen.clear(); }
 
+    // DemandCheck exercises one event at a time, synchronously, including the late-veto pair.
+    private static Object watched;
+    private static String demand;
+
+    static void watch(Object event, String path) {
+        watched = event;
+        demand = path;
+    }
+
     static void report() {
         if (failure != null) throw new AssertionError("Execution probe failed", failure);
         for (var method : seen) System.out.println("EXECUTED " + method);
     }
 
-    public static void range(int next, int first, String name) {
-        if (next > first) seen.add(name);
+    public static void range(int next, int first, int end, String name) {
+        if (first < end) seen.add(next == end ? name : name + ".incomplete");
     }
 
     public static void column() { seen.add("advanceColumn"); }
 
     public static void result(Object list, Object event, String phase) {
-        if (list instanceof List<?> values && !values.isEmpty()) seen.add(event.getClass().getSimpleName() + phase);
+        if (phase.equals(".weightedFallback") || list instanceof List<?> values && !values.isEmpty()) {
+            if (event == watched) seen.add(demand + phase);
+            else if (phase.equals(".group")) seen.add(event.getClass().getSimpleName() + phase);
+        }
     }
 
     public static void possible(int value, Object event, Object target) {
-        if (value >= 0) seen.add(event.getClass().getSimpleName()
-                + (target == null ? ".available" : value == 0 ? ".rejected" : ".accepted"));
+        if (event == watched) seen.add(demand + (value < 0 ? ".fallback" : target == null ? ".available"
+                : value == 0 ? ".rejected" : ".accepted"));
     }
 
     @Override public byte[] transform(ClassLoader loader, String name, Class<?> previous, ProtectionDomain domain,
@@ -85,15 +97,22 @@ public final class ExecutionProbe implements ClassFileTransformer {
         mb.transformCode(body, (b, e) -> {
             if (e instanceof ReturnInstruction) {
                 switch (method) {
-                    case "clearDistantCells", "advanceStormColumns", "copyStormColumns" ->
-                        b.dup().iload(0).ldc(method).invokestatic(PROBE, "range", ofDescriptor("(IILjava/lang/String;)V"));
+                    case "clearDistantCells", "advanceStormColumns", "copyStormColumns" -> {
+                        // Derive the exclusive bound from helper parameters, including partial advances.
+                        b.dup().iload(0);
+                        if (method.equals("advanceStormColumns"))
+                            b.aload(4).arraylength().iload(1).invokestatic(ClassDesc.of("java.lang.Math"),
+                                    "min", ofDescriptor("(II)I"));
+                        else b.aload(method.equals("clearDistantCells") ? 1 : 2).arraylength();
+                        b.ldc(method).invokestatic(PROBE, "range", ofDescriptor("(IIILjava/lang/String;)V"));
+                    }
                     case "advanceColumn" -> b.invokestatic(PROBE, "column", ofDescriptor("()V"));
                     case "spp$possible" -> b.dup().aload(0).aload(2).invokestatic(PROBE, "possible",
                             ofDescriptor("(ILjava/lang/Object;Ljava/lang/Object;)V"));
                     case "spp$weighted" -> {
                         // Only the built list returns from a local. Fallback returns getCandidates() directly.
-                        if (last[0] instanceof LoadInstruction)
-                            b.dup().aload(0).ldc(".weighted").invokestatic(PROBE, "result", list);
+                        b.dup().aload(0).ldc(last[0] instanceof LoadInstruction ? ".weighted" : ".weightedFallback")
+                                .invokestatic(PROBE, "result", list);
                     }
                 }
             }

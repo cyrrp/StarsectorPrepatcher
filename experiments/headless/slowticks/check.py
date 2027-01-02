@@ -58,7 +58,9 @@ def run(game, candidate, scenario, variant, root):
             if scenario == "aotd":
                 expected.add(("aotdTradeDemand", "AoTDTradeDemandEvent"))
                 for event in ("AoTDTradeDemandEvent", "AoTDContrabandDemandEvent"):
-                    required.update(event + "." + path for path in ("available", "accepted", "rejected", "weighted"))
+                    for scope in ("MARKET", "FACTION", "SECTOR"):
+                        required.update(f"{event}.{scope}.{path}" for path in (
+                            "available", "accepted", "rejected", "weighted", "late.rejected", "late.accepted"))
         if active != expected:
             raise RuntimeError(f"Unexpected patch targets for {scenario}/{variant}: {active ^ expected}")
         if executed != required:

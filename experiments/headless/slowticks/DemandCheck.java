@@ -26,9 +26,11 @@ final class DemandCheck {
         for (var type : new Class<?>[]{trade, contraband}) {
             var constructor = type.getConstructor(scope);
             for (var area : scope.getEnumConstants()) {
+                var path = type.getSimpleName() + "." + ((Enum<?>) area).name();
                 boolean vetoTested = false;
                 for (int i = 1; i <= 12; i++) {
                     var event = constructor.newInstance(area);
+                    ExecutionProbe.watch(event, path);
                     var rng = (Random) random.invoke(event);
                     long seed = i * 74939173L;
                     rng.setSeed(seed);
@@ -38,7 +40,9 @@ final class DemandCheck {
                     boolean accepted = (boolean) ready.invoke(event);
                     if (accepted) {
                         if (!vetoTested) {
+                            ExecutionProbe.watch(event, path + ".late");
                             lateVeto(trade, event, target, ready);
+                            ExecutionProbe.watch(event, path);
                             vetoTested = true;
                         }
                         execute.invoke(event);
@@ -52,6 +56,7 @@ final class DemandCheck {
                 if (!vetoTested) throw new AssertionError("No target for " + type.getSimpleName() + " " + area);
             }
         }
+        ExecutionProbe.watch(null, null);
     }
 
     private static String describe(Object target) throws Exception {

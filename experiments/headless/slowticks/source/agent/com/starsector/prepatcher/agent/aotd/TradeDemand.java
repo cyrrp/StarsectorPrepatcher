@@ -182,20 +182,43 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     requireField(nextMeaningful(add), PUTFIELD, TARGET + "$Candidate", name, "D", KEY);
   }
 
-  private static void eligibility(MethodNode full) {
+  private static void eligibility(MethodNode full, int item) {
     var hidden = only(calls(full, INVOKEINTERFACE, "com/fs/starfarer/api/campaign/econ/MarketAPI", "isHidden", "()Z"), KEY);
     var visible = requireJump(nextMeaningful(hidden), IFEQ, KEY);
     var skip = requireJump(nextMeaningful(visible), GOTO, KEY);
     var settings = asMethod(nextMeaningful(skip), KEY);
     requireCall(settings, INVOKESTATIC, "com/fs/starfarer/api/Global", "getSettings",
         "()Lcom/fs/starfarer/api/SettingsAPI;", KEY);
+    String spec = "com/fs/starfarer/api/campaign/econ/CommoditySpecAPI";
+    var unit = only(calls(full, INVOKEINTERFACE, spec, "getEconUnit", "()F"), KEY);
+    int specLocal = requireVar(previousMeaningful(unit), ALOAD, KEY).var;
+    var zero = nextMeaningful(unit);
+    var compare = nextMeaningful(zero);
+    var nonpositive = requireJump(nextMeaningful(compare), IFLE, KEY);
     var commodity = only(calls(full, INVOKEVIRTUAL, TARGET, "isEligibleCommodity", "(" + STRING + ")Z"), KEY);
     var reject = requireJump(nextMeaningful(commodity), IFEQ, KEY);
-    var source = only(calls(full, INVOKEVIRTUAL, ITEMS + "AoTDAdditionalProdData", "getSources", "()Ljava/util/List;"), KEY);
     var excluded = onlyField(full, GETSTATIC, EVENTS + "TradeVolatilitySettings", "excludedCommodities", "Ljava/util/Set;", KEY);
+    var load = nextMeaningful(excluded);
+    requireVar(load, ALOAD, item, KEY);
+    var id = asMethod(nextMeaningful(load), KEY);
+    requireCall(id, INVOKEINTERFACE, "com/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI", "getId", "()" + STRING, KEY);
+    var contains = asMethod(nextMeaningful(id), KEY);
+    requireCall(contains, INVOKEINTERFACE, "java/util/Set", "contains", "(Ljava/lang/Object;)Z", KEY);
+    var blocked = requireJump(nextMeaningful(contains), IFNE, KEY);
+    var receiver = nextMeaningful(blocked);
+    requireVar(receiver, ALOAD, specLocal, KEY);
     var excludedTag = onlyField(full, GETSTATIC, EVENTS + "TradeVolatilitySettings", "excludedCommodityTag", STRING, KEY);
-    var pass = requireJump(nextMeaningful(nextMeaningful(excludedTag)), IFEQ, KEY);
+    var tag = asMethod(nextMeaningful(excludedTag), KEY);
+    requireCall(tag, INVOKEINTERFACE, spec, "hasTag", "(" + STRING + ")Z", KEY);
+    var pass = requireJump(nextMeaningful(tag), IFEQ, KEY);
     var tagged = requireJump(nextMeaningful(pass), GOTO, KEY);
+    // FCMPG preserves !(unit <= 0f) for NaN. All rejections must continue the commodity loop.
+    if (zero.getOpcode() != FCONST_0 || compare.getOpcode() != FCMPG || nonpositive.label != skip.label
+        || reject.label != skip.label || nextMeaningful(reject) != excluded || blocked.label != skip.label
+        || nextMeaningful(receiver) != excludedTag || tagged.label != skip.label || nextMeaningful(tagged) != nextMeaningful(pass.label))
+      throw mismatch(KEY + " commodity eligibility");
+
+    var source = only(calls(full, INVOKEVIRTUAL, ITEMS + "AoTDAdditionalProdData", "getSources", "()Ljava/util/List;"), KEY);
     var market = only(calls(full, INVOKESTATIC, TARGET, "isEligibleMarket",
         "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;" + STRING + ")Z"), KEY);
     var fail = requireJump(nextMeaningful(market), IFEQ, KEY);
@@ -203,18 +226,33 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
         "(L" + DATA + ";Lcom/fs/starfarer/api/campaign/econ/MarketAPI;I)I"), KEY);
     var empty = requireJump(nextMeaningful(amount), IFLE, KEY);
     if (!full.tryCatchBlocks.isEmpty() || nextMeaningful(visible.label) != settings
-        || skip.label != reject.label || skip.label != tagged.label || nextMeaningful(tagged) != nextMeaningful(pass.label)
         || fail.label != empty.label || requireJump(nextMeaningful(empty.label), GOTO, KEY).label != skip.label
-        || full.instructions.indexOf(source) >= full.instructions.indexOf(hidden) || nextMeaningful(reject) != excluded)
-      throw mismatch(KEY + " commodity filters or source vetoes");
+        || full.instructions.indexOf(source) >= full.instructions.indexOf(hidden))
+      throw mismatch(KEY + " market filters or source vetoes");
+  }
+
+  private static void candidateExit(MethodNode full) {
+    var result = only(opcodeReturns(full, ARETURN, KEY), KEY);
+    var list = requireVar(previousMeaningful(result), ALOAD, KEY);
+    var repeat = requireJump(previousMeaningful(list), GOTO, KEY);
+    // The returned list is reachable only when the last iterator is exhausted.
+    var done = only(meaningfulInstructions(full).stream()
+        .filter(op -> op instanceof JumpInsnNode jump && nextMeaningful(jump.label) == list).toList(), KEY);
+    var test = asMethod(previousMeaningful(requireJump(done, IFEQ, KEY)), KEY);
+    requireCall(test, INVOKEINTERFACE, "java/util/Iterator", "hasNext", "()Z", KEY);
+    if (nextMeaningful(repeat.label) != previousMeaningful(test) || nextMeaningful(result) != null
+        || countOpcode(full, ATHROW) != 0 || hasExternalControlFlowEntry(full, list, result))
+      throw mismatch(KEY + " early candidate exit");
   }
 
   private static Plan inspect(ClassNode node, boolean patched) {
     if (!TARGET.equals(node.name)) throw mismatch(KEY + " owner");
     var full = requireMethod(node, "getCandidates", CANDIDATES);
     only(calls(full, INVOKEVIRTUAL, TARGET, "getOrders", "()Ljava/util/LinkedHashMap;"), KEY);
-    only(calls(full, INVOKESTATIC, TARGET, "getData", "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";"), KEY);
-    eligibility(full);
+    var data = only(calls(full, INVOKESTATIC, TARGET, "getData",
+        "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";"), KEY);
+    eligibility(full, requireVar(previousMeaningful(data), ALOAD, KEY).var);
+    candidateExit(full);
     accumulation(full, "demand", "getTotalRawUnitsFromDemand");
     accumulation(full, "supply", "getTotalRawUnitsFromSupply");
     var get = requireMethod(node, "getData", "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";");
