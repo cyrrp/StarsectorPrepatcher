@@ -21,7 +21,8 @@ cd "$project"
 src=source/agent/com
 sources=(
     "$src"/fs/starfarer/api/StarsectorPrepatcher{Hooks,MarketScheduler,HyperspaceHooks}.java
-    "$src"/starsector/prepatcher/agent/{PrepatcherConfig,PrepatcherTransformer,RuntimeInstaller,aotd/AoTDForkClassOwnership}.java
+    "$src"/starsector/prepatcher/agent/{PrepatcherConfig,PrepatcherTransformer,StructuralPatchEnvelope,RuntimeInstaller,aotd/AoTDForkClassOwnership}.java
+    "$src"/starsector/prepatcher/agent/presentation/PresentationStructuralContract.java
 )
 for file in "$agent" "${sources[@]}"; do
     grep -F "  $file" SHA256SUMS.txt | sha256sum --check --status

@@ -5,6 +5,7 @@ import java.lang.classfile.CodeModel;
 import java.lang.classfile.Instruction;
 import java.lang.classfile.MethodBuilder;
 import java.lang.classfile.MethodElement;
+import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.classfile.instruction.ReturnInstruction;
@@ -22,9 +23,10 @@ import static java.lang.constant.MethodTypeDesc.ofDescriptor;
 public final class ExecutionProbe implements ClassFileTransformer {
     private static final Set<String> TARGETS = Set.of("com/fs/starfarer/api/StarsectorPrepatcherHyperspaceHooks",
             "com/fs/starfarer/api/StarsectorPrepatcherTradeReputation",
+            "com/fs/starfarer/api/StarsectorPrepatcherSlipstream",
             "data/kaysaar/aotd/tot/events/AoTDTradeDemandEvent");
     private static final Set<String> METHODS = Set.of("clearDistantCells", "advanceStormColumns", "copyStormColumns",
-            "advanceColumn", "markets", "spp$possible", "spp$weighted");
+            "advanceColumn", "markets", "spp$possible", "spp$weighted", "normal", "edge", "hull", "bounds");
     private static final ClassDesc PROBE = ClassDesc.of("ExecutionProbe");
     private static final Set<String> seen = ConcurrentHashMap.newKeySet();
     private static volatile Throwable failure;
@@ -74,6 +76,11 @@ public final class ExecutionProbe implements ClassFileTransformer {
                 sites.add(name + ".hyperspaceGridSteps");
             paths.addAll(List.of("clearDistantCells", "advanceStormColumns", "copyStormColumns", "advanceColumn"));
         }
+        if (enabled.contains("slipstreamGeometry")) {
+            for (var name : List.of("SlipstreamTerrainPlugin2", "BoundingBox")) sites.add(name + ".slipstreamGeometry");
+            paths.addAll(List.of("slipstream.normal", "slipstream.edge+", "slipstream.edge-", "slipstream.hull",
+                    "slipstream.bounds"));
+        }
         if (enabled.contains("tradeReputationMarkets")) {
             boolean core = args[0].equals("core");
             sites.add("RepTrackerEvent.tradeReputationMarkets");
@@ -92,7 +99,7 @@ public final class ExecutionProbe implements ClassFileTransformer {
         for (String name : System.getProperties().stringPropertyNames()) {
             if (!name.startsWith("starsector.prepatcher.patchStatus.")) continue;
             int separator = name.lastIndexOf('.');
-            if (!Set.of("hyperspaceGridSteps", "tradeReputationMarkets", "aotdTradeDemand")
+            if (!Set.of("hyperspaceGridSteps", "tradeReputationMarkets", "aotdTradeDemand", "slipstreamGeometry")
                     .contains(name.substring(separator + 1))) continue;
             if ("APPLIED".equals(System.getProperty(name))) actual.add(name.substring(name.lastIndexOf('.', separator - 1) + 1));
         }
@@ -106,6 +113,12 @@ public final class ExecutionProbe implements ClassFileTransformer {
     }
 
     public static void column() { seen.add("advanceColumn"); }
+
+    public static void geometry(String part) {
+        if ("slipstream".equals(scenario)) seen.add("slipstream." + part);
+    }
+
+    public static void edge(boolean plus) { geometry(plus ? "edge+" : "edge-"); }
 
     public static void group(Object list, Object event, Object owner) {
         if (!(list instanceof List<?> values) || values.isEmpty()) return;
@@ -130,7 +143,7 @@ public final class ExecutionProbe implements ClassFileTransformer {
             return cf.transformClass(cf.parse(bytes), ClassTransform.transformingMethodBodies(
                     m -> m.methodName().equalsString("isParticipatesInEconomy"),
                     (b, e) -> {
-                        if (e instanceof Instruction i && i.opcode() == java.lang.classfile.Opcode.ICONST_0) b.iconst_1();
+                        if (e instanceof Instruction i && i.opcode() == Opcode.ICONST_0) b.iconst_1();
                         else b.with(e);
                     }));
         }
@@ -166,6 +179,13 @@ public final class ExecutionProbe implements ClassFileTransformer {
                         b.ldc(method).invokestatic(PROBE, "range", ofDescriptor("(IIILjava/lang/String;)V"));
                     }
                     case "advanceColumn" -> b.invokestatic(PROBE, "column", ofDescriptor("()V"));
+                    case "edge" -> b.iload(2).invokestatic(PROBE, "edge", ofDescriptor("(Z)V"));
+                    case "normal", "hull", "bounds" -> {
+                        // Reject a null hull or a delegated getBoundingBox call as evidence of the fast path.
+                        if (method.equals("normal") || method.equals("hull") && last[0] instanceof LoadInstruction
+                                || method.equals("bounds") && last[0].opcode() == Opcode.FASTORE)
+                            b.ldc(method).invokestatic(PROBE, "geometry", ofDescriptor("(Ljava/lang/String;)V"));
+                    }
                     case "spp$possible" -> b.dup().aload(0).aload(2).invokestatic(PROBE, "possible",
                             ofDescriptor("(ILjava/lang/Object;Ljava/lang/Object;)V"));
                     case "spp$weighted" -> {

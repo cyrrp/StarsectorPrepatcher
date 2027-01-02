@@ -7,7 +7,8 @@ import java.util.concurrent.TimeUnit;
 
 /** Exercise the packaged Windows launcher against a fresh sector for each switch combination. */
 public final class WindowsTicks {
-    private static final List<String> KEYS = List.of("hyperspaceGridSteps", "tradeReputationMarkets", "aotdTradeDemand");
+    private static final List<String> KEYS = List.of("hyperspaceGridSteps", "slipstreamGeometry",
+            "tradeReputationMarkets", "aotdTradeDemand");
 
     private static byte[] run(String game, String scenario, List<String> off) throws Exception {
         var options = new ArrayList<>(List.of(game, "--profile", "core"));

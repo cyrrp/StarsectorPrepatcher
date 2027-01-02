@@ -16,7 +16,7 @@ import launch
 
 MODS = {"core": (), "nex": ("nexerelin",),
         "aotd": ("ashlib", "bmo", "nexerelin", "aotd_theory_of_toolbox")}
-KEYS = ("hyperspaceGridSteps", "tradeReputationMarkets", "aotdTradeDemand")
+KEYS = ("hyperspaceGridSteps", "slipstreamGeometry", "tradeReputationMarkets", "aotdTradeDemand")
 
 
 def baseline_agent(agent):

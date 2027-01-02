@@ -101,44 +101,47 @@
      if (rows < 0 || cols < 0) return new int[rows][cols];
 --- a/source/agent/com/starsector/prepatcher/agent/PrepatcherConfig.java
 +++ b/source/agent/com/starsector/prepatcher/agent/PrepatcherConfig.java
-@@ -111,6 +111,9 @@
+@@ -111,6 +111,10 @@
    public final boolean skipNoOpTerrainLayer;
    public final boolean terrainRandomReuse;
    public final boolean automatonBufferReuse;
 +  public final boolean aotdTradeDemand;
 +  public final boolean tradeReputationMarkets;
 +  public final boolean hyperspaceGridSteps;
++  public final boolean slipstreamGeometry;
    public final boolean starfieldCleanupBuffers;
    public final boolean starfieldLinearRemoval;
    public final boolean fastForwardEnabled;
-@@ -301,6 +304,9 @@
+@@ -301,6 +305,10 @@
      skipNoOpTerrainLayer = bool("patch.skipNoOpTerrainLayer", true);
      terrainRandomReuse = bool("patch.terrainRandomReuse", true);
      automatonBufferReuse = bool("patch.automatonBufferReuse", true);
 +    aotdTradeDemand = bool("patch.aotdTradeDemand", true);
 +    tradeReputationMarkets = bool("patch.tradeReputationMarkets", true);
 +    hyperspaceGridSteps = bool("patch.hyperspaceGridSteps", true);
++    slipstreamGeometry = bool("patch.slipstreamGeometry", true);
      starfieldCleanupBuffers = bool("patch.starfieldCleanupBuffers", true);
      starfieldLinearRemoval = bool("patch.starfieldLinearRemoval", true);
      fastForwardEnabled = bool("patch.fastForwardPresentation", true);
 --- a/source/agent/com/starsector/prepatcher/agent/PrepatcherTransformer.java
 +++ b/source/agent/com/starsector/prepatcher/agent/PrepatcherTransformer.java
-@@ -64,6 +64,9 @@
+@@ -64,6 +64,10 @@
  import com.starsector.prepatcher.agent.campaign.TooltipDistanceCull;
  import com.starsector.prepatcher.agent.mapintel.GridLineCap;
  import com.starsector.prepatcher.agent.hyperspace.HyperspacePatches;
 +import com.starsector.prepatcher.agent.hyperspace.StormGrid;
++import com.starsector.prepatcher.agent.hyperspace.SlipstreamGeometry;
 +import com.starsector.prepatcher.agent.aotd.TradeDemand;
 +import com.starsector.prepatcher.agent.economy.TradeReputation;
  import com.starsector.prepatcher.agent.hyperspace.HyperspaceViewportBounds;
  import com.starsector.prepatcher.agent.mapintel.IntelArrowRendering;
  import com.starsector.prepatcher.agent.mapintel.IntelIconEntityIndex;
-@@ -214,12 +217,13 @@
+@@ -214,12 +218,13 @@
        LOADING_UTILS, BlueprintPackageFiltering.TARGET, RULES, SPEC_STORE, TEXTURE_LOADER, SOUND, PROGRESS_INPUT,
        PROGRESS_OUTPUT, CAMPAIGN_GAME_MANAGER, PLANET_SURVEY_PANEL, LUDDIC_PATH_BASE_INTEL, PIRATE_BASE_INTEL,
        DECIV_TRACKER, PK_CMD, HyperspacePatches.BASE_TILED, HyperspacePatches.HYPER_TERRAIN,
 -      HyperspacePatches.AUTOMATON);
-+      HyperspacePatches.AUTOMATON, TradeReputation.STOCK);
++      HyperspacePatches.AUTOMATON, TradeReputation.STOCK, SlipstreamGeometry.STREAM, SlipstreamGeometry.BOX);
 
 
    public static final Set<String> OPTIONAL_TARGET_CLASSES =
@@ -149,7 +152,7 @@
 
    private final PrepatcherConfig config;
    final String starfieldTarget;
-@@ -255,6 +259,18 @@
+@@ -255,6 +260,18 @@
    public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
        ProtectionDomain protectionDomain, byte[] classfileBuffer) {
      if (!isTargetEnabled(className)) return null;
@@ -168,7 +171,7 @@
      if (runtimeLoader != null && AshLibShipVariants.TARGET.equals(className)
          && !AshLibShipVariants.visible(loader, runtimeLoader)) {
        StructuralPatchEnvelope.recordStatus(className, AshLibShipVariants.ID, "SKIPPED_LOADER");
-@@ -446,6 +462,10 @@
+@@ -446,6 +463,10 @@
        }
        case PUNITIVE_EXPEDITION_MANAGER -> envelope.apply(state, PUNITIVE_PLAYER_SHARE_PATCH_ID,
            config.punitivePlayerShareLocalCache, new PunitivePlayerShareLocalCache());
@@ -179,41 +182,23 @@
        case NEX_PUNITIVE_EXPEDITION_MANAGER -> envelope.apply(state, PUNITIVE_PLAYER_SHARE_PATCH_ID,
            config.nexPunitivePlayerShareLocalCache, new PunitivePlayerShareLocalCache());
        case BASE_INDUSTRY -> {
-@@ -537,9 +557,12 @@
+@@ -537,9 +558,14 @@
          envelope.apply(state, "terrainRandomReuse", config.terrainRandomReuse, new TerrainRandomReuse(1));
          envelope.apply(state, "automatonInternalReads", config.automatonBufferReuse, new AutomatonInternalReads());
          envelope.apply(state, "abyssLayerDepth", config.abyssLayerDepth, new AbyssLayerDepth());
-+        stormGrid(state);
++        envelope.applyOptional(state, StormGrid.KEY, config.hyperspaceGridSteps, new StormGrid());
        }
 -      case HyperspacePatches.AUTOMATON ->
 +      case HyperspacePatches.AUTOMATON -> {
          envelope.apply(state, "automatonBufferReuse", config.automatonBufferReuse, new AutomatonBufferReuse());
-+        stormGrid(state);
++        envelope.applyOptional(state, StormGrid.KEY, config.hyperspaceGridSteps, new StormGrid());
 +      }
++      case SlipstreamGeometry.STREAM, SlipstreamGeometry.BOX ->
++        envelope.applyOptional(state, SlipstreamGeometry.KEY, config.slipstreamGeometry, new SlipstreamGeometry());
      }
      if (className.equals(starfieldTarget)) {
        envelope.apply(state, "starfieldCleanupBuffers", config.starfieldCleanupBuffers, new StarfieldCleanupBuffers());
-@@ -564,6 +587,19 @@
-   }
-
-
-+  private void stormGrid(StructuralPatchEnvelope.TransformState state) {
-+    if (!config.hyperspaceGridSteps) return;
-+    // Do not reject independent terrain work for an unknown loop. A match
-+    // lost during composition must still fail through the shared envelope.
-+    if (state.changed && !StormGrid.supported(readClass(state.bytes))
-+        && !StormGrid.supported(readClass(state.incomingBytes))) {
-+      StructuralPatchEnvelope.recordStatus(state.className, StormGrid.KEY, "SKIPPED_STRUCTURAL");
-+      PrepatcherLog.warn("SKIPPED_STRUCTURAL " + StormGrid.KEY + " in " + state.className + ": unknown RC10 grid loop");
-+      return;
-+    }
-+    envelope.apply(state, StormGrid.KEY, true, new StormGrid());
-+  }
-+
-   private void pointWakeups(StructuralPatchEnvelope.TransformState state) {
-     envelope.apply(state, "hyperspacePointGroups",
-         config.hyperspacePointGroups && RoleBindings.available("campaign.advance"), new PointGroupWakeups());
-@@ -611,6 +647,8 @@
+@@ -611,6 +637,8 @@
        case REACH_ECONOMY -> config.economyGroupIndex;
        case COMMODITY_MARKET_DATA -> config.marketShareLinearAggregation || config.marketShareDataPutElision;
        case PUNITIVE_EXPEDITION_MANAGER -> config.punitivePlayerShareLocalCache;
@@ -222,7 +207,7 @@
        case NEX_PUNITIVE_EXPEDITION_MANAGER -> config.nexPunitivePlayerShareLocalCache;
        case BASE_INDUSTRY -> (config.marketNoOpCallbacks && config.marketNoOpIndustryAuditFrames > 0) || config.marketScheduler;
        case MILITARY_BASE, LIONS_GUARD_HQ, RECENT_UNREST, CONSTRUCTION_QUEUE -> config.marketScheduler;
-@@ -637,8 +675,9 @@
+@@ -637,8 +665,10 @@
          config.marketScheduler;
        case HyperspacePatches.BASE_TILED -> config.hyperspaceViewportBounds || config.terrainRandomReuse;
        case HyperspacePatches.HYPER_TERRAIN ->
@@ -231,12 +216,13 @@
 +        config.skipNoOpTerrainLayer || config.terrainRandomReuse || config.automatonBufferReuse || config.abyssLayerDepth
 +            || config.hyperspaceGridSteps;
 +      case HyperspacePatches.AUTOMATON -> config.automatonBufferReuse || config.hyperspaceGridSteps;
++      case SlipstreamGeometry.STREAM, SlipstreamGeometry.BOX -> config.slipstreamGeometry;
        default -> false;
      } || (config.starfieldCleanupBuffers && className.equals(starfieldTarget));
    }
 --- a/source/agent/com/starsector/prepatcher/agent/RuntimeInstaller.java
 +++ b/source/agent/com/starsector/prepatcher/agent/RuntimeInstaller.java
-@@ -34,7 +34,10 @@
+@@ -34,7 +34,11 @@
    private static final String DISTANT_CONTACTS_CLASS =
        "com.fs.starfarer.api.StarsectorPrepatcherDistantContacts";
    private static final Set<String> REQUIRED_CLASSES =
@@ -244,6 +230,7 @@
 +      Set.of("com.fs.starfarer.api.StarsectorPrepatcherTradeReputation",
 +          "com.fs.starfarer.api.StarsectorPrepatcherHooks$Campaign",
 +          "com.fs.starfarer.api.StarsectorPrepatcherTradeDemand",
++          "com.fs.starfarer.api.StarsectorPrepatcherSlipstream",
 +          "com.fs.starfarer.api.StarsectorPrepatcherDocuments",
            "com.fs.starfarer.api.StarsectorPrepatcherFactionTagIndex",
            "com.fs.starfarer.api.StarsectorPrepatcherRuleIdIndex", "com.fs.starfarer.api.StarsectorPrepatcherPreload",
@@ -265,3 +252,93 @@
    private static URL ownedResource(ClassLoader loader, URL origin, String name) throws Exception {
      String entry = name + ".class";
      URL resource = loader.getResource(entry);
+--- a/source/agent/com/starsector/prepatcher/agent/StructuralPatchEnvelope.java
++++ b/source/agent/com/starsector/prepatcher/agent/StructuralPatchEnvelope.java
+@@ -69,15 +69,19 @@
+   }
+
+   <P> void apply(TransformState state, String patchId, boolean enabled, StructuredPatch<P> patch) {
+-    if (enabled) apply(state, patchId, 0, patch);
++    if (enabled) apply(state, patchId, 0, patch, false);
++  }
++
++  <P> void applyOptional(TransformState state, String patchId, boolean enabled, StructuredPatch<P> patch) {
++    if (enabled) apply(state, patchId, 0, patch, true);
+   }
+
+   void applyPlan(TransformState state, String patchId, int requested,
+       java.util.function.IntFunction<StructuredPatch<?>> plan) {
+-    if (requested != 0) apply(state, patchId, requested, plan.apply(requested));
+-  }
+-
+-  private <P> void apply(TransformState state, String patchId, int requested, StructuredPatch<P> patch) {
++    if (requested != 0) apply(state, patchId, requested, plan.apply(requested), false);
++  }
++
++  private <P> void apply(TransformState state, String patchId, int requested, StructuredPatch<P> patch, boolean optional) {
+     boolean markerPresent = false;
+     int selected = 0;
+     boolean actionCompleted = false;
+@@ -86,7 +90,19 @@
+       ClassNode node = readClass(state.bytes);
+       Set<String> publicApi = publicApi(node);
+       markerPresent = hasPatchMarker(node, patchId);
+-      Match<P> match = patch.match(node);
++      Match<P> match;
++      try {
++        match = patch.match(node);
++        if (!match.notNeeded && !match.alreadyApplied && match.plan == null) throw mismatch(match.reason);
++      } catch (StructuralMismatchException ex) {
++        // Only a missing input pattern can leave earlier stages in place. Never soften
++        // a lost match, a broken ownership marker, a mutation or a postcondition.
++        if (!optional || markerPresent || wasApplicableBeforeEarlierPatches(state, patchId, patch)) throw ex;
++        System.setProperty("starsector.prepatcher.skippedPatches", Integer.toString(skippedPatches.incrementAndGet()));
++        recordStatus(state.className, patchId, "SKIPPED_STRUCTURAL");
++        PrepatcherLog.warn("SKIPPED_STRUCTURAL " + patchId + " in " + state.className + ": " + ex.getMessage());
++        return;
++      }
+       if (requested != 0 && match.alreadyApplied) selected = selectedMask(node, patchId);
+       if (match.notNeeded) {
+         if (markerPresent) throw mismatch("owned patch cannot become unnecessary without its postcondition");
+@@ -103,7 +119,6 @@
+         return;
+       }
+       if (match.alreadyApplied) throw already(match.reason);
+-      if (match.plan == null) throw mismatch(match.reason);
+       PatchReport report = patch.mutate(match.plan);
+       patch.verify(match.plan, node);
+       if (requested != 0) selected = selectedMask(node, patchId);
+--- a/source/agent/com/starsector/prepatcher/agent/presentation/PresentationStructuralContract.java
++++ b/source/agent/com/starsector/prepatcher/agent/presentation/PresentationStructuralContract.java
+@@ -1,4 +1,5 @@
+ package com.starsector.prepatcher.agent.presentation;
+
++import com.starsector.prepatcher.agent.hyperspace.SlipstreamGeometry;
+ import org.objectweb.asm.ClassReader;
+ import org.objectweb.asm.Opcodes;
+@@ -38,5 +39,5 @@
+   public static final Set<String> OVERLAP_CLASSES =
+       Set.of(CAMPAIGN_STATE, CAMPAIGN_ENGINE, CAMPAIGN_FLEET, BASE_LOCATION, BASE_CAMPAIGN_ENTITY, JUMP_POINT,
+-          HYPERSPACE_TERRAIN, SENSOR_CONTACT_MANAGER);
++          HYPERSPACE_TERRAIN, SENSOR_CONTACT_MANAGER, SlipstreamGeometry.STREAM);
+
+   private PresentationStructuralContract() {}
+@@ -168,4 +169,18 @@
+             "(Lcom/fs/starfarer/combat/entities/terrain/Planet;F)V", 1);
+       }
++      case SlipstreamGeometry.STREAM -> {
++        if ((mask & FastForwardPresentationTransformer.SLIPSTREAM_PARTICLES) != 0) {
++          add(expected, "advance", "(F)V", "addSlipstreamTerrainParticles", "(L" + className + ";)V", 1);
++          add(expected, "advance", "(F)V", "advanceSlipstreamTerrainParticles", "(L" + className + ";F)V", 1);
++        }
++        if ((mask & FastForwardPresentationTransformer.CONTINUOUS_SOUND) != 0) {
++          String sound = "doSoundPlayback";
++          add(expected, sound, "(F)V", "applyLowPassFilter", "(Lcom/fs/starfarer/api/SoundPlayerAPI;FF)V", 1);
++          add(expected, sound, "(F)V", "playLoopWithRange",
++              "(Lcom/fs/starfarer/api/SoundPlayerAPI;Ljava/lang/String;Ljava/lang/Object;FF"
++                  + "Lorg/lwjgl/util/vector/Vector2f;Lorg/lwjgl/util/vector/Vector2f;FF)V", 2);
++          add(expected, sound, "(F)V", "suppressMusic", "(Lcom/fs/starfarer/api/campaign/CampaignUIAPI;F)V", 1);
++        }
++      }
+       case HYPERSPACE_TERRAIN -> {
+         add(expected, "advance", "(F)V", "applyLowPassFilter", "(Lcom/fs/starfarer/api/SoundPlayerAPI;FF)V", 1);
