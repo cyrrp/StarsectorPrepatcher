@@ -221,7 +221,21 @@ struct Pixels {
         if (op==Op::glCopyPixels) {
             if (arg[4]!=0x1800 || arg[2]<=0 || arg[3]<=0) return;
             s.shader.effect=5;
-            s.textures[0].image=UINT64_MAX;
+            auto& src=s.textures[0];
+            src.image=UINT64_MAX;
+            src.sampler.min=src.sampler.mag=0x2600;
+            src.sampler.s=src.sampler.t=0x812f;
+            // Each color channel is an independent eight-bit lookup. Use the
+            // same transfer as glDrawPixels without reading the framebuffer back.
+            if (transfer.scale!=white || transfer.bias!=Vec{} || transfer.mapColor) {
+                std::array<std::byte,256*4> table;
+                for (int i=0;i<256;i++) {
+                    Vec c=transfer.adjust(white*(i/255.f));
+                    for (int j=0;j<4;j++) table[4*i+j]=std::byte(uint8_t(std::round(c[j]*255)));
+                }
+                s.textures[1]={g.out.upload(0,256,1,table),src.sampler};
+                s.shader.env[1]=0x1e01;
+            }
             float w=float(g.out.width),h=float(g.out.height);
             quad(g,s,pos,float(arg[2])*transfer.xZoom,float(arg[3])*transfer.yZoom,white,
                  {float(arg[0])/w,1-float(arg[1])/h,float(arg[0]+arg[2])/w,1-float(arg[1]+arg[3])/h});

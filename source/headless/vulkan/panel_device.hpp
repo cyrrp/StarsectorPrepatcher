@@ -134,7 +134,13 @@ public:
 };
 
 struct Texture {
+    struct Sampling {
+        VkSampler handle{};
+        unsigned references{};
+    };
     struct View {
+        Sampling* filter{};
+        bool used{};
         VkDescriptorSet set{};
         VkDescriptorPool pool{};
         VkImageView custom{};
@@ -147,12 +153,21 @@ struct Texture {
     unsigned levels{};
     std::map<Sampler,View> bindings;
 
-    void release(VkDevice dev) {
-        for (auto& [key,v]:bindings) {
+    // Keep a binding while it is used on consecutive submissions. Animating
+    // LOD bias or swizzles must not retain every value for the whole campaign.
+    void trim(VkDevice dev,bool all=false) {
+        std::erase_if(bindings,[&](auto& entry) {
+            auto& v=entry.second;
+            if (!all && std::exchange(v.used,false)) return false;
             if (v.set) vkFreeDescriptorSets(dev,v.pool,1,&v.set);
             vkDestroyImageView(dev,v.custom,nullptr);
-        }
-        bindings.clear();
+            if (v.filter) --v.filter->references;
+            return true;
+        });
+    }
+
+    void release(VkDevice dev) {
+        trim(dev,true);
         if (image && heap && !memory) heap->release(image);
         releaseImage(dev,image,memory,view);
     }
@@ -171,7 +186,7 @@ protected:
     std::vector<VkDescriptorPool> pools;
     using Filter=std::tuple<VkFilter,VkFilter,VkSamplerMipmapMode,VkSamplerAddressMode,VkSamplerAddressMode,
                             float,float,float>;
-    std::map<Filter,VkSampler> samplers;
+    std::map<Filter,Texture::Sampling> samplers;
     ImageHeap heap;
     std::unordered_map<uint64_t,Texture> images;
     MappedBuffer staging;
@@ -187,7 +202,7 @@ protected:
         for (auto& [id,image]:images) image.release(dev);
         images.clear();
         heap.collect(dev);
-        for (auto& [key,s]:samplers) vkDestroySampler(dev,s,nullptr);
+        for (auto& [key,s]:samplers) vkDestroySampler(dev,s.handle,nullptr);
         samplers.clear();
     }
     void closeTextures() {
@@ -238,6 +253,7 @@ protected:
     VkDescriptorSet bind(Texture& t,const Sampler& key) {
         auto [it,created]=t.bindings.try_emplace(key);
         auto& v=it->second;
+        v.used=true;
         if (!created) return v.set;
         VkSamplerCreateInfo sci{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
             .magFilter=key.mag==0x2601?VK_FILTER_LINEAR:VK_FILTER_NEAREST,
@@ -247,7 +263,9 @@ protected:
             .minLod=key.min<0x2700?0.f:key.minLod,.maxLod=key.min<0x2700?.25f:std::max(key.minLod,key.maxLod)};
         auto& sampler=samplers[{sci.magFilter,sci.minFilter,sci.mipmapMode,sci.addressModeU,sci.addressModeV,
                                 sci.mipLodBias,sci.minLod,sci.maxLod}];
-        if (!sampler) checkVk(vkCreateSampler(dev,&sci,nullptr,&sampler));
+        if (!sampler.handle) checkVk(vkCreateSampler(dev,&sci,nullptr,&sampler.handle));
+        ++sampler.references;
+        v.filter=&sampler;
         auto first=std::min(t.levels-1,unsigned(key.base));
         auto last=std::clamp(unsigned(key.last),first,t.levels-1);
         auto c=key.channels;
@@ -259,7 +277,7 @@ protected:
             checkVk(vkCreateImageView(dev,&info,nullptr,&v.custom));
         }
         allocateSet(v);
-        VkDescriptorImageInfo image{sampler,v.custom?v.custom:t.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo image{sampler.handle,v.custom?v.custom:t.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,v.set,0,0,1,combined,&image};
         vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
         return v.set;
@@ -301,8 +319,16 @@ protected:
         if (!images.contains(0))
             canvas.images[0]={1,1,{},std::vector<std::byte>(4,std::byte{255}),true};
         auto removed=std::erase_if(images,[&](auto& entry) {
-            if (!(entry.first>>32) || canvas.images.contains(entry.first)) return false;
-            entry.second.release(dev);
+            if ((entry.first>>32) && !canvas.images.contains(entry.first)) {
+                entry.second.release(dev);
+                return true;
+            }
+            entry.second.trim(dev);
+            return false;
+        });
+        std::erase_if(samplers,[&](auto& entry) {
+            if (entry.second.references) return false;
+            vkDestroySampler(dev,entry.second.handle,nullptr);
             return true;
         });
         size_t bytes{};

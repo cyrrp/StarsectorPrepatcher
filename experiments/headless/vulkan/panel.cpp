@@ -162,6 +162,28 @@ static Packet commands(ui::Panels& panels) {
     UI(glRasterPos2i,435,273); UI(glCopyPixels,190,273,58,22,GL_COLOR);
     UI(glRasterPos2i,502,273); UI(glCopyPixels,435,273,58,22,GL_COLOR);
 
+    // Zoom replicates source pixels. Scale and bias precede the per-channel
+    // maps and the alpha test. Use a copy with a nonuniform source.
+    UI(glPixelZoom,2,2);
+    UI(glPixelTransferf,GL_RED_SCALE,.75f);
+    UI(glPixelTransferf,GL_GREEN_BIAS,.25f);
+    UI(glRasterPos2i,20,310); UI(glCopyPixels,16,32,64,64,GL_COLOR);
+    for (unsigned i=0;i<4;i++) {
+        const float stops[2]={1,0};
+        unsigned key=GL_PIXEL_MAP_R_TO_R+i;
+        glPixelMapfv(key,2,stops);
+        frame.put(ui::Op::glPixelMapfv,key,int(sizeof(stops)));
+        for (auto v:stops) frame.put(v);
+    }
+    UI(glPixelTransferi,GL_MAP_COLOR,1);
+    UI(glPixelTransferf,GL_ALPHA_SCALE,0);
+    UI(glEnable,GL_ALPHA_TEST); UI(glAlphaFunc,GL_GREATER,.5f);
+    UI(glRasterPos2i,180,310); UI(glCopyPixels,16,32,64,64,GL_COLOR);
+    UI(glDisable,GL_ALPHA_TEST);
+    UI(glPixelTransferi,GL_MAP_COLOR,0); UI(glPixelZoom,1,1);
+    UI(glPixelTransferf,GL_RED_SCALE,1); UI(glPixelTransferf,GL_ALPHA_SCALE,1);
+    UI(glPixelTransferf,GL_GREEN_BIAS,0);
+
     // Near and far overlap, one primitive extends beyond the frustum, one is behind the near plane.
     UI(glEnable,GL_DEPTH_TEST); UI(glEnable,GL_CULL_FACE);
     UI(glViewport,260,120,240,152);
@@ -186,16 +208,49 @@ static Packet commands(ui::Panels& panels) {
     return frame;
 }
 
-int main(int argc,char** argv) try {
-    if (argc!=2) throw std::runtime_error("Expected shader directory");
+// A cached image and an image redefined every frame cycle through thousands
+// of distinct LOD biases. They share filters when sampled together.
+static void animated(Scene& scene) {
+    constexpr int file=1000000,local=file+1;
+    Packet image;
+    image.put(file,1,1,1,1,GL_LINEAR,GL_LINEAR,GL_REPEAT,GL_REPEAT,0xffffffffu);
+    scene.panels.image(image);
+    for (int step=0;step<5;step++) {
+        Packet frame;
+        frame.put(0,width,height,ui::Op::glEnable,GL_TEXTURE_2D);
+        int n=1<<step;
+        for (int id:{file,local}) {
+            frame.put(ui::Op::glBindTexture,GL_TEXTURE_2D,id,
+                      ui::Op::glTexParameteri,GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            for (int i=0;i<1024;i++) {
+                float bias=float(step*1024+i)/2048.f-1;
+                float x=i*width/1024.f,y=id==file?0.f:height*.5f;
+                frame.put(ui::Op::glTexParameterf,GL_TEXTURE_2D,GL_TEXTURE_LOD_BIAS,bias,
+                          ui::Op::glRectf,x,y,x+width/1024.f,y+height*.5f);
+            }
+        }
+        frame.seal();
+        frame.put(file,1,local,0,n,n);
+        for (int i=0;i<n*n;i++) frame.put(0xffffffffu);
+        scene.panels.frame(frame,width,height);
+        scene.panels.prepared=true;
+        scene.draw(0,0,height);
+        for (auto v:scene.rgb)
+            if (static_cast<unsigned char>(v)!=255) throw std::runtime_error("Missing panel strip");
+    }
+    scene.panels.reset();
+}
+
+static void compare(const char* shaders,bool bgra) {
     Scene scene;
+    if (bgra) scene.outputFormat=VK_FORMAT_B8G8R8A8_UNORM;
     scene.open();
     scene.resources();
-    scene.pipelineInfo([&](auto info,auto&...) {scene.panels.open(scene,argv[1],info,{});});
+    scene.pipelineInfo([&](auto info,auto&...) {scene.panels.open(scene,shaders,info,{});});
     scene.draw(0,0,height);
     auto display=reference();
     auto bg=static_cast<unsigned char*>(scene.rgba);
-    glClearColor(bg[0]/255.f,bg[1]/255.f,bg[2]/255.f,0);
+    glClearColor(bg[bgra?2:0]/255.f,bg[1]/255.f,bg[bgra?0:2]/255.f,0);
     glClear(GL_COLOR_BUFFER_BIT|GL_STENCIL_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     auto frame=commands(scene.panels);
     std::vector<unsigned char> expected(width*height*3);
@@ -218,13 +273,20 @@ int main(int argc,char** argv) try {
     int peak=0;
     for (unsigned y=0;y<height;y++) for (unsigned x=0;x<width*3;x++) {
         int gl=expected[(height-1-y)*width*3+x];
-        int vk=static_cast<unsigned char>(scene.rgb[y*width*3+x]);
+        unsigned channel=bgra ? (x/3)*3+2-x%3 : x;
+        int vk=static_cast<unsigned char>(scene.rgb[y*width*3+channel]);
         peak=std::max(peak,std::abs(gl-vk));
         if (peak>2)
             throw std::runtime_error("Panel mismatch at "+std::to_string(x/3)+","+std::to_string(y)+
                                      " GL "+std::to_string(gl)+" Vulkan "+std::to_string(vk));
     }
-    std::cout<<"PASS PanelOp vs GL, largest channel difference "<<peak<<"/255\n";
+    if (!bgra) animated(scene);
+    std::cout<<"PASS PanelOp vs GL "<<(bgra?"BGRA":"RGBA")<<", largest channel difference "<<peak<<"/255\n";
+}
+
+int main(int argc,char** argv) try {
+    if (argc!=2) throw std::runtime_error("Expected shader directory");
+    for (bool bgra:{false,true}) compare(argv[1],bgra);
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';
     return 1;

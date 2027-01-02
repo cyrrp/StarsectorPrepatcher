@@ -946,13 +946,16 @@ struct Scene {
         if (overlayLimit) color.clearValue.color={{0,0,0,1}};
         VkRenderingInfo rendering{.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,
             .renderArea={{0,0},renderExtent}, .layerCount=1, .colorAttachmentCount=1, .pColorAttachments=&color};
+        auto worldArea=[&] {
 #ifdef SCENE_WINDOW
-        if (window) {
-            VkViewport vp{0,0,float(renderExtent.width),float(renderExtent.height),0,1};
-            vkCmdSetViewport(cmd,0,1,&vp);
-            vkCmdSetScissor(cmd,0,1,&rendering.renderArea);
-        }
+            if (window) {
+                VkViewport vp{0,0,float(renderExtent.width),float(renderExtent.height),0,1};
+                vkCmdSetViewport(cmd,0,1,&vp);
+                vkCmdSetScissor(cmd,0,1,&rendering.renderArea);
+            }
 #endif
+        };
+        worldArea();
         vkCmdBeginRendering(cmd, &rendering);
         if (atlas) vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
         VkDeviceSize offset = 0;
@@ -1011,6 +1014,7 @@ struct Scene {
 #endif
         // RC10's screen-projected mod sprites can cover the stock HUD. Load its finished colors.
         if (!foreground.empty()) {
+            worldArea(); // The HUD can finish inside a clipped preview.
             auto load=barrier;
             load.oldLayout=load.newLayout;
             load.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

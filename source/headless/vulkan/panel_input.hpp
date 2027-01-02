@@ -30,7 +30,7 @@ class PanelInput {
 
     // OS timestamps are unsigned milliseconds. Subtraction also spans a wrap.
     // Left and right keep independent timers through intervening buttons.
-    struct Press { int32_t x, y; uint32_t time; bool valid; };
+    struct Press { int32_t x, y; uint32_t time, area; bool valid; };
     std::array<Press,2> presses{};
 
     static int32_t key(int code) {
@@ -115,8 +115,8 @@ public:
                     if (down && e.value<2) {
                         auto& p=presses[e.value];
                         float dx=float(e.x)-p.x, dy=float(e.y)-p.y;
-                        if (p.valid && src.time-p.time<=500 && dx*dx+dy*dy<25) e.mods|=8;
-                        p={e.x,e.y,src.time,true};
+                        if (p.valid && p.area==src.area && src.time-p.time<=500 && dx*dx+dy*dy<25) e.mods|=8;
+                        p={e.x,e.y,src.time,src.area,true};
                     }
                 } else continue;
                 x=src.x;

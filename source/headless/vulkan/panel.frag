@@ -48,6 +48,11 @@ bool pass(float value) {
 void main() {
     if (s.effect==5) {
         result=texture(first,uv0.xy);
+        if (s.env.y!=0) {
+            ivec4 i=ivec4(round(result*255.));
+            result=vec4(texelFetch(second,ivec2(i.r,0),0).r,texelFetch(second,ivec2(i.g,0),0).g,
+                        texelFetch(second,ivec2(i.b,0),0).b,texelFetch(second,ivec2(i.a,0),0).a);
+        }
         if (!pass(result.a)) discard;
         return;
     }

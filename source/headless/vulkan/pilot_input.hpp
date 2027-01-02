@@ -23,9 +23,9 @@ struct PilotInput {
     struct Event {
         int kind{}, detail{}, x{}, y{}, state{};
         uint16_t character{};
-        uint32_t time{};
+        uint32_t time{}, area{};
         int width{}, height{};
-        bool resized{}, pressed{};
+        bool pressed{};
         View view{};
     };
 #ifndef VK_USE_PLATFORM_WIN32_KHR
@@ -37,11 +37,12 @@ struct PilotInput {
 
     bool paused=true, tactical{}, muted{}, center{};
     int width{}, height{}, eventWidth{}, eventHeight{};
+    uint32_t area{};
     float mouseX{}, mouseY{}, dragX{}, dragY{};
     std::vector<int8_t> scroll;
 
     // Panel input keeps the original X11 state in the low word and the RC10 character in the high word.
-    struct PanelEvent { int32_t type, code, x, y, modifiers; uint32_t time; };
+    struct PanelEvent { int32_t type, code, x, y, modifiers; uint32_t time, area; };
     enum class Scene { Waiting, Sampled, Visible };
     Scene scene{};
     enum class Reset { None, Clear, Inactive };
@@ -64,12 +65,12 @@ struct PilotInput {
             // belongs to the panel selected by that group of keys.
             // takeReset() can leave an event for the next window size at the front.
             if (k.kind>=captureLoss || !currentSize(k) ||
-                    k.view!=queue.front().view ||
+                    k.area!=queue.front().area || k.view!=queue.front().view ||
                     (encounter && i && queue[i-1].kind<=keyUp && k.kind>keyUp)) {
                 routed=i;
                 break;
             }
-            dst[i]={k.kind,k.detail,k.x,k.height-1-k.y,int32_t(k.state | uint32_t(k.character)<<16),k.time};
+            dst[i]={k.kind,k.detail,k.x,k.height-1-k.y,int32_t(k.state | uint32_t(k.character)<<16),k.time,k.area};
             bool button=(k.kind==buttonDown || k.kind==buttonUp) && k.detail<=3;
             if ((k.kind==buttonDown && k.detail==1) || (encounter && button))
                 routed=i+1;
@@ -95,7 +96,7 @@ struct PilotInput {
                 }
             } else {
                 pointer(e.x,e.y);
-                if (flight && e.kind!=motion && e.detail==2) dragging=e.kind==buttonDown && inside && !e.resized;
+                if (flight && e.kind!=motion && e.detail==2) dragging=e.kind==buttonDown && inside && e.area==area;
                 if ((flight || video) && inside && e.kind==buttonDown && (e.detail==4 || e.detail==5))
                     scroll.push_back(e.detail==4 ? 1 : -1);
             }
@@ -203,11 +204,12 @@ struct PilotInput {
         // A queued button keeps its displayed view. A new area follows WINDOW
         // and cannot use the old projection, even within a single OS poll.
         if (eventWidth==width && eventHeight==height) e.view=presented;
+        e.area=area;
         e.width=eventWidth;
         e.height=eventHeight;
         // Keep the latest pointer sample together with its own view. Do not replace routed input.
         if (kind==motion && queue.size()>routed && queue.back().kind==motion && queue.back().state==e.state
-                && queue.back().width==e.width && queue.back().height==e.height)
+                && queue.back().area==area)
             queue.back()=e;
         else queue.push_back(e);
     }
@@ -217,8 +219,8 @@ struct PilotInput {
         eventWidth=int(w);
         eventHeight=int(h);
         cancelDrag();
-        // An older queued middle-button press must not restart a cancelled drag.
-        for (auto& e:queue) e.resized=true;
+        // A -> B -> A can coalesce to no WINDOW, but it still separates gestures.
+        ++area;
         if (!width || waiting()) project(eventWidth,eventHeight);
     }
 

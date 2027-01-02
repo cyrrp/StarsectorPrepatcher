@@ -15,6 +15,7 @@ struct PlatformWindow {
     PilotInput* controls{};
     int wheel{};
     bool captured{};
+    enum class Snapshot { Up, Down, Reset } snapshot{};
     std::exception_ptr failure;
     HANDLE timer{};
     HMONITOR monitor{};
@@ -192,6 +193,10 @@ struct PlatformWindow {
                 focus(id,active);
                 syncCursor();
             }
+            // Print Screen may have no make message. Do not admit a release
+            // if the key was already held before this scene or focus.
+            if (active && snapshot!=Snapshot::Down && (controls->waiting() || snapshot==Snapshot::Reset))
+                snapshot=GetAsyncKeyState(VK_SNAPSHOT)<0 ? Snapshot::Down : Snapshot::Up;
         }
         // A maximized work area minus the caption can be smaller than ptMinTrackSize.
         if (controls && dirty && IsZoomed(id)) {
@@ -305,6 +310,7 @@ private:
     }
 
     void releaseButtons(HWND hwnd) {
+        snapshot=Snapshot::Reset;
         captured=false;
         controls->blur();
         wheel=0;
@@ -317,6 +323,7 @@ private:
             releaseButtons(hwnd);
             return;
         }
+        snapshot=Snapshot::Reset;
         for (unsigned scan=1; scan<=88; ++scan) {
             UINT vk=MapVirtualKeyW(scan,MAPVK_VSC_TO_VK_EX);
             if (vk && GetKeyState(vk)<0) controls->heldOnFocus(key(scan,vk));
@@ -347,7 +354,14 @@ private:
                 if (PeekMessageW(&text,hwnd,first,first+1,PM_REMOVE) && text.message==first)
                     ch=uint16_t(text.wParam);
             }
-            controls->event({press ? P::keyDown : P::keyUp, k, p.x, p.y, modifiers(), ch});
+            int state=modifiers();
+            if (w==VK_SNAPSHOT) {
+                // LWJGL 2 pairs an isolated Print Screen release with a press.
+                if (!press && snapshot==Snapshot::Up && controls->gameCursor())
+                    controls->event({P::keyDown,k,p.x,p.y,state});
+                snapshot=press ? Snapshot::Down : Snapshot::Up;
+            }
+            controls->event({press ? P::keyDown : P::keyUp, k, p.x, p.y, state, ch});
         } else if (msg >= WM_MOUSEMOVE && msg <= WM_MOUSEWHEEL) {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             // Use the state attached to this message, including during drags and wheel events.
