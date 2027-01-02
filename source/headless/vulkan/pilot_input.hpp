@@ -82,7 +82,10 @@ struct PilotInput {
             } else if (e.kind==keyDown || e.kind==keyUp) {
                 if (flight && e.pressed) {
                     if (e.detail==58) muted=!muted;
-                    if (e.detail==110) center=true;
+                    if (e.detail==110) {
+                        center=true;
+                        dragX=dragY=0;
+                    }
                 }
             } else {
                 pointer(e.x,e.y);

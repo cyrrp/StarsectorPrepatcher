@@ -73,10 +73,11 @@ struct PlatformWindow {
                 return false;
             }
             const auto& queue=controls->queue;
-            while (std::any_of(queue.begin(),queue.end(),[](auto& e) { return e.kind!=PilotInput::motion; })) {
-                auto count=queue.size();
-                input(); // A press, release and focus edge can require separate replies.
-                if (queue.size()==count) break; // Await the matching window size.
+            while (!queue.empty() && queue.front().width==controls->width &&
+                    queue.front().height==controls->height &&
+                    std::any_of(queue.begin(),queue.end(),[](auto& e) { return e.kind!=PilotInput::motion; })) {
+                // A gesture can require several replies, each after its corresponding WINDOW.
+                input();
             }
             return true;
         };

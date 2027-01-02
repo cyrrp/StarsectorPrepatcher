@@ -150,18 +150,27 @@ public:
             int n=WSAPoll(&active,1,timeout);
 #else
             pollfd active{fd,events,0};
-            int n;
-            do n=::poll(&active,1,timeout); while (n<0 && errno==EINTR);
+            int n=::poll(&active,1,timeout);
+            if (n<0 && errno==EINTR) n=0;
 #endif
+            if (n==0) return events==POLLOUT; // Retry send within its deadline, never recv without data.
             return n>0 && (active.revents&events);
         };
         // The control reader drains independently of the simulation. A busy
         // socket is not a reason to cut an accepted save or the final QUIT.
+        constexpr auto timeout=std::chrono::seconds(30);
+        auto until=Clock::now()+timeout;
         try {
             while (!pending.empty()) {
                 auto n=write(pending.data(),pending.size(),false);
-                if (!n && !ready(POLLOUT,-1)) return;
-                pending=pending.subspan(n);
+                if (n) {
+                    pending=pending.subspan(n);
+                    until=Clock::now()+timeout;
+                } else {
+                    auto ms=std::chrono::ceil<std::chrono::milliseconds>(until-Clock::now()).count();
+                    if (ms<=0) throw std::runtime_error("Pilot control reader stalled on shutdown");
+                    if (!ready(POLLOUT,int(ms))) return;
+                }
             }
         } catch (const std::system_error&) {
             return; // Peer already disconnected during shutdown.
