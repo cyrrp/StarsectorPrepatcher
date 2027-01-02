@@ -253,7 +253,9 @@ abstract class TradeDemandTemplate {
     boolean byFaction = !event.singleMarket && !event.sectorWide;
     var orders = event.getOrders();
     var blocked = new HashSet<>(orders.keySet());
-    if (orders.getClass() != LinkedHashMap.class) pass = null;
+    // A replacement Set.contains can change demand between the two probes.
+    if (orders.getClass() != LinkedHashMap.class
+        || pass != null && Settings.excludedCommodities.getClass() != java.util.LinkedHashSet.class) pass = null;
     String found = null;
     var economy = Global.getSector().getEconomy();
     var ids = spp$ids(economy);
