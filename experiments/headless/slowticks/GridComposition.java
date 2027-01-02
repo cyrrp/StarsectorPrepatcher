@@ -34,13 +34,17 @@ public final class GridComposition {
         return out.toByteArray();
     }
 
+    private static OrderedTransformerPipeline pipeline(String file) {
+        var config = PrepatcherConfig.load(Path.of(file));
+        return new OrderedTransformerPipeline(List.of(
+                new OrderedTransformerPipeline.Stage("presentation", new FastForwardPresentationTransformer(config)),
+                new OrderedTransformerPipeline.Stage("structural", new PrepatcherTransformer(config))), false);
+    }
+
     public static void main(String[] args) throws Exception {
         var loader = GridComposition.class.getClassLoader();
-        var config = PrepatcherConfig.load(Path.of(args[0]));
-        var presentation = new FastForwardPresentationTransformer(config);
-        var pipeline = new OrderedTransformerPipeline(List.of(
-                new OrderedTransformerPipeline.Stage("presentation", presentation),
-                new OrderedTransformerPipeline.Stage("structural", new PrepatcherTransformer(config))), false);
+        var pipeline = pipeline(args[0]);
+        var control = pipeline(args[1]);
         for (String name : List.of(HyperspacePatches.AUTOMATON, HyperspacePatches.HYPER_TERRAIN)) {
             boolean grid = name.equals(HyperspacePatches.AUTOMATON);
             String base = "starsector.prepatcher.patchStatus." + name.replace('/', '.') + ".";
@@ -50,11 +54,13 @@ public final class GridComposition {
                 for (boolean changed : List.of(false, true)) {
                     var bytes = changed ? change(raw, grid ? "updateCells" : "clearCellsNotNearPlayer", Opcodes.IINC)
                             : raw;
+                    var expected = control.transform(loader, name, null, null, bytes);
                     System.clearProperty(prior);
                     System.clearProperty(base + StormGrid.KEY);
                     var patched = pipeline.transform(loader, name, null, null, bytes);
                     String status = changed ? "SKIPPED_STRUCTURAL" : "APPLIED";
-                    if (patched == null || Arrays.equals(patched, bytes) || !"APPLIED".equals(System.getProperty(prior))
+                    if (expected == null || patched == null || Arrays.equals(patched, expected) != changed
+                            || !"APPLIED".equals(System.getProperty(prior))
                             || !status.equals(System.getProperty(base + StormGrid.KEY)))
                         throw new AssertionError("Unexpected grid composition on " + name + " with changed=" + changed);
                 }
@@ -70,7 +76,7 @@ public final class GridComposition {
                 var changed = name.equals(SlipstreamGeometry.BOX) ? change(raw, "getBoundingBox", Opcodes.FCMPG)
                         : change(raw, "recompute", Opcodes.FADD);
                 System.clearProperty(key);
-                var prior = presentation.transform(loader, name, null, null, changed);
+                var prior = control.transform(loader, name, null, null, changed);
                 if (name.equals(SlipstreamGeometry.STREAM) && prior == null)
                     throw new AssertionError("Missing slipstream presentation");
                 if (!Arrays.equals(prior, pipeline.transform(loader, name, null, null, changed))

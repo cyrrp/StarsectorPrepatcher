@@ -33,7 +33,9 @@ probe=$(mktemp -d)
 trap 'rm -rf -- "$probe"' EXIT
 cp="agent/StarsectorPrepatcherAgent.jar:$game/starsector-core/starfarer.api.jar"
 "$JAVA_HOME/bin/javac" -proc:none -cp "$cp" -d "$probe" "$here"/{GridComposition,StormGridCheck,TradeScope}.java
-"$JAVA_HOME/bin/java" -cp "$probe:$cp" com.starsector.prepatcher.agent.GridComposition prepatcher.properties
+sed -e 's/^patch.hyperspaceGridSteps=true$/patch.hyperspaceGridSteps=false/' \
+    -e 's/^patch.slipstreamGeometry=true$/patch.slipstreamGeometry=false/' prepatcher.properties >"$probe/control.properties"
+"$JAVA_HOME/bin/java" -cp "$probe:$cp" com.starsector.prepatcher.agent.GridComposition prepatcher.properties "$probe/control.properties"
 "$JAVA_HOME/bin/java" -cp "$probe:$cp" com.starsector.prepatcher.agent.StormGridCheck
 nex=${NEX_JAR:-"$game/mods/Nexerelin/jars/ExerelinCore.jar"}
 aotd=${AOTD_TOOLBOX_JAR:-"$game/mods/AoTD-Theory-Of-Toolbox-Scheduler-Fork/jars/AoTDToolboxTheory.jar"}

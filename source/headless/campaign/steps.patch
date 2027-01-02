@@ -310,23 +310,21 @@
        if (requested != 0) selected = selectedMask(node, patchId);
 --- a/source/agent/com/starsector/prepatcher/agent/presentation/PresentationStructuralContract.java
 +++ b/source/agent/com/starsector/prepatcher/agent/presentation/PresentationStructuralContract.java
-@@ -1,4 +1,5 @@
- package com.starsector.prepatcher.agent.presentation;
+@@ -35,8 +35,9 @@
+   static final String JUMP_POINT = "com/fs/starfarer/campaign/JumpPoint";
+   static final String HYPERSPACE_TERRAIN = "com/fs/starfarer/api/impl/campaign/terrain/HyperspaceTerrainPlugin";
++  static final String SLIPSTREAM_TERRAIN = "com/fs/starfarer/api/impl/campaign/velfield/SlipstreamTerrainPlugin2";
 
-+import com.starsector.prepatcher.agent.hyperspace.SlipstreamGeometry;
- import org.objectweb.asm.ClassReader;
- import org.objectweb.asm.Opcodes;
-@@ -38,5 +39,5 @@
    public static final Set<String> OVERLAP_CLASSES =
        Set.of(CAMPAIGN_STATE, CAMPAIGN_ENGINE, CAMPAIGN_FLEET, BASE_LOCATION, BASE_CAMPAIGN_ENTITY, JUMP_POINT,
 -          HYPERSPACE_TERRAIN, SENSOR_CONTACT_MANAGER);
-+          HYPERSPACE_TERRAIN, SENSOR_CONTACT_MANAGER, SlipstreamGeometry.STREAM);
++          HYPERSPACE_TERRAIN, SENSOR_CONTACT_MANAGER, SLIPSTREAM_TERRAIN);
 
    private PresentationStructuralContract() {}
 @@ -168,4 +169,18 @@
              "(Lcom/fs/starfarer/combat/entities/terrain/Planet;F)V", 1);
        }
-+      case SlipstreamGeometry.STREAM -> {
++      case SLIPSTREAM_TERRAIN -> {
 +        if ((mask & FastForwardPresentationTransformer.SLIPSTREAM_PARTICLES) != 0) {
 +          add(expected, "advance", "(F)V", "addSlipstreamTerrainParticles", "(L" + className + ";)V", 1);
 +          add(expected, "advance", "(F)V", "advanceSlipstreamTerrainParticles", "(L" + className + ";F)V", 1);
