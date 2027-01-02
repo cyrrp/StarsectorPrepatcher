@@ -350,8 +350,7 @@ struct Window : PlatformWindow {
             .clipped=VK_TRUE};
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         // Keep a free image while the compositor reads the previous window frame.
-        if (controls && (!caps.maxImageCount || caps.maxImageCount>=3))
-            info.minImageCount=std::max(caps.minImageCount,3u);
+        if (controls) configurePresentation(gpu,info,caps.maxImageCount);
 #endif
         check(vkCreateSwapchainKHR(device, &info, nullptr, &chain));
         uint32_t n;
@@ -438,14 +437,9 @@ struct Window : PlatformWindow {
                              0, 0, nullptr, 0, nullptr, 1, &dst);
     }
 
-    // Give the owner its input before waiting for the compositor. On Optimus,
-    // saturating the FIFO alone can stall Present for almost half a second.
     void pace() {
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-        // A key or button delivered during draw still needs the next panel.
-        // Continuous pointer motion alone should not disable pacing on Optimus.
-        if (!dirty && (!controls || std::none_of(controls->queue.begin(), controls->queue.end(),
-                [](auto& e) { return e.kind!=PilotInput::motion; }))) DwmFlush();
+        paceDesktop();
 #endif
     }
 

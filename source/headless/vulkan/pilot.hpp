@@ -823,9 +823,11 @@ struct Pilot {
 
     void present() {
         auto count=scene.window->presented;
-        scene.draw(state.cameraX,state.cameraY,state.span);
-        checkMissionDisplay();
-        routeInput();
+        // Deliver the reply even if the window closes during the GPU wait.
+        scene.draw(state.cameraX,state.cameraY,state.span,false,[this] {
+            checkMissionDisplay();
+            routeInput();
+        });
         if (count!=scene.window->presented) {
             input.presented=panel==Panel::Sector || worldFlight()
                 ? PilotInput::View{state.cameraX,state.cameraY,state.span} : PilotInput::View{};

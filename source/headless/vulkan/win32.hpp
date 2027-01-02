@@ -16,10 +16,62 @@ struct PlatformWindow {
     int wheel{};
     bool captured{};
     std::exception_ptr failure;
+    HANDLE timer{};
+    Clock::duration refresh{};
+    Clock::time_point nextFrame{};
 
     ~PlatformWindow() {
+        if (timer) CloseHandle(timer);
         if (id) DestroyWindow(id);
         if (klass) UnregisterClassW(L"PrepatcherScene", instance);
+    }
+
+    // Mailbox keeps only the latest pending image. Pace it on this window's
+    // thread so finishing just after a refresh does not cost another refresh.
+    void configurePresentation(VkPhysicalDevice gpu, VkSwapchainCreateInfoKHR& info, uint32_t limit) {
+        nextFrame={};
+        refresh={};
+        if (limit && limit<3) return;
+        info.minImageCount=std::max(info.minImageCount,3u);
+        uint32_t count=0;
+        check(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu,surface,&count,nullptr));
+        std::vector<VkPresentModeKHR> modes(count);
+        check(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu,surface,&count,modes.data()));
+        if (std::find(modes.begin(),modes.end(),VK_PRESENT_MODE_MAILBOX_KHR)==modes.end()) return;
+        DWM_TIMING_INFO timing{.cbSize=sizeof timing};
+        LARGE_INTEGER hz{};
+        if (!QueryPerformanceFrequency(&hz) || !hz.QuadPart ||
+                FAILED(DwmGetCompositionTimingInfo(nullptr,&timing)) || !timing.qpcRefreshPeriod ||
+                timing.qpcRefreshPeriod>uint64_t(hz.QuadPart)) return;
+        if (!timer) timer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                SYNCHRONIZE|TIMER_MODIFY_STATE);
+        if (!timer) return;
+        refresh=std::chrono::round<Clock::duration>(std::chrono::duration<double>(
+            double(timing.qpcRefreshPeriod)/hz.QuadPart));
+        info.presentMode=VK_PRESENT_MODE_MAILBOX_KHR;
+    }
+
+    void paceDesktop() {
+        // A button, key or focus change received while drawing still needs the
+        // next panel. Pointer motion alone must not disable pacing.
+        if (dirty || std::any_of(controls->queue.begin(),controls->queue.end(),
+                [](auto& e) { return e.kind!=PilotInput::motion; })) {
+            nextFrame={};
+            return;
+        }
+        if (refresh>Clock::duration::zero()) {
+            auto now=Clock::now();
+            nextFrame=std::max(nextFrame+refresh,now);
+            if (nextFrame==now) return;
+            using Units=std::chrono::duration<LONGLONG,std::ratio<1,10000000>>;
+            LARGE_INTEGER due{};
+            due.QuadPart=-std::chrono::ceil<Units>(nextFrame-now).count();
+            auto ms=std::chrono::ceil<std::chrono::milliseconds>(nextFrame-now).count();
+            if (SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE) &&
+                    WaitForSingleObject(timer,DWORD(ms+1))!=WAIT_FAILED) return;
+            refresh={};
+        }
+        DwmFlush();
     }
 
     VkExtent2D clientSize() {
@@ -169,6 +221,7 @@ private:
                 self->closed = true;
                 return 0;
             }
+            if (msg == WM_DISPLAYCHANGE) self->dirty=true;
             if (msg == WM_SIZE) {
                 self->dirty = true;
                 if (self->controls) self->controls->resize(LOWORD(l), HIWORD(l));

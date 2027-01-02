@@ -37,6 +37,7 @@
 #include <string_view>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -921,7 +922,8 @@ struct Scene {
     }
 #endif
 
-    void draw(float x, float y, float span, [[maybe_unused]] bool retained=false) {
+    void draw(float x, float y, float span, [[maybe_unused]] bool retained=false,
+              const std::function<void()>& panelReady={}) {
         auto start = Clock::now();
         beginCommands();
         if (timestamps && !first) {
@@ -992,6 +994,7 @@ struct Scene {
         sprites(runs.size());
         // One panel reply can supply a distortion field below the reticle and the HUD above it.
         bool composite = panels.pending() && panels.running() && panels.receive(*this);
+        if (panelReady) panelReady();
         if (composite && panels.distort(cmd,image,rendering) && overlayCount && atlas)
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
         if (overlayCount) {
