@@ -34,7 +34,7 @@ struct PilotInput {
         XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_KEYMAP_STATE | XCB_EVENT_MASK_STRUCTURE_NOTIFY;
 #endif
 
-    bool paused=true, tactical{}, muted{}, quit{}, center{};
+    bool paused=true, tactical{}, muted{}, center{};
     int width{}, height{}, eventWidth{}, eventHeight{};
     float mouseX{}, mouseY{}, dragX{}, dragY{};
     std::vector<int8_t> scroll;

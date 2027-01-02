@@ -404,14 +404,13 @@ public final class WindowsHost {
                 throw new IOException("Play ended before the client connected");
             window = startWindow(exe, child);
           }
-          long closed = 0;
           while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
             if (!window.isAlive()) {
               // A menu owner keeps the endpoint while loading, before it can consume inputs.
               if (Files.exists(endpoint, LinkOption.NOFOLLOW_LINKS)) return window.exitValue();
-              if (closed == 0) closed = System.nanoTime();
-              else if (System.nanoTime() - closed > TimeUnit.SECONDS.toNanos(12))
-                throw new IOException("Play did not close its journals");
+              // An accepted save can take longer than any window shutdown timeout.
+              process.waitFor();
+              break;
             }
             // Also notify Vulkan of failures before Panel.main (for example a missing native library).
             if (display != null && !display.isAlive()) {

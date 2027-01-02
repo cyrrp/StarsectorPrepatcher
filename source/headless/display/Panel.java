@@ -179,12 +179,12 @@ public final class Panel {
         }
         int width = input.getInt(40), height = input.getInt(44);
         if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid window dimensions");
-        ui.resize(width, height);
         ByteBuffer result;
         if (input.remaining() == DisplayUI.payload(input)) {
-          // Deliver the last click before a resize without producing an unused image.
-          result = ui.events(input);
+          // Resize and Close can both leave input for an image we will never draw.
+          result = ui.events(input, width, height);
         } else {
+          ui.resize(width, height);
           int fbo = shared.begin(slot, width, height);
           if (fbo == 0) pixels.resize(width, height, shader);
           result = ui.draw(input, pixels.rgba, fbo);

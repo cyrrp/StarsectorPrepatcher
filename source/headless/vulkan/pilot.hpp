@@ -129,7 +129,7 @@ struct Pilot {
         layerBytes.resize(used+(present ? campaignUI.size() : 0));
         std::memcpy(layerBytes.data(),&f,used);
         if (present) std::memcpy(layerBytes.data()+used,campaignUI.data(),campaignUI.size());
-        scene.panels.frame(layerBytes,!playing || initial);
+        scene.panels.frame(layerBytes,!playing || initial,present);
     }
 
     struct Bytes {
@@ -799,21 +799,29 @@ struct Pilot {
         flush();
     }
 
+    VkExtent2D inputSize() {
+        auto extent=scene.window->inputSize();
+        if (extent.width && (width!=int(extent.width) || height!=int(extent.height)))
+            windowSize(int(extent.width),int(extent.height));
+        input.project(width,height);
+        return extent;
+    }
+
+    void inputOnly() {
+        submitLayer(state.tick/60.f,false);
+        scene.panels.receive(scene,false);
+        checkMissionDisplay();
+        routeInput();
+    }
+
     bool acquire() {
         auto matched=scene.acquireTarget(panelSize);
-        auto extent=scene.window->inputSize();
-        if (extent.width && (width!=int(extent.width) || height!=int(extent.height))) {
-            windowSize(int(extent.width),int(extent.height));
-        }
-        input.project(width,height);
+        auto extent=inputSize();
         if (matched) return true;
         // An older click can arrive in the same OS poll as a resize. Let the old
         // panel consume that batch, without presenting it into a different surface.
         if (!input.queue.empty() && panelSize.width==extent.width && panelSize.height==extent.height) {
-            submitLayer(state.tick/60.f,false);
-            scene.panels.receive(scene,false);
-            checkMissionDisplay();
-            routeInput();
+            inputOnly();
         } else {
             flush();
             stream.wait(*scene.window,!sending.empty(),2);
@@ -880,7 +888,7 @@ struct Pilot {
         scene.resources(capacity);
         scene.graphics(shaders);
         try {
-            while (!input.quit) {
+            for (;;) {
                 auto start=Clock::now();
                 bool ready=scene.panels.running();
                 checkMissionDisplay();
@@ -957,7 +965,14 @@ struct Pilot {
                     stream.wait(*scene.window,!sending.empty(),idle-spent);
                 }
             }
-        } catch (const Window::Closed&) {}
+        } catch (const Window::Closed&) {
+            // The same poll can deliver keys, a resize and Close. The display
+            // still owns the input state, but no surface needs to be acquired.
+            while (!input.waiting() && !input.queue.empty() && scene.panels.running()) {
+                inputSize();
+                inputOnly();
+            }
+        }
         finish();
         return 0;
     }

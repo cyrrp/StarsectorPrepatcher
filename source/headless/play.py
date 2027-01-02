@@ -104,7 +104,6 @@ def host(opt, folder, exe, selected=None):
             window = stack.enter_context(process([exe, "--play", endpoint.name, "/proc/self/fd/0"],
                                                  cwd=endpoint.parent, stdin=mapping))
             sector = 1
-            closed = None
             while True:
                 result = sim.poll()
                 if result == RESTART:
@@ -127,11 +126,10 @@ def host(opt, folder, exe, selected=None):
                     if endpoint.is_socket():
                         result = 0
                         break
-                    # Otherwise let the owner close its journals after QUIT.
-                    if closed is None:
-                        closed = time.monotonic()
-                    elif time.monotonic() - closed > 12:
-                        raise subprocess.TimeoutExpired(cmd, 12)
+                    # Accepted controls may still be saving the sector. The owner
+                    # exits after draining them and closing the journal.
+                    sim.wait()
+                    continue
                 if panel and panel.poll() is not None and panel.returncode:
                     print(f"Display adapter stopped. See {destination / 'panel.log'}", file=sys.stderr)
                     # Notify the client even when compilation failed before Panel.main.

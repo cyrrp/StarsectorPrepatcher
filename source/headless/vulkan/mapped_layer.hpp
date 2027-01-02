@@ -150,7 +150,7 @@ class MappedLayer final : public Composite {
         auto n=read(16);
         if (n<0 || n>65536) throw std::runtime_error("Invalid panel response");
         answer={slot+header,size_t(n)};
-        if (!present) return true; // Input for the old geometry before a resize.
+        if (!present) return true; // Input only, even after the surface has gone away.
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         shared=read(116)!=0;
         if (shared) {
@@ -212,11 +212,11 @@ public:
         return state>0;
     }
     std::span<const std::byte> response() const { return answer; }
-    void frame(std::span<const std::byte> bytesIn, bool startup=false) {
+    void frame(std::span<const std::byte> bytesIn, bool startup, bool present) {
         VkExtent2D size{};
         if (bytesIn.size()<frameHeader) throw std::runtime_error("Short FLC1 header");
         std::memcpy(&size,bytesIn.data()+40,sizeof size);
-        if (size.width!=panel.width || size.height!=panel.height)
+        if (present && (size.width!=panel.width || size.height!=panel.height))
             throw std::runtime_error("FLC1 does not match the acquired window");
         loading=startup || !initialized;
         if (pending()) throw std::logic_error("Previous panel frame still in use");

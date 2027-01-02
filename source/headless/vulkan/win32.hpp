@@ -250,7 +250,7 @@ private:
             }
             if (msg==WM_DISPLAYCHANGE) self->dirty=true;
             if (msg==WM_DISPLAYCHANGE ||
-                    (msg==WM_MOVE && self->monitor!=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)))
+                    ((msg==WM_MOVE || msg==WM_SIZE) && self->monitor!=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)))
                 self->monitor=nullptr;
             if (msg == WM_SIZE) {
                 self->dirty = true;

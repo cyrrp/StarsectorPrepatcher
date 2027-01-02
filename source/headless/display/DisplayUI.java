@@ -248,7 +248,7 @@ public final class DisplayUI implements AutoCloseable {
     }
   }
 
-  ByteBuffer events(ByteBuffer frame) throws ReflectiveOperationException {
+  ByteBuffer events(ByteBuffer frame, int width, int height) throws ReflectiveOperationException {
     Display.processMessages();
     return panel.events(frame, width, height);
   }

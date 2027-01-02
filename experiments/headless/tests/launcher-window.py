@@ -71,11 +71,19 @@ def choose(process, out, game, enabled):
 def drive(process, out, game):
     window = Window(process, out, 1280, 800)
     new_game(window)
-    window.wait("tutorial welcome", lambda: lettering(window.picture((187, 557, 298, 582))) > 200, 180)
+    # Start Tutorial and Continue occupy the same part of the screen. Require
+    # the welcome text and the dimmed TriPad together before sending a key.
+    def welcome():
+        image = window.picture()
+        return (lettering(image.crop((160, 117, 512, 202))) > 2800
+                and lettering(image.crop((187, 557, 298, 582))) > 280
+                and 3400 < lettering(image.crop((0, 683, 234, 795))) < 4600)
+
+    window.wait("tutorial welcome", welcome, 180)
     time.sleep(.8)
     window.x("key", "1", "sleep", ".7")
     window.click(241, 570)
-    window.wait("campaign", lambda: lettering(window.picture((0, 683, 234, 795))) > 5900)
+    window.wait("campaign", lambda: lettering(window.picture((88, 695, 235, 762))) > 2900)
     window.x("key", "space", "sleep", ".5", "key", "F5")
     slot = window.wait("desktop F5", lambda: next((game / "saves").glob("save_*/campaign.rng"), None), 90).parent
     time.sleep(.6)

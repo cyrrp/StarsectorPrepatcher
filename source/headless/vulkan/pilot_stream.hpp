@@ -70,7 +70,6 @@ public:
         try {
             for (;;) {
                 window.events();
-                if (window.controls && window.controls->quit) return false;
                 if (attach(path,true)) return true;
 #ifdef _WIN32
                 window.wait(40);
