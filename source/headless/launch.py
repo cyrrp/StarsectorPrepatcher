@@ -162,6 +162,9 @@ def prepare(game, root, profile, campaign=False, extra=(), *, selected=None):
     for name in ("mod_info.json", "prepatcher.properties"):
         shutil.copyfile(PROJECT / name, stage / name)
     config = stage / "prepatcher.properties"
+    if campaign and not PACKAGED:
+        with config.open("ab") as out:
+            out.write((HERE / "campaign/prepatcher.properties").read_bytes())
     configure(config, rb'(?m)^patch\.followDefaultAudioDevice=(?:true|false)$',
               b"patch.followDefaultAudioDevice=false")
     configure(config, rb'(?m)^patch\.graphicsLibPerSpriteNormalCache=(?:true|false)$',

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage the experiments in a new, private source tree. Normal client builds never apply them.
+# Run the standard structural and linkage checks against the actual campaign agent.
 set -euo pipefail
 here=$(realpath "$(dirname "$0")")
 project=$(realpath "$here/../../..")
@@ -19,7 +19,17 @@ cp --parents -t "$lab" -- SHA256SUMS.txt "${inputs[@]}"
 cp -R experiments "$lab/"
 cd "$lab"
 sha256sum --quiet --check SHA256SUMS.txt
-cp -R "$here/source/." source/
-patch --batch --fuzz=0 -p1 < "$here/bindings.patch"
-bash build-agent.sh
-bash source/headless/campaign/build.sh "$game" "$lab/out/CampaignAgent.jar"
+campaign="$project/source/headless/campaign"
+bash "$campaign/build.sh" "$game" "$lab/CampaignAgent.jar"
+mv CampaignAgent.jar agent/StarsectorPrepatcherAgent.jar
+cp -R "$campaign/agent" source/
+for change in "$campaign"/{market,steps}.patch "$here/checks.patch"; do
+    patch --batch --fuzz=0 -p1 < "$change"
+done
+for config in prepatcher.properties profiles/{safe,debug,aggressive}.properties; do
+    cat "$campaign/prepatcher.properties" >> "$config"
+done
+# The private tree has new sources, a different agent and changed profiles.
+# Keep the full checksum gate in tools/Verify.java for this tree as well.
+{ printf '%s\n' "${inputs[@]}"; find source/agent -type f; } |
+    LC_ALL=C sort -u | xargs -d '\n' sha256sum -- > SHA256SUMS.txt

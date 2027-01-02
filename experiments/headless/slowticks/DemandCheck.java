@@ -5,11 +5,22 @@ import java.lang.reflect.Method;
 import java.util.Random;
 import java.util.StringJoiner;
 
-/** Compare the same AoTD choices in isolated processes with and without the laboratory agent. */
+/** Compare the same AoTD choices in isolated processes with and without demand acceleration. */
 final class DemandCheck {
     private static final String EVENTS = "data.kaysaar.aotd.tot.events.";
 
     static void run(PrintWriter out) throws Exception {
+        // A search reads the RC10 registry once. Prove it describes the same
+        // commodity instances in the same order on every market in this sector.
+        var economy = Global.getSector().getEconomy();
+        var ids = economy.getAllCommodityIds();
+        for (var market : economy.getMarketsCopy()) {
+            var goods = market.getAllCommodities();
+            if (goods.size() != ids.size()) throw new AssertionError("Commodity count on " + market.getId());
+            for (int i = 0; i < goods.size(); i++)
+                if (goods.get(i) != market.getCommodityData(ids.get(i)))
+                    throw new AssertionError("Commodity order on " + market.getId() + " at " + i);
+        }
         var loader = Global.getSettings().getScriptClassLoader();
         var trade = loader.loadClass(EVENTS + "AoTDTradeDemandEvent");
         var contraband = loader.loadClass(EVENTS + "AoTDContrabandDemandEvent");

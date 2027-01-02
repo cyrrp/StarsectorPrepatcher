@@ -1,0 +1,98 @@
+--- a/source/test/com/starsector/prepatcher/runtime/NativeRuntimeLinkageSmokeTest.java
++++ b/source/test/com/starsector/prepatcher/runtime/NativeRuntimeLinkageSmokeTest.java
+@@ -29,7 +29,7 @@
+         Class<?> bridge=Class.forName("com.fs.starfarer.api.StarsectorPrepatcherPresentationHooks$SelectionIndicatorBridge",true,loader);
+         Field advance=bridge.getDeclaredField("ADVANCE"); advance.setAccessible(true);
+         if(!(advance.get(null) instanceof MethodHandle)) throw new AssertionError("selection indicator MethodHandle unresolved");
+-        if(count!=166) throw new AssertionError("payload inventory changed: "+count);
++        if(count!=170) throw new AssertionError("payload inventory changed: "+count);
+         if (args[1].equals("--missing-sensor")) {
+             verifyMissingSensor(loader, hooks, args[2]);
+             return;
+@@ -58,7 +58,7 @@
+             type.getDeclaredMethods();type.getDeclaredFields();type.getDeclaredConstructors();
+             nativeTargets++;
+         }
+-        if(nativeTargets!=85) throw new AssertionError("native target inventory changed: "+nativeTargets);
++        if(nativeTargets!=86) throw new AssertionError("native target inventory changed: "+nativeTargets);
+         for (String site : List.of("loading.LoadingUtils.startupJsonDocuments",
+                 "loading.ResourceLoaderState.startupScope", "loading.SpecStore.factionTagIndex",
+                 "campaign.rules.Rules.ruleIdIndex", "graphics.TextureLoader.graphicsLibPerSpriteNormalCache")) {
+--- a/source/test/com/starsector/prepatcher/agent/StructuralCompatibilityTest.java
++++ b/source/test/com/starsector/prepatcher/agent/StructuralCompatibilityTest.java
+@@ -13,6 +13,7 @@
+ import com.starsector.prepatcher.agent.campaign.TooltipDistanceCull;
+ import com.starsector.prepatcher.agent.campaign.TacticalJumpCandidates;
+ import com.starsector.prepatcher.agent.economy.MarketShareAdjustment;
++import com.starsector.prepatcher.agent.economy.TradeReputation;
+
+ import org.objectweb.asm.ClassReader;
+ import org.objectweb.asm.ClassWriter;
+@@ -62,6 +63,7 @@
+   private static final String POINT_GROUPS = "com/fs/starfarer/api/StarsectorPrepatcherPointGroups";
+   private static final String CURSOR_RADAR = "com/fs/starfarer/api/StarsectorPrepatcherCursorRadar";
+   private static final String MARKET_ITERATION = "com/fs/starfarer/api/StarsectorPrepatcherMarketIteration";
++  private static final String TRADE_HOOKS = "com/fs/starfarer/api/StarsectorPrepatcherTradeReputation";
+   private static final String HYPERSPACE_HOOKS = "com/fs/starfarer/api/StarsectorPrepatcherHyperspaceHooks";
+   private static final String TEMP_MOD_HOOKS = "com/fs/starfarer/api/StarsectorPrepatcherTempModHooks";
+   private static final String CORE_WORLDS_RUNTIME = "com/fs/starfarer/api/StarsectorPrepatcherCoreWorldsRuntime";
+@@ -2883,7 +2885,13 @@
+         require(hasOwnershipMarker(tiled, "hyperspaceViewportBounds"),
+             className + " atomic viewport-bounds marker is missing");
+       }
++      case TradeReputation.STOCK -> {
++        for (String hook : List.of("begin", "checking", "markets", "submarkets", "payout"))
++          assertHookCount(bytes, TRADE_HOOKS, hook, 1);
++        assertHookCount(bytes, TRADE_HOOKS, "end", 2);
++      }
+       case HyperspacePatches.HYPER_TERRAIN -> {
++        assertHookCount(bytes, HYPERSPACE_HOOKS, "clearDistantCells", 1);
+         require(hasOwnershipMarker(read(bytes), "abyssLayerDepth"), "missing abyssLayerDepth marker");
+         int layerFilters =
+             countHook(bytes, HYPERSPACE_HOOKS, "filterLayers") + countHook(bytes, HYPERSPACE_HOOKS, "filterLayerSet");
+@@ -2892,6 +2900,8 @@
+         assertHookCount(bytes, HYPERSPACE_HOOKS, "automatonCellsInternal", 2);
+       }
+       case HyperspacePatches.AUTOMATON -> {
++        assertHookCount(bytes, HYPERSPACE_HOOKS, "advanceStormColumns", 1);
++        assertHookCount(bytes, HYPERSPACE_HOOKS, "copyStormColumns", 1);
+         assertHookCount(bytes, HYPERSPACE_HOOKS, "retainAutomatonSpare", 1);
+         assertHookCount(bytes, HYPERSPACE_HOOKS, "acquireAutomatonBuffer", 1);
+       }
+@@ -3465,16 +3475,18 @@
+   private static void assertHookTargetsExist(byte[] transformed) {
+     Map<String, Integer> hooks = hookMethods(HOOKS);
+     Map<String, Integer> hyperspaceHooks = hookMethods(HYPERSPACE_HOOKS);
++    Map<String, Integer> tradeHooks = hookMethods(TRADE_HOOKS);
+     Map<String, Integer> tempModHooks = hookMethods(TEMP_MOD_HOOKS);
+     ClassNode node = read(transformed);
+     for (MethodNode method : node.methods) {
+       for (AbstractInsnNode insn : method.instructions.toArray()) {
+         if (!(insn instanceof MethodInsnNode call) || (!call.owner.equals(HOOKS) && !call.owner.equals(HYPERSPACE_HOOKS)
+-            && !call.owner.equals(TEMP_MOD_HOOKS)))
++            && !call.owner.equals(TEMP_MOD_HOOKS) && !call.owner.equals(TRADE_HOOKS)))
+           continue;
+         String key = call.name + call.desc;
+         Map<String, Integer> ownerHooks =
+-            call.owner.equals(HOOKS) ? hooks : call.owner.equals(HYPERSPACE_HOOKS) ? hyperspaceHooks : tempModHooks;
++            call.owner.equals(HOOKS) ? hooks : call.owner.equals(HYPERSPACE_HOOKS) ? hyperspaceHooks
++                : call.owner.equals(TRADE_HOOKS) ? tradeHooks : tempModHooks;
+         Integer access = ownerHooks.get(key);
+         require(access != null, "missing runtime hook target " + key);
+         require(
+--- a/source/test/com/starsector/prepatcher/agent/FastForwardPresentationCompatibilityTest.java
++++ b/source/test/com/starsector/prepatcher/agent/FastForwardPresentationCompatibilityTest.java
+@@ -53,5 +53,6 @@
+       Set.of("smo$patched$entityScriptSnapshotReuse", "smo$patched$marketScheduler"),
+       "com/fs/starfarer/campaign/JumpPoint", Set.of("smo$patched$strategicJumpDestinationIndex"),
+-      "com/fs/starfarer/api/impl/campaign/terrain/HyperspaceTerrainPlugin", Set.of("smo$patched$skipNoOpTerrainLayer"));
++      "com/fs/starfarer/api/impl/campaign/terrain/HyperspaceTerrainPlugin",
++          Set.of("smo$patched$skipNoOpTerrainLayer", "smo$patched$hyperspaceGridSteps"));
+
+   private FastForwardPresentationCompatibilityTest() {}
+@@ -428,4 +429,5 @@
+     properties.setProperty("patch.entityScriptSnapshotReuse", "true");
+     properties.setProperty("patch.skipNoOpTerrainLayer", "true");
++    properties.setProperty("patch.hyperspaceGridSteps", "true");
+     properties.setProperty("patch.terrainRandomReuse", "false");
+     properties.setProperty("patch.automatonBufferReuse", "false");

@@ -1494,3 +1494,31 @@ Optional Nex class не добавляется в обязательный core 
 - inter-frame terrain geometry cache;
 - изменения формата сохранений Starsector со стороны Prepatcher; owned fork отдельно исключает
   содержимое и ссылки только собственных derived caches из новых saves по schema V11 contract.
+
+## Campaign agent
+
+Эти ключи относятся к `CampaignAgent.jar` [локального клиента](architecture/HEADLESS.md#автономный-запуск-сектора).
+В пакете для Linux и Windows они включены в `Headless/StarsectorPrepatcher/prepatcher.properties`.
+Каждый отключается независимо значением `false` до запуска процесса. В релизном
+агенте мода этих патчей нет. [Условия применения](COMPATIBILITY.md#campaign-agent)
+ограничивают их известными реализациями RC10 и модов.
+
+* `patch.aotdTradeDemand` в `AoTDTradeDemandEvent` меняет три места вызова
+  `getCandidates(I)Ljava/util/List;`. В `canEvenFireEvent()Z` и
+  `canFireAfterConfiguration()Z` достаточно найти допустимую цель и проверить
+  запреты до конца списка, включая скрытые рынки. В `configureEventBeforeFiringUp()V`
+  остаётся полный выбор с весами. Каждый поиск один раз читает реестр товаров.
+  Для каждого рынка он получает все товары в исходном порядке до проверки первого,
+  пропускает товары без данных спроса и сохраняет порядок суммирования спроса и
+  предложения. Розыгрыш и RNG остаются в моде. Между поисками список не хранится.
+* `patch.tradeReputationMarkets` группирует рынки по фракциям в рамках одного
+  `RepTrackerEvent.advance(F)V` или `NexRepTrackerEvent.advance(F)V` до начисления
+  опыта. В `checkForTradeReputationChanges(FactionAPI)` и варианте Nexerelin
+  `(FactionAPI, boolean)` изменены первый обход рынков и подрынков и начало выплаты.
+  Первая проверка сохраняет порядок открытия счетов. Вложенный расчёт и выплата
+  сбрасывают группы. Списание объёма и выдачу репутации выполняет игра или Nexerelin.
+* `patch.hyperspaceGridSteps` обрабатывает удалённые столбцы в начале цикла
+  `HyperspaceTerrainPlugin.clearCellsNotNearPlayer(HyperspaceTerrainPlugin)` блоками.
+  В `HyperspaceAutomaton.advance(F)V` блоками копируются столбцы. В цикле
+  `updateCells(F)V` сумма соседей используется повторно по строкам одного столбца.
+  Сохраняются частота шага, границы обрабатываемой области и случайное заселение.

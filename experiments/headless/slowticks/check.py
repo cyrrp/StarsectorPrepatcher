@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Compare a release-based campaign, the candidate and the same candidate with all switches off."""
+"""Compare the release-based campaign with the client and exercise its independent switches."""
 import argparse
 import difflib
 from itertools import islice
 from pathlib import Path
 import re
-import shutil
+from zipfile import ZipFile
 import subprocess
 import sys
 import tempfile
@@ -20,16 +20,31 @@ MODS = {"core": (), "nex": ("nexerelin",),
 KEYS = ("hyperspaceGridSteps", "tradeReputationMarkets", "aotdTradeDemand")
 
 
-def run(game, candidate, scenario, variant, root):
+def baseline_agent(agent):
+    # The control needs only the same manual market clock as the client.
+    # All transformer bindings and other runtime classes come from the release.
+    path = Path("agent/StarsectorPrepatcherAgent.jar")
+    runtime = "com/fs/starfarer/api/StarsectorPrepatcher"
+    hooks = runtime + "Hooks.class"
+    scheduler = runtime + "MarketScheduler"
+    control = agent / "baseline.jar"
+    with ZipFile(launch.PROJECT / path) as release, ZipFile(agent / path) as campaign, ZipFile(control, "x") as out:
+        for name in release.namelist():
+            jar = campaign if name == hooks or name.startswith(scheduler + "$") or name == scheduler + ".class" else release
+            out.writestr(jar.getinfo(name), jar.read(name))
+    control.replace(agent / path)
+
+
+def run(game, scenario, variant, enabled, root):
     profile = "core" if scenario == "core" else "mini"
     with tempfile.TemporaryDirectory() as workdir:
         work, mounts, _ = launch.prepare(game, Path(workdir), profile, campaign=True, extra=MODS[scenario])
         agent = work / "mods/StarsectorPrepatcher"
-        if variant != "baseline":
-            shutil.copyfile(candidate, agent / "agent/StarsectorPrepatcherAgent.jar")
-            with (agent / "prepatcher.properties").open("a") as props:
-                for key in KEYS:
-                    print(f"patch.{key}={'true' if variant == 'trial' else 'false'}", file=props)
+        if variant == "baseline":
+            baseline_agent(agent)
+        for key in set(KEYS) - enabled:
+            launch.configure(agent / "prepatcher.properties", rb"(?m)^patch\." + key.encode() + rb"=true$",
+                             f"patch.{key}=false".encode())
         options = ["campaign"]
         if scenario == "aotd":
             options += ["indexed-assets", "workers=2", "fr-plugin-order"]
@@ -47,40 +62,42 @@ def run(game, candidate, scenario, variant, root):
         executed = set(re.findall(r"^EXECUTED (\S+)$", result.stdout, re.MULTILINE))
         required = set()
         expected = set()
-        if variant == "trial":
-            required.update({"advanceColumn", "advanceStormColumns", "copyStormColumns", "clearDistantCells",
-                             "RepTrackerEvent.group" if scenario == "core" else "NexRepTrackerEvent.group"})
+        if "hyperspaceGridSteps" in enabled:
+            required.update({"advanceColumn", "advanceStormColumns", "copyStormColumns", "clearDistantCells"})
             expected.update({("hyperspaceGridSteps", "HyperspaceTerrainPlugin"),
-                             ("hyperspaceGridSteps", "HyperspaceAutomaton"),
-                             ("tradeReputationMarkets", "RepTrackerEvent")})
+                             ("hyperspaceGridSteps", "HyperspaceAutomaton")})
+        if "tradeReputationMarkets" in enabled:
+            required.add("RepTrackerEvent.group" if scenario == "core" else "NexRepTrackerEvent.group")
+            expected.add(("tradeReputationMarkets", "RepTrackerEvent"))
             if scenario != "core":
                 expected.add(("tradeReputationMarkets", "NexRepTrackerEvent"))
-            if scenario == "aotd":
-                expected.add(("aotdTradeDemand", "AoTDTradeDemandEvent"))
-                for event in ("AoTDTradeDemandEvent", "AoTDContrabandDemandEvent"):
-                    for scope in ("MARKET", "FACTION", "SECTOR"):
-                        required.update(f"{event}.{scope}.{path}" for path in (
-                            "available", "accepted", "rejected", "weighted", "late.rejected", "late.accepted"))
+        if "aotdTradeDemand" in enabled and scenario == "aotd":
+            expected.add(("aotdTradeDemand", "AoTDTradeDemandEvent"))
+            for event in ("AoTDTradeDemandEvent", "AoTDContrabandDemandEvent"):
+                for scope in ("MARKET", "FACTION", "SECTOR"):
+                    required.update(f"{event}.{scope}.{path}" for path in (
+                        "available", "accepted", "rejected", "weighted", "late.rejected", "late.accepted"))
         if active != expected:
             raise RuntimeError(f"Unexpected patch targets for {scenario}/{variant}: {active ^ expected}")
         if executed != required:
             raise RuntimeError(f"Unexpected execution paths for {scenario}/{variant}: {executed ^ required}")
         if executed:
-            print(f"{scenario} executed {' '.join(sorted(executed))}", flush=True)
+            print(f"{scenario} {variant} executed {' '.join(sorted(executed))}", flush=True)
         return (root / variant / "state.txt").read_bytes()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path)
-    parser.add_argument("lab", type=Path)
     parser.add_argument("scenario", choices=MODS)
     args = parser.parse_args()
-    candidate = (args.lab / "out/CampaignAgent.jar").resolve(strict=True)
+    variants = {"baseline": set(), "client": set(KEYS), "disabled": set()}
+    if args.scenario == "aotd":
+        variants.update({f"without-{key}": set(KEYS) - {key} for key in KEYS})
     with tempfile.TemporaryDirectory() as out:
         baseline = None
-        for variant in ("baseline", "trial", "disabled"):
-            state = run(args.game.resolve(), candidate, args.scenario, variant, Path(out))
+        for variant, enabled in variants.items():
+            state = run(args.game.resolve(), args.scenario, variant, enabled, Path(out))
             if baseline is not None and state != baseline:
                 diff = difflib.unified_diff(baseline.decode().splitlines(), state.decode().splitlines(), n=1)
                 raise AssertionError(f"{variant} diverged\n" + "\n".join(islice(diff, 8))[:1200])

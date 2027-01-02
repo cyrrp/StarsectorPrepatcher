@@ -19,7 +19,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
 
-/** Run the same real sector once per JVM. Only the lab agent changes between runs. */
+/** Run the same real sector once per JVM. Vary only the campaign agent and its switches. */
 public final class SlowTicks {
     private static Object get(Object instance, String name) throws ReflectiveOperationException {
         var field = instance.getClass().getDeclaredField(name);

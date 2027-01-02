@@ -48,7 +48,8 @@ compile launcher "$ui" "${prefs[@]}" "${launcher[@]}"
 # Keep the agent, native libraries and their licenses together. The game still owns its mod list.
 runtime="$out/StarsectorPrepatcher"
 mkdir -p "$runtime/lib/bc7"
-cp -R "$project"/{agent,jars,prepatcher.properties,mod_info.json,LICENSE} "$runtime/"
+cp -R "$project"/{agent,jars,mod_info.json,LICENSE} "$runtime/"
+cat "$project/prepatcher.properties" "$src/campaign/prepatcher.properties" > "$runtime/prepatcher.properties"
 cp "$project"/lib/{ASM-LICENSE.txt,zstd-jni-*.jar} "$runtime/lib/"
 cp "$project/lib/bc7/BC7-LICENSES.txt" "$runtime/lib/bc7/"
 if [[ "$target" == windows ]]; then

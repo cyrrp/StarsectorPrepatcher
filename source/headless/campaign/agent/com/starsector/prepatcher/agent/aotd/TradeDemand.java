@@ -5,6 +5,7 @@ import com.starsector.prepatcher.agent.patch.PatchReport;
 import com.starsector.prepatcher.agent.patch.StructuredPatch;
 import com.starsector.prepatcher.agent.uieconomy.ReadOnlyUiEconomyStepTransformer;
 import java.security.ProtectionDomain;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
 import org.objectweb.asm.tree.*;
@@ -49,7 +50,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
         if (op instanceof MethodInsnNode call) name = call.owner;
         else if (op instanceof FieldInsnNode field) name = field.owner;
         else if (op instanceof TypeInsnNode type) name = type.desc;
-        else if (op instanceof LdcInsnNode load && load.cst instanceof org.objectweb.asm.Type type)
+        else if (op instanceof LdcInsnNode load && load.cst instanceof Type type)
           name = type.getInternalName();
         else continue;
         if (!name.startsWith(ROOT)) continue;
