@@ -73,6 +73,7 @@ public final class PilotLink implements AutoCloseable {
   private final HashSet<Integer> supplied = new HashSet<>();
   private volatile ByteBuffer clipboard;
   private volatile boolean done;
+  private boolean quit; // Published by the reader's final write to done.
   private float elapsed;
   private long signals;
   private int nextTick;
@@ -153,8 +154,16 @@ public final class PilotLink implements AutoCloseable {
     return !done;
   }
 
+  /** A complete QUIT ends the transport, but earlier actions still belong to this scene. */
+  public boolean inputOpen() throws IOException {
+    if (connected()) return true;
+    synchronized (actions) {
+      return quit && !actions.isEmpty();
+    }
+  }
+
   public ByteBuffer poll() throws IOException {
-    if (!connected()) return null;
+    if (!inputOpen()) return null;
     synchronized (actions) {
       return actions.pollFirst();
     }
@@ -415,7 +424,7 @@ public final class PilotLink implements AutoCloseable {
 
   /** No simulation ticks while the title or the opening deployment owns input. */
   public ByteBuffer awaitAction() throws IOException {
-    while (connected()) {
+    while (inputOpen()) {
       synchronized (actions) {
         if (!actions.isEmpty()) return actions.removeFirst();
       }
@@ -501,7 +510,10 @@ public final class PilotLink implements AutoCloseable {
       while (data.hasRemaining()) if (socket.read(data) < 0) throw new EOFException("Incomplete window action");
       data.flip();
       int action = data.getInt(0);
-      if (action == MissionProtocol.QUIT) return;
+      if (action == MissionProtocol.QUIT) {
+        quit = true;
+        return;
+      }
       boolean window = action == MissionProtocol.WINDOW;
       if (window && (length != 12 || data.getInt(4) < 1024 || data.getInt(8) < 768))
         throw new IOException("Invalid window dimensions");

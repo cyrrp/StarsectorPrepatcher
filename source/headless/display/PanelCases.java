@@ -32,7 +32,7 @@ public final class PanelCases {
       }
       System.out.printf("case %d: { if (end-i < %d) return -1; ", op.ordinal(), bytes);
       if (op == PanelOp.glBindTexture)
-        System.out.print("auto id=readArg<int32_t>(p+5); if(id<0 || id>=count) return -1; ");
+        System.out.print("auto id=readArg<int32_t>(p+5); if(id<0 || id>=count || (id && !ids[id])) return -1; ");
       System.out.printf("%s(%s); i+=%d; break; }%n", op.method, parameters, bytes);
     }
   }

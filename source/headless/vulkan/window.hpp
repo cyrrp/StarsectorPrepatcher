@@ -350,7 +350,8 @@ struct Window : PlatformWindow {
             .clipped=VK_TRUE};
 #ifdef VK_USE_PLATFORM_WIN32_KHR
         // Keep a free image while the compositor reads the previous window frame.
-        if (controls) configurePresentation(gpu,info,caps.maxImageCount);
+        if (controls && (!caps.maxImageCount || caps.maxImageCount>=3))
+            info.minImageCount=std::max(caps.minImageCount,3u);
 #endif
         check(vkCreateSwapchainKHR(device, &info, nullptr, &chain));
         uint32_t n;

@@ -17,6 +17,7 @@ struct PlatformWindow {
     bool captured{};
     std::exception_ptr failure;
     HANDLE timer{};
+    HMONITOR monitor{};
     Clock::duration refresh{};
     Clock::time_point nextFrame{};
 
@@ -26,52 +27,76 @@ struct PlatformWindow {
         if (klass) UnregisterClassW(L"PrepatcherScene", instance);
     }
 
-    // Mailbox keeps only the latest pending image. Pace it on this window's
-    // thread so finishing just after a refresh does not cost another refresh.
-    void configurePresentation(VkPhysicalDevice gpu, VkSwapchainCreateInfoKHR& info, uint32_t limit) {
-        nextFrame={};
-        refresh={};
-        if (limit && limit<3) return;
-        info.minImageCount=std::max(info.minImageCount,3u);
-        uint32_t count=0;
-        check(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu,surface,&count,nullptr));
-        std::vector<VkPresentModeKHR> modes(count);
-        check(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu,surface,&count,modes.data()));
-        if (std::find(modes.begin(),modes.end(),VK_PRESENT_MODE_MAILBOX_KHR)==modes.end()) return;
-        DWM_TIMING_INFO timing{.cbSize=sizeof timing};
-        LARGE_INTEGER hz{};
-        if (!QueryPerformanceFrequency(&hz) || !hz.QuadPart ||
-                FAILED(DwmGetCompositionTimingInfo(nullptr,&timing)) || !timing.qpcRefreshPeriod ||
-                timing.qpcRefreshPeriod>uint64_t(hz.QuadPart)) return;
-        if (!timer) timer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                                SYNCHRONIZE|TIMER_MODIFY_STATE);
-        if (!timer) return;
-        refresh=std::chrono::round<Clock::duration>(std::chrono::duration<double>(
-            double(timing.qpcRefreshPeriod)/hz.QuadPart));
-        info.presentMode=VK_PRESENT_MODE_MAILBOX_KHR;
+    // The global DWM period need not match a second monitor. Match this
+    // window's GDI device to its active path and keep the fractional rate.
+    static Clock::duration refreshPeriod(HMONITOR screen) {
+        MONITORINFOEXW info{};
+        info.cbSize=sizeof info;
+        UINT32 paths=0, modes=0;
+        if (!GetMonitorInfoW(screen,&info) ||
+                GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&paths,&modes)!=ERROR_SUCCESS) return {};
+        std::vector<DISPLAYCONFIG_PATH_INFO> active(paths);
+        std::vector<DISPLAYCONFIG_MODE_INFO> config(modes);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&paths,active.data(),&modes,config.data(),nullptr)
+                !=ERROR_SUCCESS) return {};
+        for (UINT32 i=0;i<paths;++i) {
+            const auto& src=active[i].sourceInfo;
+            const auto& dst=active[i].targetInfo;
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+            name.header={DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,sizeof name,src.adapterId,src.id};
+            if (DisplayConfigGetDeviceInfo(&name.header)!=ERROR_SUCCESS ||
+                    std::wstring_view(name.viewGdiDeviceName)!=info.szDevice) continue;
+            auto hz=dst.refreshRate;
+            if (dst.modeInfoIdx<modes && config[dst.modeInfoIdx].infoType==DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
+                auto rate=config[dst.modeInfoIdx].targetMode.targetVideoSignalInfo.vSyncFreq;
+                if (rate.Numerator && rate.Denominator) hz=rate;
+            }
+            if (hz.Denominator && hz.Numerator>hz.Denominator)
+                return std::chrono::round<Clock::duration>(std::chrono::duration<double>(
+                    double(hz.Denominator)/hz.Numerator));
+        }
+        return {};
     }
 
+    bool needsFrame() const {
+        return dirty || !monitor || std::any_of(controls->queue.begin(),controls->queue.end(),
+                [](auto& e) { return e.kind!=PilotInput::motion; });
+    }
+
+    // Give the owner the panel reply first. A late frame starts a new period
+    // without waiting for another refresh or building up a FIFO backlog.
     void paceDesktop() {
-        // A button, key or focus change received while drawing still needs the
-        // next panel. Pointer motion alone must not disable pacing.
-        if (dirty || std::any_of(controls->queue.begin(),controls->queue.end(),
-                [](auto& e) { return e.kind!=PilotInput::motion; })) {
-            nextFrame={};
+        auto now=Clock::now();
+        if (!monitor) {
+            monitor=MonitorFromWindow(id,MONITOR_DEFAULTTONEAREST);
+            refresh=refreshPeriod(monitor);
+            nextFrame=now;
+        }
+        if (needsFrame()) {
+            nextFrame=now;
             return;
         }
-        if (refresh>Clock::duration::zero()) {
-            auto now=Clock::now();
-            nextFrame=std::max(nextFrame+refresh,now);
-            if (nextFrame==now) return;
-            using Units=std::chrono::duration<LONGLONG,std::ratio<1,10000000>>;
-            LARGE_INTEGER due{};
-            due.QuadPart=-std::chrono::ceil<Units>(nextFrame-now).count();
-            auto ms=std::chrono::ceil<std::chrono::milliseconds>(nextFrame-now).count();
-            if (SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE) &&
-                    WaitForSingleObject(timer,DWORD(ms+1))!=WAIT_FAILED) return;
-            refresh={};
+        if (!timer || refresh==Clock::duration::zero()) {
+            DwmFlush();
+            return;
         }
-        DwmFlush();
+        nextFrame=std::max(nextFrame+refresh,now);
+        if (nextFrame==now) return;
+        using Units=std::chrono::duration<LONGLONG,std::ratio<1,10000000>>;
+        LARGE_INTEGER due{};
+        due.QuadPart=-std::chrono::ceil<Units>(nextFrame-now).count();
+        if (!SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE)) {
+            refresh={};
+            DwmFlush();
+            return;
+        }
+        // A button or focus change wakes the next panel. Motion alone cannot
+        // flood the presentation queue.
+        do {
+            wait(int(std::chrono::ceil<std::chrono::milliseconds>(nextFrame-now).count())+1,timer);
+            now=Clock::now();
+            if (needsFrame()) nextFrame=now;
+        } while (now<nextFrame);
     }
 
     VkExtent2D clientSize() {
@@ -83,6 +108,8 @@ struct PlatformWindow {
 
     void open(PilotInput* controller = nullptr) {
         controls = controller;
+        if (controls) timer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                   SYNCHRONIZE|TIMER_MODIFY_STATE);
         WNDCLASSW wc{};
         wc.lpfnWndProc = dispatch;
         wc.hInstance = instance;
@@ -221,7 +248,10 @@ private:
                 self->closed = true;
                 return 0;
             }
-            if (msg == WM_DISPLAYCHANGE) self->dirty=true;
+            if (msg==WM_DISPLAYCHANGE) self->dirty=true;
+            if (msg==WM_DISPLAYCHANGE ||
+                    (msg==WM_MOVE && self->monitor!=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)))
+                self->monitor=nullptr;
             if (msg == WM_SIZE) {
                 self->dirty = true;
                 if (self->controls) self->controls->resize(LOWORD(l), HIWORD(l));

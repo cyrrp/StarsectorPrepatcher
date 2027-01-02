@@ -220,9 +220,12 @@ final class PanelRenderer {
     commands.limit(data.getInt());
     commands.position(12);
     data.position(commands.limit());
+    // Texture names are local to this packet, even when a previous image is cached.
+    BufferUtils.zeroBuffer(ids);
     while (data.hasRemaining()) {
       int id = data.getInt(), n = data.getInt();
-      if (id >= ids.capacity()) ids = BufferUtils.createIntBuffer(id * 2).put(ids.clear()).clear();
+      if (id <= 0) throw new IllegalArgumentException("Invalid panel texture name");
+      if (id >= ids.capacity()) ids = BufferUtils.createIntBuffer(Math.multiplyExact(id, 2)).put(ids.clear()).clear();
       if (n < 0) {
         int texture = glGenTextures();
         transientTextures.add(texture);

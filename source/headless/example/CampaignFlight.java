@@ -97,7 +97,7 @@ final class CampaignFlight implements CampaignSession.Flight {
 
   @Override public void run(long seed, FleetMission mission) throws Exception {
     run(seed, mission, (frame, screen, tick) -> {
-      if (!link.connected()) throw new Stopped("Window closed during battle");
+      if (!link.inputOpen()) throw new Stopped("Window closed during battle");
       if (frame != 0) return CampaignPlay.poll(link, CAMPAIGN_FLIGHT);
       var sample = Play.panelInfo(link, signal(PANEL_INFO));
       if (sample == null) throw new Stopped("Window closed during deployment");

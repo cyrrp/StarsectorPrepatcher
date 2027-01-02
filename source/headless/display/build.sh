@@ -13,7 +13,7 @@ trap 'rm -rf -- "$work"' EXIT
 
 flags=(-std=c++20 -O2 -Wall -Wextra -Werror -shared -I"$work" -I"$jdk/include" -I"$jdk/include/linux")
 case "${3:-linux}" in
-    linux) "${CXX:-c++}" "${flags[@]}" -fPIC -I"${VULKAN_INCLUDE:-/usr/include}" \
+    linux) "${CXX:-c++}" "${flags[@]}" -fPIC \
         "$src/panel.cpp" -o "$out/libpanel-gl.so" -l:libGL.so.1 ;;
     windows) "${CXX:-x86_64-w64-mingw32-g++}" "${flags[@]}" -U_LP64 -static -s \
         "$src/panel.cpp" -o "$out/panel-gl.dll" -lopengl32 ;;

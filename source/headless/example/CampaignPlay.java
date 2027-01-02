@@ -224,7 +224,7 @@ final class CampaignPlay implements AutoCloseable {
         log.write(frame(snapshot, camera) + "\n");
         log.flush();
       }
-      if (!link.connected() || session.titleReady()) return;
+      if (!link.inputOpen() || session.titleReady()) return;
       if (engine.getCurrentLocation() != location) {
         link.changeScene();
         ShipMaterials.nextMission();
@@ -244,7 +244,7 @@ final class CampaignPlay implements AutoCloseable {
         lastStop = snapshot.stop();
       }
       deadline = pace(link, deadline);
-      if (!link.connected()) break;
+      if (!link.inputOpen()) break;
       // The next batch may start with a focus reset. Finish earlier actions first.
       var command = poll(link, CAMPAIGN_INPUT);
       if (command != null) {

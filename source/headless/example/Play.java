@@ -220,7 +220,7 @@ public final class Play {
         pointer(input, display);
         while (display.hasRemaining()) menu.resize(display.getInt(), display.getInt());
         long deadline = System.nanoTime();
-        while (link.connected() && result == null) {
+        while (link.inputOpen() && result == null) {
           var command = CampaignPlay.poll(link, CAMPAIGN_INPUT);
           if (creation != null) creation.input(command);
           if (command != null) CreationJournal.controls(input, menu, command);
@@ -280,7 +280,7 @@ public final class Play {
         var creation = log == null ? null : new CreationJournal(seed);
         var request = title(window, seed, resume, creation, showRates);
         resume = null;
-        if (request == null) break;
+        if (request == null || !window.connected()) break;
         // Finish the last POS3 even when the next scene is application exit.
         window.changeScene();
         if (request == TitleOwner.Exit.INSTANCE) {
