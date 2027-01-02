@@ -166,17 +166,37 @@
          envelope.apply(state, "terrainRandomReuse", config.terrainRandomReuse, new TerrainRandomReuse(1));
          envelope.apply(state, "automatonInternalReads", config.automatonBufferReuse, new AutomatonInternalReads());
          envelope.apply(state, "abyssLayerDepth", config.abyssLayerDepth, new AbyssLayerDepth());
-+        envelope.apply(state, StormGrid.KEY, config.hyperspaceGridSteps, new StormGrid());
++        stormGrid(state);
        }
 -      case HyperspacePatches.AUTOMATON ->
 +      case HyperspacePatches.AUTOMATON -> {
          envelope.apply(state, "automatonBufferReuse", config.automatonBufferReuse, new AutomatonBufferReuse());
-+        envelope.apply(state, StormGrid.KEY, config.hyperspaceGridSteps, new StormGrid());
++        stormGrid(state);
 +      }
      }
      if (className.equals(starfieldTarget)) {
        envelope.apply(state, "starfieldCleanupBuffers", config.starfieldCleanupBuffers, new StarfieldCleanupBuffers());
-@@ -611,6 +634,8 @@
+@@ -564,6 +587,19 @@
+   }
+
+
++  private void stormGrid(StructuralPatchEnvelope.TransformState state) {
++    if (!config.hyperspaceGridSteps) return;
++    // Do not reject independent terrain work for an unknown loop. A match
++    // lost during composition must still fail through the shared envelope.
++    if (state.changed && !StormGrid.supported(readClass(state.bytes))
++        && !StormGrid.supported(readClass(state.incomingBytes))) {
++      StructuralPatchEnvelope.recordStatus(state.className, StormGrid.KEY, "SKIPPED_STRUCTURAL");
++      PrepatcherLog.warn("SKIPPED_STRUCTURAL " + StormGrid.KEY + " in " + state.className + ": unknown RC10 grid loop");
++      return;
++    }
++    envelope.apply(state, StormGrid.KEY, true, new StormGrid());
++  }
++
+   private void pointWakeups(StructuralPatchEnvelope.TransformState state) {
+     envelope.apply(state, "hyperspacePointGroups",
+         config.hyperspacePointGroups && RoleBindings.available("campaign.advance"), new PointGroupWakeups());
+@@ -611,6 +647,8 @@
        case REACH_ECONOMY -> config.economyGroupIndex;
        case COMMODITY_MARKET_DATA -> config.marketShareLinearAggregation || config.marketShareDataPutElision;
        case PUNITIVE_EXPEDITION_MANAGER -> config.punitivePlayerShareLocalCache;
@@ -185,7 +205,7 @@
        case NEX_PUNITIVE_EXPEDITION_MANAGER -> config.nexPunitivePlayerShareLocalCache;
        case BASE_INDUSTRY -> (config.marketNoOpCallbacks && config.marketNoOpIndustryAuditFrames > 0) || config.marketScheduler;
        case MILITARY_BASE, LIONS_GUARD_HQ, RECENT_UNREST, CONSTRUCTION_QUEUE -> config.marketScheduler;
-@@ -637,8 +662,9 @@
+@@ -637,8 +675,9 @@
          config.marketScheduler;
        case HyperspacePatches.BASE_TILED -> config.hyperspaceViewportBounds || config.terrainRandomReuse;
        case HyperspacePatches.HYPER_TERRAIN ->

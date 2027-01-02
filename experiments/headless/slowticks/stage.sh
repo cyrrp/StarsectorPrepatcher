@@ -29,6 +29,11 @@ done
 for config in prepatcher.properties profiles/{safe,debug,aggressive}.properties; do
     cat "$campaign/prepatcher.properties" >> "$config"
 done
+probe=$(mktemp -d)
+trap 'rm -rf -- "$probe"' EXIT
+cp="agent/StarsectorPrepatcherAgent.jar:$game/starsector-core/starfarer.api.jar"
+"$JAVA_HOME/bin/javac" -proc:none -cp "$cp" -d "$probe" "$here/GridComposition.java"
+"$JAVA_HOME/bin/java" -cp "$probe:$cp" com.starsector.prepatcher.agent.GridComposition prepatcher.properties
 # The private tree has new sources, a different agent and changed profiles.
 # Keep the full checksum gate in tools/Verify.java for this tree as well.
 { printf '%s\n' "${inputs[@]}"; find source/agent -type f; } |

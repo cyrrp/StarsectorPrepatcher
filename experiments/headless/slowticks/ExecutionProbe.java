@@ -50,9 +50,40 @@ public final class ExecutionProbe implements ClassFileTransformer {
         demand = path;
     }
 
-    static void report() {
+    static void report(String[] args) {
         if (failure != null) throw new AssertionError("Execution probe failed", failure);
-        for (var method : seen) System.out.println("EXECUTED " + method);
+        var enabled = List.of(args).subList(1, args.length);
+        var sites = new java.util.TreeSet<String>();
+        var paths = new java.util.TreeSet<String>();
+        if (enabled.contains("hyperspaceGridSteps")) {
+            for (var name : List.of("HyperspaceTerrainPlugin", "HyperspaceAutomaton"))
+                sites.add(name + ".hyperspaceGridSteps");
+            paths.addAll(List.of("clearDistantCells", "advanceStormColumns", "copyStormColumns", "advanceColumn"));
+        }
+        if (enabled.contains("tradeReputationMarkets")) {
+            boolean core = args[0].equals("core");
+            sites.add("RepTrackerEvent.tradeReputationMarkets");
+            if (!core) sites.add("NexRepTrackerEvent.tradeReputationMarkets");
+            paths.add((core ? "RepTrackerEvent" : "NexRepTrackerEvent") + ".group");
+        }
+        if (enabled.contains("aotdTradeDemand") && args[0].equals("aotd")) {
+            sites.add("AoTDTradeDemandEvent.aotdTradeDemand");
+            for (var event : List.of("AoTDTradeDemandEvent", "AoTDContrabandDemandEvent"))
+                for (var scope : List.of("MARKET", "FACTION", "SECTOR"))
+                    for (var branch : List.of("available", "accepted", "rejected", "weighted", "late.rejected", "late.accepted"))
+                        paths.add(event + "." + scope + "." + branch);
+        }
+        var actual = new java.util.TreeSet<String>();
+        for (String name : System.getProperties().stringPropertyNames()) {
+            if (!name.startsWith("starsector.prepatcher.patchStatus.")) continue;
+            int separator = name.lastIndexOf('.');
+            if (!Set.of("hyperspaceGridSteps", "tradeReputationMarkets", "aotdTradeDemand")
+                    .contains(name.substring(separator + 1))) continue;
+            if ("APPLIED".equals(System.getProperty(name))) actual.add(name.substring(name.lastIndexOf('.', separator - 1) + 1));
+        }
+        if (!actual.equals(sites)) throw new AssertionError("Expected patches " + sites + " but got " + actual);
+        if (!seen.equals(paths)) throw new AssertionError("Expected paths " + paths + " but got " + seen);
+        System.out.println("Verified " + sites.size() + " transformed classes and " + paths.size() + " execution paths");
     }
 
     public static void range(int next, int first, int end, String name) {

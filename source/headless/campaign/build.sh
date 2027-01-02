@@ -6,6 +6,7 @@ project=$(realpath "$here/../../..")
 game=$(realpath "${1:?Pass the RC10 game directory}")
 output=${2:?Pass a new JAR path}
 dir=$(realpath -m -- "$(dirname -- "$output")")
+output="$dir/$(basename -- "$output")"
 if [[ "$dir" == "$game" || "$dir" == "$game/"* || "$dir" == "$project/agent" ]]; then
     echo "Expected a new campaign agent outside the game and release agent directories" >&2
     exit 1
@@ -44,7 +45,6 @@ cp "$agent" "$build/agent.jar"
 python3 -B - "$agent" "$build/agent.jar" "$build/source/agent" <<'PY'
 import sys
 import zipfile
-
 from pathlib import Path
 
 original, trial, sources = sys.argv[1:]
@@ -56,10 +56,14 @@ with zipfile.ZipFile(original) as a, zipfile.ZipFile(trial) as b:
     before, after = set(a.namelist()), set(b.namelist())
     if not before <= after or len(after) != len(b.namelist()):
         raise RuntimeError("Lost or duplicate campaign agent entries")
-    delta = {k for k in after if k not in before or a.read(k) != b.read(k)}
+    delta = {k for k in after if not k.endswith("/") and (k not in before or a.read(k) != b.read(k))}
     actual = {outer(k) for k in delta if k.endswith(".class")}
-    if actual != expected or any(not k.endswith(".class") for k in delta):
-        raise RuntimeError(f"Unexpected campaign overlay {actual ^ expected}")
+    unexpected = {k for k in delta if not k.endswith(".class")}
+    if actual != expected or unexpected:
+        raise RuntimeError(f"Unexpected campaign overlay {(actual ^ expected) | unexpected}")
+    for entry in delta:
+        if b"org/objectweb/asm/" in b.read(entry):
+            raise RuntimeError(f"Unrelocated ASM dependency in {entry}")
     print(f"Campaign overlay updated {len(delta)} classes in the temporary agent")
 PY
 # Publish only the validated artifact, never replace an existing file.

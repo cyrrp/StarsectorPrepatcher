@@ -4,7 +4,6 @@ import argparse
 import difflib
 from itertools import islice
 from pathlib import Path
-import re
 from zipfile import ZipFile
 import subprocess
 import sys
@@ -51,38 +50,14 @@ def run(game, scenario, variant, enabled, root):
         cmd = launch.program(work, mounts, profile, HERE / "SlowTicks.java",
                              sources=(HERE / "DemandCheck.java", HERE / "ExecutionProbe.java",
                                       HEADLESS / "example/Sector.java"),
-                             options=options, args=[scenario], output=root / variant,
+                             options=options, args=[scenario, *sorted(enabled)], output=root / variant,
                              vm_args=["-Xmx6g", "-XX:ActiveProcessorCount=2"])
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         if result.returncode:
             sys.stderr.write(result.stdout[-2200:])
             result.check_returncode()
-        active = set(re.findall(r"\bAPPLIED (\w+) to [^:\s]+/(\w+):", result.stdout))
-        active = {site for site in active if site[0] in KEYS}
-        executed = set(re.findall(r"^EXECUTED (\S+)$", result.stdout, re.MULTILINE))
-        required = set()
-        expected = set()
-        if "hyperspaceGridSteps" in enabled:
-            required.update({"advanceColumn", "advanceStormColumns", "copyStormColumns", "clearDistantCells"})
-            expected.update({("hyperspaceGridSteps", "HyperspaceTerrainPlugin"),
-                             ("hyperspaceGridSteps", "HyperspaceAutomaton")})
-        if "tradeReputationMarkets" in enabled:
-            required.add("RepTrackerEvent.group" if scenario == "core" else "NexRepTrackerEvent.group")
-            expected.add(("tradeReputationMarkets", "RepTrackerEvent"))
-            if scenario != "core":
-                expected.add(("tradeReputationMarkets", "NexRepTrackerEvent"))
-        if "aotdTradeDemand" in enabled and scenario == "aotd":
-            expected.add(("aotdTradeDemand", "AoTDTradeDemandEvent"))
-            for event in ("AoTDTradeDemandEvent", "AoTDContrabandDemandEvent"):
-                for scope in ("MARKET", "FACTION", "SECTOR"):
-                    required.update(f"{event}.{scope}.{path}" for path in (
-                        "available", "accepted", "rejected", "weighted", "late.rejected", "late.accepted"))
-        if active != expected:
-            raise RuntimeError(f"Unexpected patch targets for {scenario}/{variant}: {active ^ expected}")
-        if executed != required:
-            raise RuntimeError(f"Unexpected execution paths for {scenario}/{variant}: {executed ^ required}")
-        if executed:
-            print(f"{scenario} {variant} executed {' '.join(sorted(executed))}", flush=True)
+        if "Verified " not in result.stdout or " execution paths" not in result.stdout:
+            raise RuntimeError(f"No execution probe result for {scenario}/{variant}")
         return (root / variant / "state.txt").read_bytes()
 
 

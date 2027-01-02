@@ -21,7 +21,7 @@ public final class Sector {
       cc.getStartingCargo().addCrew(100);
       cc.getStartingCargo().addFuel(100);
       cc.getStartingCargo().addSupplies(100);
-    }, Path.of("/lab/set"));
+    }, Path.of("..").toRealPath());
   }
 
   public static void main(String[] args) {

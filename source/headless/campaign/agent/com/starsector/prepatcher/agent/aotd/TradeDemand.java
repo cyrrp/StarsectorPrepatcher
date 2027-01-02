@@ -187,7 +187,8 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
     requireField(nextMeaningful(add), PUTFIELD, TARGET + "$Candidate", name, "D", KEY);
   }
 
-  private static void eligibility(MethodNode full, int item) {
+  private static void eligibility(MethodNode full, MethodInsnNode data, int vetoes) {
+    int item = requireVar(previousMeaningful(data), ALOAD, KEY).var;
     var hidden = only(calls(full, INVOKEINTERFACE, "com/fs/starfarer/api/campaign/econ/MarketAPI", "isHidden", "()Z"), KEY);
     var visible = requireJump(nextMeaningful(hidden), IFEQ, KEY);
     var skip = requireJump(nextMeaningful(visible), GOTO, KEY);
@@ -224,6 +225,14 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
       throw mismatch(KEY + " commodity eligibility");
 
     var source = only(calls(full, INVOKEVIRTUAL, ITEMS + "AoTDAdditionalProdData", "getSources", "()Ljava/util/List;"), KEY);
+    var demand = previousMeaningful(source);
+    requireField(demand, GETFIELD, DATA, "additionalDemand", "L" + ITEMS + "AoTDAdditionalProdData;", KEY);
+    var dataLoad = requireVar(previousMeaningful(demand), ALOAD, KEY);
+    var add = asMethod(nextMeaningful(source), KEY);
+    requireCall(add, INVOKEINTERFACE, "java/util/Set", "addAll", "(Ljava/util/Collection;)Z", KEY);
+    if (dataLoad.var != requireVar(nextMeaningful(data), ASTORE, KEY).var
+        || requireVar(previousMeaningful(dataLoad), ALOAD, KEY).var != vetoes || nextMeaningful(add).getOpcode() != POP)
+      throw mismatch(KEY + " demand veto set");
     var market = only(calls(full, INVOKESTATIC, TARGET, "isEligibleMarket",
         "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;" + STRING + ")Z"), KEY);
     var fail = requireJump(nextMeaningful(market), IFEQ, KEY);
@@ -253,10 +262,14 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
   private static Plan inspect(ClassNode node, boolean patched) {
     if (!TARGET.equals(node.name)) throw mismatch(KEY + " owner");
     var full = requireMethod(node, "getCandidates", CANDIDATES);
-    only(calls(full, INVOKEVIRTUAL, TARGET, "getOrders", "()Ljava/util/LinkedHashMap;"), KEY);
+    var orders = only(calls(full, INVOKEVIRTUAL, TARGET, "getOrders", "()Ljava/util/LinkedHashMap;"), KEY);
+    var keys = asMethod(nextMeaningful(orders), KEY);
+    requireCall(keys, INVOKEVIRTUAL, "java/util/LinkedHashMap", "keySet", "()Ljava/util/Set;", KEY);
+    var set = asMethod(nextMeaningful(keys), KEY);
+    requireCall(set, INVOKESPECIAL, "java/util/LinkedHashSet", "<init>", "(Ljava/util/Collection;)V", KEY);
     var data = only(calls(full, INVOKESTATIC, TARGET, "getData",
         "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";"), KEY);
-    eligibility(full, requireVar(previousMeaningful(data), ALOAD, KEY).var);
+    eligibility(full, data, requireVar(nextMeaningful(set), ASTORE, KEY).var);
     candidateExit(full);
     accumulation(full, "demand", "getTotalRawUnitsFromDemand");
     accumulation(full, "supply", "getTotalRawUnitsFromSupply");

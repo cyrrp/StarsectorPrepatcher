@@ -171,7 +171,7 @@ public final class WindowsHost {
       throw new IOException("Cannot create directory junction " + target + " -> " + source);
   }
 
-  private void remove(Path root) throws IOException {
+  void remove(Path root) throws IOException {
     // All junctions are leaves. An unlink failure stops cleanup before any traversal.
     for (Path link : junctions) Files.deleteIfExists(link);
     Files.walkFileTree(root, new SimpleFileVisitor<>() {

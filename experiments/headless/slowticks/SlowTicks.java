@@ -203,7 +203,7 @@ public final class SlowTicks {
                 storms(out);
                 streams(out);
                 if (out.checkError()) throw new AssertionError("Missing sector state");
-                ExecutionProbe.report();
+                ExecutionProbe.report(args);
                 HeadlessAgent.check();
             } finally {
                 HeadlessAgent.finishCampaign();

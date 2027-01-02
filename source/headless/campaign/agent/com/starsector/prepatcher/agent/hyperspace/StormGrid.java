@@ -20,6 +20,18 @@ public final class StormGrid implements StructuredPatch<List<StormGrid.Loop>> {
   private static final String ACTIVE = "[[L" + HYPER_TERRAIN + "$CellStateTracker;";
   record Loop(MethodNode method, AbstractInsnNode start, InsnList prefix) {}
 
+  // Only an unfamiliar unmodified loop may be omitted. An existing
+  // marker still requires the envelope's full postcondition check.
+  public static boolean supported(ClassNode node) {
+    if (hasPatchMarker(node, KEY)) return true;
+    try {
+      scan(node, false);
+      return true;
+    } catch (com.starsector.prepatcher.agent.patch.StructuralMismatchException absent) {
+      return false;
+    }
+  }
+
   @Override
   public Match<List<Loop>> match(ClassNode node) {
     var loops = scan(node, hasPatchMarker(node, KEY));
