@@ -33,16 +33,19 @@ public final class PanelCommands extends DrawPass {
   }
 
   public int texture(int id) {
-    if (id != 0 && ShipMaterials.resource(id) == null) {
+    if (id > 0) {
       var image = PanelImage.get(id);
-      state.missingTexture(image == null || image.rgba() == null);
-      if (image == null) {
+      boolean memory = ShipMaterials.resource(id) == null;
+      state.missingTexture(memory && (image == null || image.rgba() == null));
+      if (memory && image == null) {
         unsupported("glBindTexture without a source image");
         return 0;
       }
-      initial.putIfAbsent(id, image);
+      if (!textures.get(id)) {
+        textures.set(id);
+        if (image != null) initial.put(id, image);
+      }
     } else state.missingTexture(false);
-    if (id > 0) textures.set(id);
     return id;
   }
 
@@ -182,14 +185,18 @@ public final class PanelCommands extends DrawPass {
     commands.putInt(0, commands.position());
     for (int id = textures.nextSetBit(1); id >= 0; id = textures.nextSetBit(id + 1)) {
       var image = initial.get(id);
-      if (image != null) {
-        reserve(8 + 8 * image.parameters().size() + image.size()).putInt(id).putInt(~image.parameters().size());
-        image.parameters().forEach((key, value) -> commands.putInt(key).putInt(value));
-        image.write(commands);
-        continue;
+      var file = ShipMaterials.resource(id);
+      byte[] name = file == null ? null : file.getBytes(StandardCharsets.UTF_8);
+      int n = name == null ? 0 : name.length;
+      int count = image == null ? 0 : image.parameters().size();
+      reserve(8 + n + (count > 0 ? 4 + 21 * count : 0) + (name == null ? image.size() : 0))
+          .putInt(id).putInt(count > 0 ? ~n : n);
+      if (name != null) commands.put(name);
+      if (count > 0) {
+        commands.putInt(count);
+        image.parameters().forEach((key, value) -> value.write(commands, key));
       }
-      byte[] name = ShipMaterials.resource(id).getBytes(StandardCharsets.UTF_8);
-      reserve(8 + name.length).putInt(id).putInt(name.length).put(name);
+      if (name == null) image.write(commands);
     }
     return commands.flip();
   }

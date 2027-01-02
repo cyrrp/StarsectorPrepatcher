@@ -7,7 +7,8 @@ public final class PanelCases {
   public static void main(String[] args) {
     for (PanelOp op : PanelOp.values()) {
       if (!op.owner.equals("org/lwjgl/opengl/GL11") || op.elements != 0
-          || op == PanelOp.glPushAttrib || op == PanelOp.glPopAttrib) continue;
+          || op == PanelOp.glPushAttrib || op == PanelOp.glPopAttrib
+          || op == PanelOp.glTexParameteri || op == PanelOp.glTexParameterf) continue;
       var parameters = new StringJoiner(", ");
       int bytes = 1;
       for (int i = 1; op.descriptor.charAt(i) != ')'; i++) {

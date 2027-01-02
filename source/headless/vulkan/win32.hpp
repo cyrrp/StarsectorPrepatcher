@@ -58,28 +58,30 @@ struct PlatformWindow {
         return {};
     }
 
-    bool needsFrame() const {
-        return dirty || !monitor || std::any_of(controls->queue.begin(),controls->queue.end(),
-                [](auto& e) { return e.kind!=PilotInput::motion; });
-    }
-
-    // Give the owner the panel reply first. A late frame starts a new period
-    // without waiting for another refresh or building up a FIFO backlog.
-    void paceDesktop() {
-        auto now=Clock::now();
+    // A key or button can reach RC10 during the wait. Keep the same presentation
+    // deadline: an early FIFO present would leave the next frame queued behind it.
+    template<class Dispatch>
+    void paceDesktop(Dispatch input) {
         if (!monitor) {
             monitor=MonitorFromWindow(id,MONITOR_DEFAULTTONEAREST);
             refresh=refreshPeriod(monitor);
-            nextFrame=now;
+            nextFrame=Clock::now();
         }
-        if (needsFrame()) {
-            nextFrame=now;
-            return;
-        }
+        auto pump=[&] {
+            if (dirty || !monitor) {
+                nextFrame=Clock::now();
+                return false;
+            }
+            if (std::any_of(controls->queue.begin(),controls->queue.end(),
+                    [](auto& e) { return e.kind!=PilotInput::motion; })) input();
+            return true;
+        };
+        if (!pump()) return;
         if (!timer || refresh==Clock::duration::zero()) {
             DwmFlush();
             return;
         }
+        auto now=Clock::now();
         nextFrame=std::max(nextFrame+refresh,now);
         if (nextFrame==now) return;
         using Units=std::chrono::duration<LONGLONG,std::ratio<1,10000000>>;
@@ -90,12 +92,10 @@ struct PlatformWindow {
             DwmFlush();
             return;
         }
-        // A button or focus change wakes the next panel. Motion alone cannot
-        // flood the presentation queue.
         do {
-            wait(int(std::chrono::ceil<std::chrono::milliseconds>(nextFrame-now).count())+1,timer);
+            bool fired=wait(int(std::chrono::ceil<std::chrono::milliseconds>(nextFrame-now).count())+1,timer);
+            if (!pump() || fired) return;
             now=Clock::now();
-            if (needsFrame()) nextFrame=now;
         } while (now<nextFrame);
     }
 
@@ -201,10 +201,11 @@ struct PlatformWindow {
         }
     }
 
-    void wait(int ms,HANDLE ready=nullptr) {
-        if (MsgWaitForMultipleObjectsEx(ready ? 1 : 0, &ready, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)
-            throw std::runtime_error("Cannot wait for Win32 events");
+    bool wait(int ms,HANDLE ready=nullptr) {
+        auto rc=MsgWaitForMultipleObjectsEx(ready ? 1 : 0, &ready, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (rc==WAIT_FAILED) throw std::runtime_error("Cannot wait for Win32 events");
         events();
+        return ready && rc==WAIT_OBJECT_0;
     }
 
 private:

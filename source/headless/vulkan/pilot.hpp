@@ -839,7 +839,7 @@ struct Pilot {
         if (count!=scene.window->presented) {
             input.presented=panel==Panel::Sector || worldFlight()
                 ? PilotInput::View{state.cameraX,state.cameraY,state.span} : PilotInput::View{};
-            scene.window->pace();
+            scene.window->pace([this] { inputOnly(); });
         }
     }
 

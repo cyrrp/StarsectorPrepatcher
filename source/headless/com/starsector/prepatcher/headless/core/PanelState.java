@@ -17,6 +17,7 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import org.lwjgl.util.vector.Matrix4f;
 import org.lwjgl.util.vector.Vector3f;
 
@@ -36,10 +37,17 @@ public final class PanelState {
   static final class Attributes {
     final int[] scissor = new int[4], viewport = new int[4];
     final int[] bindings = new int[GL_TEXTURE31 - GL_TEXTURE0 + 1];
+    HashMap<Integer, PanelImage> samplers;
     int enables;
     int src, dst, srcAlpha, dstAlpha, equation, alphaEquation, channels, argb;
     float width, point, u, v, r, q;
     int mask, mode, active, missing, texturing;
+
+    void restoreSamplers() {
+      if (samplers == null) return;
+      samplers.forEach(PanelImage::restoreSampler);
+      samplers.clear();
+    }
 
     void copy(Attributes from, int mask) {
       this.mask = mask;
@@ -352,11 +360,31 @@ public final class PanelState {
     if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name, value);
   }
 
+  public void glTexParameterf(int target, int name, float value) {
+    if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name,
+        new PanelImage.Parameter(PanelOp.glTexParameterf, Float.floatToRawIntBits(value), 0, 0, 0));
+  }
+
+  public void glTexParameter(int target, int name, IntBuffer values) {
+    int i = values.position();
+    if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name,
+        new PanelImage.Parameter(PanelOp.glTexParameteriv, values.get(i), values.get(i + 1),
+            values.get(i + 2), values.get(i + 3)));
+  }
+
+  public void glTexParameter(int target, int name, FloatBuffer values) {
+    int i = values.position();
+    if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name,
+        new PanelImage.Parameter(PanelOp.glTexParameterfv, Float.floatToRawIntBits(values.get(i)),
+            Float.floatToRawIntBits(values.get(i + 1)), Float.floatToRawIntBits(values.get(i + 2)),
+            Float.floatToRawIntBits(values.get(i + 3))));
+  }
+
   public void glTexImage2D(int target, int level, int format, int width, int height, int border,
       int channels, int type, ByteBuffer pixels) {
     if (DrawPass.current() instanceof PanelCommands panel && target == GL_TEXTURE_2D && level == 0
         && (format == GL_RGBA || format == GL_RGBA8) && border == 0 && channels == GL_RGBA
-        && type == GL_UNSIGNED_BYTE && PanelImage.get(bound()) != null) {
+        && type == GL_UNSIGNED_BYTE && PanelImage.get(bound()) != null && ShipMaterials.resource(bound()) == null) {
       var image = PanelImage.upload(bound(), width, height, pixels, panel.arrays);
       if (image != null) {
         missingTexture(false);
@@ -372,6 +400,24 @@ public final class PanelState {
   }
 
   // Like OpenGL, ignore a failed push. The next pop consumes the last successful save.
+  // GL_TEXTURE_BIT saves the parameters of the objects bound at push time.
+  // Remember them lazily so unmodified textures cost nothing on a normal draw.
+  void saveSampler(int id, PanelImage image) {
+    for (int i = 0; i < attribDepth; ++i) {
+      var saved = attributes.get(i);
+      if ((saved.mask & GL_TEXTURE_BIT) == 0) continue;
+      for (int binding : saved.bindings) if (binding == id) {
+        if (saved.samplers == null) saved.samplers = new HashMap<>();
+        saved.samplers.putIfAbsent(id, image);
+        break;
+      }
+    }
+  }
+
+  void closeAttributes() {
+    while (attribDepth != 0) attributes.get(--attribDepth).restoreSamplers();
+  }
+
   public void glPushAttrib(int mask) {
     int limit = PanelCommands.attributeLimit();
     if (limit != 0 && attribDepth >= limit && DrawPass.current() instanceof PanelCommands) return;
@@ -384,6 +430,7 @@ public final class PanelState {
     var saved = attributes.get(--attribDepth);
     int previous = state.active;
     state.copy(saved, saved.mask);
+    saved.restoreSamplers();
     // Select the restored unit before the recorded pop. Mesa can otherwise
     // restore GL_ACTIVE_TEXTURE while still pushing the previous unit's matrix.
     if (state.mode == GL_TEXTURE && state.active != previous && DrawPass.current() instanceof PanelCommands panel)

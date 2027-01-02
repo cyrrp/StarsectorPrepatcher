@@ -438,9 +438,10 @@ struct Window : PlatformWindow {
                              0, 0, nullptr, 0, nullptr, 1, &dst);
     }
 
-    void pace() {
+    template<class Dispatch>
+    void pace([[maybe_unused]] Dispatch input) {
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-        paceDesktop();
+        paceDesktop(input);
 #endif
     }
 

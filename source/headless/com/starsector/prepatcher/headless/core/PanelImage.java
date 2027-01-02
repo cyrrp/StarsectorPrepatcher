@@ -7,8 +7,15 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Texture names with no RC10 file. A frame retains the version at its first bind. */
-record PanelImage(int width, int height, ByteBuffer rgba, Map<Integer, Integer> parameters) {
+/** Snapshot of a texture’s parameters and, for an in-memory image, its pixels. */
+record PanelImage(int width, int height, ByteBuffer rgba, Map<Integer, Parameter> parameters) {
+  record Parameter(PanelOp op, int x, int y, int z, int w) {
+    void write(ByteBuffer out, int name) {
+      out.put((byte) op.ordinal()).putInt(name).putInt(x);
+      if (op.elements == 4) out.putInt(y).putInt(z).putInt(w);
+    }
+  }
+
   private static final ConcurrentHashMap<Integer, PanelImage> images = new ConcurrentHashMap<>();
   private static final PanelImage EMPTY = new PanelImage(0, 0, null, Map.of());
 
@@ -23,13 +30,23 @@ record PanelImage(int width, int height, ByteBuffer rgba, Map<Integer, Integer> 
   }
 
   static void parameter(int id, int name, int value) {
-    // A mod can set the sampler before defining level zero, outside a draw pass.
-    if (id <= 0 || ShipMaterials.resource(id) != null) return;
+    parameter(id, name, new Parameter(PanelOp.glTexParameteri, value, 0, 0, 0));
+  }
+
+  static void parameter(int id, int name, Parameter value) {
+    if (id <= 0) return;
     var image = images.getOrDefault(id, EMPTY);
-    if (Integer.valueOf(value).equals(image.parameters.get(name))) return;
+    if (value.equals(image.parameters.get(name))) return;
+    var pass = DrawPass.current();
+    if (pass != null) pass.state.saveSampler(id, image);
     var params = new HashMap<>(image.parameters);
     params.put(name, value);
     images.put(id, new PanelImage(image.width, image.height, image.rgba, Map.copyOf(params)));
+  }
+
+  static void restoreSampler(int id, PanelImage saved) {
+    images.computeIfPresent(id, (key, image) ->
+        new PanelImage(image.width, image.height, image.rgba, saved.parameters));
   }
 
   // LWJGL pointers start at the buffer's current position. Keep the GL row order.

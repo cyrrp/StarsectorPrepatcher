@@ -51,6 +51,7 @@ public abstract sealed class DrawPass permits PanelCommands, WorldGeometry {
       owner = null;
       GLListManager.suspend = suspended;
       arrays.reset();
+      state.closeAttributes();
     }
   }
 }

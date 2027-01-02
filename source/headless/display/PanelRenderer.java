@@ -33,6 +33,9 @@ final class PanelRenderer {
   private IntBuffer ids = BufferUtils.createIntBuffer(256);
   private final ArrayList<Integer> transientTextures = new ArrayList<>();
 
+  // Texture objects are cached across frames, independently of the GL attribute stack.
+  private final HashMap<Long, FloatBuffer> restore = new HashMap<>();
+
   private final int units = glGetInteger(GL13.GL_MAX_TEXTURE_UNITS);
   private final PanelInput input = new PanelInput();
   // Reserve the outer GL_ALL_ATTRIB_BITS save.
@@ -127,6 +130,11 @@ final class PanelRenderer {
       for (int id : transientTextures) glDeleteTextures(id);
       transientTextures.clear();
       while (attributeDepth > 0) popAttributes();
+      restore.forEach((key, value) -> {
+        glBindTexture(GL_TEXTURE_2D, (int) (key >>> 32));
+        glTexParameter(GL_TEXTURE_2D, key.intValue(), value);
+      });
+      restore.clear();
       glPopClientAttrib();
       glPopAttrib();
     }
@@ -226,24 +234,30 @@ final class PanelRenderer {
       int id = data.getInt(), n = data.getInt();
       if (id <= 0) throw new IllegalArgumentException("Invalid panel texture name");
       if (id >= ids.capacity()) ids = BufferUtils.createIntBuffer(Math.multiplyExact(id, 2)).put(ids.clear()).clear();
-      if (n < 0) {
-        int texture = glGenTextures();
+      int length = n < 0 ? ~n : n;
+      int texture;
+      if (length == 0) {
+        texture = glGenTextures();
         transientTextures.add(texture);
-        ids.put(id, texture);
-        glBindTexture(GL_TEXTURE_2D, texture);
-        for (int i = 0; i < ~n; ++i) glTexParameteri(GL_TEXTURE_2D, data.getInt(), data.getInt());
-        upload(data);
-        continue;
+      } else {
+        String name = StandardCharsets.UTF_8.decode(data.slice(data.position(), length)).toString();
+        data.position(data.position() + length);
+        Texture file = textures.get(name);
+        if (file == null) {
+          file = load(name);
+          if (file == null) throw new IllegalStateException("Missing RC10 UI texture " + name);
+          textures.put(name, file);
+        }
+        texture = file.getTextureID();
       }
-      String name = StandardCharsets.UTF_8.decode(data.slice(data.position(), n)).toString();
-      data.position(data.position() + n);
-      Texture texture = textures.get(name);
-      if (texture == null) {
-        texture = load(name);
-        if (texture == null) throw new IllegalStateException("Missing RC10 UI texture " + name);
-        textures.put(name, texture);
+      ids.put(id, texture);
+      if (length == 0 || n < 0) glBindTexture(GL_TEXTURE_2D, texture);
+      if (n < 0) {
+        int count = data.getInt();
+        if (count < 1) throw new IllegalArgumentException("Invalid sampler parameter count");
+        for (int i = 0; i < count; ++i) parameter(ops[Byte.toUnsignedInt(data.get())], GL_TEXTURE_2D, data);
       }
-      ids.put(id, texture.getTextureID());
+      if (length == 0) upload(data);
     }
     // Loading an image may leave its texture bound. Start from the same state as the owner.
     GL13.glActiveTexture(GL13.GL_TEXTURE0);
@@ -261,6 +275,28 @@ final class PanelRenderer {
 
   // Both the single mapped packet and a reassembled packet are direct buffers.
   private static native int play(ByteBuffer commands, int start, int limit, IntBuffer textures);
+
+  private void parameter(PanelOp op, int target, ByteBuffer b) {
+    int name = b.getInt();
+    if (target == GL_TEXTURE_2D) {
+      int id = glGetInteger(GL_TEXTURE_BINDING_2D);
+      if (id > 0 && !transientTextures.contains(id)) {
+        long key = ((long) id << 32) | Integer.toUnsignedLong(name);
+        restore.computeIfAbsent(key, k -> {
+          var saved = BufferUtils.createFloatBuffer(4);
+          glGetTexParameter(target, name, saved);
+          return saved;
+        });
+      }
+    }
+    switch (op) {
+      case glTexParameteri -> glTexParameteri(target, name, b.getInt());
+      case glTexParameterf -> glTexParameterf(target, name, b.getFloat());
+      case glTexParameterfv -> glTexParameter(target, name, floats(b, 4));
+      case glTexParameteriv -> glTexParameter(target, name, ints(b, 4));
+      default -> throw new IllegalArgumentException("Invalid sampler parameter");
+    }
+  }
 
   private void command(PanelOp op, ByteBuffer b) {
     switch (op) {
@@ -285,8 +321,7 @@ final class PanelRenderer {
       case glTexGenfv -> glTexGen(b.getInt(), b.getInt(), floats(b, 4));
       case glTexGendv -> glTexGen(b.getInt(), b.getInt(), doubles(b, 4));
       case glTexGeniv -> glTexGen(b.getInt(), b.getInt(), ints(b, 4));
-      case glTexParameterfv -> glTexParameter(b.getInt(), b.getInt(), floats(b, 4));
-      case glTexParameteriv -> glTexParameter(b.getInt(), b.getInt(), ints(b, 4));
+      case glTexParameteri, glTexParameterf, glTexParameterfv, glTexParameteriv -> parameter(op, b.getInt(), b);
       case glTexEnvfv -> glTexEnv(b.getInt(), b.getInt(), floats(b, 4));
       case glTexEnviv -> glTexEnv(b.getInt(), b.getInt(), ints(b, 4));
       case glLoadMatrixfv -> glLoadMatrix(floats(b, 16));
