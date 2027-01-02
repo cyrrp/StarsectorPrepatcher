@@ -37,9 +37,15 @@ public final class ModDevices {
 
   /** Use original=true with unmodified LWJGL, false with the diagnostic classes. */
   public static byte[] apply(String name, byte[] input, boolean original) {
+    return apply(name, input, original, false);
+  }
+
+  static byte[] apply(String name, byte[] input, boolean original, boolean record) {
+    boolean local = original && record;
     if (name == null) return null;
     return switch (name) {
       case SHADERS -> {
+        if (local) yield omitDebugCallback(input);
         byte[] out = edit(input, original, 8, Set.of("init()V", "loadShader(Ljava/lang/String;Ljava/lang/String;)I"));
         yield original ? omitDebugCallback(out) : out;
       }
@@ -56,7 +62,7 @@ public final class ModDevices {
       case BOX -> edit(NoGpuBoxUtil.apply(input), original, 16, Set.of(INIT));
       case BORDER ->
         edit(input, original, 6, Set.of("<init>(ZZ)V", "<init>([Lcom/fs/starfarer/api/graphics/SpriteAPI;)V"));
-      case HSI -> edit(input, original, 1, Set.of("createShaderProgram(Ljava/lang/String;Ljava/lang/String;)I"));
+      case HSI -> local ? null : edit(input, original, 1, Set.of("createShaderProgram(Ljava/lang/String;Ljava/lang/String;)I"));
       case CAMERA -> edit(input, original, 1, Set.of("<init>()V"));
       case CLOCK -> edit(input, original, 1, Set.of("<init>(Z)V"));
       // Hydrofoil matches unmodified code, before viewport calls in the same class are rewritten.

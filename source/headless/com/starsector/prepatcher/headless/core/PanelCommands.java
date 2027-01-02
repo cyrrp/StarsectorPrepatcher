@@ -17,6 +17,7 @@ import java.util.List;
 
 /** Capture one RC10 UI pass for the native client. */
 public final class PanelCommands extends DrawPass {
+  static final int SHADER_UNITS = 8;
   private static int textureUnits = 2, attributeLimit;
 
   public static int attributeLimit() { return attributeLimit; }
@@ -34,27 +35,26 @@ public final class PanelCommands extends DrawPass {
     textureUnits = units;
   }
 
-  // Texture.bind() can run outside rendering, e.g. immediately before a CPU upload.
-  public static void bindTexture(int target, int id) {
-    if (target == GL_TEXTURE_2D && (id == 0 || CpuTextureStore.exists(id))) CpuTextureStore.bind(id);
-    else unsupported("outside draw pass GL11.glBindTexture(II)V");
-  }
-
-  public int texture(int id) {
+  public int texture(int target, int id) {
     if (id > 0) {
       var image = PanelImage.get(id);
       boolean memory = ShipMaterials.resource(id) == null;
-      state.missingTexture(memory && (image == null || image.rgba() == null));
+      if (target == GL_TEXTURE_2D) state.missingTexture(memory && (image == null || image.width() == 0));
       if (memory && image == null) {
         unsupported("glBindTexture without a source image");
         return 0;
       }
-      if (!textures.get(id)) {
-        textures.set(id);
-        if (image != null) initial.put(id, image);
-      }
-    } else state.missingTexture(false);
+      include(id);
+    } else if (target == GL_TEXTURE_2D) state.missingTexture(false);
     return id;
+  }
+
+  void include(int id) {
+    if (!textures.get(id)) {
+      textures.set(id);
+      var image = PanelImage.get(id);
+      if (image != null) initial.put(id, image);
+    }
   }
 
   private static ByteBuffer range(ByteBuffer out, Buffer data, long bytes) {
@@ -236,11 +236,12 @@ public final class PanelCommands extends DrawPass {
     glPushMatrix();
     glLoadIdentity();
     reserve(src.position() - 12).put(src.duplicate().flip().position(12));
+    state.programs.prepend(overlay.state.programs);
     textures.or(overlay.textures);
     initial.putAll(overlay.initial);
     // The overlay closes its stacks, but glPopAttrib leaves the texture matrices untouched.
     glMatrixMode(GL_TEXTURE);
-    for (int i = 0; i < textureUnits; i++) {
+    for (int i = 0; i < SHADER_UNITS; i++) {
       glActiveTexture(GL_TEXTURE0 + i);
       glLoadIdentity();
     }
@@ -258,6 +259,11 @@ public final class PanelCommands extends DrawPass {
     commands.clear().putInt(0).putInt(width).putInt(height);
     record(width, height, render);
     state.closeMatrices(this);
+    if (state.programs.binding() != 0) reserve(5).put((byte) PanelOp.program.ordinal()).putInt(0);
+    if (state.targets.draw != 0) {
+      state.targets.draw = 0;
+      state.targets.select(this);
+    }
   }
 
   private ByteBuffer capture(int width, int height, Render<ReflectiveOperationException> render)

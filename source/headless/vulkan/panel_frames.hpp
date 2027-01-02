@@ -55,7 +55,7 @@ struct PanelFrames {
         for (auto c:fps) emit(rates[2+c-'0']);
     }
 
-    void frame(Bytes bytes,int w,int h,uint32_t flags=0,uint32_t value=0) {
+    void frame(Bytes bytes,int w,int h,uint32_t flags=0,uint32_t value=0,Player::WorldView world={}) {
         canvas.start(w,h);
         if (!bytes.empty() || (flags&1024)) {
             // Keep the world's RGB. RC10 uses destination alpha as a private UI mask.
@@ -65,6 +65,7 @@ struct PanelFrames {
         }
         if (!bytes.empty()) {
             Player main(canvas);
+            main.world=world;
             main.record(bytes);
             if (main.width!=w || main.height!=h) throw std::runtime_error("Incorrect RC10 panel resolution");
         }

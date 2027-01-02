@@ -8,9 +8,12 @@ import static org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM;
 import static org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER;
 import static org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING;
 import static org.lwjgl.opengl.GL30.GL_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL30.GL_R32F;
+import static org.lwjgl.opengl.GL30.GL_RGBA32F;
 import static org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER;
 import static org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING;
 
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -37,11 +40,12 @@ public final class PanelState {
   static final class Attributes {
     final int[] scissor = new int[4], viewport = new int[4];
     final int[] bindings = new int[GL_TEXTURE31 - GL_TEXTURE0 + 1];
+    final int[] bindings1D = new int[bindings.length];
     HashMap<Integer, PanelImage> samplers;
     int enables;
     int src, dst, srcAlpha, dstAlpha, equation, alphaEquation, channels, argb;
     float width, point, u, v, r, q;
-    int mask, mode, active, missing, texturing;
+    int mask, mode=GL_MODELVIEW, active=GL_TEXTURE0, missing, texturing, texturing1D;
 
     void restoreSamplers() {
       if (samplers == null) return;
@@ -78,11 +82,15 @@ public final class PanelState {
       if ((mask & GL_SCISSOR_BIT) != 0) System.arraycopy(from.scissor, 0, scissor, 0, 4);
       if ((mask & GL_VIEWPORT_BIT) != 0) System.arraycopy(from.viewport, 0, viewport, 0, 4);
       if ((mask & GL_TRANSFORM_BIT) != 0) mode = from.mode;
-      if ((mask & (GL_TEXTURE_BIT | GL_ENABLE_BIT)) != 0) texturing = from.texturing;
+      if ((mask & (GL_TEXTURE_BIT | GL_ENABLE_BIT)) != 0) {
+        texturing = from.texturing;
+        texturing1D = from.texturing1D;
+      }
       if ((mask & GL_TEXTURE_BIT) != 0) {
         missing = from.missing;
         active = from.active;
         System.arraycopy(from.bindings, 0, bindings, 0, bindings.length);
+        System.arraycopy(from.bindings1D, 0, bindings1D, 0, bindings1D.length);
       }
     }
   }
@@ -121,41 +129,30 @@ public final class PanelState {
   private final ArrayList<Attributes> attributes = new ArrayList<>();
   private int attribDepth;
 
-  private int drawFramebuffer, readFramebuffer, program;
-  private static int nextFramebuffer;
+  public final PanelPrograms programs = new PanelPrograms();
+  public final PanelTargets targets = new PanelTargets();
 
-  boolean privateSource() { return readFramebuffer != 0; }
-  boolean offscreen() { return drawFramebuffer != 0; }
-  boolean blocked() { return offscreen() || program != 0 || (state.texturing & state.missing) != 0; }
-
-  // Names only. A generated private target must stay distinct from the main panel (0).
-  public int glGenFramebuffers() {
-    DrawPass.unsupported("glGenFramebuffers");
-    return ++nextFramebuffer;
+  // Creation and uniform setup can happen on a resource thread before frame zero.
+  private static final ThreadLocal<PanelState> idle = ThreadLocal.withInitial(PanelState::new);
+  public static PanelState context() {
+    var pass = DrawPass.current();
+    return pass == null ? idle.get() : pass.state;
   }
 
-  public void glGenFramebuffers(IntBuffer names) {
-    for (int i = names.position(); i < names.limit(); ++i) names.put(i, glGenFramebuffers());
+  boolean privateSource() { return targets.read != 0; }
+  boolean offscreen() { return targets.blocked(); }
+  boolean blocked() {
+    return offscreen() || programs.blocked() || programs.binding() == 0 && (state.texturing & state.missing) != 0;
   }
 
-  public void glDeleteFramebuffers(int name) {
-    if (drawFramebuffer == name) drawFramebuffer = 0;
-    if (readFramebuffer == name) readFramebuffer = 0;
-  }
-
-  public void glDeleteFramebuffers(IntBuffer names) {
-    for (int i = names.position(); i < names.limit(); ++i) glDeleteFramebuffers(names.get(i));
-  }
-
-  public void glBindFramebuffer(int target, int name) {
-    if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) drawFramebuffer = name;
-    if (target == GL_FRAMEBUFFER || target == GL_READ_FRAMEBUFFER) readFramebuffer = name;
-    if (name != 0) DrawPass.unsupported("glBindFramebuffer");
-  }
-
-  public void glUseProgram(int id) {
-    program = id;
-    if (id != 0) DrawPass.unsupported("glUseProgram");
+  public String glGetString(int key) {
+    return switch (key) {
+      case GL_VENDOR -> "Headless";
+      case GL_RENDERER -> "Vulkan";
+      case GL_VERSION -> "3.3";
+      case org.lwjgl.opengl.GL20.GL_SHADING_LANGUAGE_VERSION -> "3.30";
+      default -> "";
+    };
   }
 
   private int unit() { return 1 << (state.active - GL_TEXTURE0); }
@@ -166,8 +163,10 @@ public final class PanelState {
   }
 
   void reset(int width, int height) {
-    drawFramebuffer = readFramebuffer = program = 0;
+    programs.reset();
+    targets.reset();
     state.texturing = 1;
+    state.texturing1D = 0;
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glBlendEquation(GL_FUNC_ADD);
     state.channels = 15;
@@ -185,6 +184,7 @@ public final class PanelState {
     glOrtho(0, width, 0, height, -4000, 4000);
     state.mode = GL_MODELVIEW;
     Arrays.fill(state.bindings, 0);
+    Arrays.fill(state.bindings1D, 0);
     glViewport(0, 0, width, height);
     glScissor(0, 0, width, height);
     glLoadIdentity();
@@ -212,6 +212,7 @@ public final class PanelState {
   }
 
   public boolean glIsEnabled(int cap) {
+    if (cap == GL_TEXTURE_1D) return (state.texturing1D & unit()) != 0;
     if (cap == GL_TEXTURE_2D) return (state.texturing & unit()) != 0;
     int bit = enableBit(cap);
     if (bit != 0) return (state.enables & bit) != 0;
@@ -220,7 +221,7 @@ public final class PanelState {
   }
 
   public boolean glGetBoolean(int name) {
-    if (name == GL_TEXTURE_2D || enableBit(name) != 0) return glIsEnabled(name);
+    if (name == GL_TEXTURE_1D || name == GL_TEXTURE_2D || enableBit(name) != 0) return glIsEnabled(name);
     return glGetInteger(name) != 0;
   }
 
@@ -231,6 +232,16 @@ public final class PanelState {
   }
 
   public int glGetInteger(int name) {
+    if (DrawPass.current() == null) {
+      switch (name) {
+        case GL_ACTIVE_TEXTURE: return GL_TEXTURE0 + CpuTextureStore.selected();
+        case GL_CLIENT_ATTRIB_STACK_DEPTH: return 0;
+        case GL_UNPACK_ALIGNMENT, GL_PACK_ALIGNMENT: return 4;
+        case GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS,
+             GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
+             GL_PACK_SKIP_PIXELS, GL_PACK_SWAP_BYTES, GL_PACK_LSB_FIRST: return 0;
+      }
+    }
     return switch (name) {
       case GL_MATRIX_MODE -> state.mode;
       case GL_COLOR_WRITEMASK -> state.channels & 1;
@@ -252,10 +263,15 @@ public final class PanelState {
       case GL_TEXTURE_STACK_DEPTH -> textureMatrix().depth + 1;
       case GL_ACTIVE_TEXTURE -> state.active;
       case GL_MAX_TEXTURE_UNITS -> PanelCommands.textureUnits();
-      case GL_TEXTURE_BINDING_2D -> state.bindings[state.active - GL_TEXTURE0];
-      case GL_CURRENT_PROGRAM -> program;
-      case GL_DRAW_FRAMEBUFFER_BINDING -> drawFramebuffer;
-      case GL_READ_FRAMEBUFFER_BINDING -> readFramebuffer;
+      case GL_TEXTURE_BINDING_1D -> bound(GL_TEXTURE_1D);
+      case GL_TEXTURE_BINDING_2D -> bound();
+      case GL_MAX_TEXTURE_SIZE -> 16384;
+      case org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING -> targets.renderbuffer;
+      case GL_CURRENT_PROGRAM -> programs.binding();
+      case org.lwjgl.opengl.GL20.GL_MAX_TEXTURE_IMAGE_UNITS,
+          org.lwjgl.opengl.GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> PanelCommands.SHADER_UNITS;
+      case GL_DRAW_FRAMEBUFFER_BINDING -> targets.draw;
+      case GL_READ_FRAMEBUFFER_BINDING -> targets.read;
       default -> {
         DrawPass.unsupported("glGetInteger(" + name + ")");
         yield 0;
@@ -298,12 +314,14 @@ public final class PanelState {
   }
 
   public void glEnable(int cap) {
-    if (cap == GL_TEXTURE_2D) state.texturing |= unit();
+    if (cap == GL_TEXTURE_1D) state.texturing1D |= unit();
+    else if (cap == GL_TEXTURE_2D) state.texturing |= unit();
     else state.enables |= enableBit(cap);
   }
 
   public void glDisable(int cap) {
-    if (cap == GL_TEXTURE_2D) state.texturing &= ~unit();
+    if (cap == GL_TEXTURE_1D) state.texturing1D &= ~unit();
+    else if (cap == GL_TEXTURE_2D) state.texturing &= ~unit();
     else state.enables &= ~enableBit(cap);
   }
 
@@ -324,7 +342,11 @@ public final class PanelState {
   }
 
   public void glActiveTexture(int unit) {
-    if (unit >= GL_TEXTURE0 && unit <= GL_TEXTURE31) state.active = unit;
+    int count = DrawPass.current() instanceof PanelCommands ? PanelCommands.SHADER_UNITS : state.bindings.length;
+    if (unit >= GL_TEXTURE0 && unit < GL_TEXTURE0 + count) {
+      state.active = unit;
+      if (DrawPass.current() == null) CpuTextureStore.select(unit - GL_TEXTURE0);
+    }
     else DrawPass.unsupported("glActiveTexture(" + unit + ")");
   }
 
@@ -337,58 +359,164 @@ public final class PanelState {
   public void glDeleteTextures(int id) {
     if (PanelImage.get(id) == null || ShipMaterials.resource(id) != null) return;
     PanelImage.forget(id);
-    for (int i = 0; i < state.bindings.length; ++i)
-      if (state.bindings[i] == id) {
-        state.bindings[i] = 0;
-        state.missing &= ~(1 << i);
-        if (DrawPass.current() instanceof PanelCommands panel) {
-          var out = panel.reserve(5 + 9 + 5);
-          if (state.active != GL_TEXTURE0 + i) out.put((byte) PanelOp.glActiveTexture.ordinal()).putInt(GL_TEXTURE0 + i);
-          out.put((byte) PanelOp.glBindTexture.ordinal()).putInt(GL_TEXTURE_2D).putInt(0);
-          if (state.active != GL_TEXTURE0 + i) out.put((byte) PanelOp.glActiveTexture.ordinal()).putInt(state.active);
-        }
+    CpuTextureStore.delete(id);
+    unbind(id, GL_TEXTURE_1D, state.bindings1D);
+    unbind(id, GL_TEXTURE_2D, state.bindings);
+  }
+
+  private void unbind(int id, int target, int[] bindings) {
+    for (int i = 0; i < bindings.length; ++i) {
+      if (bindings[i] != id) continue;
+      bindings[i] = 0;
+      if (target == GL_TEXTURE_2D) state.missing &= ~(1 << i);
+      if (DrawPass.current() instanceof PanelCommands panel) {
+        var out = panel.reserve(5 + 9 + 5);
+        if (state.active != GL_TEXTURE0 + i) out.put((byte) PanelOp.glActiveTexture.ordinal()).putInt(GL_TEXTURE0 + i);
+        out.put((byte) PanelOp.glBindTexture.ordinal()).putInt(target).putInt(0);
+        if (state.active != GL_TEXTURE0 + i) out.put((byte) PanelOp.glActiveTexture.ordinal()).putInt(state.active);
       }
+    }
   }
 
   public void glDeleteTextures(IntBuffer names) {
     for (int i = names.position(); i < names.limit(); ++i) glDeleteTextures(names.get(i));
   }
 
-  private int bound() { return state.bindings[state.active - GL_TEXTURE0]; }
+  int bound() {
+    return DrawPass.current() == null ? CpuTextureStore.bound() : state.bindings[state.active - GL_TEXTURE0];
+  }
+
+  private int bound(int target) {
+    if (target == GL_TEXTURE_1D) return state.bindings1D[state.active - GL_TEXTURE0];
+    return target == GL_TEXTURE_2D ? bound() : 0;
+  }
+
+  public boolean glIsTexture(int id) { return CpuTextureStore.exists(id) || PanelImage.get(id) != null; }
+
+  // Resource-side image filters run before the first frame. They read CPU-side
+  // level zero with the same dimensions, row order and padding as the player.
+  public int glGetTexLevelParameteri(int target, int level, int name) {
+    if (level != 0) return 0;
+    int id = bound(target);
+    var image = PanelImage.get(id);
+    if (target == GL_TEXTURE_1D && name == GL_TEXTURE_INTERNAL_FORMAT)
+      return image == null ? 0 : image.rowFormat();
+    var storage = CpuTextureStore.image(id);
+    var file = ShipMaterials.resource(id);
+    if (storage == null && file != null) storage = file.storage();
+    if (name == GL_TEXTURE_WIDTH) return image != null && image.width() != 0
+        ? image.width() : storage == null ? 0 : storage.width();
+    if (name == GL_TEXTURE_HEIGHT) return image != null && image.height() != 0
+        ? image.height() : storage == null ? 0 : storage.height();
+    return 0;
+  }
+
+  private static boolean matches(int storage, int channels, int type) {
+    return switch (storage) {
+      case GL_R32F -> channels == GL_RED && type == GL_FLOAT;
+      case GL_RGBA32F -> channels == GL_RGBA && type == GL_FLOAT;
+      case GL_RGBA8 -> channels == GL_RGBA && type == GL_UNSIGNED_BYTE;
+      default -> false;
+    };
+  }
+
+  public void glGetTexImage(int target, int level, int format, int type, Buffer dest) {
+    int id = bound(target);
+    var image = PanelImage.get(id);
+    if (level == 0 && dest != null && (target == GL_TEXTURE_2D && matches(GL_RGBA8, format, type)
+        || target == GL_TEXTURE_1D && image != null && matches(image.rowFormat(), format, type))) {
+      var out = bytes(dest);
+      var file = ShipMaterials.resource(id);
+      try {
+        ByteBuffer data = file != null ? PanelFiles.pixels(file).rgba() : image == null ? null : image.rgba();
+        if (data != null && data.remaining() <= out.remaining()) {
+          out.duplicate().put(data.duplicate());
+          return;
+        }
+      } catch (java.io.IOException error) {
+        DrawPass.unsupported("glGetTexImage: " + error.getMessage());
+        return;
+      }
+    }
+    DrawPass.unsupported("glGetTexImage without matching CPU-side pixels");
+  }
 
   public void glTexParameteri(int target, int name, int value) {
-    if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name, value);
+    PanelImage.parameter(bound(target), name, value);
   }
 
   public void glTexParameterf(int target, int name, float value) {
-    if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name,
+    PanelImage.parameter(bound(target), name,
         new PanelImage.Parameter(PanelOp.glTexParameterf, Float.floatToRawIntBits(value), 0, 0, 0));
   }
 
   public void glTexParameter(int target, int name, IntBuffer values) {
     int i = values.position();
-    if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name,
+    PanelImage.parameter(bound(target), name,
         new PanelImage.Parameter(PanelOp.glTexParameteriv, values.get(i), values.get(i + 1),
             values.get(i + 2), values.get(i + 3)));
   }
 
   public void glTexParameter(int target, int name, FloatBuffer values) {
     int i = values.position();
-    if (target == GL_TEXTURE_2D) PanelImage.parameter(bound(), name,
+    PanelImage.parameter(bound(target), name,
         new PanelImage.Parameter(PanelOp.glTexParameterfv, Float.floatToRawIntBits(values.get(i)),
             Float.floatToRawIntBits(values.get(i + 1)), Float.floatToRawIntBits(values.get(i + 2)),
             Float.floatToRawIntBits(values.get(i + 3))));
   }
 
+  private static ByteBuffer bytes(Buffer data) {
+    if (data instanceof ByteBuffer bytes) return bytes;
+    return data == null ? null : java.lang.foreign.MemorySegment.ofBuffer(data).asByteBuffer();
+  }
+
+  public void glTexImage1D(int target, int level, int format, int width, int border,
+      int channels, int type, Buffer data) {
+    if (format == GL_RGBA) format = GL_RGBA8;
+    if (border == 0 && target == GL_TEXTURE_1D && level == 0 && matches(format, channels, type)
+        && row(format, width, 0, width, data)) return;
+    DrawPass.unsupported("glTexImage1D without supported row data");
+  }
+
+  public void glTexSubImage1D(int target, int level, int offset, int count, int channels, int type, Buffer data) {
+    if (count == 0) return;
+    var prior = PanelImage.get(bound(GL_TEXTURE_1D));
+    if (target == GL_TEXTURE_1D && level == 0 && data != null && prior != null
+        && matches(prior.rowFormat(), channels, type)
+        && row(prior.rowFormat(), prior.width(), offset, count, data)) return;
+    DrawPass.unsupported("glTexSubImage1D without matching storage or pixels");
+  }
+
+  private boolean row(int format, int width, int offset, int count, Buffer data) {
+    var pass = DrawPass.current();
+    int id = bound(GL_TEXTURE_1D);
+    if (id <= 0 || ShipMaterials.resource(id) != null) return false;
+    var image = PanelImage.row(id, format, width, offset, count, bytes(data), pass == null ? null : pass.arrays);
+    if (image == null) return false;
+    if (pass instanceof PanelCommands panel)
+      image.write(panel.reserve(1 + image.size()).put((byte) PanelOp.upload1D.ordinal()));
+    return true;
+  }
+
   public void glTexImage2D(int target, int level, int format, int width, int height, int border,
-      int channels, int type, ByteBuffer pixels) {
-    if (DrawPass.current() instanceof PanelCommands panel && target == GL_TEXTURE_2D && level == 0
-        && (format == GL_RGBA || format == GL_RGBA8) && border == 0 && channels == GL_RGBA
-        && type == GL_UNSIGNED_BYTE && PanelImage.get(bound()) != null && ShipMaterials.resource(bound()) == null) {
-      var image = PanelImage.upload(bound(), width, height, pixels, panel.arrays);
+      int channels, int type, Buffer data) {
+    var pixels = bytes(data);
+    var pass = DrawPass.current();
+    int id = bound();
+    if (target == GL_TEXTURE_2D && level == 0 && border == 0
+        && PanelImage.get(id) != null && ShipMaterials.resource(id) == null) {
+      PanelImage image = null;
+      if (pixels == null && (channels == GL_RGB || channels == GL_RGBA))
+        image = PanelImage.storage(id, width, height);
+      else if ((format == GL_RGBA || format == GL_RGBA8) && channels == GL_RGBA && type == GL_UNSIGNED_BYTE)
+        image = PanelImage.upload(id, width, height, pixels, pass == null ? null : pass.arrays);
       if (image != null) {
-        missingTexture(false);
-        image.write(panel.reserve(1 + image.size()).put((byte) PanelOp.upload.ordinal()));
+        if (pass == null) CpuTextureStore.define(format, width, height, false);
+        if (pass instanceof PanelCommands panel) {
+          missingTexture(false);
+          image.write(panel.reserve(1 + image.size()).put((byte) PanelOp.upload.ordinal()));
+          if (targets.draw != 0) targets.select();
+        }
         return;
       }
     }
@@ -396,7 +524,11 @@ public final class PanelState {
   }
 
   public void glBindTexture(int target, int texture) {
-    if (target == GL_TEXTURE_2D) state.bindings[state.active - GL_TEXTURE0] = texture;
+    if (target == GL_TEXTURE_1D) state.bindings1D[state.active - GL_TEXTURE0] = texture;
+    else if (DrawPass.current() == null) {
+      if (target == GL_TEXTURE_2D && (texture == 0 || glIsTexture(texture))) CpuTextureStore.bind(texture);
+      else DrawPass.unsupported("outside draw pass GL11.glBindTexture(II)V");
+    } else if (target == GL_TEXTURE_2D) state.bindings[state.active - GL_TEXTURE0] = texture;
   }
 
   // Like OpenGL, ignore a failed push. The next pop consumes the last successful save.
@@ -406,7 +538,8 @@ public final class PanelState {
     for (int i = 0; i < attribDepth; ++i) {
       var saved = attributes.get(i);
       if ((saved.mask & GL_TEXTURE_BIT) == 0) continue;
-      for (int binding : saved.bindings) if (binding == id) {
+      for (int unit = 0; unit < saved.bindings.length; ++unit) {
+        if (saved.bindings[unit] != id && saved.bindings1D[unit] != id) continue;
         if (saved.samplers == null) saved.samplers = new HashMap<>();
         saved.samplers.putIfAbsent(id, image);
         break;

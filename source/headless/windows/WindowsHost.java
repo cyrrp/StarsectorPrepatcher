@@ -228,6 +228,7 @@ public final class WindowsHost {
         configure(dest.resolve("prepatcher.properties"), "^patch\\." + key + "=(true|false)$", "patch." + key + "=false");
     } else if (id.equals("shaderLib")) {
       settings(src, dest, true);
+      if (!ripples) return;
       configure(dest.resolve("GRAPHICS_OPTIONS.ini"), "(\"enableShaders\"\\s*:\\s*)(true|false)", "$1false");
       configure(dest.resolve("data/config/LunaSettings.csv"), "^(shaderLib,enableShaders,[^,]*,Boolean,)(TRUE|FALSE),", "$1FALSE,");
     } else if (id.equals("particleengine")) {
@@ -306,7 +307,7 @@ public final class WindowsHost {
     for (String name : List.of("data", "graphics", "sounds")) link(original.resolve(name), core.resolve(name));
     for (var mod : mods.entrySet())
       stageMod(mod.getKey(), mod.getValue(), work.resolve("mods").resolve(mod.getValue().getFileName()));
-    // DDSCache is not an enabled mod. Both GraphicsLib cache generation and VOpt DDS upload are off.
+    // DDSCache is not an enabled mod. GraphicsLib builds its own private cache for this session.
     Files.writeString(work.resolve("mods/enabled_mods.json"), "{\"enabledMods\":" + new JSONArray(mods.keySet()) + "}\n");
     Files.write(work.resolve("order.txt"), desktop ? mods.keySet() : loadOrder(mods));
 

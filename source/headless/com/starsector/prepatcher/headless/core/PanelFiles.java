@@ -45,7 +45,7 @@ public final class PanelFiles {
       }
       if (file == 0) {
         int w = table.getInt(), h = table.getInt();
-        table.position(table.position() + w * h * 4);
+        if (w > 0) table.position(table.position() + 4 * w * Math.abs(h));
       } else {
         files.add(Objects.requireNonNull(ShipMaterials.resource(id)));
       }
@@ -57,13 +57,16 @@ public final class PanelFiles {
     for (var source : files) {
       int id = source.id();
       if (sent.get(id) == source) continue;
-      var image = source.pixels();
-      if (image == null) image = pixels(ShipMaterials.decode(source), source.storage());
+      var image = pixels(source);
       int min = source.mipmaps() ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR;
       target.send(id, image.width(), image.height(), source.storage().width(), source.storage().height(),
           min, GL_LINEAR, GL_REPEAT, GL_REPEAT, image.rgba().duplicate());
       sent.put(id, source);
     }
+  }
+
+  static Pixels pixels(ShipMaterials.Source source) throws IOException {
+    return source.pixels() != null ? source.pixels() : pixels(ShipMaterials.decode(source), source.storage());
   }
 
   // RC10's TextureLoader copies raw raster bands from the bottom. It leaves transparent

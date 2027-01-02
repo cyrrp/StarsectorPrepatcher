@@ -70,7 +70,13 @@ public enum PanelOp {
   // Synthesized by PanelArrays at a glDrawArrays or glDrawElements call.
   drawArrays("", null, "", 0),
   // Rows normalized on the owner, independent of the client pixel format.
-  upload("", null, "", 0);
+  upload("", null, "", 0),
+  // Per-packet programs, named uniform payloads and framebuffer texture names.
+  program("", null, "", 0), uniform("", null, "", 0),
+  target("", null, "", 0), copyTexture("", null, "", 0),
+  upload1D("", null, "", 0),
+  // Only for the game world's projection. Screen widgets and private surfaces keep their own.
+  worldView("", null, "", 0);
 
   static {
     if (values().length > 256) throw new IllegalStateException("Panel opcode no longer fits in a byte");

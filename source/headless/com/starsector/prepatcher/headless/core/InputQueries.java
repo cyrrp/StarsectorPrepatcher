@@ -3,13 +3,14 @@ package com.starsector.prepatcher.headless.core;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.nio.charset.StandardCharsets;
 import java.security.ProtectionDomain;
 import java.util.Arrays;
 
-/** Logical device calls. Keep the original Keyboard name table and all device classes intact. */
+/** Logical device calls. Keep the original Keyboard name table. */
 public final class InputQueries implements ClassFileTransformer {
   private static final byte[] PREFIX = "org/lwjgl/input/".getBytes(StandardCharsets.US_ASCII);
   static final String DISPLAY = "org/lwjgl/opengl/Display";
@@ -57,7 +58,7 @@ public final class InputQueries implements ClassFileTransformer {
     return false;
   }
 
-  static boolean mentionsDisplay(byte[] input) {
+  private static boolean mentionsDisplay(byte[] input) {
     return contains(input, DISPLAY_MARKER);
   }
 
@@ -67,6 +68,7 @@ public final class InputQueries implements ClassFileTransformer {
   }
 
   private static byte[] apply(ClassLoader loader, String name, byte[] input, ClassDesc provider, boolean fullGame) {
+    if (fullGame && "org/lwjgl/input/Cursor".equals(name)) return cursor(input, provider);
     if (loader == null || name != null && name.startsWith("org/lwjgl/")) return null;
     boolean steering = fullGame && CampaignDevice.STATE.equals(name);
     boolean hover = fullGame && "com/fs/starfarer/campaign/F".equals(name);
@@ -77,7 +79,7 @@ public final class InputQueries implements ClassFileTransformer {
     boolean transfer = model.thisClass().asInternalName().equals("com/fs/starfarer/combat/B")
         && ClassDesc.of(InputQueries.class.getPackageName(), "PilotControls").equals(provider);
     boolean room = fullGame && model.thisClass().asInternalName().equals("com/fs/starfarer/combat/new/floatsuper");
-    int[] focus = {0}, projections = {0};
+    int[] focus = {0}, fullscreen = {0}, projections = {0};
     boolean[] changed = {false};
     int[] centers = {0};
     byte[] out = cf.transformClass(model, ClassTransform.transformingMethods((mb, element) -> {
@@ -105,10 +107,28 @@ public final class InputQueries implements ClassFileTransformer {
           return;
         }
         if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC) {
+          if (fullGame && i.owner().name().equalsString(DISPLAY)
+              && display(b, i.name().stringValue() + i.type().stringValue())) {
+            changed[0] = true;
+            return;
+          }
+          if (scroll && i.owner().name().equalsString(DISPLAY)
+              && i.name().equalsString("isFullscreen") && i.type().equalsString("()Z")) {
+            b.iconst_0(); // the client has a window, even while maximized
+            fullscreen[0]++;
+            return;
+          }
           if (fullGame && i.owner().name().equalsString(DISPLAY) && i.type().equalsString("()Z")
               && (i.name().equalsString("isActive") || scroll && i.name().equalsString("isVisible"))) {
             b.invokestatic(provider, "activeWindow", i.typeSymbol());
             if (scroll) focus[0]++;
+            changed[0] = true;
+            return;
+          }
+          if (fullGame && i.owner().name().equalsString(MOUSE) && i.name().equalsString("setNativeCursor")
+              && i.type().equalsString("(Lorg/lwjgl/input/Cursor;)Lorg/lwjgl/input/Cursor;")) {
+            // No OS cursor is installed, so both this return value and getNativeCursor are null.
+            b.invokestatic(provider, "selectCursor", MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;)V")).aconst_null();
             changed[0] = true;
             return;
           }
@@ -126,11 +146,50 @@ public final class InputQueries implements ClassFileTransformer {
         b.with(e);
       });
     }));
-    if (room && focus[0] != 4) throw new IllegalStateException("Expected four RC10 map window checks");
+    if (room && (focus[0] != 4 || fullscreen[0] != 2))
+      throw new IllegalStateException("Expected four RC10 map focus checks and two fullscreen queries");
     if (transfer && centers[0] != 1) throw new IllegalStateException("Expected one RC10 transfer cursor move");
     if (projections[0] != (steering ? 3 : hover ? 1 : 0))
       throw new IllegalStateException("Unknown RC10 campaign pointer projection");
     return changed[0] || transfer || projections[0] != 0 ? out : null;
+  }
+
+  // Shader constructors also read these before the first draw. RC10 already uses pixels.
+  public static boolean display(CodeBuilder b, String key) {
+    switch (key) {
+      case "getWidth()I", "getHeight()I" -> {
+        var settings = ClassDesc.of("com.fs.starfarer.api.SettingsAPI");
+        b.invokestatic(ClassDesc.of("com.fs.starfarer.api.Global"), "getSettings", MethodTypeDesc.of(settings))
+            .invokeinterface(settings, key.equals("getWidth()I") ? "getScreenWidthPixels" : "getScreenHeightPixels",
+                MethodTypeDesc.ofDescriptor("()F")).f2i();
+      }
+      case "getPixelScaleFactor()F" -> b.fconst_1(); // Settings dimensions already in pixels.
+      default -> { return false; }
+    }
+    return true;
+  }
+
+  // Some mods create a transparent pointer unconditionally, even without cursor capabilities.
+  // LWJGL's constructor and destroy() would open Display on the simulation thread.
+  private static byte[] cursor(byte[] input, ClassDesc provider) {
+    var cf = ClassFile.of();
+    return cf.transformClass(cf.parse(input), ClassTransform.transformingMethods((mb, element) -> {
+      if (!(element instanceof CodeModel body)) {
+        mb.with(element);
+        return;
+      }
+      var method = body.parent().orElseThrow();
+      switch (method.methodName().stringValue() + method.methodType().stringValue()) {
+        case "<init>(IIIIILjava/nio/IntBuffer;Ljava/nio/IntBuffer;)V" ->
+            mb.withCode(b -> b.aload(0).invokespecial(java.lang.constant.ConstantDescs.CD_Object, "<init>",
+                java.lang.constant.ConstantDescs.MTD_void).aload(0).aload(6)
+                .invokestatic(provider, "registerCursor", MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;Ljava/nio/IntBuffer;)V"))
+                .return_());
+        case "destroy()V" -> mb.withCode(b -> b.return_());
+        case "getCapabilities()I", "getMaxCursorSize()I", "getMinCursorSize()I" -> mb.withCode(b -> b.iconst_0().ireturn());
+        default -> mb.with(element);
+      }
+    }));
   }
 
   private static final String KEY = "org/lwjgl/input/Keyboard";

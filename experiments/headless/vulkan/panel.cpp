@@ -241,6 +241,8 @@ static void animated(Scene& scene) {
     scene.panels.reset();
 }
 
+#include "oracle_glsl.hpp"
+
 static void compare(const char* shaders,bool bgra) {
     Scene scene;
     if (bgra) scene.outputFormat=VK_FORMAT_B8G8R8A8_UNORM;
@@ -282,6 +284,7 @@ static void compare(const char* shaders,bool bgra) {
     }
     if (!bgra) animated(scene);
     std::cout<<"PASS PanelOp vs GL "<<(bgra?"BGRA":"RGBA")<<", largest channel difference "<<peak<<"/255\n";
+    oracle::compare(scene,bgra);
 }
 
 int main(int argc,char** argv) try {

@@ -23,6 +23,7 @@ final class TitleProjection {
   private final Method noiseRender = noise.getType().getMethod("super", float.class, float.class, float.class);
   private final Method dim = TitleScreenState.class.getDeclaredMethod("dimBackground", float.class, float.class, float.class);
   private final TitleScreenState title;
+  private final CombatEffects effects = new CombatEffects();
   private final com.fs.graphics.Sprite cursor = CampaignCombat.pointer("blue");
   final Vector2f center = new Vector2f();
 
@@ -49,7 +50,7 @@ final class TitleProjection {
     var map = engine.getCombatMap();
     var view = engine.getViewport();
     float width = Global.getSettings().getScreenWidth(), height = Global.getSettings().getScreenHeight();
-    // The title map's renderInWorldCoords is a world callback, never a second UI pass.
+    effects.draw(engine);
     B.o00000(width, height, 1000f);
     engine.renderAboveWidgetsInUICoords();
     B.Õ00000();

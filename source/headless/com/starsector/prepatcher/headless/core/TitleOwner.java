@@ -43,6 +43,7 @@ public final class TitleOwner {
   private final Method process = method("processInput", type, float.class);
   private final TitleProjection projection = new TitleProjection(screen);
   private final PanelCommands panel;
+  private final PanelCommands overlay = new PanelCommands();
   private final Runnable onNewGame;
   private Choice pending;
 
@@ -97,7 +98,10 @@ public final class TitleOwner {
 
   public ByteBuffer draw() throws ReflectiveOperationException {
     projection.prepare();
-    return panel.capture(() -> projection.render(screen.getFader().getBrightness()));
+    return panel.capture(() -> {
+      panel.prepend(overlay);
+      projection.render(screen.getFader().getBrightness());
+    });
   }
 
   Choice step(List<InputEventAPI> events, float dt) throws ReflectiveOperationException {
@@ -121,7 +125,7 @@ public final class TitleOwner {
       if ("AppDriver.EXIT_STATE".equals(screen.getNextState())) return Exit.INSTANCE;
     }
     if (dt != 0f) {
-      advance.invoke(screen, dt, batch);
+      overlay.advance(() -> advance.invoke(screen, dt, batch));
       screen.getFader().advance(dt);
     }
     return pending instanceof Briefing && !screen.getFader().isIdle() ? null : pending;

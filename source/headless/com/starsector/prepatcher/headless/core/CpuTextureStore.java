@@ -103,6 +103,10 @@ public final class CpuTextureStore {
     images.put(bound(), new Image(width, height, format, compressed));
   }
 
+  static void resize(int id, int width, int height) {
+    images.computeIfPresent(id, (key, old) -> new Image(width, height, old.format, old.compressed));
+  }
+
   public static Image image(int id) {
     Image image = images.get(id);
     return image == UNDEFINED ? null : image;

@@ -28,6 +28,14 @@ public final class GameResources {
     void bind(List<ModSpecAPI> mods, List<String> jars) throws Exception;
   }
 
+  @FunctionalInterface
+  public interface ScreenListener {
+    void resize(int width, int height) throws ReflectiveOperationException;
+  }
+
+  private static volatile ScreenListener listener;
+  public static void onResize(ScreenListener screen) { listener = screen; }
+
   private final boolean content;
   private boolean started;
   private static int initialWidth = 1024, initialHeight = 768; // Autonomous sessions have no window.
@@ -98,6 +106,8 @@ public final class GameResources {
         || settings.getScreenWidthPixels() != width || settings.getScreenHeightPixels() != height
         || settings.getScreenScaleMult() != 1f)
       throw new IllegalStateException("Unexpected screen dimensions at 1x");
+    var target = listener;
+    if (target != null) target.resize(width, height);
   }
 
   /** Reflow RC10's existing children. Only full-screen panels follow their parent in size. */

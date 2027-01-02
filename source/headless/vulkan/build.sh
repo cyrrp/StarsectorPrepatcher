@@ -13,11 +13,13 @@ done
 mkdir -p "$out"
 out=$(realpath "$out")
 cd "$(dirname "$0")"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+python3 panel_ops.py > "$work/panel_ops.hpp"
 if (( ${#extra[@]} )); then
-    work=$(mktemp -d)
-    trap 'rm -rf -- "$work"' EXIT
-    python3 panel_ops.py > "$work/panel_ops.hpp"
-    extra+=("-I$work")
+    source ./glslang-link.sh linux
+    cp "$glslang/GLSLANG-LICENSE.txt" "$out/"
+    extra+=("${compiler[@]}" -pthread)
     "${GLSLANG_VALIDATOR:-glslangValidator}" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
 fi
 for stage in vert frag; do
@@ -30,4 +32,4 @@ for stage in vert frag; do
     fi
 done
 "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers \
-    -I"${VULKAN_INCLUDE:-/usr/include}" scene.cpp "${extra[@]}" -l:libvulkan.so.1 -o "$out/scene-vk"
+    -I"$work" -I"${VULKAN_INCLUDE:-/usr/include}" scene.cpp "${extra[@]}" -l:libvulkan.so.1 -o "$out/scene-vk"

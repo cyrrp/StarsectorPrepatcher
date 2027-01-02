@@ -72,7 +72,7 @@ def private_copy(source, target):
         raise ValueError(f"Unexpected symlink in configured mod {source.name}")
 
 
-def configure_mod(mid, source, root, campaign):
+def configure_mod(mid, source, root, campaign, panels):
     if campaign and mid == "weapon_tooltip_preview":
         dest = root / "configured" / source.name
         private_copy(source, dest)
@@ -84,6 +84,8 @@ def configure_mod(mid, source, root, campaign):
         dest = root / "configured" / source.name
         private_copy(source, dest)
         if mid == "shaderLib":
+            if panels:
+                return dest
             configure(dest / "GRAPHICS_OPTIONS.ini",
                       rb'("enableShaders"\s*:\s*)(true|false)', rb'\g<1>false')
             configure(dest / "data/config/LunaSettings.csv",
@@ -143,7 +145,7 @@ def libraries(game):
     return jars
 
 
-def prepare(game, root, profile, campaign=False, extra=(), *, selected=None):
+def prepare(game, root, profile, campaign=False, extra=(), *, selected=None, panels=False):
     """Stage private game files. Original assets are mounted read-only."""
     work = root / "set"
     core = work / "starsector-core"
@@ -203,7 +205,7 @@ def prepare(game, root, profile, campaign=False, extra=(), *, selected=None):
     for mid, original in selected.items():
         if mid == PP:
             continue
-        source = configure_mod(mid, original, root, campaign)
+        source = configure_mod(mid, original, root, campaign, panels)
         dest = "/lab/set/mods/" + original.name
         (mods / original.name).mkdir()
         mounts.append((source, dest))
@@ -335,7 +337,10 @@ def main(argv):
     if output is not None and (output.is_relative_to(game) or output.exists()):
         parser.error("--out must be a new directory outside the game installation")
     with tempfile.TemporaryDirectory(prefix="rc10-") as folder:
-        work, mounts, _ = prepare(game, Path(folder), opt.profile, "campaign" in options, opt.with_mod)
+        # A recorded flight initializes the same panel renderers as the live window.
+        panels = opt.client and "campaign" in options and "encounters" in options and "ripples" not in options
+        work, mounts, _ = prepare(game, Path(folder), opt.profile, "campaign" in options, opt.with_mod,
+                                  panels=panels)
         cmd = program(work, mounts, opt.profile, opt.entry, sources=opt.source, options=options,
                       client=opt.client, args=argv[end + 1:], output=output, library=opt.library,
                       read_catalog=opt.read_catalog, write_catalog=opt.write_catalog)

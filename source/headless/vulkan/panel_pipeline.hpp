@@ -1,9 +1,10 @@
 #pragma once
-#include "panel_device.hpp"
+#include "panel_bindings.hpp"
+#include <iostream>
 #include <filesystem>
 
 namespace ui {
-class PanelPipelines: public Textures {
+class PanelPipelines: public ShaderBindings {
 protected:
     VkFormat attachment{},depth{};
     VkPipelineLayout layout{};
@@ -63,27 +64,62 @@ protected:
         return {operation(t.fail),operation(t.pass),operation(t.depthFail),compare(t.function)};
     }
 
-    VkPipeline pipeline(const Pipeline& key) {
+    void resetPrograms() {
+        std::erase_if(pipelines,[&](auto& entry) {
+            if (!entry.first.program) return false;
+            vkDestroyPipeline(dev,entry.second,nullptr);
+            return true;
+        });
+    }
+
+    VkPipeline pipeline(const Pipeline& key,const glsl::Program* code=nullptr) {
         auto [it,created]=pipelines.try_emplace(key);
         if (!created) return it->second;
         VkPipelineShaderStageCreateInfo stages[]={
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vert,"main"},
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,frag,"main"}};
-        VkVertexInputBindingDescription binding{0,sizeof(Vertex),VK_VERTEX_INPUT_RATE_VERTEX};
+        auto fail=[&](VkResult result) -> VkPipeline {
+            if (!code || result==VK_ERROR_DEVICE_LOST || result==VK_ERROR_OUT_OF_DEVICE_MEMORY
+                    || result==VK_ERROR_OUT_OF_HOST_MEMORY) checkVk(result);
+            std::cerr<<"[Vulkan] Skipping GLSL pipeline "<<key.program<<": "<<result<<"\n";
+            return {};
+        };
+        if (code) {
+            auto module=[&](auto& words,VkShaderModule& handle) {
+                VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,nullptr,0,
+                                              4*words.size(),words.data()};
+                return vkCreateShaderModule(dev,&info,nullptr,&handle);
+            };
+            auto result=module(code->vert,stages[0].module);
+            if (result!=VK_SUCCESS) return fail(result);
+            result=module(code->frag,stages[1].module);
+            if (result!=VK_SUCCESS) {
+                vkDestroyShaderModule(dev,stages[0].module,nullptr);
+                return fail(result);
+            }
+        }
+        VkVertexInputBindingDescription binding{code?1u:0u,code?uint32_t(sizeof(ShaderVertex)):uint32_t(sizeof(Vertex)),
+                                                VK_VERTEX_INPUT_RATE_VERTEX};
         static_assert(sizeof(Vertex)==5*sizeof(Vec) && sizeof(Vec)==16);
-        VkVertexInputAttributeDescription attributes[5];
-        for (unsigned i=0;i<5;++i) attributes[i]={i,0,VK_FORMAT_R32G32B32A32_SFLOAT,i*16};
+        static_assert(offsetof(ShaderVertex,id)==glsl::vertexId*sizeof(Vec));
+        VkVertexInputAttributeDescription attributes[glsl::vertexId+1];
+        uint32_t count=0;
+        for (unsigned i=0;i<glsl::vertexId;++i) if (code?(code->attributes&(1u<<i)):i<5)
+            attributes[count++]={i,binding.binding,VK_FORMAT_R32G32B32A32_SFLOAT,i*16};
+        if (code && (code->attributes&(1u<<glsl::vertexId)))
+            attributes[count++]={glsl::vertexId,1,VK_FORMAT_R32_SINT,offsetof(ShaderVertex,id)};
         VkPipelineVertexInputStateCreateInfo vertices{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-            nullptr,0,1,&binding,5,attributes};
+            nullptr,0,1,&binding,count,attributes};
         VkPipelineInputAssemblyStateCreateInfo assembly{.sType=VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-            .topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+            .topology=key.vertices==1?VK_PRIMITIVE_TOPOLOGY_POINT_LIST:key.vertices==2?
+                VK_PRIMITIVE_TOPOLOGY_LINE_LIST:VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
         VkPipelineViewportStateCreateInfo viewport{.sType=VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
             .viewportCount=1,.scissorCount=1};
         auto cull=key.cull==0x404?VK_CULL_MODE_FRONT_BIT:key.cull==0x405?VK_CULL_MODE_BACK_BIT:
             key.cull==0x408?VK_CULL_MODE_FRONT_AND_BACK:VK_CULL_MODE_NONE;
         VkPipelineRasterizationStateCreateInfo raster{.sType=VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
             .polygonMode=VK_POLYGON_MODE_FILL,.cullMode=VkCullModeFlags(cull),
-            .frontFace=key.clockwise?VK_FRONT_FACE_CLOCKWISE:VK_FRONT_FACE_COUNTER_CLOCKWISE,
+            .frontFace=key.clockwise!=key.target?VK_FRONT_FACE_CLOCKWISE:VK_FRONT_FACE_COUNTER_CLOCKWISE,
             .depthBiasEnable=key.offset,.lineWidth=1};
         VkPipelineMultisampleStateCreateInfo ms{.sType=VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
             .rasterizationSamples=VK_SAMPLE_COUNT_1_BIT};
@@ -102,18 +138,22 @@ protected:
         VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,nullptr,0,
             std::size(states),states};
         VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,nullptr,0,1,
-            &attachment,depth,depth};
+            key.target?&colorFormat:&attachment,depth,depth};
         VkGraphicsPipelineCreateInfo info{.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,.pNext=&rendering,
             .stageCount=2,.pStages=stages,.pVertexInputState=&vertices,.pInputAssemblyState=&assembly,
             .pViewportState=&viewport,.pRasterizationState=&raster,.pMultisampleState=&ms,
-            .pDepthStencilState=&tests,.pColorBlendState=&blend,.pDynamicState=&dynamic,.layout=layout};
-        checkVk(vkCreateGraphicsPipelines(dev,cache,1,&info,nullptr,&it->second));
+            .pDepthStencilState=&tests,.pColorBlendState=&blend,.pDynamicState=&dynamic,
+            .layout=code?programLayout:layout};
+        auto result=vkCreateGraphicsPipelines(dev,cache,1,&info,nullptr,&it->second);
+        if (code) for (auto& s:stages) vkDestroyShaderModule(dev,s.module,nullptr);
+        if (result!=VK_SUCCESS) return fail(result);
         return it->second;
     }
 
     template<class Scene>
     void openPipelines(Scene& scene,const std::filesystem::path& dir) {
         openTextures(scene.device);
+        openPrograms(scene.gpu);
         logic=scene.logicOp;
         attachment=scene.outputFormat;
         for (auto format:{VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D32_SFLOAT_S8_UINT}) {
@@ -163,6 +203,7 @@ protected:
         vkDestroyPipelineLayout(dev,layout,nullptr);
         vkDestroyShaderModule(dev,vert,nullptr);
         vkDestroyShaderModule(dev,frag,nullptr);
+        closePrograms();
         closeTextures();
         dev={};
     }

@@ -1,11 +1,13 @@
 #pragma once
-#include "panel_state.hpp"
+#include "panel_program.hpp"
 
 namespace ui {
 // OpenGL coordinates have their origin at the lower left. Keep homogeneous
 // positions through clipping so perspective-correct UVs survive 3D previews.
 struct Geometry {
     Canvas& out;
+    ProgramState* program{};
+    uint64_t target{};
     Attributes a;
     Matrices matrix;
     std::unordered_map<uint32_t,Binding> names;
@@ -28,20 +30,25 @@ struct Geometry {
     }
     void normal(double x,double y,double z) { a.current.normal={float(x),float(y),float(z)}; }
     void texcoord(int unit,double s,double t,double r,double q) {
-        if (unsigned(unit)<units) a.current.coords[unit]={float(s),float(t),float(r),float(q)};
+        if (unsigned(unit)>=shaderUnits) return;
+        auto& dst=unit<units?a.current.coords[unit]:a.current.extraCoords[unit-units];
+        dst={float(s),float(t),float(r),float(q)};
     }
-    Binding& bound(int i) {
-        auto id=a.textures[i].binding;
+    Binding& bound(int i,bool oneD=false) {
+        auto id=oneD?a.textures[i].binding1D:a.textures[i].binding;
         auto at=names.find(id);
         if (at==names.end()) throw std::runtime_error("Panel texture not in this frame");
         return at->second;
     }
+    int columns() const { return target?out.images.at(target).w:out.width; }
+    int rows() const { return target?out.images.at(target).h:out.height; }
+
     Box scissor() const {
-        if (!a.scissor) return {0,0,out.width,out.height};
+        if (!a.scissor) return {0,0,columns(),rows()};
         auto [x,y,w,h]=a.style.scissor;
         auto edge=[](int64_t n,int limit) {return int(std::clamp<int64_t>(n,0,limit));};
-        int l=edge(int64_t(x)+xShift,out.width),b=edge(int64_t(y)+yShift,out.height);
-        return {l,b,edge(int64_t(x)+xShift+w,out.width)-l,edge(int64_t(y)+yShift+h,out.height)-b};
+        int l=edge(int64_t(x)+xShift,columns()),b=edge(int64_t(y)+yShift,rows());
+        return {l,b,edge(int64_t(x)+xShift+w,columns())-l,edge(int64_t(y)+yShift+h,rows())-b};
     }
     Style style() {
         Style s=a.style;
@@ -58,7 +65,7 @@ struct Geometry {
             auto& tex=a.textures[i];
             if (!tex.on) continue;
             auto& current=bound(i);
-            if (!current.image || !out.images.at(current.image).complete(current)) continue;
+            if (!current.image || current.image==target || !out.images.at(current.image).complete(current)) continue;
             s.textures[i]=current;
             s.shader.env[i]=tex.env;
             s.shader.constant[i]=tex.envColor;
@@ -77,17 +84,18 @@ struct Geometry {
         return {(p.x/p.w+1)*(.5f*w)+float(x)+xShift,(p.y/p.w+1)*(.5f*h)+float(y)+yShift,
                 a.nearValue+(p.z/p.w)*(a.farValue-a.nearValue),1};
     }
-    Vec clip(Vec p) const { return {2*p.x/out.width-1,2*p.y/out.height-1,p.z,1}; }
+    Vec clip(Vec p) const { return {2*p.x/columns()-1,2*p.y/rows()-1,p.z,1}; }
 
+    uint32_t vertexCount() const { return uint32_t(program?out.shaderVertices.size():out.vertices.size()); }
     void begin(int mode) {
         if (primitive>=0) throw std::runtime_error("Nested panel primitive");
         primitive=mode;
-        first=uint32_t(out.vertices.size());
+        first=vertexCount();
         extra.clear();
         eyes=a.lighting.on || a.clipMask || a.fog || a.textures[0].gen.enabled || a.textures[1].gen.enabled;
-        matrix.update(eyes);
+        matrix.update(eyes || program);
         draw=style();
-        if (mode>=4) {
+        if (mode>=4 || program) {
             draw.viewport=a.viewport;
             draw.viewport[0]+=xShift;
             draw.viewport[1]+=yShift;
@@ -95,19 +103,27 @@ struct Geometry {
             draw.farValue=a.farValue;
             if (!draw.viewport[2] || !draw.viewport[3]) draw.scissor={};
         }
-        if (mode>=4 && a.polygonStipple && a.stipple) {
+        if (program) {
+            draw.pipeline.vertices=mode==0?1u:mode<4?2u:3u;
+            if (!program->block.empty()) program->prepare(*this,draw);
+        } else if (mode>=4 && a.polygonStipple && a.stipple) {
             draw.stipple=a.stipple;
             draw.shader.effect=8;
-            draw.shader.height=out.height;
+            draw.shader.height=rows();
         }
         stipplePhase=0;
     }
-    void vertex(float x,float y,float z=0,float w=1) {
+    void vertex(float x,float y,float z=0,float w=1,uint32_t id=UINT32_MAX) {
         if (primitive<0) return;
         Vec point{x,y,z,w};
-        auto p=project(matrix.combined*point);
+        if (program) {
+            if (!program->block.empty())
+                out.shaderVertices.push_back({{point,a.current.color.saturated(),a.current.coords,a.current.normal},
+                    a.current.extraCoords,id==UINT32_MAX?vertexCount()-first:id});
+            return;
+        }
         auto& v=out.vertices.emplace_back();
-        v.position=p;
+        v.position=project(matrix.combined*point);
         v.color=a.current.color.saturated();
         Vec view{},n{},back{};
         if (eyes) {
@@ -313,15 +329,23 @@ struct Geometry {
     void end() {
         int mode=primitive;
         primitive=-1;
-        const auto limit=uint32_t(out.vertices.size());
+        const auto limit=vertexCount();
         if (limit==first) return;
-        if (mode==0) {
+        if (program && mode<4) {
+            out.batch(draw);
+            auto add=[&](uint32_t i) { out.indices.push_back(i); ++out.draws.back().count; };
+            if (mode==0) for (uint32_t i=first;i<limit;++i) add(i);
+            else {
+                for (uint32_t i=first+1;i<limit;i+=mode==1?2:1) { add(i-1);add(i); }
+                if (mode==2 && limit>first+1) {add(limit-1);add(first);}
+            }
+        } else if (mode==0) {
             for (uint32_t i=first;i<limit;++i) point(i);
         } else if (mode==1 || mode==2 || mode==3) {
             for (uint32_t i=first+1;i<limit;i+=mode==1?2:1) line(i-1,i);
             if (mode==2 && limit>first+1) line(limit-1,first);
         } else {
-            const bool special=a.flat || !extra.empty();
+            const bool special=!program && (a.flat || !extra.empty());
             if (!special) out.batch(draw);
             auto tri=[&](uint32_t i,uint32_t j,uint32_t k) {
                 if (!special) out.tri(i,j,k);
@@ -336,7 +360,7 @@ struct Geometry {
             };
             auto quad=[&](uint32_t i,uint32_t j,uint32_t k,uint32_t l) {
                 if (special) polygon(std::array{i,j,k,l},mode==8?k:l);
-                else if (mode==7 && (clipped(i)||clipped(j)||clipped(k)||clipped(l))) out.quad(j,k,l,i);
+                else if (!program && mode==7 && (clipped(i)||clipped(j)||clipped(k)||clipped(l))) out.quad(j,k,l,i);
                 else out.quad(i,j,k,l);
             };
             switch (mode) {

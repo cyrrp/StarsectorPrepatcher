@@ -122,7 +122,9 @@ public class ModAgent extends HeadlessAgent.Profile {
     // The QoL clock and constructor adaptations both apply to the same class.
     var current = guarded == null ? input : guarded;
     if (cpuTextures) {
-      var resources = ModDevices.apply(name, current, originalDevice);
+      var resources = ModDevices.apply(name, current, originalDevice, recordsPanels());
+      if (originalDevice && recordsPanels() && ModDevices.SHADERS.equals(name))
+        GraphicsScreen.watch(loader);
       if (recordsPanels() && LazyFontBuffers.TEXT.equals(name))
         resources = LazyFontPanel.apply(resources);
       if (resources != null) return applied(ModCallbacks.DEVICE, name, resources);

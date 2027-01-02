@@ -151,6 +151,7 @@ struct Texture {
     VkImageView view{};
     int width{},height{};
     unsigned levels{};
+    VkFormat format{};
     std::map<Sampler,View> bindings;
 
     // Keep a binding while it is used on consecutive submissions. Animating
@@ -174,7 +175,7 @@ struct Texture {
     template<class Scene>
     void create(Scene& scene,int w,int h,VkImageUsageFlags use,unsigned count=1,
                 VkFormat format=colorFormat,ImageHeap* pages=nullptr) {
-        width=w;height=h;levels=count;heap=pages;
+        width=w;height=h;levels=count;heap=pages;this->format=format;
         scene.makeImage({unsigned(w),unsigned(h),1},use,image,memory,view,format,1,count,pages);
     }
 };
@@ -250,10 +251,14 @@ protected:
         }
     }
 
-    VkDescriptorSet bind(Texture& t,const Sampler& key) {
+    VkDescriptorImageInfo sampledView(Texture& t,const Sampler& key) {
+        auto& v=filter(t,key);
+        return {v.filter->handle,v.custom?v.custom:t.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    }
+    Texture::View& filter(Texture& t,const Sampler& key) {
         auto [it,created]=t.bindings.try_emplace(key);
         auto& v=it->second;
-        if (!created) return v.set;
+        if (!created) return v;
         VkSamplerCreateInfo sci{.sType=VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
             .magFilter=key.mag==0x2601?VK_FILTER_LINEAR:VK_FILTER_NEAREST,
             .minFilter=(key.min&1)?VK_FILTER_LINEAR:VK_FILTER_NEAREST,
@@ -270,13 +275,18 @@ protected:
         auto c=key.channels;
         if (first || last!=t.levels-1 || c!=Sampler{}.channels) {
             VkImageViewCreateInfo info{.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-                .image=t.image,.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=colorFormat,
+                .image=t.image,.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=t.format,
                 .components={channel(c[0]),channel(c[1]),channel(c[2]),channel(c[3])},
                 .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,first,last-first+1,0,1}};
             checkVk(vkCreateImageView(dev,&info,nullptr,&v.custom));
         }
+        return v;
+    }
+    VkDescriptorSet bind(Texture& t,const Sampler& key) {
+        auto& v=filter(t,key);
+        if (v.set) return v.set;
         allocateSet(v);
-        VkDescriptorImageInfo image{sampler.handle,v.custom?v.custom:t.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo image{v.filter->handle,v.custom?v.custom:t.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,v.set,0,0,1,combined,&image};
         vkUpdateDescriptorSets(dev,1,&write,0,nullptr);
         return v.set;
@@ -291,14 +301,18 @@ protected:
                 {VK_IMAGE_ASPECT_COLOR_BIT,mip,count,0,1});
             vkCmdPipelineBarrier(cmd,old==VK_IMAGE_LAYOUT_UNDEFINED?VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT:
                 VK_PIPELINE_STAGE_TRANSFER_BIT,next==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL?
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT:VK_PIPELINE_STAGE_TRANSFER_BIT,
+                (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_VERTEX_SHADER_BIT):VK_PIPELINE_STAGE_TRANSFER_BIT,
                 0,0,nullptr,0,nullptr,1,&change);
         };
         transition(0,t.levels,VK_IMAGE_LAYOUT_UNDEFINED,dst);
         int w=t.width,h=t.height;
         VkBufferImageCopy copy{.bufferOffset=offset,.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
             .imageExtent={unsigned(w),unsigned(h),1}};
-        vkCmdCopyBufferToImage(cmd,buf,t.image,dst,1,&copy);
+        if (buf) vkCmdCopyBufferToImage(cmd,buf,t.image,dst,1,&copy);
+        else {
+            VkClearColorValue zero{};
+            vkCmdClearColorImage(cmd,t.image,dst,&zero,1,&baseColor);
+        }
         for (unsigned i=1;i<t.levels;i++) {
             transition(i-1,1,dst,src);
             int nextW=std::max(1,w/2),nextH=std::max(1,h/2);
@@ -331,6 +345,12 @@ protected:
                 if (b.image) keep(b.image,b.sampler);
             if (d.style.stipple) keep(d.style.stipple,{});
         }
+        for (auto& p:canvas.parameters)
+            for (auto& b:p.images) if (b.image) keep(b.image,b.sampler);
+        // Replay render-to-texture from its declared initial pixels, even if
+        // this is a redraw of a retained packet with no new CPU uploads.
+        for (auto& op:canvas.surfaces)
+            if (auto key=op.destination?op.destination:op.source) canvas.images.at(key).update=true;
         auto removed=std::erase_if(images,[&](auto& entry) {
             if ((entry.first>>32) && !canvas.images.contains(entry.first)) {
                 entry.second.release(dev);
@@ -340,8 +360,12 @@ protected:
             return false;
         });
         size_t bytes{};
-        for (auto& [id,data]:canvas.images) if (data.update) bytes+=data.rgba.size();
-        if (bytes) uploadImages(scene,cmd,canvas,bytes);
+        bool pending=false;
+        for (auto& [id,data]:canvas.images) if (data.update) {
+            bytes+=stagingBytes(data);
+            pending=true;
+        }
+        if (pending) uploadImages(scene,cmd,canvas,bytes);
         std::erase_if(samplers,[&](auto& entry) {
             if (entry.second.references) return false;
             vkDestroySampler(dev,entry.second.handle,nullptr);
@@ -350,6 +374,8 @@ protected:
         if (removed || bytes) heap.collect(dev);
     }
 
+    // Each VkBufferImageCopy offset is a multiple of the texel size, up to 16.
+    static size_t stagingBytes(const Image& data) {return (data.rgba.size()+15)&~size_t(15);}
     template<class Scene>
     void uploadImages(Scene& scene,VkCommandBuffer cmd,Canvas& canvas,size_t bytes) {
         staging.ensure(scene,bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
@@ -357,14 +383,18 @@ protected:
         for (auto& [id,data]:canvas.images) if (data.update) {
             auto& target=images[id];
             unsigned levels=data.levels(id);
-            if (data.w!=target.width || data.h!=target.height || levels!=target.levels) {
+            auto format=data.floatChannels==4?VK_FORMAT_R32G32B32A32_SFLOAT:
+                        data.floatChannels==1?VK_FORMAT_R32_SFLOAT:colorFormat;
+            if (data.w!=target.width || data.h!=target.height || levels!=target.levels || target.format!=format) {
                 target.release(dev);
                 target.create(scene,data.w,data.h,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
-                              (levels>1?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),levels,colorFormat,&heap);
+                              ((id>>32) && !data.floatChannels?VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT:
+                               levels>1?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),levels,format,&heap);
             }
-            std::memcpy(static_cast<std::byte*>(staging.data)+offset,data.rgba.data(),data.rgba.size());
-            upload(cmd,staging.handle,offset,target);
-            offset+=data.rgba.size();
+            if (!data.rgba.empty())
+                std::memcpy(static_cast<std::byte*>(staging.data)+offset,data.rgba.data(),data.rgba.size());
+            upload(cmd,data.rgba.empty()?VK_NULL_HANDLE:staging.handle,offset,target);
+            offset+=stagingBytes(data);
             if (!(id>>32)) std::vector<std::byte>().swap(data.rgba);
             data.update=false;
         }

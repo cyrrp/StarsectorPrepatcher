@@ -1,7 +1,7 @@
 package com.starsector.prepatcher.headless.compat;
 
 import com.starsector.prepatcher.headless.core.HudCommands;
-import java.lang.constant.ClassDesc;
+import com.starsector.prepatcher.headless.core.InputQueries;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
@@ -66,16 +66,7 @@ public final class Presentation {
   }
 
   static void display(CodeBuilder b, String key) {
-    switch (key) {
-      case "getWidth()I", "getHeight()I" -> {
-        var settings = ClassDesc.of("com.fs.starfarer.api.SettingsAPI");
-        b.invokestatic(ClassDesc.of("com.fs.starfarer.api.Global"), "getSettings", MethodTypeDesc.of(settings))
-            .invokeinterface(settings, key.equals("getWidth()I") ? "getScreenWidthPixels" : "getScreenHeightPixels",
-                MethodTypeDesc.ofDescriptor("()F")).f2i();
-      }
-      case "getPixelScaleFactor()F" -> b.fconst_1(); // Settings dimensions already in pixels.
-      default -> throw new IllegalStateException(key);
-    }
+    if (!InputQueries.display(b, key)) throw new IllegalStateException(key);
   }
 
   // Keep all argument evaluation and the game logic on both sides of the draw, including

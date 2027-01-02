@@ -32,6 +32,7 @@ public final class CampaignCombat {
   private final CombatEngine engine;
   private final CombatState ui;
   private final Field hideHud, next;
+  private final CombatEffects effects = new CombatEffects();
   private final Method escape, messageStep, messageDraw, pivot, arcStep, waypointStep, waypointDraw, clear;
   private final A arcs;
   private final Object waypoints;
@@ -203,7 +204,9 @@ public final class CampaignCombat {
   private void render() throws ReflectiveOperationException {
     var room = ui.getWarroom();
     boolean chart = map() || room.isFadingOut();
+    effects.draw(engine);
     boolean overAlly = indicators(room.isShowingVideoFeed());
+    if (engine.getCombatMap() != null) engine.getCombatMap().o00000(engine.getViewport());
     if (dialog() || map()) engine.renderAboveWidgetsInUICoords();
     if (chart) room.renderBelowCombatWidgets();
     if (!ui.isHideHud() || dialog()) {
@@ -223,7 +226,7 @@ public final class CampaignCombat {
     }
     if (!dialog() && !map()) engine.renderAboveWidgetsInUICoords();
     var pointer = overAlly ? allyCursor : cursor;
-    if (PilotControls.activeWindow()) pointer.render(PilotControls.x(), PilotControls.y() - pointer.getHeight());
+    if (PilotControls.drawPointer()) pointer.render(PilotControls.x(), PilotControls.y() - pointer.getHeight());
   }
 
   private boolean indicators(boolean feed) throws ReflectiveOperationException {
@@ -250,8 +253,7 @@ public final class CampaignCombat {
     boolean hud = !ui.isHideHud() && (!map() || feed);
     boolean aiming = !feed && player != null && !player.isHulk();
     if (!hud && !aiming) return overAlly;
-    B.o00000(view.getLLX(), view.getLLX() + view.getVisibleWidth(), view.getLLY(),
-        view.getLLY() + view.getVisibleHeight(), 1000f);
+    CombatEffects.project(view);
     if (hud) {
       for (var entry : engine.getShips()) {
         var ship = (Ship) entry;

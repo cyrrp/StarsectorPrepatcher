@@ -134,7 +134,10 @@ struct Pilot {
             commands=data.data.first(size);
             scene.ripples=data.data.subspan(size);
         }
-        scene.panels.frame(commands,width,height,flags,uint32_t(rates.tps)|(uint32_t(rates.fps)<<16));
+        ui::Player::WorldView world;
+        if (panel==Panel::Title || (panel==Panel::Encounter && views.tick()>=0))
+            world={state.cameraX,state.cameraY,state.span};
+        scene.panels.frame(commands,width,height,flags,uint32_t(rates.tps)|(uint32_t(rates.fps)<<16),world);
         scene.panels.prepared=true;
     }
 

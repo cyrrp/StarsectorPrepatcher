@@ -6,11 +6,15 @@ namespace ui {
 // Each panel and each counter fragment is a complete drawing. State below
 // never survives its byte stream, even if an earlier frame was dropped.
 struct Player: Geometry {
+    struct WorldView { float x{},y{},span{}; } world;
+    size_t worldDepth{};
+    std::array<double,4> ownerBox{};
     Pixels pixels;
+    std::unordered_map<uint32_t,ProgramState> programs;
     struct Saved {
         int mask;
         Attributes values;
-        std::array<Sampler,units> samplers;
+        std::array<Sampler,shaderUnits> samplers,samplers1D;
         PixelTransfer transfer;
     };
     std::vector<Saved> saved;
@@ -23,7 +27,10 @@ struct Player: Geometry {
         copy.values=a;
         // GL_TEXTURE_BIT saves sampler state only for bindings present at push.
         if (mask&0x40000)
-            for (int i=0;i<units;i++) copy.samplers[i]=bound(i).sampler;
+            for (int i=0;i<shaderUnits;i++) {
+                copy.samplers[i]=bound(i).sampler;
+                if (a.textures[i].binding1D) copy.samplers1D[i]=bound(i,true).sampler;
+            }
         if (mask&0x20) copy.transfer=pixels.transfer;
     }
     void pop() {
@@ -32,14 +39,21 @@ struct Player: Geometry {
         a.restore(copy.values,copy.mask);
         if (copy.mask&0x20) pixels.transfer=std::move(copy.transfer);
         if (copy.mask&0x40000)
-            for (int i=0;i<units;i++) bound(i).sampler=copy.samplers[i];
+            for (int i=0;i<shaderUnits;i++) {
+                bound(i).sampler=copy.samplers[i];
+                if (a.textures[i].binding1D) bound(i,true).sampler=copy.samplers1D[i];
+            }
         saved.pop_back();
     }
     void upload(Reader& data,uint32_t id,Binding& binding) {
         int w=data.get<int32_t>(),h=data.get<int32_t>();
         if (w==0 && h==0) return;
-        if (w<=0 || h<=0) throw std::runtime_error("Invalid panel texture dimensions");
-        binding.image=out.upload(id,w,h,data.take(imageBytes(w,h)));
+        if (w==0 || w < -16384 || w>16384 || (h<=0 && h!=-1 && h!=-4) || h>16384)
+            throw std::runtime_error("Invalid panel texture dimensions");
+        // Negative height counts the float channels of a 1D data texture.
+        unsigned channels=h<0?unsigned(-h):0;
+        auto dataSize=w<0?0:imageBytes(w,std::abs(h));
+        binding.image=out.upload(id,std::abs(w),channels?1:h,data.take(dataSize),channels);
     }
     void table(Reader data) {
         names.emplace(0,Binding{});
@@ -95,12 +109,73 @@ struct Player: Geometry {
             }
         }
     }
+    uint64_t surface(Reader& in) const {
+        auto id=in.get<uint32_t>();
+        if (id==0) return 0;
+        auto found=names.find(id);
+        if (found==names.end() || !(found->second.image>>32) || out.images.at(found->second.image).floatChannels)
+            throw std::runtime_error("Invalid panel surface");
+        return found->second.image;
+    }
+
     void command(Op op,const Args& arg,Reader& in) {
         auto& p=a.style.pipeline;
         auto& blend=p.blend;
         auto& shader=a.style.shader;
         auto& tex=a.textures[a.active];
         switch (op) {
+        case Op::glOrtho:
+            // Remember the exact XY bounds of RC10's projection. Effects can restore those
+            // inside a private FBO with different depth planes. Leave other projections alone.
+            if (!worldDepth && a.mode==0x1701) std::copy_n(arg.v,4,ownerBox.begin());
+            if (!worldDepth || a.mode!=0x1701 || !std::equal(ownerBox.begin(),ownerBox.end(),arg.v)) {
+                matrix.change(op,arg,a);
+                break;
+            }
+            [[fallthrough]];
+        case Op::worldView:
+            if (world.span>0) {
+                double y=.5*world.span,x=y*width/height;
+                if (op==Op::worldView) {
+                    worldDepth=matrix.stacks[1].size();
+                    auto& m=matrix.projection;
+                    m.x.x=float(1/x);m.y.y=float(1/y);
+                    m.w.x=float(-world.x/x);m.w.y=float(-world.y/y);
+                    matrix.dirty=true;
+                } else matrix.change(op,{{world.x-x,world.x+x,world.y-y,world.y+y,arg[4],arg[5]}},a);
+            }
+            break;
+        case Op::glPopMatrix:
+            matrix.change(op,arg,a);
+            if (matrix.stacks[1].size()<worldDepth) worldDepth=0;
+            break;
+        case Op::program: {
+            auto id=in.get<uint32_t>();
+            if (!id) program=nullptr;
+            else {
+                auto [it,define]=programs.try_emplace(id);
+                program=&it->second;
+                if (define) program->link(out,in);
+            }
+            break;
+        }
+        case Op::uniform:
+            if (!program) throw std::runtime_error("Missing panel program");
+            program->uniform(out,in);
+            break;
+        case Op::target:
+            target=surface(in);
+            out.surface({target});
+            break;
+        case Op::copyTexture: {
+            auto src=surface(in),dst=surface(in);
+            auto [x,y,w,h,dx,dy]=in.get<std::array<int,6>>();
+            if (!dst || src==dst || w<=0 || h<=0 || dx<0 || dy<0
+                || dx>out.images.at(dst).w-w || dy>out.images.at(dst).h-h)
+                throw std::runtime_error("Invalid panel texture copy");
+            out.surface({src,dst,x,y,w,h,dx,dy});
+            break;
+        }
         case Op::glBegin: begin(int(arg[0]));break;
         case Op::glEnd: end();break;
         case Op::glVertex2i: case Op::glVertex2d:
@@ -133,17 +208,19 @@ struct Player: Geometry {
         case Op::glMultiTexCoord4f: case Op::glMultiTexCoord4d:
             texcoord(int(arg[0])-0x84c0,arg[1],arg[2],arg[3],op>=Op::glMultiTexCoord4f?arg[4]:1);break;
         case Op::glActiveTexture:
-            if (arg[0]>=0x84c0 && arg[0]<0x84c0+units) a.active=int(arg[0])-0x84c0;
+            if (arg[0]>=0x84c0 && arg[0]<0x84c0+shaderUnits) a.active=int(arg[0])-0x84c0;
             break;
         case Op::glBindTexture:
-            if (int(arg[0])==0x0de1) {
-                tex.binding=uint32_t(int(arg[1]));
-                bound(a.active);
+            if (int(arg[0])==0x0de0 || int(arg[0])==0x0de1) {
+                bool oneD=int(arg[0])==0x0de0;
+                (oneD?tex.binding1D:tex.binding)=uint32_t(int(arg[1]));
+                bound(a.active,oneD);
             }
             break;
         case Op::glTexParameterf: case Op::glTexParameterfv:
         case Op::glTexParameteri: case Op::glTexParameteriv:
-            if (int(arg[0])==0x0de1) bound(a.active).sampler.parameter(int(arg[1]),arg,2);
+            if (int(arg[0])==0x0de0 || int(arg[0])==0x0de1)
+                bound(a.active,int(arg[0])==0x0de0).sampler.parameter(int(arg[1]),arg,2);
             break;
         case Op::glTexEnvi: case Op::glTexEnvf: case Op::glTexEnviv: case Op::glTexEnvfv:
             if (int(arg[1])==0x2200) tex.env=int(arg[2]);
@@ -160,7 +237,16 @@ struct Player: Geometry {
             if (arg[0]>=0x1700 && arg[0]<=0x1702) a.mode=int(arg[0]);
             break;
         case Op::drawArrays: arrays(in,*this);break;
-        case Op::upload: upload(in,tex.binding,bound(a.active));break;
+        case Op::upload1D:
+            upload(in,tex.binding1D,bound(a.active,true));
+            break;
+        case Op::upload: {
+            auto& current=bound(a.active);
+            bool attached=target && current.image==target;
+            upload(in,tex.binding,current);
+            if (attached) out.surface({target=current.image});
+            break;
+        }
         case Op::glBlendFunc: case Op::glBlendFuncSeparate:
             blend.src=int(arg[0]);blend.dst=int(arg[1]);
             blend.srcA=op==Op::glBlendFunc?blend.src:int(arg[2]);
@@ -243,6 +329,7 @@ struct Player: Geometry {
             } else command(op,arguments(op,body),body);
         }
         if (primitive>=0) throw std::runtime_error("Unclosed panel primitive");
+        if (target) out.surface({});
     }
 };
 } // namespace ui

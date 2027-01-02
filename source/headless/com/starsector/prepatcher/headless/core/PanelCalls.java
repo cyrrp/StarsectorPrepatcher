@@ -22,15 +22,66 @@ final class PanelCalls {
   private static final String PROJECTION = "com/fs/graphics/util/B";
   private static final String LISTS = "com/fs/graphics/util/GLListManager";
   private static final ClassDesc PANEL = PanelCommands.class.describeConstable().orElseThrow();
+  private static final ClassDesc STATE = PanelState.class.describeConstable().orElseThrow();
   private static final ClassDesc PASS = DrawPass.class.describeConstable().orElseThrow();
   private static final ClassDesc WORLD = WorldGeometry.class.describeConstable().orElseThrow();
   private static final ClassDesc BUFFER = ClassDesc.of("java.nio.ByteBuffer");
-  private static final Map<String, Method> handlers = handlers(PanelState.class, PanelArrays.class);
+  private static final Map<String, Method> handlers = handlers(PanelState.class, PanelArrays.class, PanelPrograms.class, PanelTargets.class);
   private static final Map<String, Method> world = handlers(WorldGeometry.class);
   private static volatile boolean gl11, projections, lists;
 
   static void require() {
     if (!gl11 || !projections || !lists) throw new IllegalStateException("RC10 panel recorder not installed");
+  }
+
+  // LWJGL 2 normally discovers function pointers while making a context current.
+  // The recorder exposes one immutable feature set, also during loading on worker threads.
+  private static byte[] capabilities(String name, byte[] input) {
+    var cf = ClassFile.of();
+    var model = cf.parse(input);
+    var context = ClassDesc.ofInternalName(GL + "GLContext");
+    var caps = ClassDesc.ofInternalName(GL + "ContextCapabilities");
+    var constructor = MethodTypeDesc.of(CD_void, CD_boolean);
+    String field = "headless$commands";
+    int[] edits = {0};
+    if (name.equals(GL + "ContextCapabilities")) {
+      var result = cf.transformClass(model, ClassTransform.transformingMethods(
+          m -> m.methodName().equalsString("<init>") && m.methodType().equalsString("(Z)V"),
+          (mb, entry) -> {
+            if (!(entry instanceof CodeModel)) mb.with(entry);
+            else mb.withCode(b -> {
+              edits[0]++;
+              b.aload(0).invokespecial(CD_Object, "<init>", MTD_void);
+              for (var flag : new String[] {"OpenGL11", "OpenGL12", "OpenGL13", "OpenGL14", "OpenGL20", "OpenGL21",
+                  "OpenGL30", "GL_EXT_framebuffer_object", "GL_ARB_framebuffer_object"})
+                b.aload(0).iconst_1().putfield(caps, flag, CD_boolean);
+              b.return_();
+            });
+          }));
+      if (edits[0] != 1) throw new IllegalStateException("Unexpected LWJGL capabilities constructor");
+      return result;
+    }
+    var initialize = ClassTransform.transformingMethodBodies(m -> m.methodName().equalsString("<clinit>"), (b, e) -> {
+      if (e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKESTATIC
+          && i.owner().asInternalName().equals("org/lwjgl/Sys")
+          && i.name().equalsString("initialize") && i.type().equalsString("()V")) {
+        edits[0]++;
+        b.new_(caps).dup().iconst_0().invokespecial(caps, "<init>", constructor).putstatic(context, field, caps);
+      } else b.with(e);
+    });
+    var query = ClassTransform.transformingMethods(
+        m -> m.methodName().equalsString("getCapabilities") && m.methodTypeSymbol().equals(MethodTypeDesc.of(caps)),
+        (mb, e) -> {
+          if (!(e instanceof CodeModel)) mb.with(e);
+          else {
+            edits[0]++;
+            mb.withCode(b -> b.getstatic(context, field, caps).areturn());
+          }
+        });
+    var result = cf.transformClass(model, initialize.andThen(query).andThen(ClassTransform.endHandler(
+        b -> b.withField(field, caps, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC | ClassFile.ACC_FINAL | ClassFile.ACC_SYNTHETIC))));
+    if (edits[0] != 2) throw new IllegalStateException("Unexpected LWJGL context initialization");
+    return result;
   }
 
   private static Map<String, Method> handlers(Class<?>... types) {
@@ -48,7 +99,8 @@ final class PanelCalls {
   static byte[] apply(ClassLoader loader, String name, byte[] input) {
     if (LISTS.equals(name)) return displayLists(input);
     if (PROJECTION.equals(name)) return projections(input);
-    if (!name.startsWith(GL)) return PanelDisplay.apply(loader, name, input);
+    if (!name.startsWith(GL)) return null;
+    if (name.equals(GL + "GLContext") || name.equals(GL + "ContextCapabilities")) return capabilities(name, input);
     var cf = ClassFile.of();
     var model = cf.parse(input);
     var required = new HashMap<String, PanelOp>();
@@ -66,23 +118,49 @@ final class PanelCalls {
       if (op == null && !method.startsWith("gl")) continue;
       String handler = switch (method) {
         case "glUseProgramObjectARB" -> "glUseProgram";
-        case "glBindFramebufferEXT" -> "glBindFramebuffer";
-        case "glGenFramebuffersEXT" -> "glGenFramebuffers";
-        case "glDeleteFramebuffersEXT" -> "glDeleteFramebuffers";
-        default -> method;
+        case "glCreateShaderObjectARB" -> "glCreateShader";
+        case "glCreateProgramObjectARB" -> "glCreateProgram";
+        case "glAttachObjectARB" -> "glAttachShader";
+        case "glDetachObjectARB" -> "glDetachShader";
+        default -> (name.equals(GL + "ARBShaderObjects") && method.endsWith("ARB")
+            || name.equals(GL + "EXTFramebufferObject") && method.endsWith("EXT"))
+            ? method.substring(0, method.length() - 3) : method;
       };
-      var call = handlers.get(handler + descriptor);
+      // Each LWJGL NIO overload points to the same bytes. Keep long PBO offsets separate.
+      var signature = m.methodTypeSymbol();
+      boolean image = name.equals(GL + "GL11") && descriptor.contains("Ljava/nio/") && switch (handler) {
+        case "glTexImage1D", "glTexSubImage1D", "glTexImage2D", "glGetTexImage" -> true;
+        default -> false;
+      };
+      var type = image ? signature.changeParameterType(signature.parameterCount() - 1, ClassDesc.of("java.nio.Buffer")) : signature;
+      var call = handlers.get(handler + type.descriptorString());
       String label = name.substring(name.lastIndexOf('/') + 1) + "." + method + descriptor;
       plan.put(m, (mb, entry) -> {
         if (entry instanceof CodeModel) mb.withCode(b -> {
-          var type = m.methodTypeSymbol();
+          if (call != null && (call.getDeclaringClass() == PanelPrograms.class
+              || call.getDeclaringClass() == PanelTargets.class)) {
+            var owner = call.getDeclaringClass().describeConstable().orElseThrow();
+            b.invokestatic(STATE, "context", MethodTypeDesc.of(STATE))
+                .getfield(STATE, call.getDeclaringClass() == PanelPrograms.class ? "programs" : "targets", owner);
+            invoke(b, owner, call, type);
+            b.return_(TypeKind.from(type.returnType()));
+            return;
+          }
           b.invokestatic(PASS, "current", MethodTypeDesc.of(PASS)).dup().ifThen(Opcode.IFNONNULL,
               c -> record(c, type, op, call, label));
           // A plugin can issue GL commands from advance() or its constructor.
           // Reuse the normal unsupported-call result when no pass owns them.
-          if (op == PanelOp.glBindTexture)
-            b.pop().iload(0).iload(1).invokestatic(PANEL, "bindTexture", type).return_();
-          else record(b, type, null, null, "outside draw pass " + label);
+          if (call != null && call.getDeclaringClass() == PanelState.class && switch (handler) {
+            case "glBindTexture", "glTexImage1D", "glTexSubImage1D",
+                "glGenTextures", "glDeleteTextures", "glTexImage2D", "glTexParameterf", "glTexParameteri",
+                "glTexParameter", "glGetString", "glGetInteger", "glIsTexture", "glGetTexImage",
+                "glGetTexLevelParameteri", "glActiveTexture" -> true;
+            default -> false;
+          }) {
+            b.pop().invokestatic(STATE, "context", MethodTypeDesc.of(STATE));
+            invoke(b, STATE, call, type);
+            b.return_(TypeKind.from(type.returnType()));
+          } else record(b, type, null, null, "outside draw pass " + label);
         });
         else mb.with(entry);
       });
@@ -215,7 +293,7 @@ final class PanelCalls {
         var param = type.parameterType(i);
         var kind = TypeKind.from(param);
         if (op == PanelOp.glBindTexture && i == 1)
-          b.aload(pass).checkcast(PANEL).iload(1).invokevirtual(PANEL, "texture", MethodTypeDesc.of(CD_int, CD_int));
+          b.aload(pass).checkcast(PANEL).iload(0).iload(1).invokevirtual(PANEL, "texture", MethodTypeDesc.of(CD_int, CD_int, CD_int));
         else b.loadLocal(kind, b.parameterSlot(i));
         if (kind == TypeKind.REFERENCE) {
           payload(b, op);

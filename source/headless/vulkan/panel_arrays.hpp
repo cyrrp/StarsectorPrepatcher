@@ -57,6 +57,7 @@ struct Array {
 
 inline void arrays(Reader& in, Geometry& geometry) {
     auto mode=in.get<int32_t>(),count=in.get<int32_t>();
+    auto first=geometry.program?in.get<uint32_t>():0;
     Array vertices(in),colors(in),tex(in),normals(in),edges(in),indices(in);
     if (!vertices.type || count<0 || (indices.type &&
         (indices.components!=1 || indices.type<0x1401 || indices.type>0x1405 || !(indices.type&1))))
@@ -77,7 +78,7 @@ inline void arrays(Reader& in, Geometry& geometry) {
         }
         if (tex.type) current.coords[0]=tex.get(j);
         auto p=vertices.get(j);
-        geometry.vertex(p.x,p.y,p.z,p.w);
+        geometry.vertex(p.x,p.y,p.z,p.w,first+j);
     }
     geometry.end();
 }

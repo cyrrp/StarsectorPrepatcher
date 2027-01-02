@@ -67,7 +67,8 @@ def host(opt, folder, exe, selected=None):
     endpoint = out / "play.sock"
     log = destination / "host.log"
     print(f"Loading the RC10 menu ({opt.profile})", flush=True)
-    work, mounts, mods = launch.prepare(game, folder, opt.profile, campaign=True, extra=opt.with_mod, selected=selected)
+    work, mounts, mods = launch.prepare(game, folder, opt.profile, campaign=True, extra=opt.with_mod,
+                                        selected=selected, panels=not opt.ripples)
     if saves is not None:
         launch.game_settings(game, work, selected or {})
     mounts.append((game / "mikohime/linux", "/lab/set/mikohime/linux"))

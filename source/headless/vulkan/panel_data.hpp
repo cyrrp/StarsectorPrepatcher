@@ -1,4 +1,5 @@
 #pragma once
+#include "glsl.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -97,7 +98,8 @@ struct Matrix {
 
 // OpenGL parameters are part of the command stream. Keep the CPU decoder
 // independent of both native GL headers and the Vulkan pipeline registry.
-constexpr int units=2;
+constexpr int units=2; // Fixed-function texture coordinates.
+constexpr int shaderUnits=glsl::textureUnits;
 using Box=std::array<int,4>;
 struct Sampler {
     int min=0x2702,mag=0x2601,s=0x2901,t=0x2901; // NEAREST_MIPMAP_LINEAR, LINEAR, REPEAT
@@ -142,6 +144,8 @@ struct Blend {
     auto operator<=>(const Blend&) const=default;
 };
 struct Pipeline {
+    unsigned program{},vertices=3;
+    bool target{};
     Blend blend;
     std::array<Test,2> faces{};
     int colorMask=15,depthFunc=0x201,cull{},logicOp{};
@@ -167,6 +171,7 @@ struct Shader {
 };
 struct Style {
     Pipeline pipeline;
+    unsigned parameters{};
     Box scissor{},viewport{};
     float nearValue{},farValue=1;
     std::array<StencilValue,2> tests{};
@@ -183,9 +188,16 @@ struct Vertex {
     std::array<Vec,units> coords;
     Vec other; // line distance along/across, length, fog distance
 };
+// Keep the fixed-function HUD stride independent of optional GLSL inputs.
+using ExtraCoordinates=std::array<Vec,shaderUnits-units>;
+struct ShaderVertex {
+    Vertex base;
+    ExtraCoordinates extra;
+    uint32_t id;
+};
 struct Draw {
     Style style;
-    uint32_t start{},count{};
+    uint32_t start{},count{},command{};
 };
 
 inline size_t imageBytes(uint32_t w,uint32_t h) {
@@ -197,6 +209,7 @@ struct Image {
     Sampler sampler;
     std::vector<std::byte> rgba;
     bool update{};
+    unsigned floatChannels{}; // single-row light tables, stored without normalization
     unsigned levels(uint64_t image) const {
         return !(image>>32) && sampler.min>=0x2700 ? std::bit_width(unsigned(std::max(w,h))) : 1u;
     }
@@ -210,9 +223,23 @@ struct Image {
     }
 };
 
+// Render pass changes and copies are ordered with respect to the triangles.
+struct Surface {
+    uint64_t source{},destination{}; // destination zero selects a target, source zero is the world.
+    int x{},y{},w{},h{},dx{},dy{};
+};
+struct Parameters {
+    std::vector<std::byte> block;
+    std::array<Binding,shaderUnits> images{};
+};
 struct Canvas {
+    std::map<std::pair<std::string,std::string>,unsigned> linked;
+    std::vector<glsl::Program> programs;
+    std::vector<Parameters> parameters;
+    std::vector<Surface> surfaces;
     int width{},height{};
     std::vector<Vertex> vertices;
+    std::vector<ShaderVertex> shaderVertices;
     std::vector<uint32_t> indices;
     std::vector<Draw> draws;
     // Positive 32-bit file ids live until the next owner. The upper half
@@ -222,7 +249,8 @@ struct Canvas {
 
     void start(int w,int h) {
         width=w;height=h;
-        vertices.clear();indices.clear();draws.clear();versions.clear();
+        vertices.clear();shaderVertices.clear();indices.clear();draws.clear();versions.clear();
+        parameters.clear();surfaces.clear();
     }
     void discardUnused() {
         std::erase_if(images,[&](auto& pair) {
@@ -231,19 +259,24 @@ struct Canvas {
             return version && (at==versions.end() || version>at->second);
         });
     }
-    uint64_t upload(uint32_t id,int w,int h,Bytes data) {
+    uint64_t upload(uint32_t id,int w,int h,Bytes data,unsigned floatChannels=0) {
         auto key=(uint64_t(++versions[id])<<32)|id;
         auto& dst=images[key];
-        if (w!=dst.w || h!=dst.h || dst.rgba.size()!=data.size() ||
-            std::memcmp(data.data(),dst.rgba.data(),data.size())!=0) {
-            dst.w=w;dst.h=h;dst.rgba.assign(data.begin(),data.end());
+        if (w!=dst.w || h!=dst.h || floatChannels!=dst.floatChannels || dst.rgba.size()!=data.size() ||
+            (!data.empty() && std::memcmp(data.data(),dst.rgba.data(),data.size())!=0)) {
+            dst.w=w;dst.h=h;dst.floatChannels=floatChannels;
+            dst.rgba.assign(data.begin(),data.end());
             dst.update=true;
         }
         return key;
     }
+    void surface(Surface op) {
+        surfaces.push_back(op);
+        draws.push_back({{},0,0,uint32_t(surfaces.size())});
+    }
     void batch(const Style& style) {
         // Each glCopyPixels reads the results of every preceding copy.
-        if (draws.empty() || draws.back().style!=style || style.shader.effect==5)
+        if (draws.empty() || draws.back().command || draws.back().style!=style || style.shader.effect==5)
             draws.push_back({style,uint32_t(indices.size())});
     }
     void tri(uint32_t a,uint32_t b,uint32_t c) {

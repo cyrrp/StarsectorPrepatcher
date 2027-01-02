@@ -7,12 +7,14 @@ namespace ui {
 struct Current {
     Vec color=white,normal{0,0,1};
     std::array<Vec,units> coords{{black,black}};
+    ExtraCoordinates extraCoords;
+    Current() { extraCoords.fill(black); }
     Vec raster=black,rasterColor=white;
     bool valid=true,edge=true;
 };
 struct Unit {
     TexGen gen;
-    uint32_t binding{};
+    uint32_t binding{},binding1D{};
     Vec envColor{};
     int env=0x2100; // MODULATE
     bool on{};
@@ -22,7 +24,7 @@ struct Attributes {
     Style style;
     Lighting lighting;
     Evaluators evaluators;
-    std::array<Unit,units> textures;
+    std::array<Unit,shaderUnits> textures;
     Box viewport{};
     int active{},mode=0x1700;
     float nearValue=0,farValue=1;
@@ -108,7 +110,7 @@ struct Attributes {
             lineSmooth=b.lineSmooth;lineStipple=b.lineStipple;polygonStipple=b.polygonStipple;fog=b.fog;
             normalize=b.normalize;rescale=b.rescale;clipMask=b.clipMask;
             lighting.on=b.lighting.on;lighting.track=b.lighting.track;lighting.enabled=b.lighting.enabled;
-            for (int i=0;i<units;i++) {
+            for (int i=0;i<shaderUnits;i++) {
                 textures[i].on=b.textures[i].on;textures[i].gen.enabled=b.textures[i].gen.enabled;
             }
         }
@@ -119,8 +121,8 @@ struct Attributes {
 };
 struct Matrices {
     Matrix model,projection;
-    std::array<Matrix,units> texture;
-    std::array<std::vector<Matrix>,2+units> stacks;
+    std::array<Matrix,shaderUnits> texture;
+    std::array<std::vector<Matrix>,2+shaderUnits> stacks;
     bool dirty=true,normalDirty=true;
     Matrix combined,normal;
     float normalScale=1;

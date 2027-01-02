@@ -127,13 +127,16 @@ public final class MountIndex {
       if (key.startsWith("./") || key.contains("//") || key.contains("/./"))
         key = Path.of(key).normalize().toString().replace(File.separatorChar, '/');
       lastKey = key.toLowerCase(Locale.ROOT);
-      if (!CONTROL) lastOwner = owners.get(lastKey);
+      // The launcher creates the writable cache directory before indexing.
+      // Its owner is stable, the names generated in it during loading are not.
+      if (!CONTROL) lastOwner = owners.get(lastKey.startsWith("cache/") ? "cache" : lastKey);
       lastInput = name;
     }
     if (!CONTROL && lastOwner != AMBIGUOUS && !base.equals(lastOwner)) {
       if (COUNT) missing++;
       return null;
     }
+    if (lastKey.startsWith("cache/") && index.containsKey("cache")) return name;
     var actual = index.get(lastKey);
     if (actual == null) {
       if (COUNT) missing++;

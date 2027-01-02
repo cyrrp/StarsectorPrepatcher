@@ -33,7 +33,7 @@ public final class PilotControls {
     int mouseX, mouseY;
     BaseLocation location;
     CombatViewport sectorView;
-    boolean atOrigin, active = true;
+    boolean atOrigin, customPointer, active = true;
 
     void bind() { device.set(this); }
     void release() { device.remove(); }
@@ -73,6 +73,28 @@ public final class PilotControls {
     var state = device.get();
     return state != null && state.sectorView != null && state.location == engine.getCurrentLocation()
         ? state.sectorView : engine.getViewport();
+  }
+
+  private static final java.util.Map<Object, Boolean> transparent = new java.util.WeakHashMap<>();
+
+  public static void registerCursor(Object cursor, java.nio.IntBuffer pixels) {
+    for (int i = pixels.position(); i < pixels.limit(); i++) {
+      if ((pixels.get(i) >>> 24) != 0) {
+        DrawPass.unsupported("native cursor image");
+        return;
+      }
+    }
+    synchronized (transparent) { transparent.put(cursor, true); }
+  }
+
+  public static void selectCursor(Object cursor) {
+    var state = device.get();
+    if (state != null) synchronized (transparent) { state.customPointer = transparent.containsKey(cursor); }
+  }
+
+  static boolean drawPointer() {
+    var state = device.get();
+    return state != null && state.active && !state.customPointer;
   }
 
   public static boolean activeWindow() {

@@ -28,7 +28,7 @@ def main():
         parser.error("No campaign journals in this run")
     with tempfile.TemporaryDirectory(prefix="rc10-replay-") as root:
         work, mounts, _ = launch.prepare(opt.game.expanduser().resolve(strict=True), Path(root), opt.profile,
-                                         campaign=True, extra=opt.with_mod)
+                                         campaign=True, extra=opt.with_mod, panels=True)
         cmd = launch.program(work, mounts, opt.profile, HERE / "ReplayCampaign.java", sources=play.PLAY_SOURCES,
                              options=play.CAMPAIGN_OPTIONS, client=True, library=opt.library)
         for log in logs:

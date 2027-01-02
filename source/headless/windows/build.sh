@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Cross-build a local x86-64 Windows client, its JVM host and the game-independent shaders.
 set -euo pipefail
+source "$(dirname "$0")/../vulkan/glslang-link.sh" win64
 game=$(realpath "${1:?Pass the RC10 game directory}")
 out=${2:?Pass a new Headless directory}
 src=$(realpath "$(dirname "$0")/..")
@@ -12,6 +13,7 @@ out=$(realpath "$out")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
+cp "$glslang/GLSLANG-LICENSE.txt" "$out/"
 cd "$src/vulkan"
 python3 panel_ops.py > "$work/panel_ops.hpp"
 "$glsl" -V -DSAMPLED=1 -DFLIGHT=1 scene.frag -o "$out/flight.frag.spv"
@@ -32,4 +34,4 @@ cp -r "$vk/vulkan" "$vk/vk_video" "$work/"
 printf '1 24 "../windows/scene-vk.manifest"\n' | \
     "${WINDRES:-x86_64-w64-mingw32-windres}" --preprocessor=cat -l 0 -J rc -O coff -o "$work/manifest.o"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -DVK_USE_PLATFORM_WIN32_KHR \
-    -I"$work" -static -s -L"$work" scene.cpp "$work/manifest.o" -o "$out/scene-vk.exe" -lvulkan-1 -lz -ldwmapi -lgdi32 -luser32 -lwinmm -lws2_32
+    -I"$work" -static -s -L"$work" scene.cpp "${compiler[@]}" "$work/manifest.o" -o "$out/scene-vk.exe" -lvulkan-1 -lz -ldwmapi -lgdi32 -luser32 -lwinmm -lws2_32

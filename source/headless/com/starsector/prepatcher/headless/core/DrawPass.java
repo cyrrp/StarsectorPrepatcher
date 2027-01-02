@@ -4,7 +4,7 @@ import com.fs.graphics.util.GLListManager;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** One owner-thread GL dispatch. Only panels serialize commands for the LWJGL display. */
+/** One owner-thread GL dispatch. Only panels serialize commands for the Vulkan client. */
 public abstract sealed class DrawPass permits PanelCommands, WorldGeometry {
   private static final ScopedValue<DrawPass> PASS = ScopedValue.newInstance();
   private static final Set<String> warnings = ConcurrentHashMap.newKeySet();

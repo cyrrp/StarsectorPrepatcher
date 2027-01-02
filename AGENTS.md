@@ -12,8 +12,10 @@ Keep `main`'s release-patch rules for `main`; this file governs `experimental/he
 - **No half-measures or parallel legacy paths:**
   - Render the game world (combat and campaign, including planets/stars) natively in Vulkan at
     dynamic window resolution.
-  - Route legacy UI through one generalized fixed-function `GL11` (2D + 3D) recorder and thin
-    Vulkan player inside `scene-vk`. Safely skip and log unsupported exotic mod UI shaders.
+  - Use the same recorder and native Vulkan player in `scene-vk` for fixed-function GL11
+    and mod effects. Translate GLSL 110/120/330 vertex and fragment pairs to SPIR-V, including
+    uniforms, screen copies and basic framebuffers. Log and skip draws for unsupported programs.
+    Leave GL 4.3 frameworks using compute, SSBOs, VAOs or instancing to mod authors.
   - Prefer original RC10 classes over subclasses so reflective mods keep working.
   - Avoid artificial prototype caps (e.g., arbitrary texture/clip/buffer ceilings), duplicate legacy
     modes, or workaround CLI flags where standard player UX (`enabled_mods.json`, normal save
