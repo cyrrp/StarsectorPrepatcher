@@ -846,11 +846,11 @@ struct Pilot {
 
     void campaign() {
         float t=sectorPose();
+        submitLayer(state.tick/60.f);
         scene.details.lag=1-t;
         scene.snapshot({});
         scene.overlay({},state.cameraX,state.cameraY,state.span,&views,{},terrain);
         scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,t,scene.projection);
-        submitLayer(state.tick/60.f);
         present();
     }
 
@@ -934,15 +934,16 @@ struct Pilot {
                 if (!title) camera(1-t);
                 presentPose(t);
                 float pixel = state.span/height;
-                auto packet=interpolate ? previous.instances(false,&views,t,pixel) :
-                                          views.instances(false,nullptr,0,pixel);
+                auto& source=interpolate ? previous : views;
+                auto pose=source.pose(interpolate ? &views : nullptr, t);
+                submitLayer(float(pose.time));
+                auto packet=source.instances(pose,pixel);
                 scene.snapshot(packet);
                 overlay.clear();
                 if (!state.tactical) drawLines();
                 auto foreground=state.tactical ? std::span<Views::OverlaySprite>{} : std::span(sprites);
                 scene.overlay(overlay,state.cameraX,state.cameraY,state.span,&views,foreground,terrain,nebula);
                 scene.planets.prepare(views,state.cameraX,state.cameraY,state.span,t,scene.projection);
-                submitLayer(packet.elapsed);
                 present();
                 ++frames;
                 // Wake early for controls or an arriving state. Paused windows only need

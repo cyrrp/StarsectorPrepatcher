@@ -49,16 +49,16 @@ public final class WorldGeometry extends DrawPass {
     this.after = after;
     pixel = camera.getViewMult();
     var settings = Global.getSettings();
-    begin((int) settings.getScreenWidth(), (int) settings.getScreenHeight());
     try {
-      state.glMatrixMode(GL_PROJECTION);
-      state.glLoadIdentity();
-      state.glOrtho(camera.getLLX(), camera.getLLX() + camera.getVisibleWidth(), camera.getLLY(),
-          camera.getLLY() + camera.getVisibleHeight(), -4000, 4000);
-      state.glMatrixMode(GL_MODELVIEW);
-      render.run();
+      record((int) settings.getScreenWidth(), (int) settings.getScreenHeight(), () -> {
+        state.glMatrixMode(GL_PROJECTION);
+        state.glLoadIdentity();
+        state.glOrtho(camera.getLLX(), camera.getLLX() + camera.getVisibleWidth(), camera.getLLY(),
+            camera.getLLY() + camera.getVisibleHeight(), -4000, 4000);
+        state.glMatrixMode(GL_MODELVIEW);
+        render.run();
+      });
     } finally {
-      end();
       vertices.clear();
       this.target = null;
       this.anchor = null;

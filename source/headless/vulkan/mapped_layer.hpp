@@ -70,6 +70,8 @@ class MappedLayer final : public Composite {
 #endif
     std::byte* slot{};
     int32_t sequence{};
+    using Wall = std::chrono::steady_clock;
+    Wall::time_point deadline;
     bool loading{};
     std::span<const std::byte> answer;
     VkBuffer stage{};
@@ -106,27 +108,32 @@ class MappedLayer final : public Composite {
         munmap(slot,control);
 #endif
         slot=nullptr;
+        packet={};
         answer={};
     }
-    bool transfer() {
+    void sendPart() {
         // Word 12 counts all remaining bytes, including those in the current chunk.
         auto count=std::min(packet.size(),chunk);
         std::memcpy(slot+header,packet.data(),count);
         publish(12,int32_t(packet.size()));
-        packet=packet.subspan(count);
         publish(0,++sequence);
         // Intel WGL can take over 500 ms to finish a draw even after the
         // cockpit opens. Keep ordinary replies below the pilot's 1 s deadman.
-        const auto timeout = sequence==1 || loading ? 3000 : 750;
+        deadline=Wall::now()+std::chrono::milliseconds(sequence==1 || loading ? 3000 : 750);
 #ifdef VK_USE_PLATFORM_WIN32_KHR
+        if (!SetEvent(request)) throw std::runtime_error("Cannot notify the display");
+#endif
+    }
+    bool waitPart() {
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+        auto left=std::chrono::ceil<std::chrono::milliseconds>(deadline-Wall::now()).count();
+        auto timeout=left>0 ? DWORD(left) : 0;
         // Consume one auto-reset event per publication, even for an instant reply.
-        if (!SetEvent(request) || WaitForSingleObject(replyEvent,timeout)!=WAIT_OBJECT_0
+        if (WaitForSingleObject(replyEvent,timeout)!=WAIT_OBJECT_0
             || read(4)!=sequence) return false;
 #else
-        using Wall=std::chrono::steady_clock;
-        auto until=Wall::now()+std::chrono::milliseconds(timeout);
         while (read(4)!=sequence) {
-            if (read(8)<0 || Wall::now()>until) return false;
+            if (read(8)<0 || Wall::now()>deadline) return false;
             std::this_thread::sleep_for(std::chrono::microseconds(400));
         }
 #endif
@@ -134,9 +141,12 @@ class MappedLayer final : public Composite {
     }
     template<class Scene>
     bool exchange(Scene& scene,bool present) {
-        do {
-            if (!transfer()) return false;
-        } while (!packet.empty());
+        for (;;) {
+            if (!waitPart()) return false;
+            packet=packet.subspan(std::min(packet.size(),chunk));
+            if (packet.empty()) break;
+            sendPart();
+        }
         auto n=read(16);
         if (n<0 || n>65536) throw std::runtime_error("Invalid panel response");
         answer={slot+header,size_t(n)};
@@ -209,7 +219,10 @@ public:
         if (size.width!=panel.width || size.height!=panel.height)
             throw std::runtime_error("FLC1 does not match the acquired window");
         loading=startup || !initialized;
+        if (pending()) throw std::logic_error("Previous panel frame still in use");
         packet=bytesIn;
+        // The GL player can start while this process prepares the world.
+        sendPart();
     }
     void releaseUpload() {
         if (cpu) vkUnmapMemory(dev,upload);

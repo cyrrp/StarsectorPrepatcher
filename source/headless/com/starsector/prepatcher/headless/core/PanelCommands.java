@@ -170,23 +170,13 @@ public final class PanelCommands extends DrawPass {
     });
   }
 
-  @FunctionalInterface
-  interface Render {
-    void draw() throws ReflectiveOperationException;
-  }
-
-  ByteBuffer capture(Render render) throws ReflectiveOperationException {
+  ByteBuffer capture(Render<ReflectiveOperationException> render) throws ReflectiveOperationException {
     textures.clear();
     initial.clear();
     var settings = com.fs.starfarer.api.Global.getSettings();
     int width = (int) settings.getScreenWidth(), height = (int) settings.getScreenHeight();
     commands.clear().putInt(0).putInt(width).putInt(height);
-    begin(width, height);
-    try {
-      render.draw();
-    } finally {
-      end();
-    }
+    record(width, height, render);
     state.closeMatrices(this);
     // Include each initial binding, even if an earlier frame never reached the display.
     commands.putInt(0, commands.position());

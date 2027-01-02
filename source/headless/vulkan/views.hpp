@@ -955,9 +955,52 @@ public:
         std::span<const std::byte> data;
         uint32_t additive, strips;
         bool mixed;
-        float elapsed;
     };
+    struct Pose {
+        const Views* target;
+        double t, time;
+        std::span<const Effect> incoming;
+    };
+    Pose pose(const Views* target = nullptr, double t = 0) const {
+        if (!target) return {nullptr, 0, header.elapsed, {}};
+        double time = std::lerp(double(header.elapsed), double(target->header.elapsed), t);
+        // The target also retains surviving events from this snapshot. Only add
+        // later ticks already reached, keeping the newest maxEffects in time order.
+        const auto& events = target->interval ? target->interval->events : target->active;
+        auto first = std::partition_point(events.begin(), events.end(), [&](auto& a) { return a.tick <= header.tick; });
+        // RC10 rounds each clock addition to binary32. Reconstruct silent
+        // whole ticks at CombatSession's rate only if the endpoint agrees.
+        const auto span = target->header.tick - header.tick;
+        const double offset = span * t;
+        if (target->interval && offset == int(offset)) {
+            const auto stop = target->header.elapsed;
+            float clock = header.elapsed, pose = clock;
+            for (int step = 1; step <= span; ++step) {
+                clock += 1.f / 60;
+                if (step == offset) pose = clock;
+            }
+            if (clock == stop) time = pose;
+            else {
+                // Time multipliers can change the step. Snap to a recorded
+                // event only within the accumulated rounding of interpolation.
+                const auto tick = header.tick + int(offset);
+                auto event = std::lower_bound(first, events.end(), tick, [](auto& a, int key) { return a.tick < key; });
+                const double ulp = stop - std::nextafter(stop, 0.f);
+                if (event != events.end() && event->tick == tick && std::abs(event->time - time) <= ulp * span * .25)
+                    time = event->time;
+            }
+        }
+        // Extending a pair across a time multiplier change can lower the
+        // interpolated game time even when the presentation tick advanced.
+        time = std::max(time, previousPose);
+        auto end = std::partition_point(first, events.end(), [&](auto& a) { return a.time <= time; });
+        return {target, t, time, {first, end}};
+    }
     Packet instances(bool index = false, const Views* target = nullptr, double t = 0, float flightPixel = 0) {
+        return instances(pose(target, t), flightPixel, index);
+    }
+    Packet instances(Pose frame, float flightPixel, bool index = false) {
+        auto [target, t, time, incoming] = frame;
         if (index) {
             ships.values.clear();
             shotsById.values.clear();
@@ -1283,41 +1326,6 @@ public:
                    flightPixel && b.width>0 ? std::max(b.width*3,6*flightPixel) : b.width,
                    std::atan2(dy,dx), {.68f,.93f,1}, b.brightness, flightPixel ? 10 : 0);
         }
-        double time = target ? std::lerp(double(header.elapsed), double(target->header.elapsed), t) : header.elapsed;
-        // The target also retains surviving events from this snapshot. Only add
-        // later ticks already reached, keeping the newest maxEffects in time order.
-        std::span<const Effect> incoming;
-        if (target) {
-            const auto& events = target->interval ? target->interval->events : target->active;
-            auto first = std::partition_point(events.begin(), events.end(), [&](auto& a) { return a.tick <= header.tick; });
-            // RC10 rounds each clock addition to binary32. Reconstruct silent
-            // whole ticks at CombatSession's rate only if the endpoint agrees.
-            const auto span = target->header.tick - header.tick;
-            const double offset = span * t;
-            if (target->interval && offset == int(offset)) {
-                const auto stop = target->header.elapsed;
-                float clock = header.elapsed, pose = clock;
-                for (int step = 1; step <= span; ++step) {
-                    clock += 1.f / 60;
-                    if (step == offset) pose = clock;
-                }
-                if (clock == stop) time = pose;
-                else {
-                    // Time multipliers can change the step. Snap to a recorded
-                    // event only within the accumulated rounding of interpolation.
-                    const auto tick = header.tick + int(offset);
-                    auto event = std::lower_bound(first, events.end(), tick, [](auto& a, int key) { return a.tick < key; });
-                    const double ulp = stop - std::nextafter(stop, 0.f);
-                    if (event != events.end() && event->tick == tick && std::abs(event->time - time) <= ulp * span * .25)
-                        time = event->time;
-                }
-            }
-            // Extending a pair across a time multiplier change can lower the
-            // interpolated game time even when the presentation tick advanced.
-            time = std::max(time, previousPose);
-            auto end = std::partition_point(first, events.end(), [&](auto& a) { return a.time <= time; });
-            incoming = {first, end};
-        }
         // A SINGLE falls between two frames when the interpolation count
         // does not divide the gap evenly. Draw it on the first pose that
         // reaches it. The direct endpoints keep exactly their own events.
@@ -1434,6 +1442,6 @@ public:
         });
         fire(true);
         auto data = atlasW ? std::as_bytes(std::span(sampled)) : std::as_bytes(std::span(batch));
-        return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary), pilot && mixed, float(time)};
+        return {data, uint32_t(ordinary - normal), uint32_t(batch.size() + sampled.size() - ordinary), pilot && mixed};
     }
 };

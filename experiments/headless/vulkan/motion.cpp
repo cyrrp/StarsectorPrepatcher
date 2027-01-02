@@ -110,10 +110,15 @@ static void speedChange() {
     send(current,pose(0));
     previous.retain(current);
     send(current,pose(2,2.f));
-    auto first=previous.instances(false,&current,.75).elapsed;
+    auto sample=[&](double t) {
+        auto frame=previous.pose(&current,t);
+        previous.instances(frame,0);
+        return frame.time;
+    };
+    auto first=sample(.75);
     send(current,pose(3,1.5f));
-    auto extended=previous.instances(false,&current,1.6/3).elapsed;
-    auto last=previous.instances(false,&current,1).elapsed;
+    auto extended=sample(1.6/3);
+    auto last=sample(1);
     if (std::abs(first-.05f)>1e-6f || extended!=first || std::abs(last-.075f)>1e-6f)
         throw std::runtime_error("Effect clock diverged across a speed change");
 }

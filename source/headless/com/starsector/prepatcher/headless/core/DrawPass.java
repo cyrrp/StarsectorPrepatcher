@@ -6,14 +6,19 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** One owner-thread GL dispatch. Only panels serialize commands for the LWJGL display. */
 public abstract sealed class DrawPass permits PanelCommands, WorldGeometry {
-  private static final ThreadLocal<DrawPass> pass = new ThreadLocal<>();
+  private static final ScopedValue<DrawPass> PASS = ScopedValue.newInstance();
   private static final Set<String> warnings = ConcurrentHashMap.newKeySet();
 
   public final PanelState state = new PanelState();
   public final PanelArrays arrays = new PanelArrays();
-  private boolean suspended;
+  private Thread owner;
 
-  public static DrawPass current() { return pass.get(); }
+  public static DrawPass current() {
+    if (!PASS.isBound()) return null;
+    // Structured subtasks can inherit the binding, but only the owner may record.
+    var pass = PASS.get();
+    return pass.owner == Thread.currentThread() ? pass : null;
+  }
 
   // RC10's planet preview clears the flag between the surface and clouds.
   // Enforce suspension where the manager actually decides whether to use a list.
@@ -27,16 +32,25 @@ public abstract sealed class DrawPass permits PanelCommands, WorldGeometry {
   public final boolean copyBlocked() { return state.privateSource() || blocked(); }
   public final boolean offscreen() { return state.offscreen(); }
 
-  final void begin(int width, int height) {
-    state.reset(width, height);
-    suspended = GLListManager.suspend;
-    GLListManager.suspend = true;
-    pass.set(this);
+  @FunctionalInterface
+  interface Render<E extends Exception> {
+    void draw() throws E;
   }
 
-  final void end() {
-    pass.remove();
-    arrays.reset();
-    GLListManager.suspend = suspended;
+  final <E extends Exception> void record(int width, int height, Render<E> render) throws E {
+    state.reset(width, height);
+    boolean suspended = GLListManager.suspend;
+    GLListManager.suspend = true;
+    owner = Thread.currentThread();
+    try {
+      ScopedValue.where(PASS, this).call(() -> {
+        render.draw();
+        return null;
+      });
+    } finally {
+      owner = null;
+      GLListManager.suspend = suspended;
+      arrays.reset();
+    }
   }
 }
