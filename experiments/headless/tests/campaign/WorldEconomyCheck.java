@@ -1,4 +1,5 @@
 import com.fs.starfarer.api.campaign.listeners.EconomyTickListener;
+import com.starsector.prepatcher.headless.SimulationRandomStream;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.instruction.FieldInstruction;
@@ -149,6 +150,28 @@ public final class WorldEconomyCheck extends WorldLoader {
     }
   }
 
+  private void eventSource(String name, boolean demand) throws Exception {
+    if (demand) define(bytes(name + "$1")); // enum switch in the same runtime package
+    var type = define(routed(name));
+    var getter = type.getDeclaredMethod("getRandom");
+    getter.setAccessible(true);
+    String site = name + ".getRandom()Ljava/util/Random;/new";
+    var seeds = SimulationRandomStream.named(SimulationRandomStream.mix(~42L), site);
+    CampaignRandom.start(42L);
+    try {
+      for (int pass = 1; pass <= 2; pass++) {
+        if (pass == 2) CampaignRandom.enterCheckpointReload();
+        CampaignRandom.enterSimulation();
+        var event = demand ? type.getConstructor(boolean.class).newInstance(false) : type.getConstructor().newInstance();
+        var random = (Random) getter.invoke(event);
+        if (random.nextLong() != new Random(seeds.nextLong()).nextLong() || getter.invoke(event) != random
+            || CampaignRandom.draws(site) != pass * 2L) throw new AssertionError(site + " pass " + pass);
+      }
+    } finally {
+      CampaignRandom.finish(null);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     var loader = new WorldEconomyCheck();
     loader.transform("second_in_command/scripts/ExecutiveOfficerCommAdder", "reportEconomyMonthEnd()V", 4);
@@ -157,5 +180,7 @@ public final class WorldEconomyCheck extends WorldLoader {
     loader.replay(loader.transform(Listener.class.getName(), "reportEconomyTick(I)V", 1));
     loader.replay(loader.packaged(Listener.class));
     loader.mixed();
+    loader.eventSource("ashlib/data/plugins/events/AshlibBaseEventManager", false);
+    loader.eventSource("data/kaysaar/aotd/tot/events/AoTDTradeDemandEvent", true);
   }
 }

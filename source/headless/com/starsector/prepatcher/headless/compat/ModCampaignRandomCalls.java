@@ -69,6 +69,8 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
   protected static final String SPECIAL_CACHES = "unthemedweapons/procgen/GenSpecialCaches";
   protected static final String FORTIFIED_CACHES = "unthemedweapons/procgen/GenFortifiedCaches";
   private static final String CACHE_MATH = "unthemedweapons/util/MathUtils";
+  private static final String ASH_EVENTS = "ashlib/data/plugins/events/AshlibBaseEventManager";
+  private static final String TRADE_DEMAND = "data/kaysaar/aotd/tot/events/AoTDTradeDemandEvent";
   private static final String TRADE = "data/kaysaar/aotd/tot/scripts/trade/route/";
   private static final String CONTRACTS = "data/kaysaar/aotd/tot/scripts/trade/contracts/";
   private static final String CONTRACT = "L" + CONTRACTS + "AoTDTradeContract;";
@@ -172,6 +174,8 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
           Set.of("<init>(Ljava/lang/String;Ljava/lang/String;Ljava/util/Random;FLjava/lang/String;)V")),
       entry("data/scripts/DRAPE_FleetTransmogrifier", Set.of("reportFleetSpawned(" + FLEET + ")V")),
       entry(FOG, Set.of("<init>()V")),
+      entry(ASH_EVENTS, Set.of("getRandom()Ljava/util/Random;")),
+      entry(TRADE_DEMAND, Set.of("getRandom()Ljava/util/Random;")),
       // Each Polaris industry rolls alpha first and beta only when alpha failed.
       entry("data/scripts/util/PLSP_Util",
           Set.of("addMarketplace(Ljava/lang/String;" + TOKEN + "I" + "Ljava/util/ArrayList;".repeat(3) + "FZZZ)"
@@ -476,6 +480,25 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
       }
     }
     return writes == 1 && spawn == 6 && despawn == 1;
+  }
+
+  // Both event sources lose their transient generator on reload. Seed only the null fallback,
+  // leaving supplied Random instances, explicit seeds and overrides in charge of their own state.
+  private static boolean eventSource(ClassModel model, CodeModel body) {
+    var ops = body.elementStream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
+    if (ops.size() != 11 || !body.exceptionHandlers().isEmpty() || ops.get(0).opcode() != Opcode.ALOAD_0
+        || !(ops.get(2) instanceof BranchInstruction test) || test.opcode() != Opcode.IFNONNULL
+        || !(body instanceof java.lang.classfile.attribute.CodeAttribute code)
+        || code.labelToBci(test.target()) != ops.stream().limit(8).mapToInt(Instruction::sizeInBytes).sum()
+        || ops.get(3).opcode() != Opcode.ALOAD_0 || !defaultAllocation(ops, 7)
+        || ops.get(8).opcode() != Opcode.ALOAD_0 || ops.get(10).opcode() != Opcode.ARETURN) return false;
+    for (int at : new int[]{1, 7, 9}) {
+      if (!(ops.get(at) instanceof FieldInstruction f) || f.opcode() != (at == 7 ? Opcode.PUTFIELD : Opcode.GETFIELD)
+          || !f.owner().asSymbol().equals(model.thisClass().asSymbol()) || !f.name().equalsString("random")
+          || !f.type().equalsString("Ljava/util/Random;")) return false;
+    }
+    return model.fields().stream().anyMatch(f -> f.fieldName().equalsString("random")
+        && f.fieldType().equalsString("Ljava/util/Random;") && f.flags().has(java.lang.reflect.AccessFlag.TRANSIENT));
   }
 
   // One ordinary Random per new weather listener or salvage yard. Keep the
@@ -879,6 +902,7 @@ public class ModCampaignRandomCalls extends CampaignRandomCalls {
           || orders && body.elementStream().anyMatch(
               e -> e instanceof InvokeInstruction i && i.opcode() == Opcode.INVOKEINTERFACE && order(i.method()));
       if (method.equals("<clinit>") || !selected && !constructorOnly && !ambient || routed(body)
+          || selected && (name.equals(ASH_EVENTS) || name.equals(TRADE_DEMAND)) && !eventSource(model, body)
           || (name.equals(FOG) || name.equals(YARDS)) && !defaultFieldSource(name, body)) {
         mb.with(element);
         return;

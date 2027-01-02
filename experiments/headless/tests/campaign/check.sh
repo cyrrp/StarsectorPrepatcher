@@ -93,7 +93,8 @@ for encounter in false true; do
     "$j/java" -Djava.awt.headless=true -javaagent:actions.jar -Dencounter="$encounter" -Xverify:all -cp "$cp" CampaignEncounterCheck "$lab/../../prepatcher.properties"
 done
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" WorldCheck
-"$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" WorldEconomyCheck
+"$j/java" -Djava.awt.headless=true -Dlog4j.defaultInitOverride=true -Xverify:all \
+    -cp "$cp:$(python3 -B "$lab/tests/mod_jar.py" "$game" ashlib ashlib.jar)" WorldEconomyCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" WorldLoadCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" WorldCachesCheck
 "$j/java" -Djava.awt.headless=true -Xverify:all -cp "$cp" WorldRelationsCheck
