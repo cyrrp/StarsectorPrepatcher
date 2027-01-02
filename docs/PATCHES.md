@@ -537,7 +537,7 @@ maintenance hook, scheduler flush, component registration и scheduler capabilit
 
 ### Сжатие кампании
 
-`patch.zstdSaveCompression=true` по умолчанию во всех профилях. В методе `save.serialize`
+Во всех профилях значение `patch.zstdSaveCompression` по умолчанию равно `true`. В методе `save.serialize`
 агент оборачивает выходной поток перед `List.add(Object)` только на участке регистрации
 потока для `XStream.toXML(Object,OutputStream)` с `CampaignEngine.getInstance()`.
 Игра получает тот же объект в списке очистки и в локальной переменной для записи,

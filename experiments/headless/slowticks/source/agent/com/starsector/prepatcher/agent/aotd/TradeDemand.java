@@ -1,0 +1,241 @@
+package com.starsector.prepatcher.agent.aotd;
+
+import com.starsector.prepatcher.agent.patch.Match;
+import com.starsector.prepatcher.agent.patch.PatchReport;
+import com.starsector.prepatcher.agent.patch.StructuredPatch;
+import com.starsector.prepatcher.agent.uieconomy.ReadOnlyUiEconomyStepTransformer;
+import java.security.ProtectionDomain;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.Remapper;
+import org.objectweb.asm.tree.*;
+
+import static com.starsector.prepatcher.agent.bytecode.Contract.*;
+import static com.starsector.prepatcher.agent.bytecode.Markers.hasPatchMarker;
+import static com.starsector.prepatcher.agent.bytecode.OwnedTemplates.*;
+import static com.starsector.prepatcher.agent.bytecode.Queries.*;
+import static org.objectweb.asm.Opcodes.*;
+
+/** Separate target availability from the full draw. Keep the event's choice and RNG in AoTD. */
+public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
+  public static final String KEY = "aotdTradeDemand";
+  private static final String ROOT = "data/kaysaar/aotd/tot/";
+  private static final String EVENTS = ROOT + "events/", ITEMS = ROOT + "scripts/commoditydata/";
+  public static final String TARGET = EVENTS + "AoTDTradeDemandEvent";
+  private static final String CHOICE = TARGET + "$Target", DATA = ITEMS + "AoTDSupplyDemandData";
+  private static final String TEMPLATE = "com/starsector/prepatcher/agent/templates/TradeDemandTemplate";
+  private static final String HELPER = "spp$possible", QUERY = "(L" + TARGET + ";IL" + CHOICE + ";)I";
+  private static final String CANDIDATES = "(I)Ljava/util/List;";
+  private static final String STRING = "Ljava/lang/String;";
+  private static final String RUNTIME = "com.fs.starfarer.api.StarsectorPrepatcherTradeDemand";
+
+  public static boolean visible(ClassLoader loader, ClassLoader runtime, ProtectionDomain domain) {
+    if (!ReadOnlyUiEconomyStepTransformer.isSameOrChildLoader(loader, runtime)) return false;
+    try {
+      return Class.forName(RUNTIME, false, loader).getClassLoader() == runtime
+          && AoTDForkClassOwnership.matchesContract(loader, domain)
+          && bindings(loader, domain);
+    } catch (Exception | LinkageError unknown) {
+      return false;
+    }
+  }
+
+  // Bind the extra members that the event does not use directly. Loading the optional classes
+  // here would race their own transformers, so read the fork's byte resources only.
+  private static boolean bindings(ClassLoader loader, ProtectionDomain domain) throws Exception {
+    AoTDForkClassOwnership.ownedClass(loader, domain, TARGET);
+    var other = AoTDForkClassOwnership.ownedClass(loader, domain, EVENTS + "AoTDContrabandDemandEvent");
+    if (!TARGET.equals(other.superName) || !methods(other, "getCandidates", CANDIDATES).isEmpty()) return false;
+    var eligible = requireMethod(other, "isEligibleCommodity", "(" + STRING + ")Z");
+    String manager = "ashlib/data/plugins/events/AshlibBaseEventManager";
+    only(calls(eligible, INVOKESTATIC, manager, "getInstance", "()L" + manager + ";"), KEY);
+    only(calls(eligible, INVOKEVIRTUAL, manager, "getEvents", "()Ljava/util/LinkedHashMap;"), KEY);
+    var data = AoTDForkClassOwnership.ownedClass(loader, domain, DATA);
+    var spec = AoTDForkClassOwnership.ownedClass(loader, domain, ROOT + "plugins/AoTDCommodityEconSpec");
+    field(data, "additionalProduction", "L" + ITEMS + "AoTDAdditionalProdData;");
+    field(data, "additionalDemand", "L" + ITEMS + "AoTDAdditionalProdData;");
+    field(data, "ecSpec", "L" + spec.name + ";");
+    field(spec, "calculationScript", STRING);
+    var registry = AoTDForkClassOwnership.ownedClass(loader, domain, ROOT + "plugins/AoTDCommodityEconSpecManager");
+    var specs = uniqueField(registry, "specs");
+    if (specs == null || !"Ljava/util/LinkedHashMap;".equals(specs.desc)
+        || (specs.access & (ACC_PUBLIC | ACC_STATIC)) != (ACC_PUBLIC | ACC_STATIC)) return false;
+    var supply = requireMethod(data, "getTotalRawUnitsFromSupply", "()I");
+    var demand = requireMethod(data, "getTotalRawUnitsFromDemand", "()I");
+    String raw = "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;)I";
+    only(calls(supply, INVOKEVIRTUAL, DATA, "getTotalRawAdditionalProduction", raw), KEY);
+    only(calls(demand, INVOKEVIRTUAL, DATA, "getTotalRawAdditionalDemand", raw), KEY);
+    return true;
+  }
+
+  private static void field(ClassNode node, String name, String desc) {
+    var field = uniqueField(node, name);
+    if (field == null || !desc.equals(field.desc) || (field.access & (ACC_PUBLIC | ACC_STATIC)) != ACC_PUBLIC)
+      throw mismatch(KEY + " expected public " + node.name + "." + name);
+  }
+
+  private static java.util.List<MethodNode> templates() {
+    var original = loadOwnedTemplate(TEMPLATE, "/" + TEMPLATE + ".class", KEY);
+    var rebound = new ClassNode();
+    original.accept(new ClassRemapper(rebound, new Remapper(ASM9) {
+      @Override public String map(String name) {
+        return switch (name) {
+          case TEMPLATE -> TARGET;
+          case TEMPLATE + "$Target" -> CHOICE;
+          case TEMPLATE + "$Candidate" -> TARGET + "$Candidate";
+          case TEMPLATE + "$Manager" -> "ashlib/data/plugins/events/AshlibBaseEventManager";
+          case TEMPLATE + "$Scope" -> TARGET + "$Scope";
+          case TEMPLATE + "$Contraband" -> EVENTS + "AoTDContrabandDemandEvent";
+          case TEMPLATE + "$Settings" -> EVENTS + "TradeVolatilitySettings";
+          case TEMPLATE + "$Commodity" -> ITEMS + "AoTDCommodityOnMarket";
+          case TEMPLATE + "$Available" -> ITEMS + "AoTDAvailableStat";
+          case TEMPLATE + "$Extra" -> ITEMS + "AoTDAdditionalProdData";
+          case TEMPLATE + "$Data" -> DATA;
+          case TEMPLATE + "$Spec" -> ROOT + "plugins/AoTDCommodityEconSpec";
+          case TEMPLATE + "$Specs" -> ROOT + "plugins/AoTDCommodityEconSpecManager";
+          case TEMPLATE + "$Base" -> ROOT + "plugins/AoTDBaseDemSupCalc";
+          case TEMPLATE + "$Exponential" -> ROOT + "plugins/AoTDExponentialSupDemCalc";
+          default -> name;
+        };
+      }
+    }));
+    var helpers = rebound.methods.stream().filter(m -> m.name.startsWith("spp$")).toList();
+    for (var m : helpers) m.access = ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC;
+    return helpers;
+  }
+
+  record Site(MethodNode method, MethodInsnNode draw, boolean configured) {}
+  record Plan(ClassNode owner, Site initial, Site configured, MethodInsnNode draw, java.util.List<MethodNode> helpers) {}
+
+  @Override public Match<Plan> match(ClassNode node) {
+    boolean patched = hasPatchMarker(node, KEY);
+    var plan = inspect(node, patched);
+    return patched ? Match.alreadyApplied(KEY) : Match.plan(plan);
+  }
+
+  @Override public PatchReport mutate(Plan p) {
+    guard(p.initial);
+    guard(p.configured);
+    p.draw.setOpcode(INVOKESTATIC);
+    p.draw.name = "spp$weighted";
+    p.draw.desc = "(L" + TARGET + ";I)Ljava/util/List;";
+    p.owner.methods.addAll(p.helpers);
+    var report = new PatchReport();
+    report.add("availability checks", 2);
+    report.add("weighted draws", 1);
+    return report;
+  }
+
+  private static void guard(Site site) {
+    InsnList code = new InsnList();
+    LabelNode original = new LabelNode();
+    code.add(new InsnNode(DUP2));
+    code.add(site.configured ? new VarInsnNode(ALOAD, 1) : new InsnNode(ACONST_NULL));
+    code.add(new MethodInsnNode(INVOKESTATIC, TARGET, HELPER, QUERY, false));
+    code.add(new InsnNode(DUP));
+    code.add(new JumpInsnNode(IFLT, original));
+    code.add(new InsnNode(IRETURN));
+    code.add(original);
+    code.add(new FrameNode(F_FULL, 2, new Object[]{TARGET, site.configured ? CHOICE : INTEGER},
+        3, new Object[]{TARGET, INTEGER, INTEGER}));
+    code.add(new InsnNode(POP));
+    site.method.instructions.insertBefore(site.draw, code);
+  }
+
+  @Override public void verify(Plan p, ClassNode node) {
+    inspect(node, true);
+  }
+
+  private static Plan inspect(ClassNode node, boolean patched) {
+    if (!TARGET.equals(node.name)) throw mismatch(KEY + " owner");
+    var full = requireMethod(node, "getCandidates", CANDIDATES);
+    only(calls(full, INVOKEVIRTUAL, TARGET, "getOrders", "()Ljava/util/LinkedHashMap;"), KEY);
+    only(calls(full, INVOKESTATIC, TARGET, "getData", "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";"), KEY);
+    only(calls(full, INVOKEVIRTUAL, ITEMS + "AoTDAdditionalProdData", "getSources", "()Ljava/util/List;"), KEY);
+    only(calls(full, INVOKEVIRTUAL, TARGET, "isEligibleCommodity", "(" + STRING + ")Z"), KEY);
+    only(calls(full, INVOKESTATIC, TARGET, "isEligibleMarket",
+        "(Lcom/fs/starfarer/api/campaign/econ/MarketAPI;" + STRING + ")Z"), KEY);
+    only(calls(full, INVOKEVIRTUAL, TARGET, "getCandidateDemandAmount",
+        "(L" + DATA + ";Lcom/fs/starfarer/api/campaign/econ/MarketAPI;I)I"), KEY);
+    var get = requireMethod(node, "getData", "(Lcom/fs/starfarer/api/campaign/econ/CommodityOnMarketAPI;)L" + DATA + ";");
+    String commodity = ITEMS + "AoTDCommodityOnMarket", stat = ITEMS + "AoTDAvailableStat";
+    only(calls(get, INVOKEVIRTUAL, commodity, "getAoTDAvailableStat", "()L" + stat + ";"), KEY);
+    only(calls(get, INVOKEVIRTUAL, stat, "getSupplyDemandDataIfInitialized", "()L" + DATA + ";"), KEY);
+    if (countMethodInstructions(get) != 2 || !get.tryCatchBlocks.isEmpty()) throw mismatch(KEY + " commodity source");
+    only(calls(full, INVOKEVIRTUAL, DATA, "getTotalRawUnitsFromDemand", "()I"), KEY);
+    only(calls(full, INVOKEVIRTUAL, DATA, "getTotalRawUnitsFromSupply", "()I"), KEY);
+    only(calls(full, INVOKEVIRTUAL, TARGET, "getUniqueEventTypeID", "()" + STRING), KEY);
+    only(calls(full, INVOKEINTERFACE, "com/fs/starfarer/api/campaign/econ/MarketAPI",
+        "getAllCommodities", "()Ljava/util/List;"), KEY);
+    only(calls(full, INVOKEINTERFACE, "com/fs/starfarer/api/campaign/econ/EconomyAPI",
+        "getMarketsCopy", "()Ljava/util/List;"), KEY);
+    requireMethod(node, "getSourceIdForEvent", "(" + STRING + STRING + STRING + ")" + STRING);
+    var roll = requireMethod(node, "configureEventBeforeFiringUp", "()V");
+    var draw = patched ? only(calls(roll, INVOKESTATIC, TARGET, "spp$weighted", "(L" + TARGET + ";I)Ljava/util/List;"), KEY)
+        : only(calls(roll, INVOKEVIRTUAL, TARGET, "getCandidates", CANDIDATES), "weighted draw");
+    var helpers = templates();
+    for (var helper : helpers) {
+      var methods = node.methods.stream().filter(m -> helper.name.equals(m.name)).toList();
+      requireCount("query definitions", methods.size(), patched ? 1 : 0);
+      if (patched) {
+        var m = methods.get(0);
+        if (m.access != helper.access || !helper.desc.equals(m.desc) || !templateBody(m).equals(templateBody(helper)))
+          throw mismatch(KEY + " altered " + helper.name);
+      }
+    }
+    requireCount("query consumers", countCalls(node, -1, TARGET, HELPER, null), patched ? 2 : 0);
+    return new Plan(node, site(node, false, patched), site(node, true, patched), draw, helpers);
+  }
+
+  private static Site site(ClassNode node, boolean configured, boolean patched) {
+    String name = configured ? "canFireAfterConfiguration" : "canEvenFireEvent";
+    var m = requireMethod(node, name, "()Z");
+    var draw = only(calls(m, INVOKEVIRTUAL, TARGET, "getCandidates", CANDIDATES), name);
+    if (!m.tryCatchBlocks.isEmpty() || (m.access & ACC_STATIC) != 0) throw mismatch(KEY + " " + name);
+    AbstractInsnNode input = previousMeaningful(draw);
+    if (patched) {
+      var hook = only(calls(m, INVOKESTATIC, TARGET, HELPER, QUERY), name);
+      var choice = previousMeaningful(hook);
+      if (configured) requireVar(choice, ALOAD, KEY);
+      if (configured ? ((VarInsnNode) choice).var != 1 : choice.getOpcode() != ACONST_NULL)
+        throw mismatch(KEY + " target");
+      var copy = previousMeaningful(choice);
+      var next = nextMeaningful(hook);
+      var jump = requireJump(nextMeaningful(next), IFLT, KEY);
+      var success = nextMeaningful(jump);
+      if (copy.getOpcode() != DUP2 || next.getOpcode() != DUP || success.getOpcode() != IRETURN
+          || nextMeaningful(jump.label) != input || nextMeaningful(success) != input || input.getOpcode() != POP)
+        throw mismatch(KEY + " query dispatch");
+      input = previousMeaningful(copy);
+    }
+    if (configured) {
+      if (input != onlyField(m, GETFIELD, CHOICE, "percent", "I", KEY)) throw mismatch(KEY + " configured percent");
+      input = previousMeaningful(input);
+      onlyField(m, GETFIELD, TARGET, "singleMarket", "Z", KEY);
+      onlyField(m, GETFIELD, TARGET, "sectorWide", "Z", KEY);
+      onlyField(m, GETFIELD, TARGET + "$Candidate", "markets", "Ljava/util/LinkedHashMap;", KEY);
+      onlyField(m, GETFIELD, TARGET + "$Candidate", "factions", "Ljava/util/Set;", KEY);
+      onlyField(m, GETFIELD, CHOICE, "commodityId", STRING, KEY);
+      only(calls(m, INVOKEVIRTUAL, "java/util/LinkedHashMap", "get", "(Ljava/lang/Object;)Ljava/lang/Object;"), KEY);
+      requireCount("matching faction", countCalls(m, INVOKEVIRTUAL, "java/lang/String", "equals", "(Ljava/lang/Object;)Z"), 2);
+      onlyField(m, GETFIELD, CHOICE, "marketId", STRING, KEY);
+      only(calls(m, INVOKEINTERFACE, "java/util/Set", "contains", "(Ljava/lang/Object;)Z"), KEY);
+    }
+    if (requireVar(input, configured ? ALOAD : ILOAD, name).var != 1
+        || requireVar(previousMeaningful(input), ALOAD, name).var != 0)
+      throw mismatch(KEY + " original arguments");
+    requireCall(asMethod(nextMeaningful(draw), name), INVOKEINTERFACE, "java/util/List",
+        configured ? "iterator" : "isEmpty", configured ? "()Ljava/util/Iterator;" : "()Z", KEY);
+    if (!configured) {
+      // The unconfigured test must return !candidates.isEmpty() without any other consumer.
+      var empty = requireJump(nextMeaningful(nextMeaningful(draw)), IFNE, name);
+      var yes = nextMeaningful(empty);
+      var end = requireJump(nextMeaningful(yes), GOTO, name);
+      var no = nextMeaningful(end);
+      var result = nextMeaningful(no);
+      if (yes.getOpcode() != ICONST_1 || nextMeaningful(empty.label) != no || no.getOpcode() != ICONST_0
+          || nextMeaningful(end.label) != result || result.getOpcode() != IRETURN || nextMeaningful(result) != null)
+        throw mismatch(KEY + " availability result");
+    }
+    return new Site(m, draw, configured);
+  }
+}
