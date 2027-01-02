@@ -61,6 +61,9 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
         if (!binding(owner, op)) return false;
       }
     }
+    var economy = types.get(ROOT + "scripts/economy/AoTDEconomy");
+    if (!"com/fs/starfarer/campaign/econ/Economy".equals(economy.superName)
+        || !methods(economy, "getAllCommodityIds", "()Ljava/util/List;").isEmpty()) return false;
     var other = types.get(EVENTS + "AoTDContrabandDemandEvent");
     if (!TARGET.equals(other.superName) || !methods(other, "getCandidates", CANDIDATES).isEmpty()) return false;
     var eligible = requireMethod(other, "isEligibleCommodity", "(" + STRING + ")Z");
@@ -107,6 +110,7 @@ public final class TradeDemand implements StructuredPatch<TradeDemand.Plan> {
           case TEMPLATE + "$Target" -> CHOICE;
           case TEMPLATE + "$Candidate" -> TARGET + "$Candidate";
           case TEMPLATE + "$Manager" -> "ashlib/data/plugins/events/AshlibBaseEventManager";
+          case TEMPLATE + "$ForkEconomy" -> ROOT + "scripts/economy/AoTDEconomy";
           case TEMPLATE + "$Scope" -> TARGET + "$Scope";
           case TEMPLATE + "$Contraband" -> EVENTS + "AoTDContrabandDemandEvent";
           case TEMPLATE + "$Settings" -> EVENTS + "TradeVolatilitySettings";

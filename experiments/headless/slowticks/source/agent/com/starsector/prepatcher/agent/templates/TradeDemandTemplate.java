@@ -3,6 +3,7 @@ package com.starsector.prepatcher.agent.templates;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.StarsectorPrepatcherTradeDemand;
 import com.fs.starfarer.api.campaign.econ.CommodityOnMarketAPI;
+import com.fs.starfarer.api.campaign.econ.EconomyAPI;
 import com.fs.starfarer.api.campaign.econ.MarketAPI;
 import com.fs.starfarer.api.combat.MutableStat;
 import com.fs.starfarer.campaign.econ.Market;
@@ -13,6 +14,7 @@ import java.util.Set;
 
 /** Only private helpers enter the mod. Compile-time names are rebound to the fork's own members. */
 abstract class TradeDemandTemplate {
+  static class ForkEconomy {}
   static class Scope { static Scope SECTOR, FACTION, MARKET; }
   static class Target { String commodityId, factionId, marketId; }
   static class Settings { static Set<String> excludedCommodities; static String excludedCommodityTag; }
@@ -72,18 +74,35 @@ abstract class TradeDemandTemplate {
     return true;
   }
 
+  // In RC10 these IDs are the very same SpecStore keys that Market.getAllCommodities
+  // copies for each market. Resolve the whole market before testing the first item.
+  private static String[] spp$ids(EconomyAPI economy) {
+    Class<?> type = economy.getClass();
+    if (type != ForkEconomy.class && type != com.fs.starfarer.campaign.econ.Economy.class)
+      return null;
+    return economy.getAllCommodityIds().toArray(new String[0]);
+  }
+
+  private static CommodityOnMarketAPI[] spp$goods(Market market, String[] ids, CommodityOnMarketAPI[] goods) {
+    for (int i = 0; i < ids.length; ++i) goods[i] = market.getCommodityData(ids[i]);
+    return goods;
+  }
+
   // Local to the original weighted draw. The candidate order and floating point additions
   // follow the stock nested iteration, including contributions from ineligible markets.
   private static List<Candidate> spp$weighted(TradeDemandTemplate event, int percent) {
     if (!spp$standard(event)) return event.getCandidates(percent);
     var items = new LinkedHashMap<String, Candidate>();
     var blocked = new HashSet<>(event.getOrders().keySet());
-    var markets = Global.getSector().getEconomy().getMarketsCopy();
-    for (MarketAPI market : markets) {
+    var economy = Global.getSector().getEconomy();
+    var ids = spp$ids(economy);
+    if (ids == null) return event.getCandidates(percent);
+    var goods = new CommodityOnMarketAPI[ids.length];
+    for (MarketAPI market : economy.getMarketsCopy()) {
       if (market.getClass() != Market.class) return event.getCandidates(percent);
       boolean hidden = market.isHidden();
       boolean checked = false, eligible = false;
-      for (var item : market.getAllCommodities()) {
+      for (var item : spp$goods((Market) market, ids, goods)) {
         if (!(item instanceof Commodity c)) continue;
         var stat = spp$available(c);
         if (stat == null) return event.getCandidates(percent);
@@ -169,11 +188,15 @@ abstract class TradeDemandTemplate {
     Scope scope = event.getScope();
     var blocked = new HashSet<>(event.getOrders().keySet());
     String found = null;
-    for (MarketAPI market : Global.getSector().getEconomy().getMarketsCopy()) {
+    var economy = Global.getSector().getEconomy();
+    var ids = spp$ids(economy);
+    if (ids == null) return -1;
+    var goods = new CommodityOnMarketAPI[ids.length];
+    for (MarketAPI market : economy.getMarketsCopy()) {
       if (market.getClass() != Market.class) return -1;
       if (found != null && target != null && scope == Scope.MARKET && java.util.Objects.equals(target.marketId, market.getId()))
         return -1; // Duplicate IDs need the last entry of the original map.
-      for (var item : market.getAllCommodities()) {
+      for (var item : spp$goods((Market) market, ids, goods)) {
         if (!(item instanceof Commodity c)) continue;
         var stat = spp$available(c);
         if (stat == null) return -1;
